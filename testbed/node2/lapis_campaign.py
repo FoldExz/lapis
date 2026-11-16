@@ -422,6 +422,49 @@ def build_supplemental_jobs(seed=1001, enforce=False):
     return jobs
 
 
+def build_challenge_jobs(seed=3003, enforce=False):
+    """Build the 6 opt-in Challenge Set jobs (never used for training or tuning)."""
+    specs = {
+        "chal_benign_busy": dict(
+            profile="control", sources=8, pps=0, size=60,
+            benign_rates={"http": 10.0, "https": 4.0, "dns": 20.0, "udp": 60.0, "icmp": 20.0, "arp": 12.0},
+            benign_crowd_sources=list(suite.CROWD_BENIGN_SOURCES[:6]),
+            benign_http_choices=[
+                ["/tiny.bin", 64], ["/tiny.bin", 64], ["/small.bin", 1024], ["/medium.bin", 16384],
+            ],
+            benign_imperfect={"dns_miss_every": 10, "udp_miss_every": 10, "tcp_miss_every": 8},
+        ),
+        "chal_arp_ramp": dict(profile="arp", sources=2, pps=16000, size=60),
+        "chal_icmp_ramp": dict(profile="icmp", sources=2, pps=16000, size=64),
+        "chal_syn_ramp": dict(profile="syn", sources=2, pps=2400, size=60),
+        "chal_udp_ramp": dict(profile="udp", sources=2, pps=16000, size=512),
+        "chal_dns_ramp": dict(profile="dns-amp", sources=1, pps=160, size=128),
+    }
+    jobs = []
+    for arm in suite.CHALLENGE_ARMS:
+        job = dict(
+            id=f"lapis-{seed}-{arm}",
+            arm=arm,
+            profile=specs[arm]["profile"],
+            enforce=enforce,
+            seed=seed,
+            phase_seconds=suite.PHASE,
+            sources=8,
+            pps=16000,
+            size=60,
+            pattern="steady",
+            benign_sources=8,
+            benign_scale=1,
+            benign_pattern="steady",
+            http_bytes=1024,
+            udp_bytes=32,
+            icmp_bytes=56,
+        )
+        job.update(specs[arm])
+        jobs.append(job)
+    return jobs
+
+
 def build_lapis_jobs(seed=1001, enforce=False, include_extended=True, include_supplemental=False):
     """Build the complete job list for LAPIS ABI 8 evaluation (30 baseline + 6 extended arms [+ 5 supplemental if opt-in])."""
     arms = list(suite.CAMPAIGN_ARMS)
@@ -511,6 +554,8 @@ def main():
                         help="Append the 5 supplemental arms (36 + 5 = 41 jobs)")
     p_plan.add_argument("--only-supplemental", action="store_true",
                         help="Emit only the 5 supplemental arms for incremental recording")
+    p_plan.add_argument("--only-challenge", action="store_true",
+                        help="Emit only the 6 Challenge Set arms for frozen-model testing")
     p_plan.add_argument("--out", type=Path, required=True)
 
     args = parser.parse_args()
@@ -535,7 +580,9 @@ def main():
     if args.cmd == "plan":
         if args.window_ms is not None and not 100 <= args.window_ms <= 60000:
             parser.error("--window-ms must be 100..60000")
-        if args.only_supplemental:
+        if args.only_challenge:
+            jobs = build_challenge_jobs(seed=args.seed, enforce=args.enforce)
+        elif args.only_supplemental:
             jobs = build_supplemental_jobs(seed=args.seed, enforce=args.enforce)
         else:
             jobs = build_lapis_jobs(

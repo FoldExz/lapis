@@ -24,7 +24,9 @@ from labutil import read_host_metrics, read_proc_tree_stats, run, save
 
 MGMT_ADDRS = set(env.get_env_list("LAPIS_MGMT_ADDRS", ("10.0.0.101", "10.0.0.102", "10.0.0.103")))
 LAB_OCTETS = set(range(10, 18)) | set(range(120, 240))
-SYN_ARM_SET = (*suite.SYN_ARMS, *suite.EXTENDED_SYN_ARMS, *suite.SUPPLEMENTAL_SYN_ARMS)
+SYN_ARM_SET = (*suite.SYN_ARMS, *suite.EXTENDED_SYN_ARMS, *suite.SUPPLEMENTAL_SYN_ARMS, *suite.CHALLENGE_SYN_RAMP)
+DNS_ARM_SET = (*suite.DNS_ARMS, *suite.CHALLENGE_DNS_ARMS)
+CONTROL_ARM_SET = (*suite.CONTROLS, *suite.SUPPLEMENTAL_CONTROLS, *suite.CHALLENGE_CONTROLS)
 TIMING_TOLERANCE_NS = 50_000_000
 
 
@@ -35,13 +37,13 @@ def _ensure_root():
 
 def profile_for(arm):
     arm = suite.MORE_ARMS.get(arm, arm)
-    if arm in (*suite.CONTROLS, *suite.SUPPLEMENTAL_CONTROLS):
+    if arm in CONTROL_ARM_SET:
         return "control"
-    if arm in suite.DNS_ARMS:
+    if arm in DNS_ARM_SET:
         return "dns-amp"
-    if arm in (*suite.ARP_ARMS, *suite.EXTENDED_ARP_ARMS) or suite.SUPPLEMENTAL_PAIRED_ARMS.get(arm) == "arp":
+    if arm in (*suite.ARP_ARMS, *suite.EXTENDED_ARP_ARMS) or suite.SUPPLEMENTAL_PAIRED_ARMS.get(arm) == "arp" or suite.CHALLENGE_RAMP_SPECS.get(arm, ("",))[0] == "arp":
         return "arp"
-    if arm in suite.ICMP_ARMS or suite.SUPPLEMENTAL_PAIRED_ARMS.get(arm) == "icmp":
+    if arm in suite.ICMP_ARMS or suite.SUPPLEMENTAL_PAIRED_ARMS.get(arm) == "icmp" or suite.CHALLENGE_RAMP_SPECS.get(arm, ("",))[0] == "icmp":
         return "icmp"
     if arm in SYN_ARM_SET:
         return "syn"
@@ -68,9 +70,9 @@ def plan_items(job):
     """Return (arm, items) with every source checked against the reserved lab pool."""
     validate_job(job)
     arm = suite.MORE_ARMS.get(job["arm"], job["arm"])
-    if arm in suite.DNS_ARMS:
+    if arm in DNS_ARM_SET:
         raise ValueError("DNS arms use the `dns` command (isolated reflectors)")
-    if arm in (*suite.CONTROLS, *suite.SUPPLEMENTAL_CONTROLS):
+    if arm in CONTROL_ARM_SET:
         raise ValueError("control arms send no stimulus")
     items = suite.syn_schedule(arm, job) if arm in SYN_ARM_SET else suite.schedule(arm, job["seed"], job.get("pps", 16000))
     for item in items:
@@ -214,6 +216,8 @@ DNS_SEGMENT_OFFSETS = {"dnspulse": suite.DNS_PULSE_OFFSETS, "dnsramp": (2, 10, 1
 
 def dns_segment_plan(arm, pps, phase=suite.PHASE):
     """Return scheduled (offset_s, pps, duration_s) segments matching RFC 2544 2s pre / 4s post windows."""
+    if arm == "chal_dns_ramp":
+        return [(2, 24, 6), (8, 48, 6), (14, 96, 6), (20, 160, 6)]
     if arm == "dnspulse":
         return [(off, pps, suite.DNS_PULSE_SECONDS) for off in DNS_SEGMENT_OFFSETS[arm]]
     if arm == "dnsramp":
@@ -226,7 +230,7 @@ def dns_segment_plan(arm, pps, phase=suite.PHASE):
 def run_dns(job, stimulus, *, mono=time.monotonic_ns, sleep=time.sleep):
     validate_job(job)
     arm = suite.MORE_ARMS.get(job["arm"], job["arm"])
-    if arm not in suite.DNS_ARMS:
+    if arm not in DNS_ARM_SET:
         raise ValueError("`dns` only drives DNS arms")
     settings = dict(indices=suite.reflector_indices(arm), qtype=1 if arm == "dnsa" else 16)
     plan = dns_segment_plan(arm, job["pps"], job["phase_seconds"])

@@ -12,7 +12,7 @@
 #include "lapis.h"
 
 #define LAPIS_MODELS_READY 1
-#define LAPIS_MODELS_SHA   "82fd30a5bb66737b"
+#define LAPIS_MODELS_SHA   "1892f7fdc224ce3f"
 
 /* ---------------- Class 0: C_ARP ---------------- */
 static __inline__ __attribute__((always_inline)) int lapis_dt_c0(const struct feat *x)
@@ -28,7 +28,7 @@ static __inline__ __attribute__((always_inline)) int lapis_dt_c0(const struct fe
 static __inline__ __attribute__((always_inline)) int lapis_rf_c0_t0(const struct feat *x)
 {
 	(void)x;
-	if (x->f[5] <= 1U) {
+	if (x->f[11] <= 115U) {
 		return 0;
 	} else {
 		return 1;
@@ -38,14 +38,22 @@ static __inline__ __attribute__((always_inline)) int lapis_rf_c0_t0(const struct
 static __inline__ __attribute__((always_inline)) int lapis_rf_c0_t1(const struct feat *x)
 {
 	(void)x;
-	if (x->f[8] <= 57U) {
+	if (x->f[8] <= 56U) {
 		return 0;
 	} else {
-		if (x->f[12] <= 1000U) {
-			if (x->f[5] <= 2U) {
-				return 0;
+		if (x->f[12] <= 975U) {
+			if (x->f[4] <= 1U) {
+				if (x->f[11] <= 2U) {
+					return 0;
+				} else {
+					return 0;
+				}
 			} else {
-				return 1;
+				if (x->f[0] <= 27U) {
+					return 0;
+				} else {
+					return 1;
+				}
 			}
 		} else {
 			return 1;
@@ -66,34 +74,102 @@ static __inline__ __attribute__((always_inline)) int lapis_rf_c0_t2(const struct
 static __inline__ __attribute__((always_inline)) int lapis_rf_c0_t3(const struct feat *x)
 {
 	(void)x;
-	if (x->f[6] <= 933U) {
-		if (x->f[8] <= 29U) {
-			return 0;
-		} else {
-			if (x->f[6] <= 0U) {
-				return 1;
+	if (x->f[6] <= 583U) {
+		if (x->f[8] <= 56U) {
+			if (x->f[1] <= 1U) {
+				return 0;
 			} else {
-				return 1;
+				return 0;
+			}
+		} else {
+			if (x->f[5] <= 9U) {
+				if (x->f[1] <= 13U) {
+					return 1;
+				} else {
+					return 1;
+				}
+			} else {
+				if (x->f[6] <= 95U) {
+					return 0;
+				} else {
+					return 0;
+				}
 			}
 		}
 	} else {
-		return 0;
+		if (x->f[11] <= 117U) {
+			if (x->f[6] <= 683U) {
+				return 0;
+			} else {
+				return 0;
+			}
+		} else {
+			return 1;
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c0_t4(const struct feat *x)
 {
 	(void)x;
-	if (x->f[5] <= 1U) {
+	if (x->f[0] <= 18U) {
 		return 0;
 	} else {
 		return 1;
 	}
 }
 
+static __inline__ __attribute__((always_inline)) int lapis_rf_c0_t5(const struct feat *x)
+{
+	(void)x;
+	if (x->f[12] <= 1150U) {
+		if (x->f[8] <= 58U) {
+			if (x->f[2] <= 500U) {
+				return 0;
+			} else {
+				return 0;
+			}
+		} else {
+			if (x->f[11] <= 102U) {
+				if (x->f[7] <= 400U) {
+					return 0;
+				} else {
+					return 0;
+				}
+			} else {
+				return 1;
+			}
+		}
+	} else {
+		return 1;
+	}
+}
+
+static __inline__ __attribute__((always_inline)) int lapis_rf_c0_t6(const struct feat *x)
+{
+	(void)x;
+	if (x->f[4] <= 0U) {
+		if (x->f[1] <= 19U) {
+			if (x->f[5] <= 0U) {
+				return 0;
+			} else {
+				return 0;
+			}
+		} else {
+			return 1;
+		}
+	} else {
+		if (x->f[11] <= 105U) {
+			return 0;
+		} else {
+			return 1;
+		}
+	}
+}
+
 static __inline__ __attribute__((always_inline)) int lapis_rf_c0(const struct feat *x)
 {
-	return (lapis_rf_c0_t0(x) + lapis_rf_c0_t1(x) + lapis_rf_c0_t2(x) + lapis_rf_c0_t3(x) + lapis_rf_c0_t4(x)) >= 3 ? 1 : 0;
+	return (lapis_rf_c0_t0(x) + lapis_rf_c0_t1(x) + lapis_rf_c0_t2(x) + lapis_rf_c0_t3(x) + lapis_rf_c0_t4(x) + lapis_rf_c0_t5(x) + lapis_rf_c0_t6(x)) >= 4 ? 1 : 0;
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_mlp_c0(const struct feat *x)
@@ -102,18 +178,18 @@ static __inline__ __attribute__((always_inline)) int lapis_mlp_c0(const struct f
 	__s64 x1 = ((__s64)x->f[1] * 294337LL) >> 14;
 	__s64 x2 = ((__s64)x->f[2] * 16777LL) >> 14;
 	__s64 x3 = ((__s64)x->f[3] * 16777LL) >> 14;
-	__s64 x4 = ((__s64)x->f[4] * 4194304LL) >> 14;
-	__s64 x5 = ((__s64)x->f[5] * 1864135LL) >> 14;
+	__s64 x4 = ((__s64)x->f[4] * 2097152LL) >> 14;
+	__s64 x5 = ((__s64)x->f[5] * 1525201LL) >> 14;
 	__s64 x6 = ((__s64)x->f[6] * 16777LL) >> 14;
 	__s64 x7 = ((__s64)x->f[7] * 16777LL) >> 14;
 	__s64 x8 = ((__s64)x->f[8] * 279620LL) >> 14;
 	__s64 x11 = ((__s64)x->f[11] * 5565LL) >> 14;
 	__s64 x12 = ((__s64)x->f[12] * 556LL) >> 14;
-	__s64 score = -99395LL;
-	{ __s64 h0 = 4994LL + (x0 * 25LL) + (x1 * 15LL) + (x2 * -3LL) + (x3 * -8LL) + (x4 * 10LL) + (x5 * 16LL) + (x6 * -10LL) + (x7 * -2LL) + (x8 * 10LL) + (x11 * 10LL) + (x12 * 5LL); if (h0 > 0) score += (h0 * 33172LL) >> 14; }
-	{ __s64 h1 = 803LL + (x0 * 22LL) + (x1 * 14LL) + (x2 * 1LL) + (x3 * -4LL) + (x4 * 15LL) + (x5 * 12LL) + (x6 * -11LL) + (x7 * -2LL) + (x8 * 8LL) + (x11 * 9LL) + (x12 * 6LL); if (h1 > 0) score += (h1 * 28803LL) >> 14; }
-	{ __s64 h3 = 3614LL + (x0 * 17LL) + (x1 * 16LL) + (x2 * -6LL) + (x3 * -6LL) + (x4 * 13LL) + (x5 * 18LL) + (x6 * -4LL) + (x7 * -4LL) + (x8 * 9LL) + (x11 * 11LL) + (x12 * 3LL); if (h3 > 0) score += (h3 * 28742LL) >> 14; }
-	{ __s64 h6 = -6232LL + (x2 * -5LL) + (x3 * -1LL) + (x5 * -1LL) + (x6 * -1LL) + (x7 * 3LL) + (x8 * 2LL); if (h6 > 0) score += (h6 * 5167LL) >> 14; }
+	__s64 score = -83377LL;
+	{ __s64 h0 = 4472LL + (x0 * 45LL) + (x1 * 45LL) + (x2 * -9LL) + (x3 * -8LL) + (x4 * 2LL) + (x5 * -15LL) + (x6 * -10LL) + (x7 * -4LL) + (x8 * 6LL) + (x11 * 32LL) + (x12 * 22LL); if (h0 > 0) score += (h0 * 54501LL) >> 14; }
+	{ __s64 h1 = -3203LL + (x0 * 35LL) + (x1 * 29LL) + (x2 * -4LL) + (x3 * -1LL) + (x4 * 8LL) + (x5 * -9LL) + (x6 * -8LL) + (x7 * -4LL) + (x8 * 6LL) + (x11 * 16LL) + (x12 * 13LL); if (h1 > 0) score += (h1 * 38387LL) >> 14; }
+	{ __s64 h3 = 1898LL + (x0 * 27LL) + (x1 * 31LL) + (x2 * -12LL) + (x3 * -4LL) + (x4 * 5LL) + (x5 * -3LL) + (x7 * -6LL) + (x8 * 7LL) + (x11 * 19LL) + (x12 * 6LL); if (h3 > 0) score += (h3 * 36822LL) >> 14; }
+	{ __s64 h6 = -5554LL + (x0 * -4LL) + (x1 * -3LL) + (x2 * -5LL) + (x5 * -5LL) + (x7 * 4LL) + (x8 * 3LL); if (h6 > 0) score += (h6 * 8766LL) >> 14; }
 	return score > 0 ? 1 : 0;
 }
 
@@ -121,74 +197,162 @@ static __inline__ __attribute__((always_inline)) int lapis_mlp_c0(const struct f
 static __inline__ __attribute__((always_inline)) int lapis_dt_c1(const struct feat *x)
 {
 	(void)x;
-	if (x->f[11] <= 122U) {
-		return 0;
+	if (x->f[11] <= 120U) {
+		if (x->f[2] <= 500U) {
+			return 0;
+		} else {
+			return 0;
+		}
 	} else {
-		return 1;
+		if (x->f[1] <= 27U) {
+			return 1;
+		} else {
+			return 1;
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c1_t0(const struct feat *x)
 {
 	(void)x;
-	if (x->f[11] <= 122U) {
-		return 0;
+	if (x->f[11] <= 120U) {
+		if (x->f[5] <= 0U) {
+			return 0;
+		} else {
+			return 0;
+		}
 	} else {
-		return 1;
+		if (x->f[6] <= 0U) {
+			return 1;
+		} else {
+			return 1;
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c1_t1(const struct feat *x)
 {
 	(void)x;
-	if (x->f[6] <= 292U) {
-		if (x->f[12] <= 122U) {
+	if (x->f[6] <= 995U) {
+		if (x->f[12] <= 120U) {
 			return 0;
 		} else {
-			return 1;
+			if (x->f[7] <= 0U) {
+				return 1;
+			} else {
+				return 1;
+			}
 		}
 	} else {
-		return 0;
+		if (x->f[8] <= 82U) {
+			return 0;
+		} else {
+			return 0;
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c1_t2(const struct feat *x)
 {
 	(void)x;
-	if (x->f[11] <= 122U) {
-		return 0;
+	if (x->f[12] <= 187U) {
+		if (x->f[4] <= 0U) {
+			return 0;
+		} else {
+			return 0;
+		}
 	} else {
-		return 1;
+		if (x->f[7] <= 0U) {
+			return 1;
+		} else {
+			return 1;
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c1_t3(const struct feat *x)
 {
 	(void)x;
-	if (x->f[6] <= 292U) {
-		if (x->f[1] <= 20U) {
+	if (x->f[6] <= 291U) {
+		if (x->f[1] <= 19U) {
+			return 0;
+		} else {
+			if (x->f[1] <= 30U) {
+				return 1;
+			} else {
+				return 1;
+			}
+		}
+	} else {
+		if (x->f[1] <= 19U) {
 			return 0;
 		} else {
 			return 1;
 		}
-	} else {
-		return 0;
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c1_t4(const struct feat *x)
 {
 	(void)x;
-	if (x->f[0] <= 20U) {
-		return 0;
+	if (x->f[0] <= 19U) {
+		if (x->f[5] <= 0U) {
+			return 0;
+		} else {
+			return 0;
+		}
 	} else {
-		return 1;
+		if (x->f[8] <= 96U) {
+			return 1;
+		} else {
+			return 1;
+		}
+	}
+}
+
+static __inline__ __attribute__((always_inline)) int lapis_rf_c1_t5(const struct feat *x)
+{
+	(void)x;
+	if (x->f[12] <= 120U) {
+		if (x->f[1] <= 0U) {
+			return 0;
+		} else {
+			return 0;
+		}
+	} else {
+		if (x->f[8] <= 64U) {
+			return 1;
+		} else {
+			return 1;
+		}
+	}
+}
+
+static __inline__ __attribute__((always_inline)) int lapis_rf_c1_t6(const struct feat *x)
+{
+	(void)x;
+	if (x->f[4] <= 2U) {
+		if (x->f[1] <= 25U) {
+			return 0;
+		} else {
+			return 1;
+		}
+	} else {
+		if (x->f[4] <= 5U) {
+			return 1;
+		} else {
+			if (x->f[11] <= 1307U) {
+				return 0;
+			} else {
+				return 1;
+			}
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c1(const struct feat *x)
 {
-	return (lapis_rf_c1_t0(x) + lapis_rf_c1_t1(x) + lapis_rf_c1_t2(x) + lapis_rf_c1_t3(x) + lapis_rf_c1_t4(x)) >= 3 ? 1 : 0;
+	return (lapis_rf_c1_t0(x) + lapis_rf_c1_t1(x) + lapis_rf_c1_t2(x) + lapis_rf_c1_t3(x) + lapis_rf_c1_t4(x) + lapis_rf_c1_t5(x) + lapis_rf_c1_t6(x)) >= 4 ? 1 : 0;
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_mlp_c1(const struct feat *x)
@@ -197,19 +361,19 @@ static __inline__ __attribute__((always_inline)) int lapis_mlp_c1(const struct f
 	__s64 x1 = ((__s64)x->f[1] * 215093LL) >> 14;
 	__s64 x2 = ((__s64)x->f[2] * 16777LL) >> 14;
 	__s64 x3 = ((__s64)x->f[3] * 16777LL) >> 14;
-	__s64 x4 = ((__s64)x->f[4] * 1864135LL) >> 14;
+	__s64 x4 = ((__s64)x->f[4] * 2097152LL) >> 14;
 	__s64 x5 = ((__s64)x->f[5] * 1677722LL) >> 14;
 	__s64 x6 = ((__s64)x->f[6] * 16777LL) >> 14;
 	__s64 x7 = ((__s64)x->f[7] * 16777LL) >> 14;
-	__s64 x8 = ((__s64)x->f[8] * 13946LL) >> 14;
+	__s64 x8 = ((__s64)x->f[8] * 14900LL) >> 14;
 	__s64 x11 = ((__s64)x->f[11] * 887LL) >> 14;
 	__s64 x12 = ((__s64)x->f[12] * 887LL) >> 14;
-	__s64 score = -94242LL;
-	{ __s64 h0 = 2491LL + (x3 * -4LL); if (h0 > 0) score += (h0 * 3953LL) >> 14; }
-	{ __s64 h1 = -5517LL + (x0 * 41LL) + (x1 * 38LL) + (x2 * 4LL) + (x3 * 3LL) + (x4 * 18LL) + (x5 * -14LL) + (x6 * 2LL) + (x7 * -5LL) + (x8 * 2LL) + (x11 * 7LL) + (x12 * 7LL); if (h1 > 0) score += (h1 * 47557LL) >> 14; }
-	{ __s64 h3 = 1919LL + (x0 * 37LL) + (x1 * 41LL) + (x2 * -2LL) + (x3 * -2LL) + (x4 * 18LL) + (x5 * -10LL) + (x6 * 4LL) + (x7 * -5LL) + (x8 * 4LL) + (x11 * 9LL) + (x12 * 6LL); if (h3 > 0) score += (h3 * 49514LL) >> 14; }
-	{ __s64 h4 = -6801LL + (x6 * 3LL) + (x7 * -2LL); if (h4 > 0) score += (h4 * 932LL) >> 14; }
-	{ __s64 h6 = -5889LL + (x2 * -5LL) + (x5 * -1LL) + (x7 * 3LL) + (x8 * 2LL); if (h6 > 0) score += (h6 * 4346LL) >> 14; }
+	__s64 score = -84317LL;
+	{ __s64 h0 = 3874LL + (x0 * 45LL) + (x1 * 49LL) + (x2 * 1LL) + (x3 * -4LL) + (x4 * 12LL) + (x5 * -18LL) + (x6 * 6LL) + (x7 * -6LL) + (x8 * 1LL) + (x11 * 26LL) + (x12 * 20LL); if (h0 > 0) score += (h0 * 59533LL) >> 14; }
+	{ __s64 h1 = -6416LL + (x0 * 26LL) + (x1 * 22LL) + (x2 * 3LL) + (x3 * 3LL) + (x4 * 13LL) + (x5 * -5LL) + (x6 * 5LL) + (x7 * -6LL) + (x8 * 2LL) + (x11 * 10LL) + (x12 * 9LL); if (h1 > 0) score += (h1 * 26921LL) >> 14; }
+	{ __s64 h3 = 1514LL + (x0 * 19LL) + (x1 * 26LL) + (x2 * -4LL) + (x3 * -3LL) + (x4 * 12LL) + (x6 * 6LL) + (x7 * -6LL) + (x8 * 5LL) + (x11 * 13LL) + (x12 * 4LL); if (h3 > 0) score += (h3 * 28661LL) >> 14; }
+	{ __s64 h4 = -6115LL + (x1 * 1LL) + (x2 * 1LL) + (x5 * -4LL) + (x6 * 6LL) + (x7 * -3LL) + (x8 * -7LL); if (h4 > 0) score += (h4 * 6142LL) >> 14; }
+	{ __s64 h6 = -5287LL + (x2 * -5LL) + (x4 * 1LL) + (x5 * -4LL) + (x7 * 4LL) + (x8 * 3LL); if (h6 > 0) score += (h6 * 8851LL) >> 14; }
 	return score > 0 ? 1 : 0;
 }
 
@@ -217,70 +381,66 @@ static __inline__ __attribute__((always_inline)) int lapis_mlp_c1(const struct f
 static __inline__ __attribute__((always_inline)) int lapis_dt_c2(const struct feat *x)
 {
 	(void)x;
-	if (x->f[5] <= 10U) {
-		if (x->f[12] <= 10U) {
-			return 0;
-		} else {
-			if (x->f[4] <= 2U) {
+	if (x->f[11] <= 2662U) {
+		if (x->f[12] <= 30U) {
+			if (x->f[1] <= 0U) {
 				return 0;
 			} else {
 				return 0;
 			}
+		} else {
+			return 1;
 		}
 	} else {
-		return 1;
+		if (x->f[0] <= 73U) {
+			return 1;
+		} else {
+			return 1;
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c2_t0(const struct feat *x)
 {
 	(void)x;
-	if (x->f[5] <= 10U) {
-		if (x->f[7] <= 100U) {
+	if (x->f[11] <= 2662U) {
+		if (x->f[5] <= 11U) {
 			return 0;
 		} else {
-			if (x->f[8] <= 96U) {
-				return 0;
-			} else {
-				return 0;
-			}
+			return 1;
 		}
 	} else {
-		return 1;
+		if (x->f[6] <= 0U) {
+			return 1;
+		} else {
+			return 1;
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c2_t1(const struct feat *x)
 {
 	(void)x;
-	if (x->f[8] <= 88U) {
+	if (x->f[8] <= 83U) {
 		if (x->f[8] <= 30U) {
 			return 0;
 		} else {
-			if (x->f[12] <= 0U) {
-				if (x->f[0] <= 52U) {
-					return 0;
+			if (x->f[5] <= 3U) {
+				return 0;
+			} else {
+				if (x->f[7] <= 0U) {
+					return 1;
 				} else {
 					return 1;
 				}
-			} else {
-				return 1;
 			}
 		}
 	} else {
-		if (x->f[0] <= 62U) {
-			if (x->f[12] <= 9U) {
+		if (x->f[12] <= 25U) {
+			if (x->f[2] <= 2U) {
 				return 0;
 			} else {
-				if (x->f[2] <= 246U) {
-					if (x->f[11] <= 223U) {
-						return 0;
-					} else {
-						return 0;
-					}
-				} else {
-					return 0;
-				}
+				return 0;
 			}
 		} else {
 			return 1;
@@ -291,64 +451,132 @@ static __inline__ __attribute__((always_inline)) int lapis_rf_c2_t1(const struct
 static __inline__ __attribute__((always_inline)) int lapis_rf_c2_t2(const struct feat *x)
 {
 	(void)x;
-	if (x->f[11] <= 3156U) {
-		if (x->f[2] <= 252U) {
-			if (x->f[1] <= 10U) {
+	if (x->f[11] <= 2662U) {
+		if (x->f[2] <= 254U) {
+			return 0;
+		} else {
+			if (x->f[1] <= 18U) {
 				return 0;
 			} else {
-				if (x->f[8] <= 96U) {
-					return 0;
-				} else {
-					return 0;
-				}
+				return 1;
 			}
-		} else {
-			return 0;
 		}
 	} else {
-		return 1;
+		if (x->f[1] <= 0U) {
+			return 1;
+		} else {
+			return 1;
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c2_t3(const struct feat *x)
 {
 	(void)x;
-	if (x->f[2] <= 446U) {
+	if (x->f[2] <= 252U) {
 		if (x->f[8] <= 66U) {
 			if (x->f[8] <= 30U) {
 				return 0;
 			} else {
-				return 1;
+				if (x->f[1] <= 0U) {
+					return 1;
+				} else {
+					return 1;
+				}
 			}
 		} else {
-			if (x->f[1] <= 10U) {
+			if (x->f[5] <= 1U) {
 				return 0;
 			} else {
-				if (x->f[2] <= 118U) {
-					return 0;
-				} else {
-					return 0;
-				}
+				return 0;
 			}
 		}
 	} else {
-		return 1;
+		if (x->f[0] <= 34U) {
+			return 0;
+		} else {
+			return 1;
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c2_t4(const struct feat *x)
 {
 	(void)x;
-	if (x->f[5] <= 10U) {
-		return 0;
+	if (x->f[0] <= 61U) {
+		if (x->f[5] <= 11U) {
+			if (x->f[2] <= 531U) {
+				return 0;
+			} else {
+				return 1;
+			}
+		} else {
+			return 1;
+		}
 	} else {
-		return 1;
+		if (x->f[11] <= 4770U) {
+			return 1;
+		} else {
+			return 1;
+		}
+	}
+}
+
+static __inline__ __attribute__((always_inline)) int lapis_rf_c2_t5(const struct feat *x)
+{
+	(void)x;
+	if (x->f[12] <= 56U) {
+		if (x->f[11] <= 3581U) {
+			if (x->f[8] <= 35U) {
+				return 0;
+			} else {
+				return 0;
+			}
+		} else {
+			return 1;
+		}
+	} else {
+		if (x->f[7] <= 0U) {
+			return 1;
+		} else {
+			return 1;
+		}
+	}
+}
+
+static __inline__ __attribute__((always_inline)) int lapis_rf_c2_t6(const struct feat *x)
+{
+	(void)x;
+	if (x->f[2] <= 252U) {
+		if (x->f[8] <= 66U) {
+			if (x->f[5] <= 6U) {
+				return 0;
+			} else {
+				if (x->f[11] <= 6491U) {
+					return 1;
+				} else {
+					return 1;
+				}
+			}
+		} else {
+			if (x->f[0] <= 4U) {
+				return 0;
+			} else {
+				return 0;
+			}
+		}
+	} else {
+		if (x->f[11] <= 191U) {
+			return 0;
+		} else {
+			return 1;
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c2(const struct feat *x)
 {
-	return (lapis_rf_c2_t0(x) + lapis_rf_c2_t1(x) + lapis_rf_c2_t2(x) + lapis_rf_c2_t3(x) + lapis_rf_c2_t4(x)) >= 3 ? 1 : 0;
+	return (lapis_rf_c2_t0(x) + lapis_rf_c2_t1(x) + lapis_rf_c2_t2(x) + lapis_rf_c2_t3(x) + lapis_rf_c2_t4(x) + lapis_rf_c2_t5(x) + lapis_rf_c2_t6(x)) >= 4 ? 1 : 0;
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_mlp_c2(const struct feat *x)
@@ -358,15 +586,15 @@ static __inline__ __attribute__((always_inline)) int lapis_mlp_c2(const struct f
 	__s64 x2 = ((__s64)x->f[2] * 16895LL) >> 14;
 	__s64 x4 = ((__s64)x->f[4] * 1398101LL) >> 14;
 	__s64 x5 = ((__s64)x->f[5] * 1048576LL) >> 14;
-	__s64 x6 = ((__s64)x->f[6] * 67109LL) >> 14;
+	__s64 x6 = ((__s64)x->f[6] * 17261LL) >> 14;
 	__s64 x7 = ((__s64)x->f[7] * 16981LL) >> 14;
 	__s64 x8 = ((__s64)x->f[8] * 46603LL) >> 14;
-	__s64 x11 = ((__s64)x->f[11] * 1291LL) >> 14;
+	__s64 x11 = ((__s64)x->f[11] * 1293LL) >> 14;
 	__s64 x12 = ((__s64)x->f[12] * 2617LL) >> 14;
-	__s64 score = -62937LL;
-	{ __s64 h0 = -7497LL + (x0 * 10LL) + (x1 * 26LL) + (x2 * 3LL) + (x4 * -3LL) + (x5 * 24LL) + (x6 * 18LL) + (x7 * -4LL) + (x8 * -29LL) + (x11 * 18LL) + (x12 * 2LL); if (h0 > 0) score += (h0 * 55342LL) >> 14; }
-	{ __s64 h1 = -17199LL + (x0 * 21LL) + (x1 * 22LL) + (x2 * 6LL) + (x5 * 33LL) + (x6 * 18LL) + (x7 * -1LL) + (x8 * -28LL) + (x11 * 16LL) + (x12 * 3LL); if (h1 > 0) score += (h1 * 47040LL) >> 14; }
-	{ __s64 h3 = -7145LL + (x0 * 5LL) + (x1 * 20LL) + (x2 * 2LL) + (x4 * -4LL) + (x5 * 21LL) + (x6 * 13LL) + (x7 * -2LL) + (x8 * -17LL) + (x11 * 13LL); if (h3 > 0) score += (h3 * 34973LL) >> 14; }
+	__s64 score = -85520LL;
+	{ __s64 h0 = -8315LL + (x0 * 11LL) + (x1 * 11LL) + (x2 * 7LL) + (x4 * 10LL) + (x5 * 16LL) + (x6 * 23LL) + (x7 * -14LL) + (x8 * -27LL) + (x11 * 35LL) + (x12 * 10LL); if (h0 > 0) score += (h0 * 47419LL) >> 14; }
+	{ __s64 h1 = -23109LL + (x0 * 27LL) + (x1 * 13LL) + (x2 * 10LL) + (x4 * 16LL) + (x5 * 29LL) + (x6 * 19LL) + (x7 * -7LL) + (x8 * -31LL) + (x11 * 23LL) + (x12 * 8LL); if (h1 > 0) score += (h1 * 37009LL) >> 14; }
+	{ __s64 h3 = -6602LL + (x0 * 3LL) + (x1 * 15LL) + (x2 * 4LL) + (x4 * 5LL) + (x5 * 14LL) + (x6 * 13LL) + (x7 * -13LL) + (x8 * -11LL) + (x11 * 23LL) + (x12 * 1LL); if (h3 > 0) score += (h3 * 27089LL) >> 14; }
 	return score > 0 ? 1 : 0;
 }
 
@@ -377,7 +605,11 @@ static __inline__ __attribute__((always_inline)) int lapis_dt_c3(const struct fe
 	if (x->f[5] <= 8U) {
 		return 0;
 	} else {
-		return 1;
+		if (x->f[6] <= 0U) {
+			return 1;
+		} else {
+			return 1;
+		}
 	}
 }
 
@@ -387,7 +619,11 @@ static __inline__ __attribute__((always_inline)) int lapis_rf_c3_t0(const struct
 	if (x->f[5] <= 8U) {
 		return 0;
 	} else {
-		return 1;
+		if (x->f[5] <= 10U) {
+			return 1;
+		} else {
+			return 1;
+		}
 	}
 }
 
@@ -395,7 +631,7 @@ static __inline__ __attribute__((always_inline)) int lapis_rf_c3_t1(const struct
 {
 	(void)x;
 	if (x->f[7] <= 999U) {
-		if (x->f[12] <= 30U) {
+		if (x->f[12] <= 36U) {
 			return 0;
 		} else {
 			return 1;
@@ -408,29 +644,29 @@ static __inline__ __attribute__((always_inline)) int lapis_rf_c3_t1(const struct
 static __inline__ __attribute__((always_inline)) int lapis_rf_c3_t2(const struct feat *x)
 {
 	(void)x;
-	if (x->f[11] <= 219U) {
-		if (x->f[6] <= 132U) {
-			if (x->f[1] <= 27U) {
-				return 0;
-			} else {
-				return 0;
-			}
-		} else {
-			return 0;
-		}
+	if (x->f[11] <= 236U) {
+		return 0;
 	} else {
-		if (x->f[11] <= 548U) {
-			if (x->f[11] <= 314U) {
-				return 1;
+		if (x->f[4] <= 1U) {
+			if (x->f[0] <= 44U) {
+				return 0;
 			} else {
-				if (x->f[6] <= 141U) {
-					return 0;
+				if (x->f[11] <= 994U) {
+					return 1;
 				} else {
 					return 1;
 				}
 			}
 		} else {
-			return 1;
+			if (x->f[4] <= 4U) {
+				return 1;
+			} else {
+				if (x->f[1] <= 46U) {
+					return 0;
+				} else {
+					return 1;
+				}
+			}
 		}
 	}
 }
@@ -438,7 +674,7 @@ static __inline__ __attribute__((always_inline)) int lapis_rf_c3_t2(const struct
 static __inline__ __attribute__((always_inline)) int lapis_rf_c3_t3(const struct feat *x)
 {
 	(void)x;
-	if (x->f[7] <= 999U) {
+	if (x->f[7] <= 998U) {
 		if (x->f[1] <= 15U) {
 			return 0;
 		} else {
@@ -455,13 +691,57 @@ static __inline__ __attribute__((always_inline)) int lapis_rf_c3_t4(const struct
 	if (x->f[5] <= 8U) {
 		return 0;
 	} else {
-		return 1;
+		if (x->f[5] <= 10U) {
+			return 1;
+		} else {
+			return 1;
+		}
+	}
+}
+
+static __inline__ __attribute__((always_inline)) int lapis_rf_c3_t5(const struct feat *x)
+{
+	(void)x;
+	if (x->f[12] <= 60U) {
+		return 0;
+	} else {
+		if (x->f[1] <= 42U) {
+			if (x->f[4] <= 1U) {
+				if (x->f[12] <= 78U) {
+					return 1;
+				} else {
+					return 0;
+				}
+			} else {
+				if (x->f[11] <= 308U) {
+					return 1;
+				} else {
+					return 1;
+				}
+			}
+		} else {
+			return 1;
+		}
+	}
+}
+
+static __inline__ __attribute__((always_inline)) int lapis_rf_c3_t6(const struct feat *x)
+{
+	(void)x;
+	if (x->f[7] <= 998U) {
+		if (x->f[8] <= 87U) {
+			return 0;
+		} else {
+			return 1;
+		}
+	} else {
+		return 0;
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c3(const struct feat *x)
 {
-	return (lapis_rf_c3_t0(x) + lapis_rf_c3_t1(x) + lapis_rf_c3_t2(x) + lapis_rf_c3_t3(x) + lapis_rf_c3_t4(x)) >= 3 ? 1 : 0;
+	return (lapis_rf_c3_t0(x) + lapis_rf_c3_t1(x) + lapis_rf_c3_t2(x) + lapis_rf_c3_t3(x) + lapis_rf_c3_t4(x) + lapis_rf_c3_t5(x) + lapis_rf_c3_t6(x)) >= 4 ? 1 : 0;
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_mlp_c3(const struct feat *x)
@@ -474,13 +754,14 @@ static __inline__ __attribute__((always_inline)) int lapis_mlp_c3(const struct f
 	__s64 x5 = ((__s64)x->f[5] * 1048576LL) >> 14;
 	__s64 x6 = ((__s64)x->f[6] * 16777LL) >> 14;
 	__s64 x7 = ((__s64)x->f[7] * 16777LL) >> 14;
-	__s64 x8 = ((__s64)x->f[8] * 13563LL) >> 14;
+	__s64 x8 = ((__s64)x->f[8] * 14966LL) >> 14;
 	__s64 x11 = ((__s64)x->f[11] * 673LL) >> 14;
 	__s64 x12 = ((__s64)x->f[12] * 2245LL) >> 14;
-	__s64 score = -76192LL;
-	{ __s64 h0 = 524LL + (x0 * 8LL) + (x1 * 11LL) + (x2 * -1LL) + (x3 * -10LL) + (x4 * 3LL) + (x5 * 51LL) + (x6 * 28LL) + (x7 * -29LL) + (x8 * 9LL) + (x11 * 5LL) + (x12 * 4LL); if (h0 > 0) score += (h0 * 70786LL) >> 14; }
-	{ __s64 h1 = -7179LL + (x0 * 14LL) + (x1 * 11LL) + (x2 * -1LL) + (x3 * -2LL) + (x4 * 5LL) + (x5 * 34LL) + (x6 * 16LL) + (x7 * -22LL) + (x8 * 9LL) + (x11 * 5LL) + (x12 * 4LL); if (h1 > 0) score += (h1 * 39000LL) >> 14; }
-	{ __s64 h3 = -333LL + (x0 * 8LL) + (x1 * 13LL) + (x2 * -6LL) + (x3 * -6LL) + (x4 * 3LL) + (x5 * 33LL) + (x6 * 16LL) + (x7 * -17LL) + (x8 * 8LL) + (x11 * 6LL) + (x12 * 1LL); if (h3 > 0) score += (h3 * 38869LL) >> 14; }
+	__s64 score = -84334LL;
+	{ __s64 h0 = 368LL + (x0 * 9LL) + (x1 * 13LL) + (x2 * -3LL) + (x3 * -9LL) + (x4 * 4LL) + (x5 * 47LL) + (x6 * 27LL) + (x7 * -30LL) + (x8 * 15LL) + (x11 * 18LL) + (x12 * 12LL); if (h0 > 0) score += (h0 * 67115LL) >> 14; }
+	{ __s64 h1 = -7895LL + (x0 * 17LL) + (x1 * 13LL) + (x2 * -2LL) + (x3 * -1LL) + (x4 * 6LL) + (x5 * 32LL) + (x6 * 15LL) + (x7 * -25LL) + (x8 * 14LL) + (x11 * 8LL) + (x12 * 7LL); if (h1 > 0) score += (h1 * 35508LL) >> 14; }
+	{ __s64 h3 = -1319LL + (x0 * 10LL) + (x1 * 16LL) + (x2 * -9LL) + (x3 * -6LL) + (x4 * 5LL) + (x5 * 34LL) + (x6 * 14LL) + (x7 * -17LL) + (x8 * 11LL) + (x11 * 11LL) + (x12 * 1LL); if (h3 > 0) score += (h3 * 36735LL) >> 14; }
+	{ __s64 h6 = -5148LL + (x2 * -4LL) + (x4 * 1LL) + (x5 * -2LL) + (x7 * 4LL) + (x8 * 2LL); if (h6 > 0) score += (h6 * 3944LL) >> 14; }
 	return score > 0 ? 1 : 0;
 }
 
@@ -489,19 +770,35 @@ static __inline__ __attribute__((always_inline)) int lapis_dt_c4(const struct fe
 {
 	(void)x;
 	if (x->f[11] <= 590U) {
-		return 0;
+		if (x->f[6] <= 125U) {
+			return 0;
+		} else {
+			return 0;
+		}
 	} else {
-		return 1;
+		if (x->f[0] <= 37U) {
+			return 1;
+		} else {
+			return 1;
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c4_t0(const struct feat *x)
 {
 	(void)x;
-	if (x->f[11] <= 590U) {
-		return 0;
+	if (x->f[11] <= 585U) {
+		if (x->f[5] <= 0U) {
+			return 0;
+		} else {
+			return 0;
+		}
 	} else {
-		return 1;
+		if (x->f[6] <= 250U) {
+			return 1;
+		} else {
+			return 1;
+		}
 	}
 }
 
@@ -509,14 +806,22 @@ static __inline__ __attribute__((always_inline)) int lapis_rf_c4_t1(const struct
 {
 	(void)x;
 	if (x->f[8] <= 704U) {
-		if (x->f[12] <= 985U) {
+		if (x->f[12] <= 980U) {
 			return 0;
 		} else {
-			return 1;
+			if (x->f[3] <= 22U) {
+				return 1;
+			} else {
+				return 1;
+			}
 		}
 	} else {
-		if (x->f[3] <= 543U) {
-			return 1;
+		if (x->f[8] <= 742U) {
+			if (x->f[12] <= 580U) {
+				return 0;
+			} else {
+				return 1;
+			}
 		} else {
 			return 0;
 		}
@@ -526,21 +831,33 @@ static __inline__ __attribute__((always_inline)) int lapis_rf_c4_t1(const struct
 static __inline__ __attribute__((always_inline)) int lapis_rf_c4_t2(const struct feat *x)
 {
 	(void)x;
-	if (x->f[3] <= 535U) {
-		return 1;
+	if (x->f[11] <= 985U) {
+		if (x->f[4] <= 0U) {
+			return 0;
+		} else {
+			return 0;
+		}
 	} else {
-		return 0;
+		if (x->f[12] <= 1955U) {
+			return 1;
+		} else {
+			return 1;
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c4_t3(const struct feat *x)
 {
 	(void)x;
-	if (x->f[6] <= 928U) {
-		if (x->f[1] <= 26U) {
-			return 0;
-		} else {
+	if (x->f[6] <= 817U) {
+		if (x->f[3] <= 539U) {
 			return 1;
+		} else {
+			if (x->f[1] <= 1U) {
+				return 0;
+			} else {
+				return 0;
+			}
 		}
 	} else {
 		if (x->f[1] <= 22U) {
@@ -554,16 +871,68 @@ static __inline__ __attribute__((always_inline)) int lapis_rf_c4_t3(const struct
 static __inline__ __attribute__((always_inline)) int lapis_rf_c4_t4(const struct feat *x)
 {
 	(void)x;
-	if (x->f[0] <= 27U) {
+	if (x->f[0] <= 26U) {
+		if (x->f[5] <= 0U) {
+			return 0;
+		} else {
+			return 0;
+		}
+	} else {
+		if (x->f[8] <= 122U) {
+			return 1;
+		} else {
+			return 1;
+		}
+	}
+}
+
+static __inline__ __attribute__((always_inline)) int lapis_rf_c4_t5(const struct feat *x)
+{
+	(void)x;
+	if (x->f[12] <= 975U) {
+		if (x->f[1] <= 0U) {
+			return 0;
+		} else {
+			return 0;
+		}
+	} else {
+		if (x->f[8] <= 122U) {
+			return 1;
+		} else {
+			return 1;
+		}
+	}
+}
+
+static __inline__ __attribute__((always_inline)) int lapis_rf_c4_t6(const struct feat *x)
+{
+	(void)x;
+	if (x->f[7] <= 888U) {
 		return 0;
 	} else {
-		return 1;
+		if (x->f[8] <= 723U) {
+			if (x->f[12] <= 975U) {
+				return 0;
+			} else {
+				if (x->f[11] <= 2540U) {
+					return 1;
+				} else {
+					return 1;
+				}
+			}
+		} else {
+			if (x->f[3] <= 539U) {
+				return 1;
+			} else {
+				return 0;
+			}
+		}
 	}
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_rf_c4(const struct feat *x)
 {
-	return (lapis_rf_c4_t0(x) + lapis_rf_c4_t1(x) + lapis_rf_c4_t2(x) + lapis_rf_c4_t3(x) + lapis_rf_c4_t4(x)) >= 3 ? 1 : 0;
+	return (lapis_rf_c4_t0(x) + lapis_rf_c4_t1(x) + lapis_rf_c4_t2(x) + lapis_rf_c4_t3(x) + lapis_rf_c4_t4(x) + lapis_rf_c4_t5(x) + lapis_rf_c4_t6(x)) >= 4 ? 1 : 0;
 }
 
 static __inline__ __attribute__((always_inline)) int lapis_mlp_c4(const struct feat *x)
@@ -577,11 +946,13 @@ static __inline__ __attribute__((always_inline)) int lapis_mlp_c4(const struct f
 	__s64 x6 = ((__s64)x->f[6] * 16777LL) >> 14;
 	__s64 x7 = ((__s64)x->f[7] * 16777LL) >> 14;
 	__s64 x8 = ((__s64)x->f[8] * 15709LL) >> 14;
-	__s64 x11 = ((__s64)x->f[11] * 1658LL) >> 14;
-	__s64 x12 = ((__s64)x->f[12] * 1658LL) >> 14;
-	__s64 score = -90668LL;
-	{ __s64 h0 = 4098LL + (x0 * 25LL) + (x1 * 24LL) + (x2 * 3LL) + (x3 * -23LL) + (x4 * -1LL) + (x5 * 3LL) + (x6 * 4LL) + (x8 * 6LL) + (x11 * 17LL) + (x12 * 16LL); if (h0 > 0) score += (h0 * 44014LL) >> 14; }
-	{ __s64 h3 = 2018LL + (x0 * 17LL) + (x1 * 22LL) + (x2 * -5LL) + (x3 * -12LL) + (x5 * 5LL) + (x6 * 7LL) + (x7 * -4LL) + (x8 * 6LL) + (x11 * 15LL) + (x12 * 6LL); if (h3 > 0) score += (h3 * 26375LL) >> 14; }
+	__s64 x11 = ((__s64)x->f[11] * 1659LL) >> 14;
+	__s64 x12 = ((__s64)x->f[12] * 1659LL) >> 14;
+	__s64 score = -76507LL;
+	{ __s64 h0 = 3675LL + (x0 * 25LL) + (x1 * 25LL) + (x2 * 1LL) + (x3 * -21LL) + (x5 * 2LL) + (x6 * 7LL) + (x7 * -1LL) + (x8 * 4LL) + (x11 * 23LL) + (x12 * 21LL); if (h0 > 0) score += (h0 * 42348LL) >> 14; }
+	{ __s64 h1 = -5380LL + (x3 * 4LL) + (x4 * 5LL) + (x5 * -1LL) + (x6 * -3LL) + (x7 * -4LL); if (h1 > 0) score += (h1 * 3736LL) >> 14; }
+	{ __s64 h3 = 1766LL + (x0 * 16LL) + (x1 * 22LL) + (x2 * -6LL) + (x3 * -10LL) + (x5 * 5LL) + (x6 * 9LL) + (x7 * -5LL) + (x8 * 5LL) + (x11 * 15LL) + (x12 * 5LL); if (h3 > 0) score += (h3 * 24554LL) >> 14; }
+	{ __s64 h6 = -4884LL + (x0 * -2LL) + (x1 * -2LL) + (x2 * -4LL) + (x3 * 1LL) + (x4 * 2LL) + (x5 * -4LL) + (x7 * 4LL) + (x8 * 3LL); if (h6 > 0) score += (h6 * 3932LL) >> 14; }
 	return score > 0 ? 1 : 0;
 }
 
@@ -624,26 +995,30 @@ static __inline__ __attribute__((always_inline)) int lapis_predict(__u32 cls, __
 static __inline__ __attribute__((always_inline)) __u32 lapis_model_a(const __u64 *f)
 {
     if (!f) return LAPIS_MODE_UNK;
-    if (f[4] <= 127ULL) {
-        if (f[5] <= 39ULL) {
-            if (f[6] <= 76ULL) {
-                if (f[8] <= 13ULL) {
-                    return 0;
-                } else {
-                    if (f[2] <= 12ULL) {
-                        return 3;
+    if (f[3] <= 151ULL) {
+        if (f[4] <= 129ULL) {
+            if (f[2] <= 23ULL) {
+                if (f[6] <= 78ULL) {
+                    if (f[5] <= 39ULL) {
+                        if (f[2] <= 13ULL) {
+                            return 0;
+                        } else {
+                            return 0;
+                        }
                     } else {
-                        return 1;
+                        return 2;
                     }
+                } else {
+                    return 5;
                 }
             } else {
-                return 5;
+                return 1;
             }
         } else {
-            return 2;
+            return 4;
         }
     } else {
-        return 4;
+        return 3;
     }
 }
 #endif

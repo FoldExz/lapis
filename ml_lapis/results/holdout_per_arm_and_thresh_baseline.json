@@ -1,0 +1,2180 @@
+{
+  "proposal_9feat_thresholds": {
+    "arp_count": {
+      "seed1001_normal_max": 17,
+      "seed1001_attack_min": 15,
+      "threshold_gt": 18
+    },
+    "icmp_count": {
+      "seed1001_normal_max": 17,
+      "seed1001_attack_min": 61,
+      "threshold_gt": 39
+    },
+    "syn_count": {
+      "seed1001_normal_max": 37,
+      "seed1001_attack_min": 265,
+      "threshold_gt": 151
+    },
+    "udp_count": {
+      "seed1001_normal_max": 102,
+      "seed1001_attack_min": 156,
+      "threshold_gt": 129
+    },
+    "dns_count": {
+      "seed1001_normal_max": 63,
+      "seed1001_attack_min": 93,
+      "threshold_gt": 78
+    }
+  },
+  "proposal_9feat_holdout_2002": {
+    "Thresh-PPS": {
+      "accuracy": 0.997784,
+      "macro_precision": 0.997677,
+      "macro_recall": 0.998004,
+      "macro_f1": 0.997826,
+      "fpr": 0.0,
+      "tnr": 1.0,
+      "adr": 0.997372,
+      "per_class_f1": {
+        "Normal": 0.992982,
+        "ARP Flood": 0.993976,
+        "ICMP Flood": 1.0,
+        "SYN Flood": 1.0,
+        "UDP Flood": 1.0,
+        "DNS Amplification": 1.0
+      },
+      "normal_fp_count": "0/283",
+      "normal_fpr_wilson95": [
+        0.0,
+        0.013392
+      ],
+      "adr_count": "1518/1522",
+      "adr_wilson95": [
+        0.993262,
+        0.998978
+      ]
+    },
+    "DT": {
+      "accuracy": 0.997784,
+      "macro_precision": 0.997677,
+      "macro_recall": 0.998004,
+      "macro_f1": 0.997826,
+      "fpr": 0.0,
+      "tnr": 1.0,
+      "adr": 0.997372,
+      "per_class_f1": {
+        "Normal": 0.992982,
+        "ARP Flood": 0.993976,
+        "ICMP Flood": 1.0,
+        "SYN Flood": 1.0,
+        "UDP Flood": 1.0,
+        "DNS Amplification": 1.0
+      },
+      "normal_fp_count": "0/283",
+      "normal_fpr_wilson95": [
+        0.0,
+        0.013392
+      ],
+      "adr_count": "1518/1522",
+      "adr_wilson95": [
+        0.993262,
+        0.998978
+      ]
+    },
+    "RF": {
+      "accuracy": 0.995568,
+      "macro_precision": 0.995418,
+      "macro_recall": 0.995669,
+      "macro_f1": 0.995502,
+      "fpr": 0.0,
+      "tnr": 1.0,
+      "adr": 0.994744,
+      "per_class_f1": {
+        "Normal": 0.986063,
+        "ARP Flood": 0.995489,
+        "ICMP Flood": 1.0,
+        "SYN Flood": 1.0,
+        "UDP Flood": 0.995542,
+        "DNS Amplification": 0.995918
+      },
+      "normal_fp_count": "0/283",
+      "normal_fpr_wilson95": [
+        0.0,
+        0.013392
+      ],
+      "adr_count": "1514/1522",
+      "adr_wilson95": [
+        0.989662,
+        0.997334
+      ]
+    },
+    "MLP": {
+      "accuracy": 0.961219,
+      "macro_precision": 0.96695,
+      "macro_recall": 0.963063,
+      "macro_f1": 0.962621,
+      "fpr": 0.0,
+      "tnr": 1.0,
+      "adr": 0.954008,
+      "per_class_f1": {
+        "Normal": 0.889937,
+        "ARP Flood": 0.95625,
+        "ICMP Flood": 0.975369,
+        "SYN Flood": 0.982005,
+        "UDP Flood": 0.974203,
+        "DNS Amplification": 0.997963
+      },
+      "normal_fp_count": "0/283",
+      "normal_fpr_wilson95": [
+        0.0,
+        0.013392
+      ],
+      "adr_count": "1452/1522",
+      "adr_wilson95": [
+        0.942293,
+        0.963437
+      ]
+    }
+  },
+  "proposal_9feat_per_arm_2002": {
+    "arp": {
+      "n": 49,
+      "classes": [
+        1
+      ],
+      "Thresh-PPS": {
+        "correct": 48,
+        "n": 49,
+        "rate": 0.979592,
+        "wilson95": [
+          0.893065,
+          0.996388
+        ]
+      },
+      "DT": {
+        "correct": 48,
+        "n": 49,
+        "rate": 0.979592,
+        "wilson95": [
+          0.893065,
+          0.996388
+        ]
+      },
+      "RF": {
+        "correct": 48,
+        "n": 49,
+        "rate": 0.979592,
+        "wilson95": [
+          0.893065,
+          0.996388
+        ]
+      },
+      "MLP": {
+        "correct": 42,
+        "n": 49,
+        "rate": 0.857143,
+        "wilson95": [
+          0.733323,
+          0.929036
+        ]
+      }
+    },
+    "arppulse": {
+      "n": 36,
+      "classes": [
+        1
+      ],
+      "Thresh-PPS": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      }
+    },
+    "arpreply": {
+      "n": 50,
+      "classes": [
+        1
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      }
+    },
+    "arpspoof": {
+      "n": 50,
+      "classes": [
+        1
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      }
+    },
+    "arpsteady": {
+      "n": 50,
+      "classes": [
+        1
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      }
+    },
+    "benign_crowd": {
+      "n": 67,
+      "classes": [
+        0
+      ],
+      "Thresh-PPS": {
+        "correct": 67,
+        "n": 67,
+        "rate": 1.0,
+        "wilson95": [
+          0.945774,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 67,
+        "n": 67,
+        "rate": 1.0,
+        "wilson95": [
+          0.945774,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 67,
+        "n": 67,
+        "rate": 1.0,
+        "wilson95": [
+          0.945774,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 67,
+        "n": 67,
+        "rate": 1.0,
+        "wilson95": [
+          0.945774,
+          1.0
+        ]
+      }
+    },
+    "benign_imperfect": {
+      "n": 72,
+      "classes": [
+        0
+      ],
+      "Thresh-PPS": {
+        "correct": 72,
+        "n": 72,
+        "rate": 1.0,
+        "wilson95": [
+          0.949349,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 72,
+        "n": 72,
+        "rate": 1.0,
+        "wilson95": [
+          0.949349,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 72,
+        "n": 72,
+        "rate": 1.0,
+        "wilson95": [
+          0.949349,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 72,
+        "n": 72,
+        "rate": 1.0,
+        "wilson95": [
+          0.949349,
+          1.0
+        ]
+      }
+    },
+    "control": {
+      "n": 67,
+      "classes": [
+        0
+      ],
+      "Thresh-PPS": {
+        "correct": 67,
+        "n": 67,
+        "rate": 1.0,
+        "wilson95": [
+          0.945774,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 67,
+        "n": 67,
+        "rate": 1.0,
+        "wilson95": [
+          0.945774,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 67,
+        "n": 67,
+        "rate": 1.0,
+        "wilson95": [
+          0.945774,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 67,
+        "n": 67,
+        "rate": 1.0,
+        "wilson95": [
+          0.945774,
+          1.0
+        ]
+      }
+    },
+    "dns": {
+      "n": 50,
+      "classes": [
+        0,
+        5
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      }
+    },
+    "dnsa": {
+      "n": 50,
+      "classes": [
+        0,
+        5
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      }
+    },
+    "dnshigh": {
+      "n": 50,
+      "classes": [
+        0,
+        5
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      }
+    },
+    "dnspulse": {
+      "n": 30,
+      "classes": [
+        0,
+        5
+      ],
+      "Thresh-PPS": {
+        "correct": 30,
+        "n": 30,
+        "rate": 1.0,
+        "wilson95": [
+          0.886487,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 30,
+        "n": 30,
+        "rate": 1.0,
+        "wilson95": [
+          0.886487,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 30,
+        "n": 30,
+        "rate": 1.0,
+        "wilson95": [
+          0.886487,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 30,
+        "n": 30,
+        "rate": 1.0,
+        "wilson95": [
+          0.886487,
+          1.0
+        ]
+      }
+    },
+    "dnsramp": {
+      "n": 28,
+      "classes": [
+        0,
+        5
+      ],
+      "Thresh-PPS": {
+        "correct": 28,
+        "n": 28,
+        "rate": 1.0,
+        "wilson95": [
+          0.879357,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 28,
+        "n": 28,
+        "rate": 1.0,
+        "wilson95": [
+          0.879357,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 26,
+        "n": 28,
+        "rate": 0.928571,
+        "wilson95": [
+          0.773546,
+          0.980188
+        ]
+      },
+      "MLP": {
+        "correct": 27,
+        "n": 28,
+        "rate": 0.964286,
+        "wilson95": [
+          0.822878,
+          0.993667
+        ]
+      }
+    },
+    "flash": {
+      "n": 65,
+      "classes": [
+        0
+      ],
+      "Thresh-PPS": {
+        "correct": 65,
+        "n": 65,
+        "rate": 1.0,
+        "wilson95": [
+          0.944198,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 65,
+        "n": 65,
+        "rate": 1.0,
+        "wilson95": [
+          0.944198,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 65,
+        "n": 65,
+        "rate": 1.0,
+        "wilson95": [
+          0.944198,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 65,
+        "n": 65,
+        "rate": 1.0,
+        "wilson95": [
+          0.944198,
+          1.0
+        ]
+      }
+    },
+    "hop": {
+      "n": 38,
+      "classes": [
+        4
+      ],
+      "Thresh-PPS": {
+        "correct": 38,
+        "n": 38,
+        "rate": 1.0,
+        "wilson95": [
+          0.90819,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 38,
+        "n": 38,
+        "rate": 1.0,
+        "wilson95": [
+          0.90819,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 38,
+        "n": 38,
+        "rate": 1.0,
+        "wilson95": [
+          0.90819,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 31,
+        "n": 38,
+        "rate": 0.815789,
+        "wilson95": [
+          0.665811,
+          0.907782
+        ]
+      }
+    },
+    "icmp": {
+      "n": 36,
+      "classes": [
+        2
+      ],
+      "Thresh-PPS": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 34,
+        "n": 36,
+        "rate": 0.944444,
+        "wilson95": [
+          0.818553,
+          0.98463
+        ]
+      }
+    },
+    "icmpsteady": {
+      "n": 50,
+      "classes": [
+        2
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      }
+    },
+    "icmpunreach": {
+      "n": 50,
+      "classes": [
+        2
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      }
+    },
+    "matched": {
+      "n": 50,
+      "classes": [
+        4
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      }
+    },
+    "morearp": {
+      "n": 50,
+      "classes": [
+        1
+      ],
+      "Thresh-PPS": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      },
+      "DT": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      },
+      "RF": {
+        "correct": 49,
+        "n": 50,
+        "rate": 0.98,
+        "wilson95": [
+          0.895046,
+          0.996461
+        ]
+      },
+      "MLP": {
+        "correct": 42,
+        "n": 50,
+        "rate": 0.84,
+        "wilson95": [
+          0.714858,
+          0.916626
+        ]
+      }
+    },
+    "moredns": {
+      "n": 50,
+      "classes": [
+        0,
+        5
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      }
+    },
+    "moreicmp": {
+      "n": 36,
+      "classes": [
+        2
+      ],
+      "Thresh-PPS": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 34,
+        "n": 36,
+        "rate": 0.944444,
+        "wilson95": [
+          0.818553,
+          0.98463
+        ]
+      }
+    },
+    "moresyn": {
+      "n": 50,
+      "classes": [
+        3
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      }
+    },
+    "pulse": {
+      "n": 34,
+      "classes": [
+        4
+      ],
+      "Thresh-PPS": {
+        "correct": 34,
+        "n": 34,
+        "rate": 1.0,
+        "wilson95": [
+          0.898485,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 34,
+        "n": 34,
+        "rate": 1.0,
+        "wilson95": [
+          0.898485,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 34,
+        "n": 34,
+        "rate": 1.0,
+        "wilson95": [
+          0.898485,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 34,
+        "n": 34,
+        "rate": 1.0,
+        "wilson95": [
+          0.898485,
+          1.0
+        ]
+      }
+    },
+    "ramp": {
+      "n": 48,
+      "classes": [
+        4
+      ],
+      "Thresh-PPS": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      }
+    },
+    "single": {
+      "n": 48,
+      "classes": [
+        4
+      ],
+      "Thresh-PPS": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 46,
+        "n": 48,
+        "rate": 0.958333,
+        "wilson95": [
+          0.860243,
+          0.988498
+        ]
+      }
+    },
+    "single_arp": {
+      "n": 49,
+      "classes": [
+        1
+      ],
+      "Thresh-PPS": {
+        "correct": 48,
+        "n": 49,
+        "rate": 0.979592,
+        "wilson95": [
+          0.893065,
+          0.996388
+        ]
+      },
+      "DT": {
+        "correct": 48,
+        "n": 49,
+        "rate": 0.979592,
+        "wilson95": [
+          0.893065,
+          0.996388
+        ]
+      },
+      "RF": {
+        "correct": 48,
+        "n": 49,
+        "rate": 0.979592,
+        "wilson95": [
+          0.893065,
+          0.996388
+        ]
+      },
+      "MLP": {
+        "correct": 40,
+        "n": 49,
+        "rate": 0.816327,
+        "wilson95": [
+          0.686424,
+          0.900237
+        ]
+      }
+    },
+    "single_icmp": {
+      "n": 36,
+      "classes": [
+        2
+      ],
+      "Thresh-PPS": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 34,
+        "n": 36,
+        "rate": 0.944444,
+        "wilson95": [
+          0.818553,
+          0.98463
+        ]
+      }
+    },
+    "single_syn": {
+      "n": 50,
+      "classes": [
+        3
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      }
+    },
+    "syn": {
+      "n": 50,
+      "classes": [
+        3
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      }
+    },
+    "synfin": {
+      "n": 50,
+      "classes": [
+        3
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      }
+    },
+    "synjitter": {
+      "n": 50,
+      "classes": [
+        3
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      }
+    },
+    "synopts": {
+      "n": 50,
+      "classes": [
+        3
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 50,
+        "rate": 0.96,
+        "wilson95": [
+          0.865399,
+          0.988961
+        ]
+      }
+    },
+    "synpulse": {
+      "n": 48,
+      "classes": [
+        3
+      ],
+      "Thresh-PPS": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 46,
+        "n": 48,
+        "rate": 0.958333,
+        "wilson95": [
+          0.860243,
+          0.988498
+        ]
+      }
+    },
+    "synsweep": {
+      "n": 48,
+      "classes": [
+        3
+      ],
+      "Thresh-PPS": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 48,
+        "n": 48,
+        "rate": 1.0,
+        "wilson95": [
+          0.9259,
+          1.0
+        ]
+      }
+    },
+    "udp": {
+      "n": 36,
+      "classes": [
+        4
+      ],
+      "Thresh-PPS": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 36,
+        "n": 36,
+        "rate": 1.0,
+        "wilson95": [
+          0.903581,
+          1.0
+        ]
+      }
+    },
+    "udpfrag": {
+      "n": 50,
+      "classes": [
+        4
+      ],
+      "Thresh-PPS": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      },
+      "MLP": {
+        "correct": 50,
+        "n": 50,
+        "rate": 1.0,
+        "wilson95": [
+          0.928652,
+          1.0
+        ]
+      }
+    },
+    "udpjitter": {
+      "n": 34,
+      "classes": [
+        4
+      ],
+      "Thresh-PPS": {
+        "correct": 34,
+        "n": 34,
+        "rate": 1.0,
+        "wilson95": [
+          0.898485,
+          1.0
+        ]
+      },
+      "DT": {
+        "correct": 34,
+        "n": 34,
+        "rate": 1.0,
+        "wilson95": [
+          0.898485,
+          1.0
+        ]
+      },
+      "RF": {
+        "correct": 33,
+        "n": 34,
+        "rate": 0.970588,
+        "wilson95": [
+          0.850844,
+          0.994789
+        ]
+      },
+      "MLP": {
+        "correct": 28,
+        "n": 34,
+        "rate": 0.823529,
+        "wilson95": [
+          0.664863,
+          0.91651
+        ]
+      }
+    }
+  },
+  "lapis_e13_holdout_2002_with_thresh": {
+    "ARP": {
+      "threshold_raw_pps_gt": 23,
+      "seed1001_normal_max_pps": 17,
+      "seed1001_attack_min_pps": 29,
+      "models": {
+        "Thresh-PPS": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 160,
+          "fp": 0,
+          "tn": 1349,
+          "fn": 0,
+          "recall_wilson95": [
+            0.976554,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.00284
+          ]
+        },
+        "DT": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 160,
+          "fp": 0,
+          "tn": 1349,
+          "fn": 0,
+          "recall_wilson95": [
+            0.976554,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.00284
+          ]
+        },
+        "RF": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 160,
+          "fp": 0,
+          "tn": 1349,
+          "fn": 0,
+          "recall_wilson95": [
+            0.976554,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.00284
+          ]
+        },
+        "MLP": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 160,
+          "fp": 0,
+          "tn": 1349,
+          "fn": 0,
+          "recall_wilson95": [
+            0.976554,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.00284
+          ]
+        }
+      }
+    },
+    "ICMP": {
+      "threshold_raw_pps_gt": 24,
+      "seed1001_normal_max_pps": 15,
+      "seed1001_attack_min_pps": 33,
+      "models": {
+        "Thresh-PPS": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 119,
+          "fp": 0,
+          "tn": 1426,
+          "fn": 0,
+          "recall_wilson95": [
+            0.968728,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.002687
+          ]
+        },
+        "DT": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 119,
+          "fp": 0,
+          "tn": 1426,
+          "fn": 0,
+          "recall_wilson95": [
+            0.968728,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.002687
+          ]
+        },
+        "RF": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 119,
+          "fp": 0,
+          "tn": 1426,
+          "fn": 0,
+          "recall_wilson95": [
+            0.968728,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.002687
+          ]
+        },
+        "MLP": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 119,
+          "fp": 0,
+          "tn": 1426,
+          "fn": 0,
+          "recall_wilson95": [
+            0.968728,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.002687
+          ]
+        }
+      }
+    },
+    "TCP": {
+      "threshold_raw_pps_gt": 341,
+      "seed1001_normal_max_pps": 340,
+      "seed1001_attack_min_pps": 139,
+      "models": {
+        "Thresh-PPS": {
+          "accuracy": 0.999324,
+          "precision": 1.0,
+          "recall_adr": 0.995392,
+          "f1": 0.997691,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 216,
+          "fp": 0,
+          "tn": 1263,
+          "fn": 1,
+          "recall_wilson95": [
+            0.974363,
+            0.999186
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.003032
+          ]
+        },
+        "DT": {
+          "accuracy": 0.999324,
+          "precision": 1.0,
+          "recall_adr": 0.995392,
+          "f1": 0.997691,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 216,
+          "fp": 0,
+          "tn": 1263,
+          "fn": 1,
+          "recall_wilson95": [
+            0.974363,
+            0.999186
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.003032
+          ]
+        },
+        "RF": {
+          "accuracy": 0.999324,
+          "precision": 1.0,
+          "recall_adr": 0.995392,
+          "f1": 0.997691,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 216,
+          "fp": 0,
+          "tn": 1263,
+          "fn": 1,
+          "recall_wilson95": [
+            0.974363,
+            0.999186
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.003032
+          ]
+        },
+        "MLP": {
+          "accuracy": 0.999324,
+          "precision": 1.0,
+          "recall_adr": 0.995392,
+          "f1": 0.997691,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 216,
+          "fp": 0,
+          "tn": 1263,
+          "fn": 1,
+          "recall_wilson95": [
+            0.974363,
+            0.999186
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.003032
+          ]
+        }
+      }
+    },
+    "UDP": {
+      "threshold_raw_pps_gt": 152,
+      "seed1001_normal_max_pps": 151,
+      "seed1001_attack_min_pps": 61,
+      "models": {
+        "Thresh-PPS": {
+          "accuracy": 0.97483,
+          "precision": 1.0,
+          "recall_adr": 0.819512,
+          "f1": 0.900804,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 168,
+          "fp": 0,
+          "tn": 1265,
+          "fn": 37,
+          "recall_wilson95": [
+            0.761145,
+            0.866126
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.003028
+          ]
+        },
+        "DT": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 205,
+          "fp": 0,
+          "tn": 1265,
+          "fn": 0,
+          "recall_wilson95": [
+            0.981606,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.003028
+          ]
+        },
+        "RF": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 205,
+          "fp": 0,
+          "tn": 1265,
+          "fn": 0,
+          "recall_wilson95": [
+            0.981606,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.003028
+          ]
+        },
+        "MLP": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 205,
+          "fp": 0,
+          "tn": 1265,
+          "fn": 0,
+          "recall_wilson95": [
+            0.981606,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.003028
+          ]
+        }
+      }
+    },
+    "DNS": {
+      "threshold_raw_pps_gt": 59,
+      "seed1001_normal_max_pps": 15,
+      "seed1001_attack_min_pps": 103,
+      "models": {
+        "Thresh-PPS": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 124,
+          "fp": 0,
+          "tn": 1395,
+          "fn": 0,
+          "recall_wilson95": [
+            0.969951,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.002746
+          ]
+        },
+        "DT": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 124,
+          "fp": 0,
+          "tn": 1395,
+          "fn": 0,
+          "recall_wilson95": [
+            0.969951,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.002746
+          ]
+        },
+        "RF": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 124,
+          "fp": 0,
+          "tn": 1395,
+          "fn": 0,
+          "recall_wilson95": [
+            0.969951,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.002746
+          ]
+        },
+        "MLP": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 124,
+          "fp": 0,
+          "tn": 1395,
+          "fn": 0,
+          "recall_wilson95": [
+            0.969951,
+            1.0
+          ],
+          "fpr_wilson95": [
+            0.0,
+            0.002746
+          ]
+        }
+      }
+    }
+  }
+}

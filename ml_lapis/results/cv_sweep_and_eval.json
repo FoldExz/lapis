@@ -1,0 +1,2973 @@
+{
+  "frozen_hashes": {
+    "testbed_dir_commit_a9843dd": "5c9bb7053b3321f00cf76d524c2ca847fa59576c5b487eaa4a271d7d513805ce",
+    "ml_lapis/data/dataset_e13_full.csv": "c71710229c9d7c28f0b0989d66f6040cf7e5d8300073e4038d555eea4ee9fb54",
+    "ml_lapis/data/dataset_e13_ablated.csv": "b1180bc9cc9c07cd9786f08f6a681b26389a3f40eb8ace2e4ca31248ac2f6911",
+    "ml_lapis/data/manifest_observe.json": "f6acc55786393510ccb8e243414e0b70d9eb9dfcd5f23a890fa77602edb902e8",
+    "ml_proposal/data/dataset_campaign_9feat_1s.csv": "7a67b04ab626be7069c9316400d3ba2fbb0086388df84d611e0d01e45668926b"
+  },
+  "proposal_9feat_cv_sweep_seed1001": {
+    "DT": {
+      "candidates": 48,
+      "winner": {
+        "params": {
+          "max_depth": 6,
+          "min_samples_leaf": 3,
+          "class_weight": null
+        },
+        "macro_f1": 0.961742,
+        "accuracy": 0.963929,
+        "min_class_f1": 0.866808,
+        "normal_fpr": 0.226415,
+        "bpf_ok": true,
+        "bpf_insns": 50,
+        "node_count": 13
+      },
+      "top5": [
+        {
+          "params": {
+            "max_depth": 6,
+            "min_samples_leaf": 3,
+            "class_weight": null
+          },
+          "macro_f1": 0.961742,
+          "accuracy": 0.963929,
+          "min_class_f1": 0.866808,
+          "normal_fpr": 0.226415,
+          "bpf_ok": true,
+          "bpf_insns": 50,
+          "node_count": 13
+        },
+        {
+          "params": {
+            "max_depth": 8,
+            "min_samples_leaf": 3,
+            "class_weight": null
+          },
+          "macro_f1": 0.960518,
+          "accuracy": 0.962819,
+          "min_class_f1": 0.861996,
+          "normal_fpr": 0.233962,
+          "bpf_ok": true,
+          "bpf_insns": 53,
+          "node_count": 15
+        },
+        {
+          "params": {
+            "max_depth": 9,
+            "min_samples_leaf": 3,
+            "class_weight": null
+          },
+          "macro_f1": 0.960518,
+          "accuracy": 0.962819,
+          "min_class_f1": 0.861996,
+          "normal_fpr": 0.233962,
+          "bpf_ok": true,
+          "bpf_insns": 53,
+          "node_count": 15
+        },
+        {
+          "params": {
+            "max_depth": 8,
+            "min_samples_leaf": 10,
+            "class_weight": "balanced"
+          },
+          "macro_f1": 0.957101,
+          "accuracy": 0.958935,
+          "min_class_f1": 0.850622,
+          "normal_fpr": 0.226415,
+          "bpf_ok": true,
+          "bpf_insns": 45,
+          "node_count": 23
+        },
+        {
+          "params": {
+            "max_depth": 9,
+            "min_samples_leaf": 10,
+            "class_weight": "balanced"
+          },
+          "macro_f1": 0.957101,
+          "accuracy": 0.958935,
+          "min_class_f1": 0.850622,
+          "normal_fpr": 0.226415,
+          "bpf_ok": true,
+          "bpf_insns": 45,
+          "node_count": 23
+        }
+      ]
+    },
+    "RF": {
+      "candidates": 72,
+      "winner": {
+        "params": {
+          "n_estimators": 5,
+          "max_depth": 8,
+          "min_samples_leaf": 3,
+          "class_weight": null
+        },
+        "macro_f1": 0.989228,
+        "accuracy": 0.989456,
+        "min_class_f1": 0.96488,
+        "normal_fpr": 0.015094,
+        "bpf_ok": true,
+        "bpf_insns": 276,
+        "total_nodes": 135
+      },
+      "top5": [
+        {
+          "params": {
+            "n_estimators": 5,
+            "max_depth": 8,
+            "min_samples_leaf": 3,
+            "class_weight": null
+          },
+          "macro_f1": 0.989228,
+          "accuracy": 0.989456,
+          "min_class_f1": 0.96488,
+          "normal_fpr": 0.015094,
+          "bpf_ok": true,
+          "bpf_insns": 276,
+          "total_nodes": 135
+        },
+        {
+          "params": {
+            "n_estimators": 5,
+            "max_depth": 8,
+            "min_samples_leaf": 5,
+            "class_weight": null
+          },
+          "macro_f1": 0.966136,
+          "accuracy": 0.971143,
+          "min_class_f1": 0.901186,
+          "normal_fpr": 0.139623,
+          "bpf_ok": true,
+          "bpf_insns": 256,
+          "total_nodes": 137
+        },
+        {
+          "params": {
+            "n_estimators": 7,
+            "max_depth": 5,
+            "min_samples_leaf": 1,
+            "class_weight": null
+          },
+          "macro_f1": 0.96505,
+          "accuracy": 0.968368,
+          "min_class_f1": 0.932806,
+          "normal_fpr": 0.109434,
+          "bpf_ok": true,
+          "bpf_insns": 300,
+          "total_nodes": 127
+        },
+        {
+          "params": {
+            "n_estimators": 7,
+            "max_depth": 5,
+            "min_samples_leaf": 3,
+            "class_weight": "balanced"
+          },
+          "macro_f1": 0.96457,
+          "accuracy": 0.964484,
+          "min_class_f1": 0.869198,
+          "normal_fpr": 0.222642,
+          "bpf_ok": true,
+          "bpf_insns": 275,
+          "total_nodes": 127
+        },
+        {
+          "params": {
+            "n_estimators": 7,
+            "max_depth": 5,
+            "min_samples_leaf": 5,
+            "class_weight": "balanced"
+          },
+          "macro_f1": 0.96457,
+          "accuracy": 0.964484,
+          "min_class_f1": 0.869198,
+          "normal_fpr": 0.222642,
+          "bpf_ok": true,
+          "bpf_insns": 275,
+          "total_nodes": 127
+        }
+      ]
+    },
+    "MLP": {
+      "candidates": 18,
+      "winner": {
+        "params": {
+          "hidden": 12,
+          "alpha": 0.001,
+          "learning_rate_init": 0.008
+        },
+        "macro_f1": 0.913263,
+        "accuracy": 0.918979,
+        "min_class_f1": 0.740072,
+        "normal_fpr": 0.226415,
+        "bpf_ok": true,
+        "bpf_insns": 190,
+        "n_params": 198
+      },
+      "top5": [
+        {
+          "params": {
+            "hidden": 12,
+            "alpha": 0.001,
+            "learning_rate_init": 0.008
+          },
+          "macro_f1": 0.913263,
+          "accuracy": 0.918979,
+          "min_class_f1": 0.740072,
+          "normal_fpr": 0.226415,
+          "bpf_ok": true,
+          "bpf_insns": 190,
+          "n_params": 198
+        },
+        {
+          "params": {
+            "hidden": 12,
+            "alpha": 0.01,
+            "learning_rate_init": 0.008
+          },
+          "macro_f1": 0.91287,
+          "accuracy": 0.918424,
+          "min_class_f1": 0.738739,
+          "normal_fpr": 0.226415,
+          "bpf_ok": true,
+          "bpf_insns": 190,
+          "n_params": 198
+        },
+        {
+          "params": {
+            "hidden": 12,
+            "alpha": 0.0001,
+            "learning_rate_init": 0.008
+          },
+          "macro_f1": 0.912536,
+          "accuracy": 0.918979,
+          "min_class_f1": 0.740072,
+          "normal_fpr": 0.226415,
+          "bpf_ok": true,
+          "bpf_insns": 190,
+          "n_params": 198
+        },
+        {
+          "params": {
+            "hidden": 12,
+            "alpha": 0.0001,
+            "learning_rate_init": 0.005
+          },
+          "macro_f1": 0.899419,
+          "accuracy": 0.905105,
+          "min_class_f1": 0.70568,
+          "normal_fpr": 0.226415,
+          "bpf_ok": true,
+          "bpf_insns": 190,
+          "n_params": 198
+        },
+        {
+          "params": {
+            "hidden": 12,
+            "alpha": 0.001,
+            "learning_rate_init": 0.005
+          },
+          "macro_f1": 0.898217,
+          "accuracy": 0.903996,
+          "min_class_f1": 0.703259,
+          "normal_fpr": 0.226415,
+          "bpf_ok": true,
+          "bpf_insns": 190,
+          "n_params": 198
+        }
+      ]
+    },
+    "cv_splits": 5,
+    "train_windows_seed1001": 1802
+  },
+  "lapis_e13_cv_sweep_seed1001": {
+    "DT": {
+      "candidates": 45,
+      "winner": {
+        "params": {
+          "max_depth": 3,
+          "min_samples_leaf": 1,
+          "class_weight": "balanced"
+        },
+        "cv_score": 0.939858,
+        "mean_f1": 0.949351,
+        "mean_fpr": 0.004747,
+        "per_class_f1": {
+          "ARP": 1.0,
+          "ICMP": 1.0,
+          "TCP": 0.808612,
+          "UDP": 0.938144,
+          "DNS": 1.0
+        },
+        "per_class_fpr": {
+          "ARP": 0.0,
+          "ICMP": 0.0,
+          "TCP": 0.023734,
+          "UDP": 0.0,
+          "DNS": 0.0
+        },
+        "bpf_ok": true,
+        "bpf_insns": 43,
+        "total_nodes": 31
+      },
+      "top5": [
+        {
+          "params": {
+            "max_depth": 3,
+            "min_samples_leaf": 1,
+            "class_weight": "balanced"
+          },
+          "cv_score": 0.939858,
+          "mean_f1": 0.949351,
+          "mean_fpr": 0.004747,
+          "per_class_f1": {
+            "ARP": 1.0,
+            "ICMP": 1.0,
+            "TCP": 0.808612,
+            "UDP": 0.938144,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.0,
+            "ICMP": 0.0,
+            "TCP": 0.023734,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 43,
+          "total_nodes": 31
+        },
+        {
+          "params": {
+            "max_depth": 4,
+            "min_samples_leaf": 1,
+            "class_weight": "balanced"
+          },
+          "cv_score": 0.939858,
+          "mean_f1": 0.949351,
+          "mean_fpr": 0.004747,
+          "per_class_f1": {
+            "ARP": 1.0,
+            "ICMP": 1.0,
+            "TCP": 0.808612,
+            "UDP": 0.938144,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.0,
+            "ICMP": 0.0,
+            "TCP": 0.023734,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 43,
+          "total_nodes": 31
+        },
+        {
+          "params": {
+            "max_depth": 5,
+            "min_samples_leaf": 1,
+            "class_weight": "balanced"
+          },
+          "cv_score": 0.939858,
+          "mean_f1": 0.949351,
+          "mean_fpr": 0.004747,
+          "per_class_f1": {
+            "ARP": 1.0,
+            "ICMP": 1.0,
+            "TCP": 0.808612,
+            "UDP": 0.938144,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.0,
+            "ICMP": 0.0,
+            "TCP": 0.023734,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 43,
+          "total_nodes": 31
+        },
+        {
+          "params": {
+            "max_depth": 6,
+            "min_samples_leaf": 1,
+            "class_weight": "balanced"
+          },
+          "cv_score": 0.939858,
+          "mean_f1": 0.949351,
+          "mean_fpr": 0.004747,
+          "per_class_f1": {
+            "ARP": 1.0,
+            "ICMP": 1.0,
+            "TCP": 0.808612,
+            "UDP": 0.938144,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.0,
+            "ICMP": 0.0,
+            "TCP": 0.023734,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 43,
+          "total_nodes": 31
+        },
+        {
+          "params": {
+            "max_depth": 8,
+            "min_samples_leaf": 1,
+            "class_weight": "balanced"
+          },
+          "cv_score": 0.939858,
+          "mean_f1": 0.949351,
+          "mean_fpr": 0.004747,
+          "per_class_f1": {
+            "ARP": 1.0,
+            "ICMP": 1.0,
+            "TCP": 0.808612,
+            "UDP": 0.938144,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.0,
+            "ICMP": 0.0,
+            "TCP": 0.023734,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 43,
+          "total_nodes": 31
+        }
+      ]
+    },
+    "RF": {
+      "candidates": 72,
+      "winner": {
+        "params": {
+          "n_estimators": 7,
+          "max_depth": 4,
+          "min_samples_leaf": 1,
+          "class_weight": "balanced"
+        },
+        "cv_score": 0.987278,
+        "mean_f1": 0.987278,
+        "mean_fpr": 0.0,
+        "per_class_f1": {
+          "ARP": 0.996923,
+          "ICMP": 1.0,
+          "TCP": 0.939467,
+          "UDP": 1.0,
+          "DNS": 1.0
+        },
+        "per_class_fpr": {
+          "ARP": 0.0,
+          "ICMP": 0.0,
+          "TCP": 0.0,
+          "UDP": 0.0,
+          "DNS": 0.0
+        },
+        "bpf_ok": true,
+        "bpf_insns": 355,
+        "total_nodes": 293
+      },
+      "top5": [
+        {
+          "params": {
+            "n_estimators": 7,
+            "max_depth": 4,
+            "min_samples_leaf": 1,
+            "class_weight": "balanced"
+          },
+          "cv_score": 0.987278,
+          "mean_f1": 0.987278,
+          "mean_fpr": 0.0,
+          "per_class_f1": {
+            "ARP": 0.996923,
+            "ICMP": 1.0,
+            "TCP": 0.939467,
+            "UDP": 1.0,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.0,
+            "ICMP": 0.0,
+            "TCP": 0.0,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 355,
+          "total_nodes": 293
+        },
+        {
+          "params": {
+            "n_estimators": 7,
+            "max_depth": 5,
+            "min_samples_leaf": 1,
+            "class_weight": "balanced"
+          },
+          "cv_score": 0.987278,
+          "mean_f1": 0.987278,
+          "mean_fpr": 0.0,
+          "per_class_f1": {
+            "ARP": 0.996923,
+            "ICMP": 1.0,
+            "TCP": 0.939467,
+            "UDP": 1.0,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.0,
+            "ICMP": 0.0,
+            "TCP": 0.0,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 361,
+          "total_nodes": 297
+        },
+        {
+          "params": {
+            "n_estimators": 7,
+            "max_depth": 6,
+            "min_samples_leaf": 1,
+            "class_weight": "balanced"
+          },
+          "cv_score": 0.987278,
+          "mean_f1": 0.987278,
+          "mean_fpr": 0.0,
+          "per_class_f1": {
+            "ARP": 0.996923,
+            "ICMP": 1.0,
+            "TCP": 0.939467,
+            "UDP": 1.0,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.0,
+            "ICMP": 0.0,
+            "TCP": 0.0,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 361,
+          "total_nodes": 297
+        },
+        {
+          "params": {
+            "n_estimators": 7,
+            "max_depth": 8,
+            "min_samples_leaf": 1,
+            "class_weight": "balanced"
+          },
+          "cv_score": 0.987278,
+          "mean_f1": 0.987278,
+          "mean_fpr": 0.0,
+          "per_class_f1": {
+            "ARP": 0.996923,
+            "ICMP": 1.0,
+            "TCP": 0.939467,
+            "UDP": 1.0,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.0,
+            "ICMP": 0.0,
+            "TCP": 0.0,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 361,
+          "total_nodes": 297
+        },
+        {
+          "params": {
+            "n_estimators": 7,
+            "max_depth": 5,
+            "min_samples_leaf": 4,
+            "class_weight": "balanced"
+          },
+          "cv_score": 0.986508,
+          "mean_f1": 0.986824,
+          "mean_fpr": 0.000158,
+          "per_class_f1": {
+            "ARP": 0.996923,
+            "ICMP": 1.0,
+            "TCP": 0.937198,
+            "UDP": 1.0,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.0,
+            "ICMP": 0.0,
+            "TCP": 0.000791,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 330,
+          "total_nodes": 291
+        }
+      ]
+    },
+    "MLP": {
+      "candidates": 18,
+      "winner": {
+        "params": {
+          "hidden": 8,
+          "alpha": 0.001,
+          "learning_rate_init": 0.005
+        },
+        "cv_score": 0.933326,
+        "mean_f1": 0.951525,
+        "mean_fpr": 0.009099,
+        "per_class_f1": {
+          "ARP": 0.905028,
+          "ICMP": 0.890511,
+          "TCP": 0.962085,
+          "UDP": 1.0,
+          "DNS": 1.0
+        },
+        "per_class_fpr": {
+          "ARP": 0.024444,
+          "ICMP": 0.021053,
+          "TCP": 0.0,
+          "UDP": 0.0,
+          "DNS": 0.0
+        },
+        "bpf_ok": true,
+        "bpf_insns": 952,
+        "total_params_5cls": 605
+      },
+      "top5": [
+        {
+          "params": {
+            "hidden": 8,
+            "alpha": 0.001,
+            "learning_rate_init": 0.005
+          },
+          "cv_score": 0.933326,
+          "mean_f1": 0.951525,
+          "mean_fpr": 0.009099,
+          "per_class_f1": {
+            "ARP": 0.905028,
+            "ICMP": 0.890511,
+            "TCP": 0.962085,
+            "UDP": 1.0,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.024444,
+            "ICMP": 0.021053,
+            "TCP": 0.0,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 952,
+          "total_params_5cls": 605
+        },
+        {
+          "params": {
+            "hidden": 8,
+            "alpha": 0.1,
+            "learning_rate_init": 0.005
+          },
+          "cv_score": 0.931732,
+          "mean_f1": 0.948746,
+          "mean_fpr": 0.008507,
+          "per_class_f1": {
+            "ARP": 0.915254,
+            "ICMP": 0.886447,
+            "TCP": 0.942029,
+            "UDP": 1.0,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.021481,
+            "ICMP": 0.021053,
+            "TCP": 0.0,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 752,
+          "total_params_5cls": 605
+        },
+        {
+          "params": {
+            "hidden": 8,
+            "alpha": 0.01,
+            "learning_rate_init": 0.005
+          },
+          "cv_score": 0.93134,
+          "mean_f1": 0.949538,
+          "mean_fpr": 0.009099,
+          "per_class_f1": {
+            "ARP": 0.905028,
+            "ICMP": 0.890511,
+            "TCP": 0.952153,
+            "UDP": 1.0,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.024444,
+            "ICMP": 0.021053,
+            "TCP": 0.0,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 870,
+          "total_params_5cls": 605
+        },
+        {
+          "params": {
+            "hidden": 8,
+            "alpha": 0.001,
+            "learning_rate_init": 0.01
+          },
+          "cv_score": 0.929825,
+          "mean_f1": 0.948023,
+          "mean_fpr": 0.009099,
+          "per_class_f1": {
+            "ARP": 0.905028,
+            "ICMP": 0.890511,
+            "TCP": 0.944578,
+            "UDP": 1.0,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.024444,
+            "ICMP": 0.021053,
+            "TCP": 0.0,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 994,
+          "total_params_5cls": 605
+        },
+        {
+          "params": {
+            "hidden": 8,
+            "alpha": 0.01,
+            "learning_rate_init": 0.01
+          },
+          "cv_score": 0.929315,
+          "mean_f1": 0.947514,
+          "mean_fpr": 0.009099,
+          "per_class_f1": {
+            "ARP": 0.905028,
+            "ICMP": 0.890511,
+            "TCP": 0.942029,
+            "UDP": 1.0,
+            "DNS": 1.0
+          },
+          "per_class_fpr": {
+            "ARP": 0.024444,
+            "ICMP": 0.021053,
+            "TCP": 0.0,
+            "UDP": 0.0,
+            "DNS": 0.0
+          },
+          "bpf_ok": true,
+          "bpf_insns": 840,
+          "total_params_5cls": 605
+        }
+      ]
+    }
+  },
+  "exported_models_sha13": "1892f7fdc224ce3f",
+  "holdout_seed2002": {
+    "proposal_9feat": {
+      "dataset_name": "Frozen Campaign 9-feat (seed 1001 train -> seed 2002 holdout)",
+      "total_windows": 3607,
+      "train_windows": 1802,
+      "test_windows": 1805,
+      "cv_splits": 5,
+      "class_distribution": {
+        "Normal": 548,
+        "ARP Flood": 665,
+        "ICMP Flood": 422,
+        "SYN Flood": 792,
+        "UDP Flood": 688,
+        "DNS Amplification": 492
+      },
+      "cv_5fold_grouped": {
+        "DT": {
+          "accuracy": 0.963929,
+          "macro_precision": 0.97028,
+          "macro_recall": 0.959399,
+          "macro_f1": 0.961742,
+          "fpr": 0.226415,
+          "tnr": 0.773585,
+          "adr": 0.996747,
+          "per_class_f1": {
+            "Normal": 0.866808,
+            "ARP Flood": 0.912378,
+            "ICMP Flood": 0.995349,
+            "SYN Flood": 1.0,
+            "UDP Flood": 1.0,
+            "DNS Amplification": 0.995918
+          }
+        },
+        "RF": {
+          "accuracy": 0.989456,
+          "macro_precision": 0.988884,
+          "macro_recall": 0.989749,
+          "macro_f1": 0.989228,
+          "fpr": 0.015094,
+          "tnr": 0.984906,
+          "adr": 0.990241,
+          "per_class_f1": {
+            "Normal": 0.96488,
+            "ARP Flood": 0.977099,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 0.997468,
+            "UDP Flood": 1.0,
+            "DNS Amplification": 0.995918
+          }
+        },
+        "MLP": {
+          "accuracy": 0.918979,
+          "macro_precision": 0.912879,
+          "macro_recall": 0.91588,
+          "macro_f1": 0.913263,
+          "fpr": 0.226415,
+          "tnr": 0.773585,
+          "adr": 0.944047,
+          "per_class_f1": {
+            "Normal": 0.740072,
+            "ARP Flood": 0.918587,
+            "ICMP Flood": 0.892779,
+            "SYN Flood": 0.979381,
+            "UDP Flood": 0.973761,
+            "DNS Amplification": 0.975
+          }
+        }
+      },
+      "holdout": {
+        "DT": {
+          "accuracy": 0.997784,
+          "macro_precision": 0.997677,
+          "macro_recall": 0.998004,
+          "macro_f1": 0.997826,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.997372,
+          "per_class_f1": {
+            "Normal": 0.992982,
+            "ARP Flood": 0.993976,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 1.0,
+            "UDP Flood": 1.0,
+            "DNS Amplification": 1.0
+          }
+        },
+        "RF": {
+          "accuracy": 0.995568,
+          "macro_precision": 0.995418,
+          "macro_recall": 0.995669,
+          "macro_f1": 0.995502,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.994744,
+          "per_class_f1": {
+            "Normal": 0.986063,
+            "ARP Flood": 0.995489,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 1.0,
+            "UDP Flood": 0.995542,
+            "DNS Amplification": 0.995918
+          }
+        },
+        "MLP": {
+          "accuracy": 0.961219,
+          "macro_precision": 0.96695,
+          "macro_recall": 0.963063,
+          "macro_f1": 0.962621,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.954008,
+          "per_class_f1": {
+            "Normal": 0.889937,
+            "ARP Flood": 0.95625,
+            "ICMP Flood": 0.975369,
+            "SYN Flood": 0.982005,
+            "UDP Flood": 0.974203,
+            "DNS Amplification": 0.997963
+          }
+        }
+      }
+    },
+    "lapis_e13_per_class": {
+      "ARP": {
+        "DT": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 160,
+          "fp": 0,
+          "tn": 1349,
+          "fn": 0
+        },
+        "RF": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 160,
+          "fp": 0,
+          "tn": 1349,
+          "fn": 0
+        },
+        "MLP": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 160,
+          "fp": 0,
+          "tn": 1349,
+          "fn": 0
+        }
+      },
+      "ICMP": {
+        "DT": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 119,
+          "fp": 0,
+          "tn": 1426,
+          "fn": 0
+        },
+        "RF": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 119,
+          "fp": 0,
+          "tn": 1426,
+          "fn": 0
+        },
+        "MLP": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 119,
+          "fp": 0,
+          "tn": 1426,
+          "fn": 0
+        }
+      },
+      "TCP": {
+        "DT": {
+          "accuracy": 0.999324,
+          "precision": 1.0,
+          "recall_adr": 0.995392,
+          "f1": 0.997691,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 216,
+          "fp": 0,
+          "tn": 1263,
+          "fn": 1
+        },
+        "RF": {
+          "accuracy": 0.999324,
+          "precision": 1.0,
+          "recall_adr": 0.995392,
+          "f1": 0.997691,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 216,
+          "fp": 0,
+          "tn": 1263,
+          "fn": 1
+        },
+        "MLP": {
+          "accuracy": 0.999324,
+          "precision": 1.0,
+          "recall_adr": 0.995392,
+          "f1": 0.997691,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 216,
+          "fp": 0,
+          "tn": 1263,
+          "fn": 1
+        }
+      },
+      "UDP": {
+        "DT": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 205,
+          "fp": 0,
+          "tn": 1265,
+          "fn": 0
+        },
+        "RF": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 205,
+          "fp": 0,
+          "tn": 1265,
+          "fn": 0
+        },
+        "MLP": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 205,
+          "fp": 0,
+          "tn": 1265,
+          "fn": 0
+        }
+      },
+      "DNS": {
+        "DT": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 124,
+          "fp": 0,
+          "tn": 1395,
+          "fn": 0
+        },
+        "RF": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 124,
+          "fp": 0,
+          "tn": 1395,
+          "fn": 0
+        },
+        "MLP": {
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall_adr": 1.0,
+          "f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "tp": 124,
+          "fp": 0,
+          "tn": 1395,
+          "fn": 0
+        }
+      }
+    },
+    "lapis_e13_multiclass": {
+      "DT": {
+        "synchronized_epochs": 1027,
+        "accuracy": 0.999026,
+        "macro_precision": 0.999179,
+        "macro_recall": 0.999232,
+        "macro_f1": 0.999204,
+        "fpr": 0.0,
+        "tnr": 1.0,
+        "adr": 0.998788
+      },
+      "RF": {
+        "synchronized_epochs": 1027,
+        "accuracy": 0.999026,
+        "macro_precision": 0.999179,
+        "macro_recall": 0.999232,
+        "macro_f1": 0.999204,
+        "fpr": 0.0,
+        "tnr": 1.0,
+        "adr": 0.998788
+      },
+      "MLP": {
+        "synchronized_epochs": 1027,
+        "accuracy": 0.999026,
+        "macro_precision": 0.999179,
+        "macro_recall": 0.999232,
+        "macro_f1": 0.999204,
+        "fpr": 0.0,
+        "tnr": 1.0,
+        "adr": 0.998788
+      }
+    }
+  },
+  "c_vs_python_parity": {
+    "e13": {
+      "total_rows": 15050,
+      "total_evaluations": 45150,
+      "parity_mismatches": 0,
+      "ablation_invariance_mismatches": 0
+    },
+    "prop_9feat": {
+      "DT": {
+        "total": 3607,
+        "mismatches": 0
+      },
+      "RF": {
+        "total": 3607,
+        "mismatches": 0
+      },
+      "MLP": {
+        "total": 3607,
+        "mismatches": 0
+      }
+    }
+  },
+  "post_final_ablations": {
+    "proposal_9feat": {
+      "full_9": {
+        "DT": {
+          "accuracy": 0.997784,
+          "macro_precision": 0.997677,
+          "macro_recall": 0.998004,
+          "macro_f1": 0.997826,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.997372,
+          "per_class_f1": {
+            "Normal": 0.992982,
+            "ARP Flood": 0.993976,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 1.0,
+            "UDP Flood": 1.0,
+            "DNS Amplification": 1.0
+          }
+        },
+        "RF": {
+          "accuracy": 0.995568,
+          "macro_precision": 0.995418,
+          "macro_recall": 0.995669,
+          "macro_f1": 0.995502,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.994744,
+          "per_class_f1": {
+            "Normal": 0.986063,
+            "ARP Flood": 0.995489,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 1.0,
+            "UDP Flood": 0.995542,
+            "DNS Amplification": 0.995918
+          }
+        },
+        "MLP": {
+          "accuracy": 0.961219,
+          "macro_precision": 0.96695,
+          "macro_recall": 0.963063,
+          "macro_f1": 0.962621,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.954008,
+          "per_class_f1": {
+            "Normal": 0.889937,
+            "ARP Flood": 0.95625,
+            "ICMP Flood": 0.975369,
+            "SYN Flood": 0.982005,
+            "UDP Flood": 0.974203,
+            "DNS Amplification": 0.997963
+          }
+        }
+      },
+      "no_unique_src_ip": {
+        "DT": {
+          "accuracy": 0.997784,
+          "macro_precision": 0.997677,
+          "macro_recall": 0.998004,
+          "macro_f1": 0.997826,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.997372,
+          "per_class_f1": {
+            "Normal": 0.992982,
+            "ARP Flood": 0.993976,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 1.0,
+            "UDP Flood": 1.0,
+            "DNS Amplification": 1.0
+          }
+        },
+        "RF": {
+          "accuracy": 0.998338,
+          "macro_precision": 0.998252,
+          "macro_recall": 0.998509,
+          "macro_f1": 0.998374,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.998029,
+          "per_class_f1": {
+            "Normal": 0.994728,
+            "ARP Flood": 0.996997,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 1.0,
+            "UDP Flood": 0.998519,
+            "DNS Amplification": 1.0
+          }
+        },
+        "MLP": {
+          "accuracy": 0.960111,
+          "macro_precision": 0.965743,
+          "macro_recall": 0.96252,
+          "macro_f1": 0.96172,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.952694,
+          "per_class_f1": {
+            "Normal": 0.88854,
+            "ARP Flood": 0.959502,
+            "ICMP Flood": 0.977995,
+            "SYN Flood": 0.982005,
+            "UDP Flood": 0.966361,
+            "DNS Amplification": 0.995918
+          }
+        }
+      },
+      "no_avg_packet_size": {
+        "DT": {
+          "accuracy": 0.997784,
+          "macro_precision": 0.997677,
+          "macro_recall": 0.998004,
+          "macro_f1": 0.997826,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.997372,
+          "per_class_f1": {
+            "Normal": 0.992982,
+            "ARP Flood": 0.993976,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 1.0,
+            "UDP Flood": 1.0,
+            "DNS Amplification": 1.0
+          }
+        },
+        "RF": {
+          "accuracy": 0.997784,
+          "macro_precision": 0.997677,
+          "macro_recall": 0.998004,
+          "macro_f1": 0.997826,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.997372,
+          "per_class_f1": {
+            "Normal": 0.992982,
+            "ARP Flood": 0.993976,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 1.0,
+            "UDP Flood": 1.0,
+            "DNS Amplification": 1.0
+          }
+        },
+        "MLP": {
+          "accuracy": 0.990028,
+          "macro_precision": 0.990033,
+          "macro_recall": 0.991009,
+          "macro_f1": 0.990334,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.988173,
+          "per_class_f1": {
+            "Normal": 0.969178,
+            "ARP Flood": 0.990937,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 0.994924,
+            "UDP Flood": 0.991045,
+            "DNS Amplification": 0.995918
+          }
+        }
+      },
+      "no_avg_and_uniq": {
+        "DT": {
+          "accuracy": 0.997784,
+          "macro_precision": 0.997677,
+          "macro_recall": 0.998004,
+          "macro_f1": 0.997826,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.997372,
+          "per_class_f1": {
+            "Normal": 0.992982,
+            "ARP Flood": 0.993976,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 1.0,
+            "UDP Flood": 1.0,
+            "DNS Amplification": 1.0
+          }
+        },
+        "RF": {
+          "accuracy": 0.997784,
+          "macro_precision": 0.997677,
+          "macro_recall": 0.998016,
+          "macro_f1": 0.997835,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.997372,
+          "per_class_f1": {
+            "Normal": 0.992982,
+            "ARP Flood": 0.996997,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 1.0,
+            "UDP Flood": 0.997033,
+            "DNS Amplification": 1.0
+          }
+        },
+        "MLP": {
+          "accuracy": 0.980609,
+          "macro_precision": 0.981656,
+          "macro_recall": 0.982796,
+          "macro_f1": 0.981548,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.977004,
+          "per_class_f1": {
+            "Normal": 0.941764,
+            "ARP Flood": 0.978593,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 0.991083,
+            "UDP Flood": 0.981928,
+            "DNS Amplification": 0.995918
+          }
+        }
+      }
+    },
+    "lapis_e13": {
+      "ablated_11": {
+        "per_class_holdout": {
+          "ARP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            }
+          },
+          "ICMP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            }
+          },
+          "TCP": {
+            "DT": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            },
+            "RF": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            },
+            "MLP": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            }
+          },
+          "UDP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 205,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 205,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 205,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 0
+            }
+          },
+          "DNS": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            }
+          }
+        },
+        "multiclass_holdout": {
+          "DT": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.999026,
+            "macro_precision": 0.999179,
+            "macro_recall": 0.999232,
+            "macro_f1": 0.999204,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.998788
+          },
+          "RF": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.999026,
+            "macro_precision": 0.999179,
+            "macro_recall": 0.999232,
+            "macro_f1": 0.999204,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.998788
+          },
+          "MLP": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.999026,
+            "macro_precision": 0.999179,
+            "macro_recall": 0.999232,
+            "macro_f1": 0.999204,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.998788
+          }
+        }
+      },
+      "no_F_AVG": {
+        "per_class_holdout": {
+          "ARP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            }
+          },
+          "ICMP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            }
+          },
+          "TCP": {
+            "DT": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            },
+            "RF": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            },
+            "MLP": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            }
+          },
+          "UDP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 205,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 205,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 205,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 0
+            }
+          },
+          "DNS": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            }
+          }
+        },
+        "multiclass_holdout": {
+          "DT": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.999026,
+            "macro_precision": 0.999179,
+            "macro_recall": 0.999232,
+            "macro_f1": 0.999204,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.998788
+          },
+          "RF": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.999026,
+            "macro_precision": 0.999179,
+            "macro_recall": 0.999232,
+            "macro_f1": 0.999204,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.998788
+          },
+          "MLP": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.999026,
+            "macro_precision": 0.999179,
+            "macro_recall": 0.999232,
+            "macro_f1": 0.999204,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.998788
+          }
+        }
+      },
+      "no_F_UNIQ": {
+        "per_class_holdout": {
+          "ARP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            }
+          },
+          "ICMP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            }
+          },
+          "TCP": {
+            "DT": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            },
+            "RF": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            },
+            "MLP": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            }
+          },
+          "UDP": {
+            "DT": {
+              "accuracy": 0.99932,
+              "precision": 1.0,
+              "recall_adr": 0.995122,
+              "f1": 0.997555,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 204,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 1
+            },
+            "RF": {
+              "accuracy": 0.998639,
+              "precision": 1.0,
+              "recall_adr": 0.990244,
+              "f1": 0.995098,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 203,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 2
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 205,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 0
+            }
+          },
+          "DNS": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            }
+          }
+        },
+        "multiclass_holdout": {
+          "DT": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.998053,
+            "macro_precision": 0.998366,
+            "macro_recall": 0.998419,
+            "macro_f1": 0.998387,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.997576
+          },
+          "RF": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.997079,
+            "macro_precision": 0.997561,
+            "macro_recall": 0.997606,
+            "macro_f1": 0.99757,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.996364
+          },
+          "MLP": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.999026,
+            "macro_precision": 0.999179,
+            "macro_recall": 0.999232,
+            "macro_f1": 0.999204,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.998788
+          }
+        }
+      },
+      "no_F_AVG_and_F_UNIQ": {
+        "per_class_holdout": {
+          "ARP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            }
+          },
+          "ICMP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            }
+          },
+          "TCP": {
+            "DT": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            },
+            "RF": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            },
+            "MLP": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            }
+          },
+          "UDP": {
+            "DT": {
+              "accuracy": 0.99932,
+              "precision": 1.0,
+              "recall_adr": 0.995122,
+              "f1": 0.997555,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 204,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 1
+            },
+            "RF": {
+              "accuracy": 0.997279,
+              "precision": 1.0,
+              "recall_adr": 0.980488,
+              "f1": 0.990148,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 201,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 4
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 205,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 0
+            }
+          },
+          "DNS": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            }
+          }
+        },
+        "multiclass_holdout": {
+          "DT": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.998053,
+            "macro_precision": 0.998366,
+            "macro_recall": 0.998419,
+            "macro_f1": 0.998387,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.997576
+          },
+          "RF": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.995131,
+            "macro_precision": 0.995974,
+            "macro_recall": 0.99598,
+            "macro_f1": 0.995936,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.993939
+          },
+          "MLP": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.999026,
+            "macro_precision": 0.999179,
+            "macro_recall": 0.999232,
+            "macro_f1": 0.999204,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.998788
+          }
+        }
+      },
+      "no_F_VS": {
+        "per_class_holdout": {
+          "ARP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 160,
+              "fp": 0,
+              "tn": 1349,
+              "fn": 0
+            }
+          },
+          "ICMP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 119,
+              "fp": 0,
+              "tn": 1426,
+              "fn": 0
+            }
+          },
+          "TCP": {
+            "DT": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            },
+            "RF": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            },
+            "MLP": {
+              "accuracy": 0.999324,
+              "precision": 1.0,
+              "recall_adr": 0.995392,
+              "f1": 0.997691,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 216,
+              "fp": 0,
+              "tn": 1263,
+              "fn": 1
+            }
+          },
+          "UDP": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 205,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 0.99932,
+              "precision": 1.0,
+              "recall_adr": 0.995122,
+              "f1": 0.997555,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 204,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 1
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 205,
+              "fp": 0,
+              "tn": 1265,
+              "fn": 0
+            }
+          },
+          "DNS": {
+            "DT": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            },
+            "RF": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            },
+            "MLP": {
+              "accuracy": 1.0,
+              "precision": 1.0,
+              "recall_adr": 1.0,
+              "f1": 1.0,
+              "fpr": 0.0,
+              "tnr": 1.0,
+              "tp": 124,
+              "fp": 0,
+              "tn": 1395,
+              "fn": 0
+            }
+          }
+        },
+        "multiclass_holdout": {
+          "DT": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.999026,
+            "macro_precision": 0.999179,
+            "macro_recall": 0.999232,
+            "macro_f1": 0.999204,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.998788
+          },
+          "RF": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.998053,
+            "macro_precision": 0.998366,
+            "macro_recall": 0.998419,
+            "macro_f1": 0.998387,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.997576
+          },
+          "MLP": {
+            "synchronized_epochs": 1027,
+            "accuracy": 0.999026,
+            "macro_precision": 0.999179,
+            "macro_recall": 0.999232,
+            "macro_f1": 0.999204,
+            "fpr": 0.0,
+            "tnr": 1.0,
+            "adr": 0.998788
+          }
+        }
+      }
+    }
+  },
+  "post_final_leave_arm_out": {
+    "proposal_9feat": {
+      "single_floods": {
+        "test_windows": 135,
+        "true_classes": {
+          "ARP Flood": 49,
+          "ICMP Flood": 36,
+          "SYN Flood": 50
+        },
+        "DT": {
+          "accuracy": 0.992593,
+          "binary_attack_recall": 0.992593,
+          "class_exact_recall": 0.992593,
+          "normal_fpr": null
+        },
+        "RF": {
+          "accuracy": 0.992593,
+          "binary_attack_recall": 0.992593,
+          "class_exact_recall": 0.992593,
+          "normal_fpr": null
+        },
+        "MLP": {
+          "accuracy": 0.874074,
+          "binary_attack_recall": 0.874074,
+          "class_exact_recall": 0.874074,
+          "normal_fpr": null
+        }
+      },
+      "benign_crowd": {
+        "test_windows": 67,
+        "true_classes": {
+          "Normal": 67
+        },
+        "DT": {
+          "accuracy": 1.0,
+          "binary_attack_recall": null,
+          "class_exact_recall": null,
+          "normal_fpr": 0.0
+        },
+        "RF": {
+          "accuracy": 1.0,
+          "binary_attack_recall": null,
+          "class_exact_recall": null,
+          "normal_fpr": 0.0
+        },
+        "MLP": {
+          "accuracy": 0.104478,
+          "binary_attack_recall": null,
+          "class_exact_recall": null,
+          "normal_fpr": 0.895522
+        }
+      },
+      "benign_imperfect": {
+        "test_windows": 72,
+        "true_classes": {
+          "Normal": 72
+        },
+        "DT": {
+          "accuracy": 1.0,
+          "binary_attack_recall": null,
+          "class_exact_recall": null,
+          "normal_fpr": 0.0
+        },
+        "RF": {
+          "accuracy": 1.0,
+          "binary_attack_recall": null,
+          "class_exact_recall": null,
+          "normal_fpr": 0.0
+        },
+        "MLP": {
+          "accuracy": 1.0,
+          "binary_attack_recall": null,
+          "class_exact_recall": null,
+          "normal_fpr": 0.0
+        }
+      },
+      "flash": {
+        "test_windows": 65,
+        "true_classes": {
+          "Normal": 65
+        },
+        "DT": {
+          "accuracy": 0.969231,
+          "binary_attack_recall": null,
+          "class_exact_recall": null,
+          "normal_fpr": 0.030769
+        },
+        "RF": {
+          "accuracy": 0.969231,
+          "binary_attack_recall": null,
+          "class_exact_recall": null,
+          "normal_fpr": 0.030769
+        },
+        "MLP": {
+          "accuracy": 1.0,
+          "binary_attack_recall": null,
+          "class_exact_recall": null,
+          "normal_fpr": 0.0
+        }
+      }
+    },
+    "lapis_e13": {
+      "single_floods": {
+        "ARP": {
+          "n": 104,
+          "n_pos": 24,
+          "n_neg": 80,
+          "DT": {
+            "recall": 1.0,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": 1.0,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": 1.0,
+            "fpr": 0.0
+          }
+        },
+        "ICMP": {
+          "n": 103,
+          "n_pos": 23,
+          "n_neg": 80,
+          "DT": {
+            "recall": 1.0,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": 1.0,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": 1.0,
+            "fpr": 0.0
+          }
+        },
+        "TCP": {
+          "n": 104,
+          "n_pos": 24,
+          "n_neg": 80,
+          "DT": {
+            "recall": 0.0,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": 1.0,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": 0.916667,
+            "fpr": 0.0
+          }
+        },
+        "UDP": {
+          "n": 120,
+          "n_pos": 0,
+          "n_neg": 120,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        },
+        "DNS": {
+          "n": 120,
+          "n_pos": 0,
+          "n_neg": 120,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        }
+      },
+      "benign_crowd": {
+        "ARP": {
+          "n": 39,
+          "n_pos": 0,
+          "n_neg": 39,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.769231
+          }
+        },
+        "ICMP": {
+          "n": 39,
+          "n_pos": 0,
+          "n_neg": 39,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        },
+        "TCP": {
+          "n": 39,
+          "n_pos": 0,
+          "n_neg": 39,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        },
+        "UDP": {
+          "n": 39,
+          "n_pos": 0,
+          "n_neg": 39,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        },
+        "DNS": {
+          "n": 39,
+          "n_pos": 0,
+          "n_neg": 39,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        }
+      },
+      "benign_imperfect": {
+        "ARP": {
+          "n": 39,
+          "n_pos": 0,
+          "n_neg": 39,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        },
+        "ICMP": {
+          "n": 39,
+          "n_pos": 0,
+          "n_neg": 39,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        },
+        "TCP": {
+          "n": 39,
+          "n_pos": 0,
+          "n_neg": 39,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        },
+        "UDP": {
+          "n": 39,
+          "n_pos": 0,
+          "n_neg": 39,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        },
+        "DNS": {
+          "n": 39,
+          "n_pos": 0,
+          "n_neg": 39,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        }
+      },
+      "flash": {
+        "ARP": {
+          "n": 40,
+          "n_pos": 0,
+          "n_neg": 40,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        },
+        "ICMP": {
+          "n": 40,
+          "n_pos": 0,
+          "n_neg": 40,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.75
+          }
+        },
+        "TCP": {
+          "n": 40,
+          "n_pos": 0,
+          "n_neg": 40,
+          "DT": {
+            "recall": null,
+            "fpr": 0.725
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        },
+        "UDP": {
+          "n": 40,
+          "n_pos": 0,
+          "n_neg": 40,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        },
+        "DNS": {
+          "n": 40,
+          "n_pos": 0,
+          "n_neg": 40,
+          "DT": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "RF": {
+            "recall": null,
+            "fpr": 0.0
+          },
+          "MLP": {
+            "recall": null,
+            "fpr": 0.0
+          }
+        }
+      }
+    }
+  },
+  "kernel_loader_verify": {
+    "returncode": 0,
+    "output": "BPF load PASS: /home/fxz/lapis/build/lapis.bpf.o"
+  },
+  "test_host": {
+    "returncode": 0,
+    "output": "cc -O2 -g -Wall -Wextra -Werror -Wno-unknown-pragmas -Iinclude -Imodels -pthread -Wno-unused-function -Wno-misleading-indentation -Itests/mock -Ibpf tests/security_host.c -o build/security_host\nbuild/prim_test\ncontention conforming total=10 (expected 10)\nprim_test OK\npython3 tests/test_prim.py\nbuild/security_host\nsecurity_host: 908 checks passed (helper emulation; NOT BPF verifier validation)\n..........\n----------------------------------------------------------------------\nRan 10 tests in 1.780s\n\nOK"
+  }
+}

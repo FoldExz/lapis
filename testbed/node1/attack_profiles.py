@@ -47,7 +47,18 @@ SUPPLEMENTAL_CONTROLS = ("benign_crowd", "benign_imperfect")
 SUPPLEMENTAL_ARMS = (*SUPPLEMENTAL_CONTROLS, *SUPPLEMENTAL_PAIRED_ARMS, *SUPPLEMENTAL_SYN_ARMS)
 CROWD_BENIGN_SOURCES = tuple(f"192.168.10.{i}" for i in range(60, 74))
 
-ALL_KNOWN_ARMS = (*CAMPAIGN_ARMS, *EXTENDED_LAPIS_ARMS, *SUPPLEMENTAL_ARMS, "example")
+# 6 opt-in Challenge Set arms (multi-rate low-pps ramps & busy benign; added strictly after model freeze)
+CHALLENGE_CONTROLS = ("chal_benign_busy",)
+CHALLENGE_RAMP_SPECS = {
+    "chal_arp_ramp": ("arp", (16, 20, 28, 48)),
+    "chal_icmp_ramp": ("icmp", (20, 36, 60, 120)),
+    "chal_udp_ramp": ("udp", (40, 80, 120, 200)),
+}
+CHALLENGE_SYN_RAMP = {"chal_syn_ramp": (40, 80, 140, 240)}
+CHALLENGE_DNS_ARMS = ("chal_dns_ramp",)
+CHALLENGE_ARMS = (*CHALLENGE_CONTROLS, *CHALLENGE_RAMP_SPECS, *CHALLENGE_SYN_RAMP, *CHALLENGE_DNS_ARMS)
+
+ALL_KNOWN_ARMS = (*CAMPAIGN_ARMS, *EXTENDED_LAPIS_ARMS, *SUPPLEMENTAL_ARMS, *CHALLENGE_ARMS, "example")
 
 LABELS = {"arp": 1, "icmp": 2, "syn": 3, "udp": 4, "dns-amp": 5}
 EXTRA_PORTS = (9001, 9002)
@@ -73,7 +84,9 @@ def mac_for_ip(ip_str, spoof_sha=False):
 
 def schedule(arm, seed, pps=16000):
     arm = MORE_ARMS.get(arm, arm)
-    if arm in (*CONTROLS, *SUPPLEMENTAL_CONTROLS, *SYN_ARMS, *EXTENDED_SYN_ARMS, *SUPPLEMENTAL_SYN_ARMS, *DNS_ARMS):
+    if arm in (*CONTROLS, *SUPPLEMENTAL_CONTROLS, *CHALLENGE_CONTROLS,
+               *SYN_ARMS, *EXTENDED_SYN_ARMS, *SUPPLEMENTAL_SYN_ARMS, *CHALLENGE_SYN_RAMP,
+               *DNS_ARMS, *CHALLENGE_DNS_ARMS):
         return []
     if arm not in ALL_KNOWN_ARMS:
         raise ValueError("Unknown lab workload")
@@ -98,10 +111,13 @@ def schedule(arm, seed, pps=16000):
                 "arpspoof": 200, "udpfrag": 1600, "ipproto": 800}[arm]
         rates = tuple(rate if 2 <= i < 26 and (arm != "arppulse" or i % 2 == 0)
                       else 0 for i in range(PHASE))
+    elif arm in CHALLENGE_RAMP_SPECS:
+        _, step_rates = CHALLENGE_RAMP_SPECS[arm]
+        rates = (0,) * 2 + tuple(r for r in step_rates for _ in range(6)) + (0,) * 4
     else:
         rates = tuple(rng.choice((0, 0, 300, 750, 1800, 3000, 6000))
                       if 2 <= i < 26 else 0 for i in range(PHASE))
-    if isinstance(pps, int) and pps > 0 and pps != 16000:
+    if isinstance(pps, int) and pps > 0 and pps != 16000 and arm not in CHALLENGE_RAMP_SPECS:
         rates = tuple(max(4, (r * pps) // 16000) if r > 0 else 0 for r in rates)
     sources = rng.sample(range(120, 240), 120)
     result = []
@@ -118,7 +134,7 @@ def schedule(arm, seed, pps=16000):
         for lane in range(4):
             packets = count // 4 + (lane < count % 4)
             port = rng.choice((9000, 9001, 9002, 9010, 9011)) if arm in ("hop", "udpjitter") else 9000
-            if arm in (*ARP_ARMS, *EXTENDED_ARP_ARMS):
+            if arm in (*ARP_ARMS, *EXTENDED_ARP_ARMS) or CHALLENGE_RAMP_SPECS.get(arm, ("",))[0] == "arp":
                 size = 60
             elif arm in ("icmpunreach", "ipproto"):
                 size = 128
@@ -126,7 +142,13 @@ def schedule(arm, seed, pps=16000):
                 size = 512
             else:
                 size = rng.choice((64, 128, 256, 512, 768, 1200, 1400))
-            ip = f"192.168.10.{sources[0 if profile_arm in ('single', 'single_arp', 'single_icmp') else 4 * second + lane]}"
+            if profile_arm in ("single", "single_arp", "single_icmp"):
+                src_idx = sources[0]
+            elif arm in CHALLENGE_RAMP_SPECS:
+                src_idx = sources[lane % 2]
+            else:
+                src_idx = sources[4 * second + lane]
+            ip = f"192.168.10.{src_idx}"
             item_dict = dict(second=second, offset_us=offset, span_us=span,
                              ip=ip, port=port, size=size, packets=packets,
                              unreachable=arm == "icmpunreach", arp_reply=arm == "arpreply")
@@ -207,10 +229,11 @@ def syn_schedule(arm, job):
     items = []
     phase = job["phase_seconds"]
     lanes = job["sources"]
-    packets = job["pps"] // lanes
     rng = random.Random(job.get("seed", 1001))
     active_seconds = range(2, phase - 4) if phase >= 10 else range(phase)
     for second in active_seconds:
+        sec_pps = CHALLENGE_SYN_RAMP[arm][(second - 2) // 6] if arm in CHALLENGE_SYN_RAMP else job["pps"]
+        packets = sec_pps // lanes
         for lane in range(lanes):
             port = SYN_SWEEP_PORTS[(second + lane) % len(SYN_SWEEP_PORTS)] if arm in ("synsweep", "synjitter") else 8080
             if arm == "synjitter":
@@ -268,13 +291,13 @@ def syn_frame(item, job, template, checksum):
 
 
 def reflector_indices(arm):
-    return (1,) if arm in ("dns", "dnsa") else (0, 1, 2, 3)
+    return (1,) if arm in ("dns", "dnsa", *CHALLENGE_DNS_ARMS) else (0, 1, 2, 3)
 
 
 def workload_schedule(job):
     arm = job.get("arm") or job["id"].rsplit("-", 1)[1]
     arm = MORE_ARMS.get(arm, arm)
-    return (syn_schedule(arm, job) if arm in (*SYN_ARMS, *EXTENDED_SYN_ARMS, *SUPPLEMENTAL_SYN_ARMS)
+    return (syn_schedule(arm, job) if arm in (*SYN_ARMS, *EXTENDED_SYN_ARMS, *SUPPLEMENTAL_SYN_ARMS, *CHALLENGE_SYN_RAMP)
             else schedule(arm, job["seed"], job.get("pps", 16000)))
 
 

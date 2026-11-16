@@ -118,11 +118,21 @@ class QuantizedMLP:
         self.ablate_mask = ablate_mask
 
     @classmethod
-    def from_sklearn(cls, X_train: np.ndarray, y_train: np.ndarray, ablate_mask: bool = True, seed: int = 42) -> "QuantizedMLP":
+    def from_sklearn(
+        cls,
+        X_train: np.ndarray,
+        y_train: np.ndarray,
+        ablate_mask: bool = True,
+        seed: int = 42,
+        hidden: int = 8,
+        alpha: float = 1e-2,
+        learning_rate_init: float = 0.01,
+        zero_feats: Optional[set] = None,
+    ) -> "QuantizedMLP":
+        zero_set = set(zero_feats) if zero_feats is not None else ({9, 10} if ablate_mask else set())
         X = X_train.astype(np.float64).copy()
-        if ablate_mask:
-            X[:, 9] = 0.0
-            X[:, 10] = 0.0
+        for zi in zero_set:
+            X[:, zi] = 0.0
 
         # Per-feature max scaling into [0, 1] represented in Q14:
         # x_q14 = (x * scale_q14[i]) >> 14, where scale_q14[i] = round(16384 * 1024 / max_val)
@@ -130,7 +140,7 @@ class QuantizedMLP:
         max_vals = np.max(X, axis=0)
         scale_q14 = []
         for i in range(13):
-            if ablate_mask and i in (9, 10):
+            if i in zero_set:
                 scale_q14.append(0)
             elif max_vals[i] <= 0:
                 scale_q14.append(0)
@@ -158,11 +168,11 @@ class QuantizedMLP:
             y_fit = y_train
 
         mlp = MLPClassifier(
-            hidden_layer_sizes=(8,),
+            hidden_layer_sizes=(hidden,),
             activation="relu",
             solver="adam",
-            alpha=1e-2,
-            learning_rate_init=0.01,
+            alpha=alpha,
+            learning_rate_init=learning_rate_init,
             max_iter=600,
             random_state=seed,
         )
@@ -172,24 +182,24 @@ class QuantizedMLP:
         # In float: h = ReLU( (X_q_int / 1024) @ W1 + b1 )
         # Let W1_q14 = round(W1 * 16), B1_q14 = round(b1 * 16384):
         # Then X_q_int @ W1_q14 = (1024 * X_norm) @ (16 * W1) = 16384 * (X_norm @ W1)!
-        W1 = mlp.coefs_[0]   # shape (13, 8)
-        b1 = mlp.intercepts_[0]  # shape (8,)
-        W2 = mlp.coefs_[1][:, 0]  # shape (8,)
+        W1 = mlp.coefs_[0]   # shape (13, hidden)
+        b1 = mlp.intercepts_[0]  # shape (hidden,)
+        W2 = mlp.coefs_[1][:, 0]  # shape (hidden,)
         b2 = mlp.intercepts_[1][0]
 
         w1_q14 = []
         b1_q14 = []
-        for h in range(8):
+        for h in range(hidden):
             row = []
             for i in range(13):
-                if ablate_mask and i in (9, 10):
+                if i in zero_set:
                     row.append(0)
                 else:
                     row.append(int(round(float(W1[i, h]) * 16.0)))
             w1_q14.append(row)
             b1_q14.append(int(round(float(b1[h]) * float(Q14_ONE))))
 
-        w2_q14 = [int(round(float(W2[h]) * float(Q14_ONE))) for h in range(8)]
+        w2_q14 = [int(round(float(W2[h]) * float(Q14_ONE))) for h in range(hidden)]
         b2_q14 = int(round(float(b2) * float(Q14_ONE)))
 
         qmlp = cls(scale_q14, w1_q14, b1_q14, w2_q14, b2_q14, ablate_mask=ablate_mask)
@@ -231,7 +241,7 @@ class QuantizedMLP:
             xq[i] = (val * self.scale_q14[i]) >> 14
 
         score = self.b2_q14
-        for h in range(8):
+        for h in range(len(self.w2_q14)):
             acc = self.b1_q14[h]
             w_row = self.w1_q14[h]
             for i in range(13):
@@ -311,104 +321,126 @@ def train_models_for_class(
     y: np.ndarray,
     ablate: bool = True,
     seed: int = 42,
+    dt_params: Optional[dict] = None,
+    rf_params: Optional[dict] = None,
+    mlp_params: Optional[dict] = None,
+    zero_feats: Optional[set] = None,
 ) -> Tuple[DecisionTreeClassifier, RandomForestClassifier, QuantizedMLP]:
-    feat_map = [0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 12] if ablate else list(range(13))
+    zero_set = set(zero_feats) if zero_feats is not None else ({9, 10} if ablate else set())
+    feat_map = [i for i in range(13) if i not in zero_set]
     X_sub = X[:, feat_map]
 
-    dt = DecisionTreeClassifier(
-        max_depth=5,
-        min_samples_leaf=5,
-        class_weight={0: 1, 1: 2},
-        random_state=seed,
-    )
+    dt_cfg = {"max_depth": 5, "min_samples_leaf": 5, "class_weight": {0: 1, 1: 2}}
+    if dt_params:
+        dt_cfg.update(dt_params)
+    dt = DecisionTreeClassifier(**dt_cfg, random_state=seed)
     dt.fit(X_sub, y)
     dt._feat_map = feat_map
 
-    rf = RandomForestClassifier(
-        n_estimators=5,
-        max_depth=5,
-        min_samples_leaf=4,
-        class_weight={0: 1, 1: 2},
-        random_state=seed,
-    )
+    rf_cfg = {"n_estimators": 5, "max_depth": 5, "min_samples_leaf": 4, "class_weight": {0: 1, 1: 2}}
+    if rf_params:
+        rf_cfg.update(rf_params)
+    rf = RandomForestClassifier(**rf_cfg, random_state=seed)
     rf.fit(X_sub, y)
     rf._feat_map = feat_map
     for est in rf.estimators_:
         est._feat_map = feat_map
 
-    mlp = QuantizedMLP.from_sklearn(X, y, ablate_mask=ablate, seed=seed)
+    mlp_cfg = {"hidden": 8, "alpha": 1e-2, "learning_rate_init": 0.01}
+    if mlp_params:
+        mlp_cfg.update(mlp_params)
+    mlp = QuantizedMLP.from_sklearn(
+        X, y,
+        ablate_mask=ablate,
+        seed=seed,
+        hidden=int(mlp_cfg["hidden"]),
+        alpha=float(mlp_cfg["alpha"]),
+        learning_rate_init=float(mlp_cfg["learning_rate_init"]),
+        zero_feats=zero_set,
+    )
     return dt, rf, mlp
 
 
-def evaluate_cv_and_holdout(rows: List[dict], ablate: bool) -> Tuple[dict, dict]:
+def evaluate_cv_and_holdout(
+    rows: List[dict],
+    ablate: bool,
+    dt_params: Optional[dict] = None,
+    rf_params: Optional[dict] = None,
+    mlp_params: Optional[dict] = None,
+    zero_feats: Optional[set] = None,
+) -> Tuple[dict, dict]:
     """
     Runs:
-      1. 5-fold StratifiedGroupKFold (grouped by job/arm) per class (0..4)
-      2. Dynamic cross-campaign (or cross-seed fallback) generalization holdout
-      3. Final production model training on all data
+      1. Grouped CV (StratifiedGroupKFold grouped by base arm) strictly on train seed (1001)
+      2. Locked cross-seed holdout evaluation (train on seed 1001 -> test on seed 2002)
+      3. Final exported model training strictly on train seed (1001) so holdout stays uncontaminated
     """
     cv_summary = {}
     final_models = {}
+    zero_set = set(zero_feats) if zero_feats is not None else ({9, 10} if ablate else set())
 
     for k in range(C_N):
         k_rows = [r for r in rows if r["cls"] == k]
         X = np.array([r["enc"] for r in k_rows], dtype=np.int64)
         y = np.array([r["y"] for r in k_rows], dtype=int)
         groups = np.array([r["arm"] for r in k_rows])
-        campaigns = np.array([r["campaign"] for r in k_rows])
+        seeds = np.array([r.get("seed", 0) for r in k_rows])
 
-        if ablate:
-            X[:, 9] = 0
-            X[:, 10] = 0
+        for zi in zero_set:
+            X[:, zi] = 0
 
-        # 1. 5-Fold StratifiedGroupKFold grouped by arm
-        sgkf = StratifiedGroupKFold(n_splits=5)
-        oof_preds = {"DT": np.zeros_like(y), "RF": np.zeros_like(y), "MLP": np.zeros_like(y)}
-        for train_idx, val_idx in sgkf.split(X, y, groups):
-            dt, rf, mlp = train_models_for_class(X[train_idx], y[train_idx], ablate=ablate)
-            oof_preds["DT"][val_idx] = eval_sklearn_tree_int(dt, X[val_idx])
-            oof_preds["RF"][val_idx] = eval_sklearn_rf_int(rf, X[val_idx])
-            oof_preds["MLP"][val_idx] = mlp.predict(X[val_idx])
-
-        # 2. Dynamic Cross-Campaign Holdout (train on earlier campaigns, test on latest; fallback to seed split)
-        uniq_campaigns = sorted(set(campaigns.tolist()))
-        if len(uniq_campaigns) >= 2:
-            test_camp = uniq_campaigns[-1]
-            tr_mask = campaigns != test_camp
-            te_mask = campaigns == test_camp
+        uniq_seeds = sorted(set(seeds.tolist()))
+        if len(uniq_seeds) >= 2:
+            tr_mask = seeds == uniq_seeds[0]
+            te_mask = seeds == uniq_seeds[-1]
         else:
-            seeds = np.array([r.get("seed", 0) for r in k_rows])
-            uniq_seeds = sorted(set(seeds.tolist()))
-            if len(uniq_seeds) >= 2:
-                test_seed = uniq_seeds[-1]
-                tr_mask = seeds != test_seed
-                te_mask = seeds == test_seed
-            else:
-                tr_mask = np.zeros(len(y), dtype=bool)
-                te_mask = np.zeros(len(y), dtype=bool)
-        holdout_metrics = {}
-        if np.any(tr_mask) and np.any(te_mask):
-            dt_h, rf_h, mlp_h = train_models_for_class(X[tr_mask], y[tr_mask], ablate=ablate)
-            holdout_metrics["DT"] = compute_binary_metrics(y[te_mask], eval_sklearn_tree_int(dt_h, X[te_mask]))
-            holdout_metrics["RF"] = compute_binary_metrics(y[te_mask], eval_sklearn_rf_int(rf_h, X[te_mask]))
-            holdout_metrics["MLP"] = compute_binary_metrics(y[te_mask], mlp_h.predict(X[te_mask]))
+            tr_mask = np.ones(len(y), dtype=bool)
+            te_mask = np.zeros(len(y), dtype=bool)
 
-        # 3. Fit final production models on full dataset
-        dt_f, rf_f, mlp_f = train_models_for_class(X, y, ablate=ablate)
+        X_tr, y_tr, g_tr = X[tr_mask], y[tr_mask], groups[tr_mask]
+
+        # 1. Grouped CV strictly within train split (grouped by arm)
+        n_pos_groups = len(set(g_tr[y_tr == 1].tolist()))
+        n_splits = max(2, min(5, n_pos_groups))
+        sgkf = StratifiedGroupKFold(n_splits=n_splits)
+        oof_preds = {"DT": np.zeros_like(y_tr), "RF": np.zeros_like(y_tr), "MLP": np.zeros_like(y_tr)}
+        for train_idx, val_idx in sgkf.split(X_tr, y_tr, g_tr):
+            dt, rf, mlp = train_models_for_class(
+                X_tr[train_idx], y_tr[train_idx],
+                ablate=ablate, dt_params=dt_params, rf_params=rf_params, mlp_params=mlp_params, zero_feats=zero_set,
+            )
+            oof_preds["DT"][val_idx] = eval_sklearn_tree_int(dt, X_tr[val_idx])
+            oof_preds["RF"][val_idx] = eval_sklearn_rf_int(rf, X_tr[val_idx])
+            oof_preds["MLP"][val_idx] = mlp.predict(X_tr[val_idx])
+
+        # 2. Train once on seed 1001 and evaluate on locked seed 2002 holdout
+        dt_f, rf_f, mlp_f = train_models_for_class(
+            X_tr, y_tr,
+            ablate=ablate, dt_params=dt_params, rf_params=rf_params, mlp_params=mlp_params, zero_feats=zero_set,
+        )
+        holdout_metrics = {}
+        if np.any(te_mask):
+            holdout_metrics["DT"] = compute_binary_metrics(y[te_mask], eval_sklearn_tree_int(dt_f, X[te_mask]))
+            holdout_metrics["RF"] = compute_binary_metrics(y[te_mask], eval_sklearn_rf_int(rf_f, X[te_mask]))
+            holdout_metrics["MLP"] = compute_binary_metrics(y[te_mask], mlp_f.predict(X[te_mask]))
+
         final_models[k] = {"DT": dt_f, "RF": rf_f, "MLP": mlp_f}
 
         cv_summary[CLS_NAMES[k]] = {
             "samples": int(len(y)),
+            "train_samples": int(np.sum(tr_mask)),
+            "holdout_samples": int(np.sum(te_mask)),
             "attack_samples": int(np.sum(y == 1)),
             "normal_samples": int(np.sum(y == 0)),
+            "cv_splits": int(n_splits),
             "grouped_5fold_cv": {
-                m: compute_binary_metrics(y, oof_preds[m]) for m in ("DT", "RF", "MLP")
+                m: compute_binary_metrics(y_tr, oof_preds[m]) for m in ("DT", "RF", "MLP")
             },
             "cross_campaign_holdout_1001_to_2002": holdout_metrics,
             "full_fit": {
-                "DT": compute_binary_metrics(y, eval_sklearn_tree_int(dt_f, X)),
-                "RF": compute_binary_metrics(y, eval_sklearn_rf_int(rf_f, X)),
-                "MLP": compute_binary_metrics(y, mlp_f.predict(X)),
+                "DT": compute_binary_metrics(y_tr, eval_sklearn_tree_int(dt_f, X_tr)),
+                "RF": compute_binary_metrics(y_tr, eval_sklearn_rf_int(rf_f, X_tr)),
+                "MLP": compute_binary_metrics(y_tr, mlp_f.predict(X_tr)),
             },
         }
 
@@ -550,10 +582,11 @@ def render_mlp_c(mlp: QuantizedMLP, cls_idx: int) -> str:
         "{",
     ]
     # Emit active scaled inputs that actually appear with non-zero weight in at least one active neuron
+    hidden = len(mlp.w2_q14)
     active_feats = [
         i for i in range(13)
         if mlp.scale_q14[i] != 0
-        and any(mlp.w2_q14[h] != 0 and mlp.w1_q14[h][i] != 0 for h in range(8))
+        and any(mlp.w2_q14[h] != 0 and mlp.w1_q14[h][i] != 0 for h in range(hidden))
     ]
     if not active_feats:
         lines.append("\t(void)x;")
@@ -565,7 +598,7 @@ def render_mlp_c(mlp: QuantizedMLP, cls_idx: int) -> str:
         lines.append(f"\t__s64 x{i} = ((__s64)x->f[{i}] * {mlp.scale_q14[i]}LL) >> 14;")
 
     lines.append(f"\t__s64 score = {mlp.b2_q14}LL;")
-    for h in range(8):
+    for h in range(hidden):
         if mlp.w2_q14[h] == 0:
             continue
         terms = [f"{mlp.b1_q14[h]}LL"]

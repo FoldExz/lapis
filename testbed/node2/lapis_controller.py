@@ -27,7 +27,7 @@ HOST_RE = re.compile(r"[A-Za-z0-9_.@-]{1,64}")
 PATH_RE = re.compile(r"/[A-Za-z0-9_./+-]{1,200}")
 IFACE_RE = re.compile(r"[A-Za-z0-9_.-]{1,15}")
 MAC_RE = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
-DNS_FAMILY = set(suite.DNS_ARMS)
+DNS_FAMILY = set((*suite.DNS_ARMS, *suite.CHALLENGE_DNS_ARMS))
 
 
 class Runner:
@@ -93,7 +93,7 @@ def validate_cfg(cfg):
 
 def arm_kind(job):
     arm = suite.MORE_ARMS.get(job["arm"], job["arm"])
-    if arm in (*suite.CONTROLS, *suite.SUPPLEMENTAL_CONTROLS):
+    if arm in (*suite.CONTROLS, *suite.SUPPLEMENTAL_CONTROLS, *suite.CHALLENGE_CONTROLS):
         return "control"
     return "dns" if arm in DNS_FAMILY else "stimulus"
 

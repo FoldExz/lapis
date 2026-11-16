@@ -106,16 +106,35 @@ class QuantizedMulticlassMLP:
         self.b1_q14 = list(b1_q14)
 
     @classmethod
-    def from_sklearn(cls, X_train: np.ndarray, y_train: np.ndarray, hidden: int = 16, seed: int = 42) -> "QuantizedMulticlassMLP":
+    def from_sklearn(
+        cls,
+        X_train: np.ndarray,
+        y_train: np.ndarray,
+        hidden: int = 16,
+        alpha: float = 1e-3,
+        learning_rate_init: float = 0.008,
+        zero_feats: set = None,
+        seed: int = 42,
+    ) -> "QuantizedMulticlassMLP":
+        zero_set = set(zero_feats) if zero_feats else set()
+        X_use = X_train.astype(np.int64).copy()
+        for zi in zero_set:
+            X_use[:, zi] = 0
+
         # Clip extreme 99.9th percentile values (e.g. byte_rate up to 1e8) so int64 * Q14 never overflows int32
         clip_max = []
         mean_int = []
         scale_q14 = []
-        X_clamped = np.zeros_like(X_train, dtype=np.int64)
+        X_clamped = np.zeros_like(X_use, dtype=np.int64)
         for i in range(9):
-            cmax = max(1, int(np.percentile(X_train[:, i], 99.9)))
+            if i in zero_set:
+                clip_max.append(1)
+                mean_int.append(0)
+                scale_q14.append(0)
+                continue
+            cmax = max(1, int(np.percentile(X_use[:, i], 99.9)))
             clip_max.append(cmax)
-            col = np.minimum(X_train[:, i], cmax)
+            col = np.minimum(X_use[:, i], cmax)
             X_clamped[:, i] = col
             m = int(round(float(np.mean(col))))
             s = max(1.0, float(np.std(col)))
@@ -152,8 +171,8 @@ class QuantizedMulticlassMLP:
             hidden_layer_sizes=(hidden,),
             activation="relu",
             solver="adam",
-            alpha=1e-3,
-            learning_rate_init=0.008,
+            alpha=alpha,
+            learning_rate_init=learning_rate_init,
             max_iter=200,
             early_stopping=True,
             n_iter_no_change=10,
@@ -510,11 +529,24 @@ def certify_ebpf_verifier(hdr_path: pathlib.Path, model_tag: str) -> dict:
         return {"bpf_compile_pass": True, "verifier_pass": proc.returncode == 0, "raw_output": combined[-500:]}
 
 
-def evaluate_dataset_suite(df: pd.DataFrame, name: str, split_npz_path: pathlib.Path = None) -> Tuple[dict, dict]:
+def evaluate_dataset_suite(
+    df: pd.DataFrame,
+    name: str,
+    split_npz_path: pathlib.Path = None,
+    dt_params: dict = None,
+    rf_params: dict = None,
+    mlp_params: dict = None,
+    zero_feats: set = None,
+) -> Tuple[dict, dict]:
+    zero_set = set(zero_feats) if zero_feats else set()
     X = np.round(df[FEATURE_COLS].values).astype(np.int64)
+    for zi in zero_set:
+        X[:, zi] = 0
     y = df["label"].values.astype(int)
 
-    if "scenario_id" in df.columns:
+    if "arm" in df.columns:
+        groups = df["arm"].astype(str).str.removeprefix("calibrate_").values
+    elif "scenario_id" in df.columns:
         t_col = df["timestamp_sec"].values.astype(int) if "timestamp_sec" in df.columns else np.arange(len(df))
         s_col = df["scenario_id"].astype(str).values
         groups = np.array([f"{s}_{t // 60}" for s, t in zip(s_col, t_col)])
@@ -525,11 +557,19 @@ def evaluate_dataset_suite(df: pd.DataFrame, name: str, split_npz_path: pathlib.
     else:
         groups = np.array([f"c{y[i]}_{i // 60}" for i in range(len(df))])
 
-    # 80/20 temporal split: use split_locked_temporal.npz if provided, else per-(label, scenario) 80/20
+    # Locked split:
+    # - Academic dataset: use split_locked_temporal.npz
+    # - Testbed campaign dataset: train on seed 1001, lock holdout on seed 2002
     train_mask = np.zeros(len(df), dtype=bool)
+    multi_seed = False
     if split_npz_path is not None and split_npz_path.exists():
         sp = np.load(split_npz_path)
         train_mask[sp["train_idx"]] = True
+    elif "seed" in df.columns and df["seed"].nunique() >= 2:
+        seeds = df["seed"].values
+        uniq_seeds = sorted(df["seed"].unique().tolist())
+        train_mask = seeds == uniq_seeds[0]
+        multi_seed = True
     else:
         grp_col = "scenario_id" if "scenario_id" in df.columns else ("pcap_source" if "pcap_source" in df.columns else "label")
         for _, grp in df.groupby(["label", grp_col], sort=False):
@@ -541,27 +581,53 @@ def evaluate_dataset_suite(df: pd.DataFrame, name: str, split_npz_path: pathlib.
     X_tr, y_tr, g_tr = X[train_mask], y[train_mask], groups[train_mask]
     X_te, y_te = X[test_mask], y[test_mask]
 
-    # 5-fold StratifiedGroupKFold on train split
-    sgkf = StratifiedGroupKFold(n_splits=5)
+    dt_cfg = {"max_depth": 9, "min_samples_leaf": 5, "class_weight": "balanced"}
+    if dt_params:
+        dt_cfg.update(dt_params)
+    rf_cfg = {"n_estimators": 5, "max_depth": 8, "min_samples_leaf": 5, "class_weight": "balanced"}
+    if rf_params:
+        rf_cfg.update(rf_params)
+    mlp_cfg = {"hidden": 16, "alpha": 1e-3, "learning_rate_init": 0.008}
+    if mlp_params:
+        mlp_cfg.update(mlp_params)
+
+    # Grouped CV strictly on train split
+    min_cls_arms = min(len(set(g_tr[y_tr == c].tolist())) for c in range(6) if np.any(y_tr == c))
+    n_splits = max(2, min(5, min_cls_arms))
+    sgkf = StratifiedGroupKFold(n_splits=n_splits)
     oof = {"DT": np.zeros_like(y_tr), "RF": np.zeros_like(y_tr), "MLP": np.zeros_like(y_tr)}
     for tr_i, val_i in sgkf.split(X_tr, y_tr, g_tr):
-        dt = DecisionTreeClassifier(max_depth=9, min_samples_leaf=5, class_weight="balanced", random_state=42)
+        dt = DecisionTreeClassifier(**dt_cfg, random_state=42)
         dt.fit(X_tr[tr_i], y_tr[tr_i])
         oof["DT"][val_i] = eval_tree_mc_int(dt, X_tr[val_i])
 
-        rf = RandomForestClassifier(n_estimators=5, max_depth=8, min_samples_leaf=5, class_weight="balanced", random_state=42)
+        rf = RandomForestClassifier(**rf_cfg, random_state=42)
         rf.fit(X_tr[tr_i], y_tr[tr_i])
         oof["RF"][val_i] = eval_rf_mc_int(rf, X_tr[val_i])
 
-        mlp = QuantizedMulticlassMLP.from_sklearn(X_tr[tr_i], y_tr[tr_i], hidden=16, seed=42)
+        mlp = QuantizedMulticlassMLP.from_sklearn(
+            X_tr[tr_i], y_tr[tr_i],
+            hidden=int(mlp_cfg["hidden"]),
+            alpha=float(mlp_cfg["alpha"]),
+            learning_rate_init=float(mlp_cfg["learning_rate_init"]),
+            zero_feats=zero_set,
+            seed=42,
+        )
         oof["MLP"][val_i] = mlp.predict(X_tr[val_i])
 
-    # Fit on 80% train and evaluate on 20% locked temporal holdout
-    dt_h = DecisionTreeClassifier(max_depth=9, min_samples_leaf=5, class_weight="balanced", random_state=42)
+    # Fit on train split and evaluate once on locked holdout
+    dt_h = DecisionTreeClassifier(**dt_cfg, random_state=42)
     dt_h.fit(X_tr, y_tr)
-    rf_h = RandomForestClassifier(n_estimators=5, max_depth=8, min_samples_leaf=5, class_weight="balanced", random_state=42)
+    rf_h = RandomForestClassifier(**rf_cfg, random_state=42)
     rf_h.fit(X_tr, y_tr)
-    mlp_h = QuantizedMulticlassMLP.from_sklearn(X_tr, y_tr, hidden=16, seed=42)
+    mlp_h = QuantizedMulticlassMLP.from_sklearn(
+        X_tr, y_tr,
+        hidden=int(mlp_cfg["hidden"]),
+        alpha=float(mlp_cfg["alpha"]),
+        learning_rate_init=float(mlp_cfg["learning_rate_init"]),
+        zero_feats=zero_set,
+        seed=42,
+    )
 
     holdout_res = {
         "DT": compute_mc_metrics(y_te, eval_tree_mc_int(dt_h, X_te)),
@@ -569,21 +635,32 @@ def evaluate_dataset_suite(df: pd.DataFrame, name: str, split_npz_path: pathlib.
         "MLP": compute_mc_metrics(y_te, mlp_h.predict(X_te)),
     }
 
-    # Fit final models on 100% of dataset
-    dt_f = DecisionTreeClassifier(max_depth=9, min_samples_leaf=5, class_weight="balanced", random_state=42)
-    dt_f.fit(X, y)
-    rf_f = RandomForestClassifier(n_estimators=5, max_depth=8, min_samples_leaf=5, class_weight="balanced", random_state=42)
-    rf_f.fit(X, y)
-    mlp_f = QuantizedMulticlassMLP.from_sklearn(X, y, hidden=16, seed=42)
+    # For multi-seed testbed campaign, export train-seed models so holdout seed 2002 stays uncontaminated.
+    if multi_seed:
+        dt_f, rf_f, mlp_f = dt_h, rf_h, mlp_h
+    else:
+        dt_f = DecisionTreeClassifier(**dt_cfg, random_state=42)
+        dt_f.fit(X, y)
+        rf_f = RandomForestClassifier(**rf_cfg, random_state=42)
+        rf_f.fit(X, y)
+        mlp_f = QuantizedMulticlassMLP.from_sklearn(
+            X, y,
+            hidden=int(mlp_cfg["hidden"]),
+            alpha=float(mlp_cfg["alpha"]),
+            learning_rate_init=float(mlp_cfg["learning_rate_init"]),
+            zero_feats=zero_set,
+            seed=42,
+        )
 
     summary = {
         "dataset_name": name,
         "total_windows": int(len(df)),
         "train_windows": int(np.sum(train_mask)),
         "test_windows": int(np.sum(test_mask)),
+        "cv_splits": int(n_splits),
         "class_distribution": {CLASS_NAMES[c]: int(np.sum(y == c)) for c in range(6)},
         "cv_5fold_grouped": {m: compute_mc_metrics(y_tr, oof[m]) for m in ("DT", "RF", "MLP")},
-        "temporal_holdout_20pct": holdout_res,
+        "holdout": holdout_res,
     }
     models = {"DT": dt_f, "RF": rf_f, "MLP": mlp_f, "X_sample": X[:min(len(X), 5000)]}
     return summary, models
@@ -622,24 +699,23 @@ def main() -> int:
 
     reports = {"campaign_pcap_dataset": sum_camp}
 
-    # Evaluate strict cross-campaign or cross-seed holdout (zero run overlap between train & test)
-    if "scenario_id" in df_camp.columns:
+    # Evaluate strict cross-seed (or cross-campaign fallback) holdout (zero run overlap between train & test)
+    holdout_mask = None
+    split_desc = None
+    if "seed" in df_camp.columns and df_camp["seed"].nunique() >= 2:
+        seeds = df_camp["seed"].values
+        uniq_seeds = sorted(df_camp["seed"].unique().tolist())
+        test_seed = uniq_seeds[-1]
+        holdout_mask = seeds == test_seed
+        split_desc = f"cross_seed (test_seed={test_seed})"
+    elif "scenario_id" in df_camp.columns:
         campaigns = df_camp["scenario_id"].astype(str).str.split("/").str[0].values
         uniq_camps = sorted(set(campaigns.tolist()))
-        holdout_mask = None
-        split_desc = None
         if len(uniq_camps) >= 2:
             test_camp = uniq_camps[-1]
             holdout_mask = campaigns == test_camp
             split_desc = f"cross_campaign (test={test_camp})"
-        elif "seed" in df_camp.columns:
-            seeds = df_camp["seed"].values
-            uniq_seeds = sorted(set(seeds.tolist()))
-            if len(uniq_seeds) >= 2:
-                test_seed = uniq_seeds[-1]
-                holdout_mask = seeds == test_seed
-                split_desc = f"cross_seed (test_seed={test_seed})"
-        if holdout_mask is not None and np.any(~holdout_mask) and np.any(holdout_mask):
+    if holdout_mask is not None and np.any(~holdout_mask) and np.any(holdout_mask):
             Xc = np.round(df_camp[FEATURE_COLS].values).astype(np.int64)
             yc = df_camp["label"].values.astype(int)
             trc = ~holdout_mask

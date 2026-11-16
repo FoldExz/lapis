@@ -30,9 +30,21 @@ BASELINE_DIGESTS = {
     ),
 }
 
+# Frozen from commit a9843dd (all 41 arms = 36 baseline + 5 supplemental).
+FULL41_DIGESTS = {
+    1001: (
+        "37d3e53b9a1746ff8bd65087dac28a95b3c27db53074382f8b64aadf206b3f44",
+        "27837d3ead621f5edf2194456d34c96ef66874f48aa1d377c2fbf3b897f947da",
+    ),
+    2002: (
+        "635354cf9be654411f932afe44d1e0d04bf98516c42239ff063b9ad080ba081c",
+        "80bcced43076bfcd19e5b473126d95f1a1bc6bea1a456d7482c137f26ce103c2",
+    ),
+}
 
-def _seed_trace_digests(seed: int):
-    jobs = lc.build_lapis_jobs(seed=seed)
+
+def _seed_trace_digests(seed: int, include_supplemental: bool = False):
+    jobs = lc.build_lapis_jobs(seed=seed, include_supplemental=include_supplemental)
     arm_traces = []
     for j in jobs:
         bcfg = ng.build_benign_cfg(j)
@@ -65,9 +77,40 @@ def _seed_trace_digests(seed: int):
 class SupplementalDeterminismTest(unittest.TestCase):
     def test_baseline_36_arms_identical_to_5c36d70(self):
         for seed, expected in BASELINE_DIGESTS.items():
-            jobs, jobs_sha, arms_sha = _seed_trace_digests(seed)
+            jobs, jobs_sha, arms_sha = _seed_trace_digests(seed, include_supplemental=False)
             self.assertEqual(len(jobs), 36)
             self.assertEqual((jobs_sha, arms_sha), expected, f"seed {seed} baseline drifted")
+
+    def test_all_41_arms_identical_to_a9843dd(self):
+        for seed, expected in FULL41_DIGESTS.items():
+            jobs, jobs_sha, arms_sha = _seed_trace_digests(seed, include_supplemental=True)
+            self.assertEqual(len(jobs), 41)
+            self.assertEqual((jobs_sha, arms_sha), expected, f"seed {seed} 41-arm snapshot drifted")
+
+    def test_challenge_arms_valid_and_ramped(self):
+        cjobs = lc.build_challenge_jobs(seed=3003, enforce=False)
+        self.assertEqual([j["arm"] for j in cjobs], list(ap.CHALLENGE_ARMS))
+        for job in cjobs:
+            ng.validate_job(job)
+            arm = job["arm"]
+            if arm == "chal_benign_busy":
+                self.assertEqual(ctrl.arm_kind(job), "control")
+                with self.assertRaises(ValueError):
+                    ng.plan_items(job)
+            elif arm == "chal_dns_ramp":
+                self.assertEqual(ctrl.arm_kind(job), "dns")
+                plan = ng.dns_segment_plan(arm, job["pps"], job["phase_seconds"])
+                self.assertEqual([r for _, r, _ in plan], [24, 48, 96, 160])
+            else:
+                self.assertEqual(ctrl.arm_kind(job), "stimulus")
+                _, items = ng.plan_items(job)
+                by_sec = {}
+                for it in items:
+                    by_sec[it["second"]] = by_sec.get(it["second"], 0) + it["packets"]
+                expected_steps = ap.CHALLENGE_SYN_RAMP[arm] if arm in ap.CHALLENGE_SYN_RAMP else ap.CHALLENGE_RAMP_SPECS[arm][1]
+                for idx, rate in enumerate(expected_steps):
+                    for s in range(2 + idx * 6, 8 + idx * 6):
+                        self.assertEqual(by_sec[s], rate, f"{arm} sec={s}")
 
     def test_supplemental_arms_valid_and_isolated(self):
         jobs = lc.build_supplemental_jobs(seed=1001, enforce=False)

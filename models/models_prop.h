@@ -7,85 +7,117 @@
 #include <linux/types.h>
 
 #define LAPIS_PROP_READY 1
-#define LAPIS_PROP_SHA   "d073c07916f8d3a7"
+#define LAPIS_PROP_SHA   "795c875f7c7c197a"
 
 static __inline__ __attribute__((always_inline)) int prop_dt_predict(const __u64 *features)
 {
     if (!features) return 0;
-    if (features[4] <= 127ULL) {
-        if (features[5] <= 39ULL) {
-            if (features[6] <= 76ULL) {
-                if (features[8] <= 13ULL) {
-                    return 0;
-                } else {
-                    if (features[2] <= 12ULL) {
-                        return 3;
+    if (features[3] <= 151ULL) {
+        if (features[4] <= 129ULL) {
+            if (features[2] <= 23ULL) {
+                if (features[6] <= 78ULL) {
+                    if (features[5] <= 39ULL) {
+                        if (features[2] <= 13ULL) {
+                            return 0;
+                        } else {
+                            return 0;
+                        }
                     } else {
-                        return 1;
+                        return 2;
                     }
+                } else {
+                    return 5;
                 }
             } else {
-                return 5;
+                return 1;
             }
         } else {
-            return 2;
+            return 4;
         }
     } else {
-        return 4;
+        return 3;
     }
 }
 
 static __inline__ __attribute__((always_inline)) int prop_rf_tree_0(const __u64 *features)
 {
     if (!features) return 0;
-    if (features[2] <= 23ULL) {
-        if (features[5] <= 39ULL) {
-            if (features[4] <= 129ULL) {
-                if (features[7] <= 129ULL) {
-                    if (features[6] <= 16ULL) {
+    if (features[3] <= 151ULL) {
+        if (features[1] <= 91034ULL) {
+            if (features[1] <= 26319ULL) {
+                if (features[2] <= 13ULL) {
+                    return 0;
+                } else {
+                    if (features[1] <= 23010ULL) {
                         return 0;
                     } else {
-                        return 3;
+                        return 1;
+                    }
+                }
+            } else {
+                if (features[7] <= 183ULL) {
+                    if (features[6] <= 184ULL) {
+                        if (features[2] <= 60ULL) {
+                            return 1;
+                        } else {
+                            return 1;
+                        }
+                    } else {
+                        return 5;
                     }
                 } else {
-                    if (features[1] <= 118393ULL) {
-                        if (features[6] <= 75ULL) {
-                            if (features[7] <= 205ULL) {
-                                if (features[8] <= 14ULL) {
+                    if (features[2] <= 13ULL) {
+                        if (features[8] <= 13ULL) {
+                            if (features[4] <= 20ULL) {
+                                if (features[1] <= 31121ULL) {
                                     return 0;
                                 } else {
-                                    return 1;
+                                    return 0;
                                 }
                             } else {
                                 return 0;
                             }
                         } else {
-                            if (features[2] <= 0ULL) {
-                                return 5;
+                            if (features[0] <= 183ULL) {
+                                return 0;
                             } else {
-                                return 5;
+                                return 2;
                             }
                         }
                     } else {
-                        if (features[0] <= 2010ULL) {
-                            return 5;
+                        if (features[1] <= 48071ULL) {
+                            return 1;
                         } else {
-                            return 3;
+                            return 1;
                         }
                     }
                 }
-            } else {
-                if (features[5] <= 1ULL) {
-                    return 4;
+            }
+        } else {
+            if (features[5] <= 39ULL) {
+                if (features[1] <= 783267ULL) {
+                    if (features[8] <= 13ULL) {
+                        if (features[3] <= 24ULL) {
+                            if (features[6] <= 93ULL) {
+                                return 4;
+                            } else {
+                                return 5;
+                            }
+                        } else {
+                            return 0;
+                        }
+                    } else {
+                        return 4;
+                    }
                 } else {
                     return 4;
                 }
+            } else {
+                return 2;
             }
-        } else {
-            return 2;
         }
     } else {
-        return 1;
+        return 3;
     }
 }
 
@@ -93,56 +125,52 @@ static __inline__ __attribute__((always_inline)) int prop_rf_tree_1(const __u64 
 {
     if (!features) return 0;
     if (features[2] <= 23ULL) {
-        if (features[0] <= 1650ULL) {
-            if (features[6] <= 76ULL) {
-                if (features[8] <= 13ULL) {
-                    if (features[0] <= 599ULL) {
-                        if (features[4] <= 101ULL) {
+        if (features[0] <= 1682ULL) {
+            if (features[6] <= 114ULL) {
+                if (features[0] <= 149ULL) {
+                    if (features[3] <= 7ULL) {
+                        return 0;
+                    } else {
+                        if (features[4] <= 19ULL) {
                             return 0;
                         } else {
-                            return 4;
+                            return 0;
                         }
-                    } else {
-                        return 4;
                     }
                 } else {
-                    if (features[4] <= 96ULL) {
-                        if (features[5] <= 31ULL) {
-                            if (features[1] <= 43767ULL) {
+                    if (features[5] <= 39ULL) {
+                        if (features[3] <= 19ULL) {
+                            if (features[0] <= 297ULL) {
                                 return 1;
                             } else {
-                                return 3;
+                                return 4;
                             }
                         } else {
-                            return 2;
+                            if (features[6] <= 33ULL) {
+                                return 3;
+                            } else {
+                                return 0;
+                            }
                         }
                     } else {
-                        if (features[8] <= 14ULL) {
-                            return 4;
-                        } else {
-                            return 4;
-                        }
+                        return 2;
                     }
                 }
             } else {
-                if (features[8] <= 11ULL) {
-                    return 5;
-                } else {
-                    return 5;
-                }
+                return 5;
             }
         } else {
-            if (features[3] <= 1271ULL) {
-                if (features[4] <= 804ULL) {
-                    return 2;
+            if (features[1] <= 571375ULL) {
+                if (features[7] <= 157ULL) {
+                    return 3;
                 } else {
-                    return 4;
+                    return 3;
                 }
             } else {
-                if (features[3] <= 2621ULL) {
-                    return 3;
+                if (features[5] <= 1422ULL) {
+                    return 4;
                 } else {
-                    return 3;
+                    return 2;
                 }
             }
         }
@@ -154,122 +182,150 @@ static __inline__ __attribute__((always_inline)) int prop_rf_tree_1(const __u64 
 static __inline__ __attribute__((always_inline)) int prop_rf_tree_2(const __u64 *features)
 {
     if (!features) return 0;
-    if (features[6] <= 76ULL) {
-        if (features[2] <= 23ULL) {
-            if (features[4] <= 127ULL) {
-                if (features[8] <= 14ULL) {
-                    return 0;
-                } else {
-                    if (features[5] <= 32ULL) {
-                        if (features[7] <= 166ULL) {
-                            return 3;
+    if (features[4] <= 165ULL) {
+        if (features[3] <= 151ULL) {
+            if (features[6] <= 77ULL) {
+                if (features[2] <= 23ULL) {
+                    if (features[5] <= 39ULL) {
+                        if (features[7] <= 202ULL) {
+                            if (features[4] <= 19ULL) {
+                                return 0;
+                            } else {
+                                return 0;
+                            }
                         } else {
-                            return 3;
+                            return 0;
                         }
                     } else {
                         return 2;
                     }
+                } else {
+                    return 1;
                 }
             } else {
-                if (features[4] <= 186ULL) {
-                    return 4;
-                } else {
-                    return 4;
-                }
+                return 5;
             }
         } else {
-            return 1;
+            return 3;
         }
     } else {
-        return 5;
+        return 4;
     }
 }
 
 static __inline__ __attribute__((always_inline)) int prop_rf_tree_3(const __u64 *features)
 {
     if (!features) return 0;
-    if (features[5] <= 39ULL) {
-        if (features[8] <= 13ULL) {
-            if (features[6] <= 75ULL) {
-                if (features[4] <= 211ULL) {
-                    return 0;
-                } else {
-                    if (features[6] <= 18ULL) {
-                        return 4;
-                    } else {
-                        return 4;
-                    }
-                }
-            } else {
-                return 5;
-            }
-        } else {
-            if (features[3] <= 140ULL) {
-                if (features[4] <= 96ULL) {
-                    return 1;
-                } else {
-                    if (features[2] <= 0ULL) {
-                        return 4;
-                    } else {
-                        return 4;
-                    }
-                }
-            } else {
-                if (features[4] <= 19ULL) {
-                    return 3;
-                } else {
-                    return 3;
-                }
-            }
-        }
-    } else {
-        return 2;
-    }
-}
-
-static __inline__ __attribute__((always_inline)) int prop_rf_tree_4(const __u64 *features)
-{
-    if (!features) return 0;
-    if (features[6] <= 75ULL) {
-        if (features[5] <= 39ULL) {
-            if (features[2] <= 23ULL) {
-                if (features[3] <= 185ULL) {
-                    if (features[7] <= 310ULL) {
-                        if (features[3] <= 18ULL) {
-                            if (features[0] <= 172ULL) {
+    if (features[3] <= 294ULL) {
+        if (features[2] <= 23ULL) {
+            if (features[6] <= 77ULL) {
+                if (features[4] <= 129ULL) {
+                    if (features[5] <= 39ULL) {
+                        if (features[7] <= 202ULL) {
+                            if (features[2] <= 13ULL) {
                                 return 0;
                             } else {
-                                if (features[6] <= 24ULL) {
-                                    return 4;
+                                if (features[2] <= 16ULL) {
+                                    return 1;
                                 } else {
-                                    return 4;
+                                    return 0;
                                 }
                             }
                         } else {
                             return 0;
                         }
                     } else {
-                        if (features[0] <= 276ULL) {
-                            return 0;
+                        return 2;
+                    }
+                } else {
+                    return 4;
+                }
+            } else {
+                return 5;
+            }
+        } else {
+            return 1;
+        }
+    } else {
+        return 3;
+    }
+}
+
+static __inline__ __attribute__((always_inline)) int prop_rf_tree_4(const __u64 *features)
+{
+    if (!features) return 0;
+    if (features[7] <= 74ULL) {
+        if (features[8] <= 13ULL) {
+            if (features[3] <= 2035ULL) {
+                return 0;
+            } else {
+                return 3;
+            }
+        } else {
+            return 3;
+        }
+    } else {
+        if (features[1] <= 97425ULL) {
+            if (features[7] <= 180ULL) {
+                if (features[2] <= 20ULL) {
+                    if (features[0] <= 478ULL) {
+                        if (features[6] <= 151ULL) {
+                            return 2;
                         } else {
-                            return 4;
+                            return 5;
+                        }
+                    } else {
+                        if (features[3] <= 211ULL) {
+                            return 2;
+                        } else {
+                            return 3;
                         }
                     }
                 } else {
-                    if (features[2] <= 0ULL) {
-                        return 3;
+                    return 1;
+                }
+            } else {
+                if (features[2] <= 23ULL) {
+                    if (features[2] <= 15ULL) {
+                        if (features[5] <= 39ULL) {
+                            if (features[3] <= 34ULL) {
+                                if (features[7] <= 311ULL) {
+                                    return 0;
+                                } else {
+                                    return 0;
+                                }
+                            } else {
+                                return 0;
+                            }
+                        } else {
+                            return 2;
+                        }
+                    } else {
+                        return 0;
+                    }
+                } else {
+                    return 1;
+                }
+            }
+        } else {
+            if (features[4] <= 129ULL) {
+                if (features[5] <= 46ULL) {
+                    if (features[0] <= 2044ULL) {
+                        if (features[5] <= 9ULL) {
+                            return 5;
+                        } else {
+                            return 0;
+                        }
                     } else {
                         return 3;
                     }
+                } else {
+                    return 2;
                 }
             } else {
-                return 1;
+                return 4;
             }
-        } else {
-            return 2;
         }
-    } else {
-        return 5;
     }
 }
 
@@ -289,36 +345,32 @@ static __inline__ __attribute__((always_inline)) int prop_rf_predict(const __u64
     return best_c;
 }
 
-static const __u64 PROP_MLP_CLIP_MAX[9] = {7886ULL, 7374681ULL, 601ULL, 6409ULL, 7786ULL, 3587ULL, 1022ULL, 1012ULL, 21ULL};
-static const __s64 PROP_MLP_MEAN[9]     = {1745LL, 525107LL, 43LL, 854LL, 580LL, 92LL, 102LL, 316LL, 17LL};
-static const __s64 PROP_MLP_SCALE[9]    = {9285LL, 19LL, 148295LL, 9959LL, 12426LL, 46767LL, 77410LL, 67756LL, 4684203LL};
-static const __s64 PROP_MLP_B0[16]     = {2700LL, 6564LL, -1369LL, 9792LL, -5349LL, -1171LL, 16365LL, -4193LL, 3809LL, 9857LL, 7728LL, -7052LL, 11822LL, 3599LL, 4815LL, 4097LL};
-static const __s64 PROP_MLP_W0[16][9]  = {
-    {-9LL, -11LL, -25LL, -5LL, -15LL, 18LL, 9LL, 7LL, -17LL},
-    {5LL, 4LL, -2LL, -19LL, 8LL, -7LL, -17LL, 13LL, 6LL},
-    {0LL, 3LL, 4LL, 4LL, -1LL, 1LL, -6LL, 5LL, -5LL},
-    {-4LL, -1LL, -5LL, -2LL, 13LL, -22LL, -1LL, 13LL, -11LL},
-    {-6LL, 2LL, -7LL, 6LL, -6LL, 1LL, -28LL, 3LL, -5LL},
-    {1LL, -7LL, -9LL, 14LL, 3LL, -6LL, -1LL, -14LL, 3LL},
-    {-18LL, -14LL, 16LL, -9LL, -6LL, 10LL, -14LL, -1LL, 18LL},
-    {1LL, -1LL, -2LL, 2LL, -5LL, 4LL, 15LL, 7LL, -9LL},
-    {-4LL, -6LL, -22LL, -14LL, -13LL, 18LL, 11LL, 17LL, 10LL},
-    {-2LL, 5LL, -17LL, -13LL, 17LL, -7LL, -13LL, 13LL, 0LL},
-    {-15LL, -12LL, 4LL, -12LL, -3LL, -17LL, -15LL, -13LL, -9LL},
-    {11LL, 4LL, 2LL, -5LL, 10LL, 6LL, 5LL, -2LL, 5LL},
-    {11LL, -5LL, -15LL, 5LL, -3LL, -1LL, -13LL, -12LL, 10LL},
-    {0LL, -5LL, -5LL, 1LL, -6LL, 10LL, -21LL, 0LL, -11LL},
-    {2LL, -2LL, -15LL, 15LL, -4LL, 1LL, -12LL, -9LL, 9LL},
-    {-6LL, -7LL, -11LL, -5LL, -14LL, 8LL, 9LL, 10LL, 0LL}
+static const __u64 PROP_MLP_CLIP_MAX[9] = {7529ULL, 5592268ULL, 601ULL, 6409ULL, 7435ULL, 3319ULL, 1021ULL, 1012ULL, 23ULL};
+static const __s64 PROP_MLP_MEAN[9]     = {1637LL, 481138LL, 45LL, 792LL, 538LL, 100LL, 90LL, 302LL, 17LL};
+static const __s64 PROP_MLP_SCALE[9]    = {9499LL, 21LL, 141918LL, 10480LL, 12663LL, 44408LL, 82960LL, 70261LL, 4680277LL};
+static const __s64 PROP_MLP_B0[12]     = {-1143LL, -2702LL, 6638LL, -8668LL, 5815LL, 12561LL, 4345LL, 15631LL, 14028LL, -214LL, 7423LL, -526LL};
+static const __s64 PROP_MLP_W0[12][9]  = {
+    {-8LL, 2LL, 6LL, -12LL, -3LL, -10LL, -17LL, -8LL, -3LL},
+    {1LL, -11LL, 13LL, -13LL, -11LL, -15LL, -3LL, -11LL, 3LL},
+    {-1LL, -4LL, -16LL, -6LL, 9LL, 8LL, 12LL, 13LL, -7LL},
+    {4LL, -2LL, 4LL, 1LL, 9LL, 0LL, 1LL, -1LL, -4LL},
+    {-9LL, -10LL, -7LL, -5LL, 1LL, 2LL, 11LL, 10LL, -12LL},
+    {-9LL, 5LL, -22LL, -9LL, 13LL, -6LL, -20LL, 6LL, 1LL},
+    {-14LL, -6LL, 9LL, -12LL, -7LL, -14LL, 7LL, -11LL, -8LL},
+    {13LL, -10LL, -16LL, 15LL, 0LL, -1LL, -16LL, -4LL, 3LL},
+    {-1LL, 7LL, -3LL, -10LL, -1LL, -2LL, 2LL, 14LL, 7LL},
+    {-5LL, -11LL, 2LL, -6LL, -12LL, 19LL, -6LL, 1LL, 1LL},
+    {-8LL, -5LL, 4LL, -2LL, -16LL, 13LL, -12LL, 4LL, 3LL},
+    {3LL, -6LL, 15LL, -4LL, -6LL, -4LL, -6LL, -2LL, 1LL}
 };
-static const __s64 PROP_MLP_B1[6]       = {-27LL, 7459LL, -5263LL, -136LL, 6992LL, 11424LL};
-static const __s64 PROP_MLP_W1[6][16]  = {
-    {7578LL, -15613LL, -3521LL, 10388LL, -316LL, -11589LL, -7712LL, -16990LL, -23844LL, -4522LL, 8462LL, 4349LL, -6328LL, 12742LL, -23994LL, -3800LL},
-    {-11708LL, -2462LL, -681LL, -16701LL, -6710LL, -5593LL, 19970LL, 2643LL, -16118LL, -16339LL, 12021LL, 1399LL, -8547LL, -5070LL, -9635LL, -7223LL},
-    {8603LL, -8609LL, -1360LL, -16437LL, 5768LL, -2448LL, 12737LL, -7179LL, 12682LL, -5349LL, -18400LL, 5514LL, -4776LL, 14528LL, 100LL, 13831LL},
-    {-4656LL, -8490LL, -2281LL, -13844LL, 2927LL, 13048LL, -844LL, -5622LL, -3989LL, -3733LL, -4278LL, 1011LL, 12202LL, 5695LL, 15967LL, -8825LL},
-    {-16609LL, 16039LL, 346LL, 18499LL, 3591LL, -10867LL, 1898LL, -10823LL, -759LL, 11631LL, -6333LL, 8614LL, -946LL, 1842LL, 1191LL, -8737LL},
-    {14893LL, -15675LL, -5696LL, 8928LL, -16452LL, -5394LL, -20195LL, 15892LL, 3458LL, -1326LL, -8158LL, -3484LL, -14493LL, -14956LL, -647LL, 9933LL}
+static const __s64 PROP_MLP_B1[6]       = {980LL, 1046LL, -890LL, 5743LL, 2836LL, 9143LL};
+static const __s64 PROP_MLP_W1[6][12]  = {
+    {10451LL, -524LL, -14722LL, -6542LL, -1472LL, 13231LL, 6949LL, -3741LL, -11980LL, -3447LL, -6639LL, -448LL},
+    {16414LL, 16054LL, -14922LL, 6143LL, -16166LL, -17883LL, 10091LL, -9338LL, -8236LL, -2373LL, -3745LL, 9256LL},
+    {-7132LL, -18015LL, 1907LL, 5967LL, -1861LL, -1710LL, -12642LL, -7031LL, -99LL, 16378LL, 17299LL, -4855LL},
+    {-11938LL, -2948LL, -11510LL, -7783LL, -5626LL, -5595LL, -388LL, 15935LL, -16902LL, -10367LL, 2413LL, -1686LL},
+    {-5086LL, -14625LL, 3437LL, 6947LL, -9005LL, 18720LL, -11351LL, -4246LL, 9184LL, -6625LL, -12788LL, -12276LL},
+    {-14788LL, -5149LL, 13088LL, -1262LL, 2717LL, -14609LL, 5372LL, -13321LL, -193LL, -17739LL, -6143LL, 3340LL}
 };
 
 static __inline__ __attribute__((always_inline)) int prop_mlp_predict(const __u64 *features)
@@ -337,11 +389,11 @@ static __inline__ __attribute__((always_inline)) int prop_mlp_predict(const __u6
         xq[i] = prod >> 14;
     }
 
-    __s64 h[16];
+    __s64 h[12];
 #ifdef __clang__
     #pragma clang loop unroll(disable)
 #endif
-    for (int j = 0; j < 16; j++) {
+    for (int j = 0; j < 12; j++) {
         __s64 acc = PROP_MLP_B0[j];
 #ifdef __clang__
         #pragma clang loop unroll(disable)
@@ -360,7 +412,7 @@ static __inline__ __attribute__((always_inline)) int prop_mlp_predict(const __u6
 #ifdef __clang__
         #pragma clang loop unroll(disable)
 #endif
-        for (int j = 0; j < 16; j++) acc += (h[j] * PROP_MLP_W1[c][j]) >> 14;
+        for (int j = 0; j < 12; j++) acc += (h[j] * PROP_MLP_W1[c][j]) >> 14;
         if (c == 0 || acc > best_s) { best_s = acc; best_c = c; }
     }
     return best_c;

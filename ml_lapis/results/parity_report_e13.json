@@ -1,6 +1,6 @@
 {
-  "total_rows": 13170,
-  "total_evaluations": 39510,
+  "total_rows": 15050,
+  "total_evaluations": 45150,
   "parity_mismatches": 0,
   "ablation_invariance_mismatches": 0
 }
