@@ -24,7 +24,7 @@ from labutil import read_host_metrics, read_proc_tree_stats, run, save
 
 MGMT_ADDRS = set(env.get_env_list("LAPIS_MGMT_ADDRS", ("10.0.0.101", "10.0.0.102", "10.0.0.103")))
 LAB_OCTETS = set(range(10, 18)) | set(range(120, 240))
-SYN_ARM_SET = (*suite.SYN_ARMS, *suite.EXTENDED_SYN_ARMS)
+SYN_ARM_SET = (*suite.SYN_ARMS, *suite.EXTENDED_SYN_ARMS, *suite.SUPPLEMENTAL_SYN_ARMS)
 TIMING_TOLERANCE_NS = 50_000_000
 
 
@@ -35,13 +35,13 @@ def _ensure_root():
 
 def profile_for(arm):
     arm = suite.MORE_ARMS.get(arm, arm)
-    if arm in suite.CONTROLS:
+    if arm in (*suite.CONTROLS, *suite.SUPPLEMENTAL_CONTROLS):
         return "control"
     if arm in suite.DNS_ARMS:
         return "dns-amp"
-    if arm in (*suite.ARP_ARMS, *suite.EXTENDED_ARP_ARMS):
+    if arm in (*suite.ARP_ARMS, *suite.EXTENDED_ARP_ARMS) or suite.SUPPLEMENTAL_PAIRED_ARMS.get(arm) == "arp":
         return "arp"
-    if arm in suite.ICMP_ARMS:
+    if arm in suite.ICMP_ARMS or suite.SUPPLEMENTAL_PAIRED_ARMS.get(arm) == "icmp":
         return "icmp"
     if arm in SYN_ARM_SET:
         return "syn"
@@ -70,7 +70,7 @@ def plan_items(job):
     arm = suite.MORE_ARMS.get(job["arm"], job["arm"])
     if arm in suite.DNS_ARMS:
         raise ValueError("DNS arms use the `dns` command (isolated reflectors)")
-    if arm in suite.CONTROLS:
+    if arm in (*suite.CONTROLS, *suite.SUPPLEMENTAL_CONTROLS):
         raise ValueError("control arms send no stimulus")
     items = suite.syn_schedule(arm, job) if arm in SYN_ARM_SET else suite.schedule(arm, job["seed"], job.get("pps", 16000))
     for item in items:
@@ -295,6 +295,12 @@ def build_benign_cfg(job, extra_cfg=None):
         known_hosts=env.get_env("LAPIS_BENIGN_KNOWN_HOSTS", "/home/fxz/.ssh/known_hosts"),
         cafile=env.get_env("LAPIS_BENIGN_CAFILE", "/home/fxz/ddos-next-01/cert.pem"),
     )
+    if job.get("benign_crowd_sources"):
+        cfg["crowd_arp_sources"] = list(job["benign_crowd_sources"])
+    if job.get("benign_http_choices"):
+        cfg["http_choices"] = [tuple(x) for x in job["benign_http_choices"]]
+    if job.get("benign_imperfect"):
+        cfg["imperfect"] = dict(job["benign_imperfect"])
     if extra_cfg:
         cfg.update(extra_cfg)
     return cfg

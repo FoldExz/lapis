@@ -700,6 +700,8 @@ def count_pcap_stimulus_per_second(ingress_pcap: pathlib.Path, arm: str, atk_cls
     gateway_ip_int = int(ipaddress.IPv4Address("192.168.10.2"))
     benign_lo = int(ipaddress.IPv4Address("192.168.10.100"))
     benign_hi = int(ipaddress.IPv4Address("192.168.10.107"))
+    crowd_lo = int(ipaddress.IPv4Address("192.168.10.60"))
+    crowd_hi = int(ipaddress.IPv4Address("192.168.10.79"))
     for ts_ns, wlen, buf in read_pcap_frames(ingress_pcap):
         p = parse_l2_l3_l4(buf)
         if p is None or p["cls"] != atk_cls:
@@ -709,7 +711,7 @@ def count_pcap_stimulus_per_second(ingress_pcap: pathlib.Path, arm: str, atk_cls
                 continue
         elif p["dst"] != protected_ip_int:
             continue
-        if benign_lo <= p["src"] <= benign_hi:
+        if (benign_lo <= p["src"] <= benign_hi) or (crowd_lo <= p["src"] <= crowd_hi):
             continue
         sec = ts_ns // L_NS
         counts[sec] = counts.get(sec, 0) + 1

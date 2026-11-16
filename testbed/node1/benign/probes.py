@@ -78,9 +78,16 @@ async def subprocess_checked(argv):
             await child.wait()
 
 
-def arp_probe_60b(iface, source, target_ip, timeout=2.0):
+def _crowd_mac_for_ip(ip_str):
+    octs = [int(x) for x in ip_str.split('.')]
+    return bytes((0x02, 0x24, 0x11, octs[1], octs[2], octs[3]))
+
+
+def arp_probe_60b(iface, source, target_ip, timeout=2.0, smac_override=None):
     """Send an IEEE 802.3 padded (>=60 B) broadcast ARP Request and wait for its unicast reply."""
-    smac = bytes.fromhex(Path('/sys/class/net', iface, 'address').read_text().strip().replace(':', ''))
+    smac = smac_override if smac_override is not None else bytes.fromhex(
+        Path('/sys/class/net', iface, 'address').read_text().strip().replace(':', '')
+    )
     src_ip = socket.inet_aton(source)
     dst_ip = socket.inet_aton(target_ip)
     body = struct.pack('!HHBBH6s4s6s4s', 1, 0x0800, 6, 4, 1, smac, src_ip, b'\x00' * 6, dst_ip)
@@ -88,6 +95,9 @@ def arp_probe_60b(iface, source, target_ip, timeout=2.0):
     deadline = time.monotonic() + timeout
     with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0806)) as sock:
         sock.bind((iface, 0x0806))
+        if smac_override is not None:
+            mreq = struct.pack('IHH8s', socket.if_nametoindex(iface), 1, 0, b'')
+            sock.setsockopt(getattr(socket, 'SOL_PACKET', 263), 1, mreq)
         sock.settimeout(timeout)
         if sock.send(frame) != len(frame):
             raise OSError('Short ARP raw send')
@@ -122,9 +132,12 @@ async def operation(kind, source, number, cfg, tls):
     server = cfg.get('server', '192.168.20.3')
     ports = cfg.get('ports', {})
     vary = bool(cfg.get('vary_sizes', True))
+    imperfect = cfg.get('imperfect') or {}
     rng = _op_rng(cfg, kind, number)
     if kind in ('http', 'https'):
         port = ports.get(kind, 8443 if kind == 'https' else 8080)
+        if kind == 'http' and imperfect.get('tcp_miss_every') and (number + 1) % int(imperfect['tcp_miss_every']) == 0:
+            port = int(ports.get('http_closed', 8089))
         reader, writer = await asyncio.open_connection(server, port, local_addr=(source, 0),
                     ssl=tls if kind == 'https' else None,
                     server_hostname=server if kind == 'https' else None, limit=8192)
@@ -159,11 +172,16 @@ async def operation(kind, source, number, cfg, tls):
                 port = ports['udp'] if 'udp' in ports else rng.choice(udp_ports)
                 udp_len = rng.choice(cfg.get('udp_sizes', UDP_SIZES)) if vary else cfg['udp_bytes']
                 payload = b'B' * udp_len
+                if imperfect.get('udp_miss_every') and (number + 1) % int(imperfect['udp_miss_every']) == 0:
+                    port = int(ports.get('udp_closed', 9009))
             else:
                 port = ports.get('dns', 53)
                 ident = number % 65536
                 label = rng.choice(DNS_LABELS).encode('ascii') if vary else b'web'
-                question = bytes([len(label)]) + label + b'\x03lab\x04test\0' + struct.pack('!HH', 1, 1)
+                if imperfect.get('dns_miss_every') and (number + 1) % int(imperfect['dns_miss_every']) == 0:
+                    question = b'\x07timeout\x07invalid\0' + struct.pack('!HH', 1, 1)
+                else:
+                    question = bytes([len(label)]) + label + b'\x03lab\x04test\0' + struct.pack('!HH', 1, 1)
                 payload = struct.pack('!6H', ident, 0x100, 1, 0, 0, 0) + question
             await loop.sock_connect(sock, (server, port))
             await loop.sock_sendall(sock, payload)
@@ -190,9 +208,15 @@ async def operation(kind, source, number, cfg, tls):
         icmp_len = rng.choice(cfg.get('icmp_sizes', ICMP_SIZES)) if vary else cfg['icmp_bytes']
         await subprocess_checked(['ping', '-n', '-I', source, '-c', '1', '-W', '2', '-s', str(icmp_len), server])
     elif kind == 'arp':
+        crowd_sources = cfg.get('crowd_arp_sources') or ()
         if cfg.get('arping') or int(cfg.get('arp_wire_bytes', 60)) < 60:
             await subprocess_checked([cfg.get('arping', 'arping'), '-I', cfg.get('iface', 'ens21'),
                                       '-s', source, '-c', '1', '-w', '2', cfg.get('gateway', '192.168.10.2')])
+        elif source in crowd_sources:
+            await asyncio.to_thread(
+                arp_probe_60b, cfg.get('iface', 'ens21'), source, cfg.get('gateway', '192.168.10.2'),
+                smac_override=_crowd_mac_for_ip(source),
+            )
         else:
             await asyncio.to_thread(arp_probe_60b, cfg.get('iface', 'ens21'), source, cfg.get('gateway', '192.168.10.2'))
     else:
@@ -247,7 +271,7 @@ async def schedule(kind, stream_index, cfg, shared_start, abort, ready, output):
         if delay > 0:
             await asyncio.sleep(delay)
         active = {t for t in active if not t.done()}
-        source_list = cfg.get('sources', SOURCES)
+        source_list = cfg['crowd_arp_sources'] if (kind == 'arp' and cfg.get('crowd_arp_sources')) else cfg.get('sources', SOURCES)
         source = source_list[number % len(source_list)]
         current = time.monotonic_ns()
         if current-due >= spacing or len(active) >= limit:

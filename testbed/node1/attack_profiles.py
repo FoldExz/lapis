@@ -39,7 +39,15 @@ EXTENDED_SYN_ARMS = ("tcpack", "synjitter")
 EXTENDED_UDP_ARMS = ("udpfrag", "udpjitter")
 EXTENDED_PROTO_ARMS = ("ipproto",)
 EXTENDED_LAPIS_ARMS = (*EXTENDED_ARP_ARMS, *EXTENDED_SYN_ARMS, *EXTENDED_UDP_ARMS, *EXTENDED_PROTO_ARMS)
-ALL_KNOWN_ARMS = (*CAMPAIGN_ARMS, *EXTENDED_LAPIS_ARMS, "example")
+
+# 5 supplemental non-spoofed / realistic-benign arms (opt-in; preserves the 36 baseline arms identically)
+SUPPLEMENTAL_PAIRED_ARMS = {"single_arp": "arp", "single_icmp": "icmp"}
+SUPPLEMENTAL_SYN_ARMS = ("single_syn",)
+SUPPLEMENTAL_CONTROLS = ("benign_crowd", "benign_imperfect")
+SUPPLEMENTAL_ARMS = (*SUPPLEMENTAL_CONTROLS, *SUPPLEMENTAL_PAIRED_ARMS, *SUPPLEMENTAL_SYN_ARMS)
+CROWD_BENIGN_SOURCES = tuple(f"192.168.10.{i}" for i in range(60, 74))
+
+ALL_KNOWN_ARMS = (*CAMPAIGN_ARMS, *EXTENDED_LAPIS_ARMS, *SUPPLEMENTAL_ARMS, "example")
 
 LABELS = {"arp": 1, "icmp": 2, "syn": 3, "udp": 4, "dns-amp": 5}
 EXTRA_PORTS = (9001, 9002)
@@ -65,12 +73,12 @@ def mac_for_ip(ip_str, spoof_sha=False):
 
 def schedule(arm, seed, pps=16000):
     arm = MORE_ARMS.get(arm, arm)
-    if arm in (*CONTROLS, *SYN_ARMS, *EXTENDED_SYN_ARMS, *DNS_ARMS):
+    if arm in (*CONTROLS, *SUPPLEMENTAL_CONTROLS, *SYN_ARMS, *EXTENDED_SYN_ARMS, *SUPPLEMENTAL_SYN_ARMS, *DNS_ARMS):
         return []
     if arm not in ALL_KNOWN_ARMS:
         raise ValueError("Unknown lab workload")
     profile_arm = arm
-    arm = PAIRED_ARMS.get(arm, arm)
+    arm = PAIRED_ARMS.get(arm, SUPPLEMENTAL_PAIRED_ARMS.get(arm, arm))
     rng = random.Random(seed)
     if arm == "example":
         rates = (0,) * 2 + EXAMPLE + (0,) * 20
@@ -118,7 +126,7 @@ def schedule(arm, seed, pps=16000):
                 size = 512
             else:
                 size = rng.choice((64, 128, 256, 512, 768, 1200, 1400))
-            ip = f"192.168.10.{sources[0 if profile_arm == 'single' else 4 * second + lane]}"
+            ip = f"192.168.10.{sources[0 if profile_arm in ('single', 'single_arp', 'single_icmp') else 4 * second + lane]}"
             item_dict = dict(second=second, offset_us=offset, span_us=span,
                              ip=ip, port=port, size=size, packets=packets,
                              unreachable=arm == "icmpunreach", arp_reply=arm == "arpreply")
@@ -224,7 +232,7 @@ def syn_schedule(arm, job):
                 sport = 1024 + (job["seed"] % 2048 + second * packets) % span_ports
             items.append(dict(second=second, offset_us=offset,
                               span_us=span,
-                              ip=f"192.168.10.{10 + lane}", lane=lane, port=port,
+                              ip=f"192.168.10.{10 + (0 if arm == 'single_syn' else lane)}", lane=lane, port=port,
                               sport=sport,
                               size=size, packets=packets,
                               flags=flags))
@@ -266,7 +274,8 @@ def reflector_indices(arm):
 def workload_schedule(job):
     arm = job.get("arm") or job["id"].rsplit("-", 1)[1]
     arm = MORE_ARMS.get(arm, arm)
-    return syn_schedule(arm, job) if arm in (*SYN_ARMS, *EXTENDED_SYN_ARMS) else schedule(arm, job["seed"], job.get("pps", 16000))
+    return (syn_schedule(arm, job) if arm in (*SYN_ARMS, *EXTENDED_SYN_ARMS, *SUPPLEMENTAL_SYN_ARMS)
+            else schedule(arm, job["seed"], job.get("pps", 16000)))
 
 
 if __name__ == "__main__":

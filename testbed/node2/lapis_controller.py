@@ -93,7 +93,7 @@ def validate_cfg(cfg):
 
 def arm_kind(job):
     arm = suite.MORE_ARMS.get(job["arm"], job["arm"])
-    if arm in suite.CONTROLS:
+    if arm in (*suite.CONTROLS, *suite.SUPPLEMENTAL_CONTROLS):
         return "control"
     return "dns" if arm in DNS_FAMILY else "stimulus"
 

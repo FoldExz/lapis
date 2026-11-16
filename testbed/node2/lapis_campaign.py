@@ -375,8 +375,55 @@ def extract_dataset_from_runs(runs_manifest, out_csv, out_json=None, ablate_gene
     return {"samples": len(rows), "csv": str(out_csv_path)}
 
 
-def build_lapis_jobs(seed=1001, enforce=False, include_extended=True):
-    """Build the complete job list for LAPIS ABI 8 evaluation (30 baseline + 6 extended arms)."""
+def build_supplemental_jobs(seed=1001, enforce=False):
+    """Build the 5 opt-in supplemental jobs (single-source floods and realistic benign diversity)."""
+    specs = {
+        "single_arp": dict(profile="arp", sources=1, pps=16000, size=60),
+        "single_icmp": dict(profile="icmp", sources=1, pps=16000, size=60),
+        "single_syn": dict(profile="syn", sources=1, pps=2400, size=60),
+        "benign_crowd": dict(
+            profile="control", sources=8, pps=0, size=60,
+            benign_rates={"arp": 10.0},
+            benign_crowd_sources=list(suite.CROWD_BENIGN_SOURCES),
+        ),
+        "benign_imperfect": dict(
+            profile="control", sources=8, pps=0, size=60,
+            benign_rates={"arp": 3.0},
+            benign_crowd_sources=list(suite.CROWD_BENIGN_SOURCES[:2]),
+            benign_http_choices=[
+                ["/tiny.bin", 64], ["/tiny.bin", 64], ["/tiny.bin", 64],
+                ["/tiny.bin", 64], ["/small.bin", 1024],
+            ],
+            benign_imperfect={"dns_miss_every": 10, "udp_miss_every": 10, "tcp_miss_every": 8},
+        ),
+    }
+    jobs = []
+    for arm in suite.SUPPLEMENTAL_ARMS:
+        job = dict(
+            id=f"lapis-{seed}-{arm}",
+            arm=arm,
+            profile=specs[arm]["profile"],
+            enforce=enforce,
+            seed=seed,
+            phase_seconds=suite.PHASE,
+            sources=8,
+            pps=16000,
+            size=60,
+            pattern="steady",
+            benign_sources=8,
+            benign_scale=1,
+            benign_pattern="steady",
+            http_bytes=1024,
+            udp_bytes=32,
+            icmp_bytes=56,
+        )
+        job.update(specs[arm])
+        jobs.append(job)
+    return jobs
+
+
+def build_lapis_jobs(seed=1001, enforce=False, include_extended=True, include_supplemental=False):
+    """Build the complete job list for LAPIS ABI 8 evaluation (30 baseline + 6 extended arms [+ 5 supplemental if opt-in])."""
     arms = list(suite.CAMPAIGN_ARMS)
     if include_extended:
         arms.extend(suite.EXTENDED_LAPIS_ARMS)
@@ -428,6 +475,8 @@ def build_lapis_jobs(seed=1001, enforce=False, include_extended=True):
             job.update(pps={"dns": 320, "dnsa": 320, "dnshigh": 1000, "dnspulse": 800, "dnsramp": 800}[arm],
                        sources=len(suite.reflector_indices(arm)), pattern="steady", size=128)
         jobs.append(job)
+    if include_supplemental:
+        jobs.extend(build_supplemental_jobs(seed=seed, enforce=enforce))
     return jobs
 
 
@@ -458,6 +507,10 @@ def main():
                         help="Optional model selector embedded in plan metadata")
     p_plan.add_argument("--window-ms", type=int, default=None,
                         help="Optional detection window_ns in milliseconds (100..60000)")
+    p_plan.add_argument("--include-supplemental", action="store_true",
+                        help="Append the 5 supplemental arms (36 + 5 = 41 jobs)")
+    p_plan.add_argument("--only-supplemental", action="store_true",
+                        help="Emit only the 5 supplemental arms for incremental recording")
     p_plan.add_argument("--out", type=Path, required=True)
 
     args = parser.parse_args()
@@ -482,7 +535,15 @@ def main():
     if args.cmd == "plan":
         if args.window_ms is not None and not 100 <= args.window_ms <= 60000:
             parser.error("--window-ms must be 100..60000")
-        jobs = build_lapis_jobs(seed=args.seed, enforce=args.enforce, include_extended=True)
+        if args.only_supplemental:
+            jobs = build_supplemental_jobs(seed=args.seed, enforce=args.enforce)
+        else:
+            jobs = build_lapis_jobs(
+                seed=args.seed,
+                enforce=args.enforce,
+                include_extended=True,
+                include_supplemental=args.include_supplemental,
+            )
         plan_obj = {"abi": 8, "seed": args.seed, "enforce": args.enforce, "jobs": jobs}
         if args.model:
             plan_obj["model"] = args.model
