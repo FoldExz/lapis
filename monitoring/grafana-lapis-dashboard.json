@@ -1,0 +1,223 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "description": "Prometheus datasource scraping LAPIS exporter",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [],
+  "liveNow": true,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Protection Mode",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [{ "expr": "lapis_enforce", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "OBSERVE", "color": "blue" }, "1": { "text": "ENFORCE", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Threat State (Max)",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [{ "expr": "max(lapis_class_mode)", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "NORMAL", "color": "green" }, "1": { "text": "SUSPECT", "color": "orange" }, "2": { "text": "ATTACK", "color": "red" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 2 }] }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Dropped PPS (Latest Window)",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [{ "expr": "lapis_verdict_window_delta_packets{action=\"drop\"}", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 100 }, { "color": "red", "value": 1000 }] }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Passed PPS (Latest Window)",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [{ "expr": "lapis_verdict_window_delta_packets{action=\"pass\"}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "pps", "color": { "mode": "fixed", "fixedColor": "super-light-green" } } }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Timer Overhead (Max ns)",
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [{ "expr": "max(lapis_class_timer_cb_ns)", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ns",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 200000 }, { "color": "red", "value": 500000 }] }
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Node 2 CPU / Conntrack",
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_node2_cpu_util_ratio * 100", "legendFormat": "CPU %", "refId": "A" },
+        { "expr": "lapis_node2_conntrack_entries", "legendFormat": "Conntrack", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "XDP Verdict Throughput per Epoch (Pass vs Drop vs TX)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_verdict_window_delta_packets{action=\"pass\"}", "legendFormat": "XDP_PASS", "refId": "A" },
+        { "expr": "lapis_verdict_window_delta_packets{action=\"drop\"}", "legendFormat": "XDP_DROP", "refId": "B" },
+        { "expr": "lapis_verdict_window_delta_packets{action=\"tx\"}", "legendFormat": "XDP_TX (SYN Challenge)", "refId": "C" }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "pps", "custom": { "fillOpacity": 20, "lineWidth": 2 } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "XDP_PASS" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }] },
+          { "matcher": { "id": "byName", "options": "XDP_DROP" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }] },
+          { "matcher": { "id": "byName", "options": "XDP_TX (SYN Challenge)" }, "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } }] }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Offered vs Unverified vs Dropped Packets by Protocol Class",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_class_offered_packets", "legendFormat": "offered {{class}}", "refId": "A" },
+        { "expr": "lapis_class_would_drop_packets", "legendFormat": "drop {{class}}", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "pps", "custom": { "fillOpacity": 12, "lineWidth": 2 } } }
+    },
+    {
+      "id": 9,
+      "type": "state-timeline",
+      "title": "Per-Protocol Detection State Timeline (NORMAL / SUSPECT / ATTACK)",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [{ "expr": "lapis_class_mode", "legendFormat": "{{class}}", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "NORMAL", "color": "green" }, "1": { "text": "SUSPECT", "color": "orange" }, "2": { "text": "ATTACK", "color": "red" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 2 }] }
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Evidence Features: Verification Success (permille) & Pool Util (permille)",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_class_feature_verif_success_permille", "legendFormat": "VS {{class}}", "refId": "A" },
+        { "expr": "lapis_class_feature_pool_util_permille", "legendFormat": "Pool {{class}}", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "min": 0, "max": 1000, "custom": { "lineWidth": 2 } } }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Recent Blocked Heavy-Hitter IPs / MACs",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [{ "expr": "lapis_blocked_entity_info", "format": "table", "instant": true, "refId": "A" }],
+      "transformations": [
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "__name__": true, "instance": true, "job": true, "Value": true }, "renameByName": { "class": "Class", "entity": "Blocked IP / MAC" } } }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "NIC Wire Throughput (ens18 outside / ens20 inside)",
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [{ "expr": "rate(lapis_node2_nic_bytes_total[15s]) * 8", "legendFormat": "{{iface}} {{dir}}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "bps", "custom": { "fillOpacity": 15, "lineWidth": 2 } } }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Node 2 Host CPU %, Memory % & Conntrack Entries",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_node2_cpu_util_ratio * 100", "legendFormat": "CPU %", "refId": "A" },
+        { "expr": "lapis_node2_mem_used_ratio * 100", "legendFormat": "Mem %", "refId": "B" },
+        { "expr": "lapis_node2_conntrack_entries", "legendFormat": "Conntrack", "refId": "C" }
+      ]
+    }
+  ],
+  "refresh": "2s",
+  "schemaVersion": 38,
+  "style": "dark",
+  "tags": ["lapis", "ebpf", "xdp", "ddos"],
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": { "selected": false, "text": "Prometheus", "value": "Prometheus" }
+      }
+    ]
+  },
+  "time": { "from": "now-15m", "to": "now" },
+  "title": "LAPIS eBPF/XDP DDoS Defense Console",
+  "uid": "lapis-xdp-console",
+  "version": 1
+}

@@ -1,0 +1,23 @@
+# Captures, logs, and runtime artifacts
+runs-*/
+eval_results/
+campaign-*.log
+campaign.pid
+*.pcap
+*.pcapng
+*.jsonl
+*.tmp
+
+# Build artifacts
+build/
+build_acad/
+*.o
+*.bpf.o
+*.pyc
+__pycache__/
+.pytest_cache/
+
+# Large generated CSV datasets (>5 MB; reproducible from PCAPs/scripts)
+academic_resource/data/*.csv
+ml_lapis/data/*.csv
+ml_proposal/data/*.csv

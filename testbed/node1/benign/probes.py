@@ -1,0 +1,373 @@
+"""One event-loop process per protocol, absolute slots, no per-operation disk I/O."""
+import asyncio
+from collections import Counter
+import json
+import math
+import multiprocessing as mp
+from pathlib import Path
+import queue
+import random
+import socket
+import signal
+import ssl
+import struct
+import time
+import zlib
+
+from .defaults import KINDS, RATES, SOURCES
+from .policy import inflight_limit
+
+UDP_SIZES = (32, 64, 128, 200, 320, 512, 768, 1024, 1200)
+ICMP_SIZES = (24, 56, 64, 100, 128, 256, 512, 1024)
+HTTP_CHOICES = (('/tiny.bin', 64), ('/tiny.bin', 64), ('/small.bin', 1024),
+                ('/small.bin', 1024), ('/medium.bin', 16384), ('/large.bin', 65536))
+DNS_LABELS = ('web', 'api', 'cdn', 'mail', 'static', 'edge')
+
+
+def _op_rng(cfg, kind, number):
+    seed = int(cfg.get('seed', 1001))
+    khash = zlib.crc32(kind.encode('ascii'))
+    return random.Random((seed * 1315423911 + khash * 2654435761 + int(number)) & 0xFFFFFFFF)
+
+
+def slots(start, seconds, rate, offset=0):
+    # Requested slots are independent of completion time; never shift the grid.
+    spacing = round(1e9/rate)
+    return [start+offset+i*spacing for i in range(math.ceil(seconds*1e9/spacing))
+            if offset+i*spacing < seconds*1e9]
+
+
+def grid(start, cfg, kind, index):
+    values = slots(start, cfg['seconds'], cfg['rates'][kind], index*1_000_000)
+    horizon = start + int(cfg['seconds'] * 1e9) - 1
+    spacing = round(1e9 / cfg['rates'][kind])
+    if cfg.get('pattern') == 'burst' and kind in ('http', 'https', 'dns', 'udp'):
+        # Sub-second micro-burst clustering (800ms cycle, 350ms active core) avoids rigid 1Hz 0-pps blackouts.
+        cycle_ns = 800_000_000
+        active_ns = 350_000_000
+        clustered = []
+        for idx, t in enumerate(values):
+            rel = t - start
+            cyc = rel // cycle_ns
+            pos = rel % cycle_ns
+            compressed = start + cyc * cycle_ns + (pos * active_ns) // cycle_ns
+            clustered.append(min(horizon, compressed + (idx % 7) * 50_000))
+        values = clustered
+    if cfg.get('vary_sizes', True) and len(values) > 1:
+        rng = random.Random((int(cfg.get('seed', 1001)) * 2654435761 + zlib.crc32(kind.encode('ascii'))) & 0xFFFFFFFF)
+        jitter_cap = min(spacing // 3, 150_000_000)
+        if jitter_cap > 0:
+            values = sorted(
+                max(start, min(horizon, t + rng.randint(-jitter_cap, jitter_cap)))
+                for t in values
+            )
+    return values
+
+
+async def subprocess_checked(argv):
+    child = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.PIPE,
+                                                  stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await child.communicate()
+        if child.returncode:
+            raise RuntimeError((err or out)[-400:].decode(errors='replace'))
+        return out
+    finally:
+        if child.returncode is None:
+            child.kill()
+            await child.wait()
+
+
+def arp_probe_60b(iface, source, target_ip, timeout=2.0):
+    """Send an IEEE 802.3 padded (>=60 B) broadcast ARP Request and wait for its unicast reply."""
+    smac = bytes.fromhex(Path('/sys/class/net', iface, 'address').read_text().strip().replace(':', ''))
+    src_ip = socket.inet_aton(source)
+    dst_ip = socket.inet_aton(target_ip)
+    body = struct.pack('!HHBBH6s4s6s4s', 1, 0x0800, 6, 4, 1, smac, src_ip, b'\x00' * 6, dst_ip)
+    frame = (b'\xff' * 6 + smac + b'\x08\x06' + body).ljust(60, b'\x00')
+    deadline = time.monotonic() + timeout
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0806)) as sock:
+        sock.bind((iface, 0x0806))
+        sock.settimeout(timeout)
+        if sock.send(frame) != len(frame):
+            raise OSError('Short ARP raw send')
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise TimeoutError('ARP reply timed out')
+            sock.settimeout(rem)
+            pkt = sock.recv(256)
+            if len(pkt) >= 42 and pkt[12:14] == b'\x08\x06':
+                htype, ptype, hlen, plen, oper = struct.unpack_from('!HHBBH', pkt, 14)
+                if (htype, ptype, hlen, plen, oper) == (1, 0x0800, 6, 4, 2):
+                    if pkt[28:32] == dst_ip and pkt[38:42] == src_ip:
+                        return 0
+
+
+async def _http_get(reader, writer, path, expected_len, keep_alive=False):
+    conn = 'keep-alive' if keep_alive else 'close'
+    writer.write(f'GET {path} HTTP/1.1\r\nHost: lab\r\nConnection: {conn}\r\n\r\n'.encode())
+    await writer.drain()
+    header = await reader.readuntil(b'\r\n\r\n')
+    fields = header.decode('ascii').split('\r\n')
+    if fields[0].split()[1] != '200':
+        raise ValueError('HTTP status differs')
+    lengths = [int(x.split(':', 1)[1]) for x in fields[1:] if x.lower().startswith('content-length:')]
+    if lengths != [expected_len] or await reader.readexactly(expected_len) != b'B' * expected_len:
+        raise ValueError('HTTP body/length differs')
+    return expected_len
+
+
+async def operation(kind, source, number, cfg, tls):
+    server = cfg.get('server', '192.168.20.3')
+    ports = cfg.get('ports', {})
+    vary = bool(cfg.get('vary_sizes', True))
+    rng = _op_rng(cfg, kind, number)
+    if kind in ('http', 'https'):
+        port = ports.get(kind, 8443 if kind == 'https' else 8080)
+        reader, writer = await asyncio.open_connection(server, port, local_addr=(source, 0),
+                    ssl=tls if kind == 'https' else None,
+                    server_hostname=server if kind == 'https' else None, limit=8192)
+        try:
+            if writer.get_extra_info('sockname')[0] != source:
+                raise ValueError('TCP source differs')
+            if vary and number % 3 == 0:
+                total = 0
+                total += await _http_get(reader, writer, '/tiny.bin', 64, keep_alive=True)
+                total += await _http_get(reader, writer, '/tiny.bin', 64, keep_alive=True)
+                total += await _http_get(reader, writer, '/small.bin', 1024, keep_alive=False)
+                return total
+            if vary:
+                path, expected_len = rng.choice(cfg.get('http_choices', HTTP_CHOICES))
+            else:
+                expected_len = cfg['http_bytes']
+                path = {64: '/tiny.bin', 1024: '/small.bin', 16384: '/medium.bin', 65536: '/large.bin'}[expected_len]
+            return await _http_get(reader, writer, path, expected_len, keep_alive=False)
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except (OSError, ssl.SSLError):
+                pass
+    if kind in ('udp', 'dns'):
+        loop = asyncio.get_running_loop()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.setblocking(False)
+            sock.bind((source, 0))
+            if kind == 'udp':
+                udp_ports = cfg.get('udp_ports', (9000, 9001, 9002))
+                port = ports['udp'] if 'udp' in ports else rng.choice(udp_ports)
+                udp_len = rng.choice(cfg.get('udp_sizes', UDP_SIZES)) if vary else cfg['udp_bytes']
+                payload = b'B' * udp_len
+            else:
+                port = ports.get('dns', 53)
+                ident = number % 65536
+                label = rng.choice(DNS_LABELS).encode('ascii') if vary else b'web'
+                question = bytes([len(label)]) + label + b'\x03lab\x04test\0' + struct.pack('!HH', 1, 1)
+                payload = struct.pack('!6H', ident, 0x100, 1, 0, 0, 0) + question
+            await loop.sock_connect(sock, (server, port))
+            await loop.sock_sendall(sock, payload)
+            reply = await loop.sock_recv(sock, 2048)
+            if kind == 'udp':
+                if reply != payload:
+                    raise ValueError('UDP echo differs')
+            else:
+                expected = (struct.pack('!6H', ident, 0x8500, 1, 1, 0, 0) + question +
+                            b'\xc0\x0c' + struct.pack('!HHIH', 1, 1, 30, 4) + socket.inet_aton(server))
+                if reply != expected:
+                    raise ValueError('DNS resource record differs')
+            return len(reply)
+    if kind == 'ssh':
+        remote = "python3 -c 'import sys;sys.stdout.buffer.write(b\"B\"*32)'"
+        out = await subprocess_checked(['ssh', '-i', cfg['ssh_key'], '-b', source,
+                '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                '-o', 'UserKnownHostsFile='+cfg['known_hosts'],
+                '-o', 'ConnectTimeout=2', f'fxz@{server}', remote])
+        if out != b'B'*32:
+            raise ValueError('SSH output differs')
+        return len(out)
+    if kind == 'icmp':
+        icmp_len = rng.choice(cfg.get('icmp_sizes', ICMP_SIZES)) if vary else cfg['icmp_bytes']
+        await subprocess_checked(['ping', '-n', '-I', source, '-c', '1', '-W', '2', '-s', str(icmp_len), server])
+    elif kind == 'arp':
+        if cfg.get('arping') or int(cfg.get('arp_wire_bytes', 60)) < 60:
+            await subprocess_checked([cfg.get('arping', 'arping'), '-I', cfg.get('iface', 'ens21'),
+                                      '-s', source, '-c', '1', '-w', '2', cfg.get('gateway', '192.168.10.2')])
+        else:
+            await asyncio.to_thread(arp_probe_60b, cfg.get('iface', 'ens21'), source, cfg.get('gateway', '192.168.10.2'))
+    else:
+        raise ValueError('Unknown protocol')
+    return 0
+
+
+async def schedule(kind, stream_index, cfg, shared_start, abort, ready, output):
+    tls = ssl.create_default_context(cafile=cfg['cafile']) if kind == 'https' else None
+    async with asyncio.timeout(3):
+        await operation(kind, cfg.get('sources', SOURCES)[0], 0, cfg, tls)
+    ready.put((kind, 'READY'))
+    while not shared_start.value and not abort.is_set():
+        await asyncio.sleep(.005)
+    if abort.is_set():
+        return
+    start = shared_start.value
+    rate = cfg.get('rates', RATES)[kind]
+    due_grid = grid(start, cfg, kind, stream_index)
+    limit = inflight_limit(kind, rate)
+    active = set()
+    records = []
+    spacing = round(1e9/rate)
+
+    async def perform(number, due, source):
+        while time.monotonic_ns()<due:
+            await asyncio.sleep((due-time.monotonic_ns())/1e9)
+        begin = time.monotonic_ns()
+        row = dict(kind=kind, number=number, source=source, scheduled_ns=due,
+                   start_ns=begin, submitted=True, outcome='error', response_bytes=0)
+        # Submission and actual coroutine execution are checked independently.
+        if begin-due >= spacing:
+            row.update(submitted=False, outcome='generator_miss', reason='dispatch_late')
+        else:
+            try:
+                async with asyncio.timeout(3):
+                    row['response_bytes'] = await operation(kind, source, number, cfg, tls)
+                row['outcome'] = 'success'
+            except TimeoutError:
+                row['outcome'] = 'timeout'
+            except Exception as exc:
+                row['error'] = f'{type(exc).__name__}: {exc}'
+        row['end_ns'] = time.monotonic_ns()
+        row['dispatch_lag_ns'] = begin-due
+        row['latency_ns'] = row['end_ns']-begin
+        records.append(row)
+
+    for number, due in enumerate(due_grid):
+        if abort.is_set():
+            raise RuntimeError('Controller aborted')
+        delay = (due-time.monotonic_ns())/1e9
+        if delay > 0:
+            await asyncio.sleep(delay)
+        active = {t for t in active if not t.done()}
+        source_list = cfg.get('sources', SOURCES)
+        source = source_list[number % len(source_list)]
+        current = time.monotonic_ns()
+        if current-due >= spacing or len(active) >= limit:
+            records.append(dict(kind=kind, number=number, source=source, scheduled_ns=due,
+                start_ns=current, end_ns=current, submitted=False, outcome='generator_miss',
+                reason='scheduler_late' if current-due >= spacing else 'inflight_limit',
+                response_bytes=0, latency_ns=0, dispatch_lag_ns=current-due))
+        else:
+            task = asyncio.create_task(perform(number, due, source))
+            active.add(task)
+    await asyncio.sleep(max(0, (start+int(cfg['seconds']*1e9)-time.monotonic_ns())/1e9))
+    if active:
+        await asyncio.gather(*active)
+    # At most 90s * bounded rates; records leave the hot path only after measurement.
+    output.put((kind, sorted(records, key=lambda r: r['number'])))
+
+
+def child(kind, index, cfg, shared_start, abort, ready, output):
+    # Let asyncio unwind/kill its SSH/ping subprocess before reaping this child.
+    def interrupted(*_):raise KeyboardInterrupt('Probe stop requested')
+    signal.signal(signal.SIGTERM,interrupted)
+    try:
+        asyncio.run(schedule(kind, index, cfg, shared_start, abort, ready, output))
+    except BaseException as exc:
+        ready.put((kind, 'ERROR', f'{type(exc).__name__}: {exc}'))
+
+
+def launch(cfg):
+    cfg = dict(cfg)
+    seconds = cfg['seconds']
+    if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 1 <= seconds <= 90:
+        raise ValueError('Probe duration must be 1..90s')
+    rates = cfg.get('rates', RATES)
+    if not isinstance(rates, dict) or set(rates) != set(KINDS):
+        raise ValueError('All seven protocols required, <=200 total operations/s each')
+    for kind, rate in rates.items():
+        inflight_limit(kind, rate)
+        if rate > 200:
+            raise ValueError('Probe rate exceeds 200 operations/s')
+    # Children index this field directly; pass the validated defaults explicitly.
+    cfg['rates'] = dict(rates)
+    ctx = mp.get_context('spawn')
+    start, abort = ctx.Value('Q', 0), ctx.Event()
+    ready, output = ctx.Queue(), ctx.Queue(maxsize=7)
+    children = [ctx.Process(target=child, args=(k, i, cfg, start, abort, ready, output))
+                for i, k in enumerate(KINDS)]
+    try:
+        for p in children:
+            p.start()
+        seen = set()
+        end = time.monotonic()+15
+        while len(seen) != 7:
+            msg = ready.get(timeout=max(.01, end-time.monotonic()))
+            if msg[1] != 'READY' or msg[0] in seen:
+                raise RuntimeError(str(msg))
+            seen.add(msg[0])
+        start.value = time.monotonic_ns()+500_000_000
+        return dict(start=start, abort=abort, ready=ready, output=output, children=children,
+                    cfg=cfg, start_ns=start.value)
+    except BaseException:
+        abort.set()
+        for p in children:
+            if p.pid:
+                p.join(timeout=4)
+                if p.is_alive():
+                    p.terminate()
+                    p.join(timeout=4)
+                    if p.is_alive():p.kill();p.join(timeout=4)
+        raise
+
+
+def finish(handle):
+    results = {}
+    deadline = handle['start_ns']/1e9+handle['cfg']['seconds']+8
+    try:
+        while len(results) < 7:
+            if handle['abort'].is_set():
+                raise RuntimeError('Probe run aborted')
+            while True:
+                try:
+                    msg = handle['ready'].get_nowait()
+                except queue.Empty:
+                    break
+                if msg[1] == 'ERROR':
+                    raise RuntimeError(str(msg))
+            try:
+                kind, rows = handle['output'].get(timeout=min(.2,max(.01,deadline-time.monotonic())))
+            except queue.Empty:
+                if time.monotonic()>deadline or any(p.exitcode not in (None,0) for p in handle['children']):
+                    raise RuntimeError('Probe child failed or exceeded bounded deadline')
+                continue
+            if kind in results:
+                raise RuntimeError('Duplicate child report')
+            results[kind] = rows
+        for p in handle['children']:
+            p.join(timeout=3)
+            if p.exitcode != 0:
+                raise RuntimeError('Probe child failed to exit cleanly')
+        return [r for kind in KINDS for r in results[kind]]
+    finally:
+        handle['abort'].set()
+        for p in handle['children']:
+            if p.is_alive():
+                p.terminate()
+                p.join(timeout=4)
+                if p.is_alive():p.kill();p.join(timeout=4)
+        handle['output'].close()
+        handle['ready'].close()
+
+
+def report(rows, phases):
+    result = {}
+    for kind in KINDS:
+        result[kind] = {}
+        for label, begin, end in phases:
+            selected = [r for r in rows if r['kind'] == kind and begin <= r['scheduled_ns'] < end]
+            counts = Counter(r['outcome'] for r in selected)
+            latency = sorted(r['latency_ns']/1e6 for r in selected if r['outcome'] == 'success')
+            result[kind][label] = dict(requested=len(selected), outcomes=dict(counts),
+                p95_success_ms=latency[max(0, math.ceil(.95*len(latency))-1)] if latency else None,
+                success_bytes=sum(r['response_bytes'] for r in selected if r['outcome'] == 'success'),
+                service_effect_usable=bool(selected) and not counts['generator_miss'])
+    return result

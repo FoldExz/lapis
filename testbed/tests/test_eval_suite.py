@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Offline tests for eval_suite: baseline config generators, sweep cleanup, and enforce summarizer."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "testbed" / "node2"))
+sys.path.insert(0, str(ROOT / "testbed" / "common"))
+
+from eval_suite import baselines, compare_baselines, summarize_enforce, sweep_runner  # noqa: E402
+import labutil  # noqa: E402
+import lapis_campaign  # noqa: E402
+import lapis_controller as lc  # noqa: E402
+
+
+class RecordingRunner(lc.Runner):
+    def __init__(self, fail_cmd=None):
+        self.calls = []
+        self.fail_cmd = fail_cmd
+
+    def run(self, argv, timeout=120):
+        cmd = " ".join(map(str, argv))
+        self.calls.append(cmd)
+        if self.fail_cmd and self.fail_cmd in cmd:
+            return subprocess.CompletedProcess(argv, 1, "", "injected error")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def popen(self, argv, stderr_path=None):
+        self.calls.append(" ".join(map(str, argv)))
+        p = mock.Mock()
+        p.poll.return_value = None
+        p.wait.return_value = 0
+        return p
+
+
+class EvalSuiteTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def test_baseline_renderers_produce_valid_isolated_configs(self):
+        nft = baselines.render_nftables_ruleset("ens18", "ens20", "192.168.20.3")
+        self.assertIn("table inet lapis_bench", nft)
+        self.assertIn("iifname != \"ens18\" accept", nft)
+
+        rules = baselines.render_ids_rules("192.168.20.3")
+        self.assertIn("LAPIS_BENCH TCP SYN flood", rules)
+        self.assertIn("sid:9100004", rules)
+
+        sur_nfq = baselines.render_suricata_yaml("/tmp/r.rules", "/tmp", "ens18", "ens20", ips_mode="nfq")
+        self.assertIn("nfq:", sur_nfq)
+        sur_af = baselines.render_suricata_yaml("/tmp/r.rules", "/tmp", "ens18", "ens20", ips_mode="afpacket")
+        self.assertIn("copy-mode: ips", sur_af)
+
+        sn2_nfq = baselines.render_snort2_conf("/tmp/r.rules", "/tmp", "ens18", "ens20", ips_mode="nfq")
+        self.assertIn("config policy_mode: inline", sn2_nfq)
+        self.assertIn("config daq: nfq", sn2_nfq)
+        sn2_af = baselines.render_snort2_conf("/tmp/r.rules", "/tmp", "ens18", "ens20", ips_mode="afpacket")
+        self.assertIn("config daq: afpacket", sn2_af)
+
+        sn_nfq = baselines.render_snort3_lua("/tmp/r.rules", "/tmp", "ens18", "ens20", ips_mode="nfq")
+        self.assertIn("name = 'nfq'", sn_nfq)
+        sn_af = baselines.render_snort3_lua("/tmp/r.rules", "/tmp", "ens18", "ens20", ips_mode="afpacket")
+        self.assertIn("ens18:ens20", sn_af)
+
+    def test_activate_baseline_nftables_always_cleans_up_on_error(self):
+        r = RecordingRunner()
+        with self.assertRaises(RuntimeError):
+            with baselines.activate_baseline("nftables", self.tmp / "nft", "ens18", "ens20", r):
+                raise RuntimeError("boom inside test")
+        self.assertTrue(any("nft -f" in c for c in r.calls))
+        self.assertTrue(any("nft delete table inet lapis_bench" in c for c in r.calls))
+
+    def test_netem_commands_and_guaranteed_cleanup(self):
+        apply_cmd, del_cmd = sweep_runner.build_netem_commands("ens18", 98, 24)
+        self.assertEqual(apply_cmd[-4:], ["98ms", "24ms", "distribution", "normal"])
+        self.assertEqual(del_cmd, ["sudo", "-n", "tc", "qdisc", "del", "dev", "ens18", "root"])
+
+        r = RecordingRunner()
+        with self.assertRaises(RuntimeError):
+            with sweep_runner.apply_netem("ens18", 20, 8, r):
+                raise RuntimeError("abort mid-run")
+        self.assertTrue(any("tc qdisc replace dev ens18 root netem" in c for c in r.calls))
+        self.assertTrue(any("tc qdisc del dev ens18 root" in c for c in r.calls))
+
+    def test_compare_baselines_dry_run_and_tools_check(self):
+        plan = self.tmp / "plan.json"
+        jobs = lapis_campaign.build_lapis_jobs(seed=7, enforce=True, include_extended=False)[:1]
+        plan.write_text(json.dumps({"abi": 8, "jobs": jobs}))
+        lines = []
+        dry = lc.DryRunner(out=lines.append)
+        rc = compare_baselines.main(
+            ["--plan", str(plan), "--engines", "lapis-rf", "nftables",
+             "--runs-dir", str(self.tmp / "cmp"), "--dry-run"],
+            runner=dry,
+        )
+        self.assertEqual(rc, 0)
+        self.assertTrue(any("--model rf" in x for x in lines))
+        self.assertTrue(any("nft -f" in x for x in lines))
+        self.assertTrue(any("nft delete table inet lapis_bench" in x for x in lines))
+
+    def test_sweep_runner_dry_run_window_and_netem(self):
+        plan = self.tmp / "plan.json"
+        jobs = lapis_campaign.build_lapis_jobs(seed=7, enforce=True, include_extended=False)[:1]
+        plan.write_text(json.dumps({"abi": 8, "jobs": jobs}))
+        jid = jobs[0]["id"]
+        lines = []
+        dry = lc.DryRunner(out=lines.append)
+        rc = sweep_runner.main(
+            ["--plan", str(plan), "--job-id", jid, "--runs-dir", str(self.tmp / "sw"),
+             "--dry-run", "window", "--windows-ms", "500", "2000", "--models", "r", "mlp"],
+            runner=dry,
+        )
+        self.assertEqual(rc, 0)
+        self.assertTrue(any("--window-ms 500" in x and "--model r" in x for x in lines))
+        self.assertTrue(any("--window-ms 2000" in x and "--model mlp" in x for x in lines))
+
+        lines2 = []
+        rc2 = sweep_runner.main(
+            ["--plan", str(plan), "--job-id", jid, "--runs-dir", str(self.tmp / "swn"),
+             "--dry-run", "netem", "--profiles", "baseline", "cross_continent"],
+            runner=lc.DryRunner(out=lines2.append),
+        )
+        self.assertEqual(rc2, 0)
+        self.assertTrue(any("netem delay 98ms 24ms distribution normal" in x for x in lines2))
+        self.assertTrue(any("tc qdisc del dev ens18 root" in x for x in lines2))
+
+    def test_summarize_enforce_aggregates_ttm_benign_and_cpu(self):
+        run_dir = self.tmp / "runs" / "udp-lapis-rf"
+        run_dir.mkdir(parents=True)
+        (run_dir / "lapis-client.json").write_text(json.dumps({"tx_t0_ns": 1_000_000_000}))
+        (run_dir / "compare.json").write_text(json.dumps({
+            "offered": 10000, "post_xdp_ingress": 1000, "forwarded": 950,
+            "xdp_removed_ratio": 0.9, "forwarded_ratio": 0.095,
+        }))
+        events = [
+            {"ev": "start", "abi": 8, "enforce": True, "native": [1, 1]},
+            {"ev": "win", "epoch": 0, "cls": 4, "mode": 1, "ts": 1_200_000_000, "cb_ns": 20000},
+            {"ev": "win", "epoch": 1, "cls": 4, "mode": 2, "ts": 1_850_000_000, "cb_ns": 25000},
+            {"ev": "block", "cls": 4, "ts": 1_855_000_000},
+            {"ev": "verdict", "tot": [1000, 9000, 0, 0, 0]},
+            {"ev": "stop"},
+        ]
+        (run_dir / "lapis-events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
+        (run_dir / "calibrate-benign.json").write_text(json.dumps({
+            "protocols": {"http": {"during": {"success_rate": 1.0, "p95_success_ms": 12.0}}}
+        }))
+        (run_dir / "lapis-benign.json").write_text(json.dumps({
+            "protocols": {"http": {"during": {"success_rate": 0.99, "p95_success_ms": 14.5}}}
+        }))
+        (run_dir / "result.json").write_text(json.dumps({
+            "run_id": "udp-lapis-rf", "engine": "lapis-rf", "target_phase": "lapis",
+            "arm": "udp", "profile": "udp", "enforce": True, "status": "PASS",
+            "clock": {"offset_ns": 50_000_000},
+            "passes": {
+                "calibrate": {"impact": {"node2_cpu_util_pct": 18.0}},
+                "lapis": {"impact": {"node2_cpu_util_pct": 11.5, "node2_softirq_pct": 2.1}},
+            },
+        }))
+        summary = summarize_enforce.summarize_runs_tree(self.tmp / "runs")
+        self.assertEqual(summary["count"], 1)
+        row = summary["runs"][0]
+        # First attack/block is epoch 1 (mode=2) at 1.85e9, tx_t0 + offset = 1.05e9 -> 800.0 ms
+        self.assertAlmostEqual(row["lapis_events"]["ttm_ms"], 800.0)
+        self.assertAlmostEqual(row["benign_impact"]["min_target_success_rate"], 0.99)
+        self.assertAlmostEqual(row["benign_impact"]["mean_p95_delta_ms"], 2.5)
+        md = summarize_enforce.render_markdown_table(summary)
+        self.assertIn("90.50%", md)
+        self.assertIn("800.0", md)
+
+    def test_all_engines_include_dt_and_proposal(self):
+        for eng in ("none", "observe",
+                    "lapis-r", "lapis-dt", "lapis-rf", "lapis-mlp",
+                    "lapis-prop-dt", "lapis-prop-rf", "lapis-prop-mlp",
+                    "nftables", "suricata", "snort", "snort3"):
+            self.assertIn(eng, compare_baselines.ALL_ENGINES)
+
+    def test_snort2_dry_run_command(self):
+        plan = self.tmp / "plan.json"
+        jobs = lapis_campaign.build_lapis_jobs(seed=7, enforce=True, include_extended=False)[:1]
+        plan.write_text(json.dumps({"abi": 8, "jobs": jobs}))
+        lines = []
+        dry = lc.DryRunner(out=lines.append)
+        rc = compare_baselines.main(
+            ["--plan", str(plan), "--engines", "snort",
+             "--runs-dir", str(self.tmp / "cmp_sn2"), "--dry-run"],
+            runner=dry,
+        )
+        self.assertEqual(rc, 0)
+        self.assertTrue(any("--daq nfq" in x and "queue_len=4096" in x for x in lines))
+
+    def test_ids_alert_log_summary(self):
+        cfg_dir = self.tmp / "runs" / "udp-suricata" / "baseline-cfg"
+        cfg_dir.mkdir(parents=True)
+        (cfg_dir / "fast.log").write_text(
+            "01/01-00:00:00.1 [**] [Drop] [1:900001:1] LAPIS SYN [**]\n"
+            "01/01-00:00:00.2 [**] [1:900002:1] LAPIS UDP [**]\n"
+        )
+        info = summarize_enforce.analyze_ids_alerts(cfg_dir)
+        self.assertEqual(info["alert_log"], "fast.log")
+        self.assertEqual(info["alert_count"], 2)
+        self.assertEqual(info["drop_alert_count"], 1)
+
+    def test_ids_alert_log_drop_vs_would_drop(self):
+        cfg_dir = self.tmp / "runs" / "udp-snort3" / "baseline-cfg"
+        cfg_dir.mkdir(parents=True)
+        (cfg_dir / "alert_fast.txt").write_text(
+            "11/14-11:00:44.968135 [drop] [**] [1:9100002:1] \"LAPIS_BENCH UDP flood\" [**]\n"
+            "11/14-11:00:44.968136 [would_drop] [**] [1:9100002:1] \"LAPIS_BENCH UDP flood\" [**]\n"
+            "11/14-11:00:44.968137 [wDrop] [**] [1:9100002:1] LAPIS_BENCH UDP flood [**]\n"
+        )
+        info = summarize_enforce.analyze_ids_alerts(cfg_dir)
+        self.assertEqual(info["alert_count"], 3)
+        self.assertEqual(info["drop_alert_count"], 1)
+        self.assertEqual(info["would_drop_alert_count"], 2)
+
+    def test_zero_polling_host_metrics_and_delta(self):
+        before = {
+            "cpu": {"total": 1000, "active": 100, "softirq": 10, "steal": 5},
+            "mem": {"mem_total_kb": 4000 * 1024, "mem_avail_kb": 3000 * 1024, "mem_used_kb": 1000 * 1024},
+            "loadavg": {"load1": 0.12},
+        }
+        after = {
+            "cpu": {"total": 2000, "active": 250, "softirq": 30, "steal": 15},
+            "mem": {"mem_total_kb": 4000 * 1024, "mem_avail_kb": 2900 * 1024, "mem_used_kb": 1100 * 1024},
+            "loadavg": {"load1": 0.45},
+        }
+        d = labutil.summarize_host_delta(before, after)
+        self.assertAlmostEqual(d["cpu_util_pct"], 15.0)
+        self.assertAlmostEqual(d["softirq_pct"], 2.0)
+        self.assertAlmostEqual(d["steal_pct"], 1.0)
+        self.assertAlmostEqual(d["mem_used_mb_after"], 1100.0)
+        self.assertAlmostEqual(d["mem_used_pct_after"], 27.5)
+        self.assertAlmostEqual(d["mem_avail_delta_mb"], -100.0)
+        self.assertEqual(d["load1_after"], 0.45)
+
+        cur_mem = labutil.read_proc_meminfo()
+        cur_load = labutil.read_proc_loadavg()
+        cur_proc = labutil.read_proc_tree_stats(os.getpid())
+        self.assertGreater(cur_mem["mem_total_kb"], 0)
+        self.assertIn("load1", cur_load)
+        self.assertGreater(cur_proc["rss_kb"], 0)
+
+    def test_cooldown_and_recovery_flags(self):
+        args_cmp = compare_baselines.build_parser().parse_args(["--cooldown-s", "7.5"])
+        self.assertAlmostEqual(args_cmp.cooldown_s, 7.5)
+        args_swp = sweep_runner.build_parser().parse_args([
+            "--plan", "p.json", "--job-id", "j1", "--runs-dir", "r",
+            "--cooldown-s", "10.0", "pps", "--pps-list", "16000", "32000", "64000",
+        ])
+        self.assertAlmostEqual(args_swp.cooldown_s, 10.0)
+        self.assertEqual(args_swp.pps_list, [16000, 32000, 64000])
+        import node2_recorder
+        rec = node2_recorder.recover_node("lo", "lo")
+        self.assertIn("conntrack_flushed", rec)
+        self.assertIn("neigh_flushed", rec)
+
+    def test_prune_pcaps_and_resume_helpers(self):
+        runs = self.tmp / "resumable"
+        done_dir = runs / "job1-r1"
+        (done_dir / "calibrate").mkdir(parents=True)
+        (done_dir / "calibrate" / "ingress.pcap").write_bytes(b"pcap")
+        (done_dir / "result.json").write_text(json.dumps({"run_id": "job1-r1", "status": "PASS"}))
+        self.assertEqual(lc.prune_run_pcaps(done_dir), 1)
+        self.assertFalse((done_dir / "calibrate" / "ingress.pcap").exists())
+        self.assertTrue((done_dir / "result.json").exists())
+        res = lc.load_resumable_result(runs, "job1-r1")
+        self.assertEqual(res["status"], "PASS")
+        partial_dir = runs / "job2-r1"
+        (partial_dir / "calibrate").mkdir(parents=True)
+        self.assertIsNone(lc.load_resumable_result(runs, "job2-r1"))
+        self.assertFalse(partial_dir.exists())
+        args_swp = sweep_runner.build_parser().parse_args([
+            "--plan", "p.json", "--job-id", "j1", "--runs-dir", "r",
+            "--prune-pcaps", "--resume", "pps",
+        ])
+        self.assertTrue(args_swp.prune_pcaps)
+        self.assertTrue(args_swp.resume)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
