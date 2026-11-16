@@ -1,6 +1,7 @@
 # Captures, logs, and runtime artifacts
 runs-*/
 eval_results/
+eval_results_v2/
 campaign-*.log
 campaign.pid
 *.pcap
