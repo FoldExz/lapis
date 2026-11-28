@@ -9,7 +9,7 @@ Trains per-class (`C_ARP=0..C_DNS=4`) binary classifiers across 3 model families
 Grounded in:
   - Sommer & Paxson (IEEE S&P 2010), "Outside the Closed World":
       Strict separation of training/validation contexts via StratifiedGroupKFold
-      grouped by scenario arm, plus generator-feature ablation (F_SZMODE, F_BURST).
+      grouped by base arm, with a comparison against the deployed feature set.
   - Arp et al. (USENIX Security 2022), "Dos and Don'ts of Machine Learning in Computer Security":
       Eliminating spurious shortcut features (shortcut learning) and temporal leakage.
   - RFC 9411 / Mirkovic & Reiher (CCR 2004):
@@ -31,7 +31,7 @@ import json
 import math
 import pathlib
 import sys
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier
@@ -46,6 +46,8 @@ from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.neural_network import MLPClassifier
 from sklearn.tree import DecisionTreeClassifier
 
+from pcap_to_e13 import base_arm
+
 C_ARP, C_ICMP, C_TCP, C_UDP, C_DNS, C_N = 0, 1, 2, 3, 4, 5
 CLS_NAMES = ["ARP", "ICMP", "TCP", "UDP", "DNS"]
 FEAT_NAMES = [
@@ -53,6 +55,8 @@ FEAT_NAMES = [
     "F_TOP1", "F_TOP8", "F_AVG", "F_SZMODE", "F_BURST", "F_BASE", "F_POOL"
 ]
 Q14_ONE = 1 << 14  # 16384
+# Historical campaigns cannot identify a causal source-cardinality effect.
+DEPLOY_ABLATIONS = {4, 5, 9, 10}
 
 
 def load_e13_csv(csv_path: pathlib.Path, source_filter: str = "all") -> List[dict]:
@@ -84,18 +88,9 @@ def load_e13_csv(csv_path: pathlib.Path, source_filter: str = "all") -> List[dic
 
 # Q14 Fixed-Point MLP Quantizer & Integer-Exact Forward Pass
 class QuantizedMLP:
-    """
-    2-layer MLP (13 -> H -> 1) quantized to Q14 fixed-point integers so that Python
-    and C/eBPF execute the exact same integer arithmetic with 100.0000% parity.
-
-    Input pre-scaling:
-      x_q[i] = (int64(x[i]) * scale_q14[i]) >> 14
-    Hidden layer (ReLU):
-      acc_h = b1_q14[h] + sum_i (x_q[i] * w1_q14[h][i]) >> 14
-      h_out[h] = max(0, acc_h)
-    Output layer:
-      score = b2_q14 + sum_h (h_out[h] * w2_q14[h]) >> 14
-      pred = 1 if score > 0 else 0
+    """Bit-exact 13 -> H -> 1 MLP. Inputs use Q10, first-layer weights use Q12,
+    and biases and output weights use Q14. The hidden accumulator starts in
+    Q22 and shifts by eight before ReLU. The Q14 score has a zero decision boundary.
     """
 
     def __init__(
@@ -126,15 +121,15 @@ class QuantizedMLP:
         learning_rate_init: float = 0.01,
         zero_feats: Optional[set] = None,
     ) -> "QuantizedMLP":
-        zero_set = set(zero_feats) if zero_feats is not None else ({9, 10} if ablate_mask else set())
+        zero_set = set(zero_feats) if zero_feats is not None else (DEPLOY_ABLATIONS if ablate_mask else set())
         X = X_train.astype(np.float64).copy()
         for zi in zero_set:
             X[:, zi] = 0.0
 
-        # Per-feature max scaling into [0, 1] represented in Q14:
-        # x_q14 = (x * scale_q14[i]) >> 14, where scale_q14[i] = round(16384 * 1024 / max_val)
-        # so x_q14 is in [0, 1024] (Q10 range), avoiding any int32 overflow.
-        max_vals = np.max(X, axis=0)
+        # Scale to Q10 using a denominator that covers both the training
+        # maximum and a minimum encoding range for each feature.
+        max_vals = np.maximum(np.max(X, axis=0),
+                              [180, 180, 1000, 1000, 120, 120, 1000, 1000, 1500, 1000, 32767, 220, 220])
         scale_q14 = []
         for i in range(13):
             if i in zero_set:
@@ -175,10 +170,8 @@ class QuantizedMLP:
         )
         mlp.fit(X_fit, y_fit)
 
-        # Convert weights to Q14 fixed-point operating directly on X_q_int (which is 1024 * X_norm):
-        # In float: h = ReLU( (X_q_int / 1024) @ W1 + b1 )
-        # Let W1_q14 = round(W1 * 16), B1_q14 = round(b1 * 16384):
-        # Then X_q_int @ W1_q14 = (1024 * X_norm) @ (16 * W1) = 16384 * (X_norm @ W1)!
+        # First-layer weights use Q12. Q10 inputs times Q12 weights are
+        # accumulated in Q22, then shifted back to Q14 before the output layer.
         W1 = mlp.coefs_[0]   # shape (13, hidden)
         b1 = mlp.intercepts_[0]  # shape (hidden,)
         W2 = mlp.coefs_[1][:, 0]  # shape (hidden,)
@@ -192,7 +185,7 @@ class QuantizedMLP:
                 if i in zero_set:
                     row.append(0)
                 else:
-                    row.append(int(round(float(W1[i, h]) * 16.0)))
+                    row.append(int(round(float(W1[i, h]) * 4096.0)))
             w1_q14.append(row)
             b1_q14.append(int(round(float(b1[h]) * float(Q14_ONE))))
 
@@ -200,7 +193,7 @@ class QuantizedMLP:
         b2_q14 = int(round(float(b2) * float(Q14_ONE)))
 
         qmlp = cls(scale_q14, w1_q14, b1_q14, w2_q14, b2_q14, ablate_mask=ablate_mask)
-        # Calibrate b2_q14 threshold on training data to maximize F1 while strictly penalizing FPR (RFC 9411),
+        # Calibrate b2_q14 threshold on training data to maximize F1 with an explicit false-positive penalty,
         # centering the chosen threshold on the optimal-score plateau so the hyperplane maximizes normal margin.
         scores = qmlp.decision_scores(X_train)
         cands = {int(np.percentile(scores, pct)) for pct in np.linspace(1, 99, 197)}
@@ -225,11 +218,10 @@ class QuantizedMLP:
         return qmlp
 
     def decision_scores(self, X: np.ndarray) -> np.ndarray:
-        N = X.shape[0]
-        out = np.zeros(N, dtype=np.int64)
-        for idx in range(N):
-            out[idx] = self.score_one(X[idx])
-        return out
+        xq = ((X.astype(np.int64) & 0xFFFF) * self.scale_q14) >> 14
+        acc = xq @ np.array(self.w1_q14, dtype=np.int64).T
+        hidden = np.maximum(0, (acc + np.asarray(self.b1_q14, dtype=np.int64) * 256) >> 8)
+        return self.b2_q14 + np.sum((hidden * self.w2_q14) >> 14, axis=1)
 
     def score_one(self, x: np.ndarray) -> int:
         xq = [0] * 13
@@ -239,10 +231,11 @@ class QuantizedMLP:
 
         score = self.b2_q14
         for h in range(len(self.w2_q14)):
-            acc = self.b1_q14[h]
+            acc = self.b1_q14[h] * 256
             w_row = self.w1_q14[h]
             for i in range(13):
                 acc += xq[i] * w_row[i]
+            acc >>= 8
             if acc > 0:
                 score += (acc * self.w2_q14[h]) >> 14
         return int(score)
@@ -329,7 +322,7 @@ def train_models_for_class(
     mlp_params: Optional[dict] = None,
     zero_feats: Optional[set] = None,
 ) -> Tuple[DecisionTreeClassifier, RandomForestClassifier, QuantizedMLP]:
-    zero_set = set(zero_feats) if zero_feats is not None else ({9, 10} if ablate else set())
+    zero_set = set(zero_feats) if zero_feats is not None else (DEPLOY_ABLATIONS if ablate else set())
     feat_map = [i for i in range(13) if i not in zero_set]
     X_sub = X[:, feat_map]
 
@@ -387,7 +380,7 @@ def evaluate_cv_and_holdout(
     """
     cv_summary = {}
     final_models = {}
-    zero_set = set(zero_feats) if zero_feats is not None else ({9, 10} if ablate else set())
+    zero_set = set(zero_feats) if zero_feats is not None else (DEPLOY_ABLATIONS if ablate else set())
     train_seed, holdout_seed = campaign_seeds(rows)
 
     for k in range(C_N):
@@ -396,7 +389,7 @@ def evaluate_cv_and_holdout(
             raise ValueError(f"class {CLS_NAMES[k]} is absent from training campaign {train_seed}")
         X = np.array([r["enc"] for r in k_rows], dtype=np.int64)
         y = np.array([r["y"] for r in k_rows], dtype=int)
-        groups = np.array([r["arm"] for r in k_rows])
+        groups = np.array([base_arm(r["arm"]) for r in k_rows])
         seeds = np.array([r.get("seed", 0) for r in k_rows])
 
         for zi in zero_set:
@@ -617,13 +610,13 @@ def render_mlp_c(mlp: QuantizedMLP, cls_idx: int) -> str:
     for h in range(hidden):
         if mlp.w2_q14[h] == 0:
             continue
-        terms = [f"{mlp.b1_q14[h]}LL"]
+        terms = [f"{mlp.b1_q14[h] * 256}LL"]
         for i in active_feats:
             w = mlp.w1_q14[h][i]
             if w != 0:
                 terms.append(f"(x{i} * {w}LL)")
         acc_expr = " + ".join(terms)
-        lines.append(f"\t{{ __s64 h{h} = {acc_expr}; if (h{h} > 0) score += (h{h} * {mlp.w2_q14[h]}LL) >> 14; }}")
+        lines.append(f"\t{{ __s64 h{h} = ({acc_expr}) >> 8; if (h{h} > 0) score += (h{h} * {mlp.w2_q14[h]}LL) >> 14; }}")
 
     lines.append("\treturn score > 0 ? 1 : 0;")
     lines.append("}\n")
@@ -663,8 +656,8 @@ def generate_models_h(final_models: dict, out_path: pathlib.Path, model_a_body: 
  * LAPIS ABI 10 In-Kernel Model Header (E13 Per-Class DT/RF/MLP + 9-Feature Model-A).
  *
  * Contract (include/lapis.h & bpf/timer.h):
- *   - Input x->f[0..12]: u16 in 0..32767 (enc[F_VS]==0 for C_TCP; enc[F_DROP]==0 always).
- *   - Generator-sensitive features F_SZMODE (f[9]) and F_BURST (f[10]) are ablated (weight 0).
+ *   - Input x->f[0..12]: u16 in 0..32767 (TCP F_VS is offered SYN fraction; F_DROP excluded).
+ *   - Deployment excludes source cardinality and generator-sensitive size and timing features.
  *   - Zero floating-point operations; all arithmetic is bounded integer / Q14 fixed-point.
  *   - Returns 0 (Normal), 1 (Attack), or -1 (unimplemented selector -> fallback to LAPIS-R).
  */
@@ -775,6 +768,7 @@ def generate_models_json(final_models: dict, out_path: pathlib.Path, sha: str) -
             est._feat_map = feat_map
             rf_list.append(export_tree_json(est))
         mlp: QuantizedMLP = final_models[k]["MLP"]
+        dt_dict["format"] = 3 if mlp.ablate_mask else 1
         hidden = len(mlp.w2_q14)
         active_feats = [
             i for i in range(13)
@@ -840,16 +834,14 @@ def main() -> int:
     holdout_rows = [row for row in rows if row["seed"] == holdout_seed]
     print(f"[train_and_export] Loaded {len(rows)} E13 rows from {args.csv}")
 
-    print("[train_and_export] Evaluating Full E13 (13 features) vs Ablated E13 (F_SZMODE=0, F_BURST=0)...")
+    print(f"[train_and_export] Comparing full E13 and deployed E13 (zero features {sorted(DEPLOY_ABLATIONS)})")
     cv_full, models_full = evaluate_cv_and_holdout(rows, ablate=False)
     mc_full = evaluate_multiclass_window_derivation(holdout_rows, models_full, ablate=False)
 
     cv_abl, models_abl = evaluate_cv_and_holdout(rows, ablate=True)
     mc_abl = evaluate_multiclass_window_derivation(holdout_rows, models_abl, ablate=True)
 
-    # Export the ablated (generator-invariant) models to models/models.h
-    # so that even when the kernel passes live F_SZMODE and F_BURST at runtime,
-    # the deployed models never depend on traffic-generator artifacts!
+    # Export the deployed feature set and preserve full-feature models for comparison.
     out_hdr = pathlib.Path(args.out_header)
     sha = generate_models_h(models_abl, out_hdr)
     out_json = out_hdr.with_suffix(".json")
@@ -882,6 +874,7 @@ def main() -> int:
         "train_seed": train_seed,
         "multiclass_holdout_seed": holdout_seed,
         "ablated_e13_production": {
+            "zero_features": sorted(DEPLOY_ABLATIONS),
             "per_class": cv_abl,
             "multiclass_window_derivation": mc_abl,
         },

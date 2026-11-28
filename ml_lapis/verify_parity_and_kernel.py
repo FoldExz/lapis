@@ -66,6 +66,8 @@ int main(void) {
         }
 
         /* Test generator-feature ablation invariance: mutate F_SZMODE (9) and F_BURST (10) */
+        x.f[4] = 197;
+        x.f[5] = 196;
         x.f[9] = 999;
         x.f[10] = 31337;
         if (lapis_predict(cls, 1, &x) != c_dt ||

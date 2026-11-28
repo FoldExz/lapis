@@ -87,7 +87,7 @@ static __noinline int ph_a(struct tstate *ts, const struct lapis_gen_bundle *b, 
 	x.f[5] = ph_a_rate(ts->c[C_ICMP].off_pkts, dt);
 	x.f[6] = ph_a_rate(dns, dt);
 	x.f[7] = pk ? by / pk : 0;
-	x.f[8] = ts->a_unique;
+	x.f[8] = b->ml.prop_dt.reserved & ML_PROP_P2 ? ph_a_rate(ts->a_unique, dt) : ts->a_unique;
 
 #pragma unroll
 	for (int i = 0; i < 9; i++) ts->a_f[i] = x.f[i];

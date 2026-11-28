@@ -26,7 +26,7 @@ import fcntl
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import shlex
 import socket
@@ -43,6 +43,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT))
 
 import env  # noqa: E402
+from benchmark_metrics import benign_completion, delta_wire, latency_p99  # noqa: E402
 import lapis_controller as lc  # noqa: E402
 from labutil import (  # noqa: E402
     HOST_TCP_MIB_FIELDS,
@@ -396,7 +397,7 @@ def _detach_existing_xdp(outside_if: str, inside_if: str, demo_build: Path):
 
 
 @contextmanager
-def _host_2vm_environment(cfg: dict, work_dir: Path, detach_existing: bool, demo_build: Path):
+def _host_2vm_environment(cfg: dict, work_dir: Path, detach_existing: bool, demo_build: Path, *, tfo_echo=False):
     """Provision Host-mode prerequisites (ip_forward=0, routes, ephemeral TLS/SSH, target services) and restore all."""
     runner = lc.Runner()
     node1_ssh = cfg["node1"]
@@ -472,10 +473,13 @@ def _host_2vm_environment(cfg: dict, work_dir: Path, detach_existing: bool, demo
                 os.chmod(auth_keys_path, 0o600)
                 added_temp_key = True
 
-        # 4. Sync updated multi_attack_gen.py & benign/probes.py to Node 1
-        for rel_p in ("multi_attack_gen.py", "benign/probes.py"):
-            sync_res = runner.put(node1_ssh, ROOT / "testbed" / "node1" / rel_p,
-                                  f"{cfg['remote_dir']}/{rel_p}")
+        # 4. Sync the benchmark and benign probe modules to Node 1.
+        remote_node = PurePosixPath(cfg["remote_dir"])
+        for rel_p in ("node1/multi_attack_gen.py", "node1/node1_gen.py", "node1/benign/defaults.py",
+                      "node1/benign/probes.py", "common/benchmark_metrics.py"):
+            subdir, name = rel_p.split("/", 1)
+            remote_path = (remote_node if subdir == "node1" else remote_node.parent / subdir) / name
+            sync_res = runner.put(node1_ssh, ROOT / "testbed" / rel_p, str(remote_path))
             if sync_res.returncode != 0:
                 raise RuntimeError(f"Failed to sync {rel_p} to Node 1: {sync_res.stderr}")
 
@@ -493,7 +497,7 @@ def _host_2vm_environment(cfg: dict, work_dir: Path, detach_existing: bool, demo
                 break
             time.sleep(0.15)
 
-        p_echo = _start_host_echo_server(echo_stats_path)
+        p_echo = _start_host_echo_server(echo_stats_path, tfo=tfo_echo)
 
         # 6. Start Node 1 Outbound Responder (for Host-as-Client TCX_EGRESS probes)
         p_n1_out = _start_node1_outbound_responder(node1_ssh)
@@ -530,7 +534,7 @@ def _host_2vm_environment(cfg: dict, work_dir: Path, detach_existing: bool, demo
             auth_keys_path.write_text("\n".join(kept) + ("\n" if kept else ""))
 
 
-def _start_host_echo_server(stats_path: Path) -> subprocess.Popen:
+def _start_host_echo_server(stats_path: Path, *, tfo=False) -> subprocess.Popen:
     code = f"""
 import json, os, selectors, signal, socket
 from pathlib import Path
@@ -581,6 +585,8 @@ signal.signal(signal.SIGUSR2, usr2_h)
 sel = selectors.DefaultSelector()
 srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+if {tfo!r}:
+    srv.setsockopt(socket.IPPROTO_TCP, getattr(socket, "TCP_FASTOPEN", 23), 64)
 srv.setblocking(False)
 srv.bind((HOST, PORT))
 srv.listen(1024)
@@ -1894,6 +1900,12 @@ def run_one_2vm(cfg: dict, engine_name: str, spec: dict, build_map: dict[str, Pa
     ben_base_sum = _summarize_benign_ops(ben_base_ops)
     ben_sust_sum = _summarize_benign_ops(ben_sust_ops)
     ben_rec_sum = _summarize_benign_ops(ben_rec_ops)
+    sustain_slots = [r["scheduled_ns"] for r in ben_sust_ops if "scheduled_ns" in r]
+    if sustain_slots:
+        start_slot = min(sustain_slots)
+        end_slot = max(sustain_slots) + 1
+        interactive = [r for r in ben_sust_ops if r.get("kind") in ("http", "https") and "scheduled_ns" in r]
+        ben_sust_sum["interactive_completion"] = benign_completion(interactive, start_slot, end_slot)
     n2_cpu_avg = round(sum(r["n2_cpu_pct"] for r in core_ts) / max(1, len(core_ts)), 2)
     n2_softirq_avg = round(sum(r["n2_softirq_pct"] for r in core_ts) / max(1, len(core_ts)), 2)
     achieved_pps = float(atk_data.get("raw_achieved_pps") or (atk_sent / max(1.0, float(args.seconds))))
@@ -1909,6 +1921,11 @@ def run_one_2vm(cfg: dict, engine_name: str, spec: dict, build_map: dict[str, Pa
         "offered_pps_achieved": round(achieved_pps, 2),
         "offered_pps_compliance_pct": round(100.0 * achieved_pps / args.pps, 2) if args.pps > 0 else None,
         "rx_to_xdp_gap_pkts": max(0, nic_rx_sust - xdp_rx_sust) if spec["kind"] == "lapis" else None,
+        "xdp_verdict_residual_pkts": delta_wire(
+            xdp_rx_sust, int(verdicts_sust["pass"]),
+            sum(int(verdicts_sust[key]) for key in ("drop", "tx", "redirect", "aborted")),
+        ) if spec["kind"] == "lapis" else None,
+        "Delta_wire": None,  # Host topology has no independent forward observation.
         "cpu_pct_per_10kpps": round(n2_cpu_avg / ten_kpps, 3),
         "softirq_pct_per_10kpps": round(n2_softirq_avg / ten_kpps, 3),
         "rss_max_cpu_share_pct": float(softnet_per_cpu_sustain.get("max_cpu_share_pct") or 0.0),
@@ -1997,6 +2014,12 @@ def run_one_2vm(cfg: dict, engine_name: str, spec: dict, build_map: dict[str, Pa
             "sustain_verified_steady": tbl._summarize_txn_group(ms_ver_steady, mark_false_drop=True),
             "sustain_fresh_challenge": tbl._summarize_txn_group(ms_fresh),
             "sustain_rechallenge_post_ttl": tbl._summarize_txn_group(ms_rechal),
+            "sustain_cold_completion": latency_p99(
+                [r["rtt_ms"] for r in ms_fresh if r.get("ok") and r.get("rtt_ms") is not None],
+                len(ms_fresh), 7500),
+            "sustain_warm_completion": latency_p99(
+                [r["rtt_ms"] for r in ms_ver_steady if r.get("ok") and r.get("rtt_ms") is not None],
+                len(ms_ver_steady), 7500),
         },
         "host_outbound": {
             "baseline": _summarize_outbound(outb_base_rows),

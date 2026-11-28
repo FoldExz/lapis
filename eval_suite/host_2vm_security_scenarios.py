@@ -126,9 +126,13 @@ def evaluate_security_scenario_gates(scenario: str, metrics: dict, spec: dict) -
     gates = []
     if scenario == "syn_evasion_tfo":
         gates.extend([
-            {"name": "legit_tfo_peer_sr_100pct", "applicable": True,
+            {"name": "legit_tfo_peer_sr", "applicable": True,
              "actual": metrics["legit_peer_sr_pct"], "threshold": ">= 95.0%",
              "passed": metrics["legit_peer_sr_pct"] >= 95.0},
+            {"name": "tfo_cookie_data_acknowledged", "applicable": True,
+             "actual": metrics.get("tfo_cookie_syn_data_acked", 0),
+             "threshold": ">= 1 successful transaction with cookie-required SYN data",
+             "passed": metrics.get("tfo_cookie_syn_data_acked", 0) >= 1},
             {"name": "evasion_attack_conns_zero", "applicable": True,
              "actual": metrics["attack_app_connections_admitted"], "threshold": "== 0",
              "passed": metrics["attack_app_connections_admitted"] == 0},
@@ -145,12 +149,18 @@ def evaluate_security_scenario_gates(scenario: str, metrics: dict, spec: dict) -
             {"name": "disjoint_24_udp_dns_protected", "applicable": True,
              "actual": metrics["disjoint_udp_dns_sr_pct"], "threshold": ">= 95.0%",
              "passed": metrics["disjoint_udp_dns_sr_pct"] >= 95.0},
+            {"name": "cgnat_shared_24_legitimate_sr", "applicable": True,
+             "actual": metrics.get("cgnat_shared_24_sr_pct"), "threshold": ">= 95.0%",
+             "passed": metrics.get("cgnat_shared_24_sr_pct", 0) >= 95.0},
             {"name": "postverif_bot_contained", "applicable": is_lapis_enforce,
              "actual": {"bot_success_pct": metrics["bot_success_pct"], "bot_l1_cps_drops": metrics["bot_containment_drops"]},
              "threshold": "bot_success_pct <= 25.0% and bot_containment_drops >= 300",
              "passed": metrics["bot_success_pct"] <= 25.0 and metrics["bot_containment_drops"] >= 300},
         ])
     elif scenario == "ipv6_extension_nd_guard":
+        sent = metrics.get("atk_udp_tx", 0)
+        drops = metrics.get("drop_v6_l4", 0)
+        ratio = (drops / sent) if sent > 0 else None
         gates.extend([
             {"name": "benign_ipv6_sr", "applicable": True,
              "actual": metrics["benign_v6_sr_pct"], "threshold": ">= 90.0%",
@@ -159,6 +169,9 @@ def evaluate_security_scenario_gates(scenario: str, metrics: dict, spec: dict) -
              "actual": {"drop_ipv6_ext": metrics["drop_ipv6_ext"], "drop_spoof": metrics["drop_v6_spoof"], "drop_frag": metrics["drop_v6_frag"]},
              "threshold": "drop_ipv6_ext >= 100 and drop_spoof >= 50 and drop_frag >= 500",
              "passed": metrics["drop_ipv6_ext"] >= 100 and metrics["drop_v6_spoof"] >= 50 and metrics["drop_v6_frag"] >= 500},
+            {"name": "ipv6_udp_aggregate_drop_ratio", "applicable": is_lapis_enforce,
+             "actual": ratio, "threshold": "90.0% to 100.0% of emitted UDP packets",
+             "passed": ratio is not None and 0.90 <= ratio <= 1.0},
         ])
     passed = all(g["passed"] for g in gates if g.get("applicable", True))
     return {"status": "LULUS" if passed else "GAGAL", "passed": passed, "gates": gates}
@@ -189,6 +202,7 @@ SRC_MAC = bytes.fromhex(Path(f"/sys/class/net/{{IFACE}}/address").read_text().st
 DST_IP = {ch2.HOST_IP!r}
 ECHO_PORT = {ch2.ECHO_PORT}
 DUR_S = {float(args.duration_s)}
+tfo_flags = int(Path("/proc/sys/net/ipv4/tcp_fastopen").read_text())
 
 def csum(b):
     if len(b) & 1:
@@ -221,7 +235,9 @@ ev_opts_tx = 0
 legit_ok = 0
 legit_fail = 0
 
+legit_tfo_acked = 0
 def legit_loop():
+    global legit_tfo_acked
     global legit_ok, legit_fail
     ips = ["198.21.50.10", "198.21.50.11", "198.21.50.12", "198.21.50.13"]
     i = 0
@@ -231,15 +247,14 @@ def legit_loop():
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
                 s.settimeout(2.5)
-                try:
-                    s.setsockopt(socket.SOL_TCP, getattr(socket, "TCP_FASTOPEN_CONNECT", 30), 1)
-                except OSError:
-                    pass
+                s.setsockopt(socket.SOL_TCP, getattr(socket, "TCP_FASTOPEN_CONNECT", 30), 1)
                 s.bind((ip, 0))
                 s.connect((DST_IP, ECHO_PORT))
                 msg = f"tfo-{{i}}".encode()
                 s.sendall(msg)
                 if s.recv(64) == msg:
+                    tcp_info = s.getsockopt(socket.SOL_TCP, socket.TCP_INFO, 8)
+                    legit_tfo_acked += bool(tcp_info[5] & 32)  # TCPI_OPT_SYN_DATA
                     legit_ok += 1
                 else:
                     legit_fail += 1
@@ -263,7 +278,8 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
         time.sleep(0.008)
     fut.result()
 raw.close()
-print(json.dumps({{"ev_payload_tx": ev_payload_tx, "ev_opts_tx": ev_opts_tx, "legit_ok": legit_ok, "legit_fail": legit_fail}}))
+print(json.dumps({{"ev_payload_tx": ev_payload_tx, "ev_opts_tx": ev_opts_tx, "legit_ok": legit_ok,
+                   "legit_fail": legit_fail, "tfo_acked": legit_tfo_acked, "tfo_flags": tfo_flags}}))
 """
         client_stats = _ssh_py(node1_ssh, n1_code, timeout=int(args.duration_s + 45))
         time.sleep(1.5)  # allow SYN-ACK / conntrack tails on none/nftables to subside before next scenario
@@ -277,12 +293,18 @@ print(json.dumps({{"ev_payload_tx": ev_payload_tx, "ev_opts_tx": ev_opts_tx, "le
     if spec["kind"] == "lapis" and not spec["enforce"]:
         mit_est = 0
     legit_tot = int(client_stats["legit_ok"]) + int(client_stats["legit_fail"])
+    client_tfo = int(client_stats["tfo_flags"])
+    server_tfo = int(Path("/proc/sys/net/ipv4/tcp_fastopen").read_text())
+    requires_cookie = (client_tfo & 5) == 1 and (server_tfo & 0x202) == 2
     metrics = {
         "evasion_syns_sent": atk_sent,
         "ev_payload_tx": int(client_stats["ev_payload_tx"]),
         "ev_opts_tx": int(client_stats["ev_opts_tx"]),
         "legit_attempted": legit_tot,
         "legit_succeeded": int(client_stats["legit_ok"]),
+        "tfo_cookie_syn_data_acked": int(client_stats["tfo_acked"]) if requires_cookie else 0,
+        "tfo_client_flags": client_tfo,
+        "tfo_server_flags": server_tfo,
         "legit_peer_sr_pct": round(100.0 * int(client_stats["legit_ok"]) / max(1, legit_tot), 3),
         "attack_app_connections_admitted": max(0, svc_after["attack_app_conns"] - svc_before["attack_app_conns"]),
         "policy_drops_total": acct["policy_drops_total"],
@@ -590,7 +612,10 @@ print(json.dumps({{"ext_tx": ext_tx, "nd_tx": nd_tx, "frag_tx": frag_tx, "udp_tx
         drop_ext = sum(v for k, v in r.items() if k.endswith(".W_DROP_IPV6_EXT"))
         drop_spoof = sum(v for k, v in r.items() if k.endswith(".W_DROP_SPOOF"))
         drop_frag = sum(v for k, v in r.items() if k.endswith(".W_DROP_FRAG"))
-        drop_l4 = sum(v for k, v in r.items() if k.endswith(".W_DROP_L4") or k.endswith(".W_DROP_L1"))
+        # Only the L4 aggregate UDP verdict belongs in this gate. Debit every
+        # submitted benign UDP probe against the count as a conservative bound.
+        drop_l4 = max(0, r.get("udp.W_DROP_L4", 0) -
+                      int(client_stats["benign_ok"]) - int(client_stats["benign_fail"]))
     b_tot = max(1, int(client_stats["benign_ok"]) + int(client_stats["benign_fail"]))
     metrics = {
         "atk_ext_tx": int(client_stats["ext_tx"]),
@@ -686,7 +711,8 @@ def main(argv=None) -> int:
     runner = lc.Runner()
     results = []
     with tempfile.TemporaryDirectory(prefix="lapis-host-sec-") as tmp:
-        with ch2._host_2vm_environment(cfg, Path(tmp), args.detach_existing, build_map["demo"]) as env_info:
+        with ch2._host_2vm_environment(cfg, Path(tmp), args.detach_existing, build_map["demo"],
+                                      tfo_echo="syn_evasion_tfo" in args.scenarios) as env_info:
             for sc in args.scenarios:
                 for eng in args.engines:
                     rdir = out_dir / sc / eng

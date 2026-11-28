@@ -355,7 +355,7 @@ def test_mixed_filter_and_dns_probe_regressions():
         (jdir / "result.json").write_text(json.dumps(res))
         (jdir / "lapis" / "manifest.json").write_text(json.dumps({"host_stats": {"before": {"wall_ns": 1_002_000_000_000}}}))
         cli = {"start_ns": 1_001_000_000_000, "end_ns": 1_006_000_000_000,
-               "start_monotonic_ns": 1_000_000_000, "end_monotonic_ns": 6_000_000_000}
+                "variable_schedule": [{"offset_us": 1_000_000, "span_us": 1_000_000, "packets": 150}]}
         (jdir / "lapis-client.json").write_text(json.dumps(cli))
         # Epoch 2 has ARP burst (off_pkts=150), Epoch 3 has pulsed trough (off_pkts=0) adjacent in wall sec
         evs = [{"abi": 8, "ev": "start", "out": "ens18", "in": "ens20", "enforce": 0}]
@@ -429,7 +429,8 @@ def test_corrupt_capture_and_schedule_isolation():
         job = {"id": "lapis-1001-arppulse-r1", "arm": "arppulse", "profile": "arp", "seed": 1001, "rep": 1}
         res = {"status": "PASS", "clock": {"offset_ns": 0}}
         # Stimulus starts at wall 1001.4s and ends at 1004.2s
-        cli = {"job": job, "start_ns": 1001_400_000_000, "end_ns": 1004_200_000_000}
+        cli = {"job": job, "start_ns": 1001_400_000_000, "end_ns": 1004_200_000_000,
+               "variable_schedule": [{"offset_us": 0, "span_us": 2_800_000, "packets": 1}]}
         man = {"complete": True, "host_stats": {"before": {"wall_ns": 1000_000_000_000}}, "captures": {}}
         (jdir / "job.json").write_text(json.dumps(job))
         (jdir / "result.json").write_text(json.dumps(res))
@@ -475,7 +476,7 @@ def test_corrupt_capture_and_schedule_isolation():
 
         p_rows = p9.extract_9feat_windows_from_pcap(
             jdir / "lapis" / "ingress.pcap", target_label=1,
-            stim_start_wall_ns=1001_400_000_000, stim_end_wall_ns=1004_200_000_000,
+            intervals=[(1001_400_000_000, 1004_200_000_000)],
         )
         p_poison = [r for r in p_rows if r["label"] == 0 and r["arp_count"] >= 15]
         assert not p_poison, f"straddling 9feat attack windows labeled 0: {p_poison}"
@@ -642,7 +643,8 @@ def test_benign_dns_and_udpslow_diversity():
         (jdir / "lapis").mkdir(parents=True)
         (jdir / "job.json").write_text(json.dumps({"id": "lapis-09-udpslow-s1001-r1", "arm": "udpslow", "profile": "udp", "seed": 1001, "pps": 60, "phase_seconds": 30}))
         (jdir / "result.json").write_text(json.dumps({"status": "PASS", "kind": "stimulus", "clock": {"offset_ns": 0}}))
-        (jdir / "lapis-client.json").write_text(json.dumps({"start_ns": 1001_000_000_000, "end_ns": 1005_000_000_000}))
+        (jdir / "lapis-client.json").write_text(json.dumps({"start_ns": 1001_000_000_000, "end_ns": 1005_000_000_000,
+            "variable_schedule": [{"offset_us": 1_000_000, "span_us": 1_000_000, "packets": 60}]}))
         (jdir / "lapis" / "manifest.json").write_text(json.dumps({"host_stats": {"before": {"wall_ns": 999_000_000_000}}}))
         evs = [{"abi": 8, "t": 0.1, "ev": "start", "out": "ens18", "in": "ens20", "enforce": 0, "cpus": 2,
                 "counter_scope": "attachment_all_ingress", "xdp": ["native", "native"]}]
@@ -679,17 +681,17 @@ def test_benign_dns_and_udpslow_diversity():
         e_rows, manifest_runs = e13.extract_campaign_runs([cdir])
         udp_rows = [r for r in e_rows if r["cls"] == 3]
         assert any(r["epoch"] == 2 and r["y"] == 1 for r in udp_rows), f"udpslow 60pps should stay y=1: {udp_rows}"
-        assert not any(r["epoch"] == 3 for r in udp_rows), f"0-pps trough inside attack window should be excluded: {udp_rows}"
+        assert any(r["epoch"] == 3 and r["y"] == 0 for r in udp_rows), f"Scheduled quiet window should be benign: {udp_rows}"
 
-        # Direct extract_dataset_from_runs guard on 0-pkt trough and benign-only trough (10 pps < STIM_ACTIVE_MIN_HALF)
+        # The manifest-based extractor uses the same schedule labels.
         ds = lapis_campaign.extract_dataset_from_runs(manifest_runs, tmp / "out.csv", out_json=tmp / "out.json")
         out_rows = json.loads((tmp / "out.json").read_text())["rows"]
         udp_ds = [r for r in out_rows if r["cls"] == 3]
         assert any(r["epoch"] == 2 and r["label"] == 1 for r in udp_ds), f"udpslow epoch 2 missing in extract_dataset: {udp_ds}"
-        assert not any(r["epoch"] == 3 for r in udp_ds), f"0-pkt trough leaked into extract_dataset: {udp_ds}"
+        assert any(r["epoch"] == 3 and r["label"] == 0 for r in udp_ds), f"Quiet window absent in extract_dataset: {udp_ds}"
         assert ds["samples"] == len(out_rows)
 
-        # Benign-only pulsed trough (off_pkts=10 DNS probe inside dnspulse interval) must also be skipped by extract_dataset_from_runs
+        # A scheduled trough remains benign even if it contains background traffic.
         dns_evs = list(evs)
         for item in dns_evs:
             if item.get("ev") == "window" and item.get("epoch") == 3 and item.get("cls") == 4:
@@ -699,11 +701,13 @@ def test_benign_dns_and_udpslow_diversity():
         dns_j.write_text("\n".join(json.dumps(x) for x in dns_evs) + "\n")
         lapis_campaign.extract_dataset_from_runs(
             [{"jsonl": str(dns_j), "profile": "dns-amp", "seed": 1001,
-              "attack_start_ns": 1001_000_000_000, "attack_end_ns": 1005_000_000_000, "run_id": "dnspulse-1"}],
+              "attack_start_ns": 1001_000_000_000, "attack_end_ns": 1005_000_000_000,
+              "attack_intervals_ns": [[1001_000_000_000, 1002_000_000_000], [1004_000_000_000, 1005_000_000_000]],
+              "run_id": "dnspulse-1"}],
             tmp / "dns_out.csv", out_json=tmp / "dns_out.json",
         )
         dns_ds = [r for r in json.loads((tmp / "dns_out.json").read_text())["rows"] if r["cls"] == 4]
-        assert not any(r["epoch"] == 3 for r in dns_ds), f"benign-only trough leaked into dns extract_dataset: {dns_ds}"
+        assert any(r["epoch"] == 3 and r["label"] == 0 for r in dns_ds), f"Quiet window absent from DNS dataset: {dns_ds}"
 
 
     # 7. Varied MAC cardinality in ARP attacks (arpsteady/arpreply cover 1, 2, and 4 MACs per second; smac == sha)

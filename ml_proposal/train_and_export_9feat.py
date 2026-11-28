@@ -45,6 +45,9 @@ from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.neural_network import MLPClassifier
 from sklearn.tree import DecisionTreeClassifier
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "testbed" / "common"))
+from ml_schedule import base_arm
+
 FEATURE_COLS = [
     "packet_rate", "byte_rate", "arp_count", "syn_count", "udp_count",
     "icmp_count", "dns_count", "avg_packet_size", "unique_src_ip"
@@ -52,7 +55,21 @@ FEATURE_COLS = [
 CLASS_NAMES = [
     "Normal", "ARP Flood", "ICMP Flood", "SYN Flood", "UDP Flood", "DNS Amplification"
 ]
-Q14_ONE = 1 << 14  # 16384
+Q14_ONE = 1 << 14
+MAX_INPUT = (600_000_000, 50_000_000_000, 600_000_000, 600_000_000, 600_000_000,
+             600_000_000, 600_000_000, 65_535, 0xFFFFFFFF)
+
+
+def log_input(value: int, feature: int) -> int:
+    if feature == 7 or value < 8:
+        return value
+    bit = value.bit_length() - 1
+    return (bit - 2) * 8 + ((value >> (bit - 3)) & 7)
+
+
+def encode_inputs(X: np.ndarray) -> np.ndarray:
+    return np.array([[log_input(int(v), i) for i, v in enumerate(row)] for row in X],
+                    dtype=np.int64).reshape(-1, len(FEATURE_COLS))
 
 
 # Integer-Exact Multiclass Evaluators & Q14 Multiclass MLP
@@ -71,14 +88,9 @@ def eval_rf_mc_int(rf_model: RandomForestClassifier, X: np.ndarray) -> np.ndarra
 
 
 class QuantizedMulticlassMLP:
-    """
-    9 -> H -> 6 (H <= 12) Q14 fixed-point MLP matching `LAPIS+A (bpf/amod.h)`
-    and `ml_proposal/xdp_verifier_stub.c`:
-      x_clamped[i] = min(features[i], clip_max[i])
-      x_q14[i]     = ((int64)(x_clamped[i] - mean_int[i]) * scale_q14[i]) >> 14
-      h[j]         = ReLU( b0_q14[j] + sum_i (x_q14[i] * w0_q14[j][i]) >> 14 )
-      out[c]       = b1_q14[c] + sum_j (h[j] * w1_q14[c][j]) >> 14
-      pred         = argmax_c out[c]  (strict '>')
+    """Bit-exact 9 -> H -> 6 LAPIS+A MLP. Log-encode rates and source count,
+    then center and scale the clipped features to Q10. Q12 weights and Q14
+    biases produce Q14 output scores. Ties select the first class.
     """
 
     def __init__(
@@ -111,35 +123,25 @@ class QuantizedMulticlassMLP:
         seed: int = 42,
     ) -> "QuantizedMulticlassMLP":
         zero_set = set(zero_feats) if zero_feats else set()
-        X_use = X_train.astype(np.int64).copy()
+        X_use = encode_inputs(X_train)
         for zi in zero_set:
             X_use[:, zi] = 0
 
-        # Clip extreme 99.9th percentile values (e.g. byte_rate up to 1e8) so int64 * Q14 never overflows int32
-        clip_max = []
-        mean_int = []
-        scale_q14 = []
-        X_clamped = np.zeros_like(X_use, dtype=np.int64)
-        for i in range(9):
-            if i in zero_set:
-                clip_max.append(1)
-                mean_int.append(0)
-                scale_q14.append(0)
-                continue
-            cmax = max(1, int(np.percentile(X_use[:, i], 99.9)))
-            clip_max.append(cmax)
-            col = np.minimum(X_use[:, i], cmax)
+        # Bound the fixed-point input over the declared operating envelope,
+        # including 400 Gbit/s and cardinalities well beyond the lab corpus.
+        clip_max, mean_int, scale_q14 = [], [], []
+        X_clamped = np.empty_like(X_use)
+        for i, maximum in enumerate(MAX_INPUT):
+            cmax = log_input(maximum, i)
+            col = np.clip(X_use[:, i], 0, cmax)
             X_clamped[:, i] = col
-            m = int(round(float(np.mean(col))))
-            s = max(1.0, float(np.std(col)))
-            mean_int.append(m)
-            # We want ((x - m) / s) scaled by 1024 in Q14:
-            # x_q14 = ((x - m) * scale_q14) >> 14, where scale_q14 = round(16384 * 1024 / s)
-            scale_q14.append(max(1, int(round(float(Q14_ONE * 1024) / s))))
+            mean = int(round(float(np.mean(col))))
+            std = max(1.0, float(np.std(col)))
+            scale = min(round(Q14_ONE * 1024 / std), 32767 * Q14_ONE // max(mean, cmax - mean))
+            clip_max.append(cmax)
+            mean_int.append(mean)
+            scale_q14.append(max(1, scale) if i not in zero_set else 0)
 
-        # Notice: for byte_rate (i=1), std can be > 16384, making round(16384 / s) = 1.
-        # When we compute exact integer `X_q` first and fit the MLP directly on `X_q / 16384.0`,
-        # the MLP learns weights tailored to the EXACT integer `X_q` values!
         X_q = np.zeros_like(X_clamped, dtype=np.int64)
         for i in range(9):
             X_q[:, i] = np.clip(((X_clamped[:, i] - mean_int[i]) * scale_q14[i]), -32768 * Q14_ONE, 32767 * Q14_ONE) >> 14
@@ -168,7 +170,9 @@ class QuantizedMulticlassMLP:
             alpha=alpha,
             learning_rate_init=learning_rate_init,
             max_iter=200,
-            early_stopping=True,
+            # The outer group split is the validation boundary. An internal
+            # row split would put oversampled duplicates on both sides.
+            early_stopping=False,
             n_iter_no_change=10,
             random_state=seed,
         )
@@ -184,11 +188,9 @@ class QuantizedMulticlassMLP:
             W1[:, int(cls_val)] = W1_raw[:, idx_c]
             b1[int(cls_val)] = b1_raw[idx_c]
 
-        # Since X_float = X_q / 1024.0:
-        # (X_float @ W0 + b0) * 16384 = X_q @ (16 * W0) + 16384 * b0
-        w0_q14 = [[int(round(float(W0[i, j]) * 16.0)) for i in range(9)] for j in range(hidden)]
+        w0_q14 = [[int(round(float(W0[i, j]) * 4096.0)) for i in range(9)] for j in range(hidden)]
         b0_q14 = [int(round(float(b0[j]) * float(Q14_ONE))) for j in range(hidden)]
-        w1_q14 = [[int(round(float(W1[j, c]) * float(Q14_ONE))) for j in range(hidden)] for c in range(6)]
+        w1_q14 = [[int(round(float(W1[j, c]) * 4096.0)) for j in range(hidden)] for c in range(6)]
         b1_q14 = [int(round(float(b1[c]) * float(Q14_ONE))) for c in range(6)]
 
         return cls(clip_max, mean_int, scale_q14, w0_q14, b0_q14, w1_q14, b1_q14)
@@ -196,7 +198,7 @@ class QuantizedMulticlassMLP:
     def predict_one(self, x: np.ndarray) -> int:
         xq = [0] * 9
         for i in range(9):
-            v = int(x[i])
+            v = log_input(int(x[i]), i)
             if v > self.clip_max[i]:
                 v = self.clip_max[i]
             diff = v - self.mean_int[i]
@@ -210,11 +212,11 @@ class QuantizedMulticlassMLP:
         H = len(self.b0_q14)
         h_out = [0] * H
         for j in range(H):
-            acc = self.b0_q14[j]
+            acc = self.b0_q14[j] * 256
             row = self.w0_q14[j]
             for i in range(9):
                 acc += xq[i] * row[i]
-            h_out[j] = acc if acc > 0 else 0
+            h_out[j] = max(0, acc >> 8)
 
         best_c = 0
         best_score = -0x7FFFFFFFFFFFFFFF
@@ -222,7 +224,7 @@ class QuantizedMulticlassMLP:
             acc = self.b1_q14[c]
             row = self.w1_q14[c]
             for j in range(H):
-                acc += (h_out[j] * row[j]) >> 14
+                acc += (h_out[j] * row[j]) >> 12
             if c == 0 or acc > best_score:
                 best_score = acc
                 best_c = c
@@ -237,16 +239,16 @@ class QuantizedMulticlassMLP:
         w1 = np.array(self.w1_q14, dtype=np.int64)  # (6, H)
         b1 = np.array(self.b1_q14, dtype=np.int64)  # (6,)
 
-        v = np.minimum(X.astype(np.int64), cmax)
+        v = np.minimum(encode_inputs(X), cmax)
         diff = v - mean
         prod = np.clip(diff * scale, -32768 * Q14_ONE, 32767 * Q14_ONE)
         xq = prod >> 14  # (N, 9)
 
-        h = np.maximum(0, b0 + xq @ w0.T)  # (N, H)
+        h = np.maximum(0, (b0 * 256 + xq @ w0.T) >> 8)  # (N, H)
         N = X.shape[0]
         scores = np.zeros((N, 6), dtype=np.int64)
         for c in range(6):
-            scores[:, c] = b1[c] + np.sum((h * w1[c]) >> 14, axis=1)
+            scores[:, c] = b1[c] + np.sum((h * w1[c]) >> 12, axis=1)
         return np.argmax(scores, axis=1).astype(int)
 
 
@@ -337,6 +339,7 @@ def render_9feat_mlp_header(mlp: QuantizedMulticlassMLP) -> str:
 #ifndef MLP_FINAL_H
 #define MLP_FINAL_H
 #include <linux/types.h>
+#include "lapis_prim.h"
 
 static const __u64 MLP_CLIP_MAX[9] = {{{cmax_str}}};
 static const __s64 MLP_MEAN[9]     = {{{mean_str}}};
@@ -357,7 +360,7 @@ static __inline__ __attribute__((always_inline)) int predict_ddos(const __u64 *f
     #pragma clang loop unroll(disable)
 #endif
     for (int i = 0; i < 9; i++) {{
-        __u64 v = features[i];
+        __u64 v = i == 7 ? features[i] : q_log2(features[i]);
         if (v > MLP_CLIP_MAX[i]) v = MLP_CLIP_MAX[i];
         __s64 diff = (__s64)v - MLP_MEAN[i];
         __s64 prod = diff * MLP_SCALE[i];
@@ -371,12 +374,12 @@ static __inline__ __attribute__((always_inline)) int predict_ddos(const __u64 *f
     #pragma clang loop unroll(disable)
 #endif
     for (int j = 0; j < {H}; j++) {{
-        __s64 acc = MLP_B0[j];
+        __s64 acc = MLP_B0[j] * 256;
 #ifdef __clang__
         #pragma clang loop unroll(disable)
 #endif
         for (int i = 0; i < 9; i++) acc += xq[i] * MLP_W0[j][i];
-        h[j] = acc > 0 ? acc : 0;
+        h[j] = acc > 0 ? acc >> 8 : 0;
     }}
 
     int best_c = 0;
@@ -389,7 +392,7 @@ static __inline__ __attribute__((always_inline)) int predict_ddos(const __u64 *f
 #ifdef __clang__
         #pragma clang loop unroll(disable)
 #endif
-        for (int j = 0; j < {H}; j++) acc += (h[j] * MLP_W1[c][j]) >> 14;
+        for (int j = 0; j < {H}; j++) acc += (h[j] * MLP_W1[c][j]) >> 12;
         if (c == 0 || acc > best_s) {{ best_s = acc; best_c = c; }}
     }}
     return best_c;
@@ -472,11 +475,13 @@ def generate_models_prop_json(
         [int(mlp_model.w1_q14[c][h]) if h < h_actual else 0 for h in range(hidden_cap)]
         for c in range(6)
     ]
+    if any(not -32768 <= value <= 32767 for matrix in (weight, output) for row in matrix for value in row):
+        raise ValueError("Q12 weight outside ABI 10 signed 16-bit storage")
     prop_rf = [export_prop_tree_json(est) for est in rf_model.estimators_]
     payload = {
         "schema": "lapis-ml-proposal-v10",
         "ready": True,
-        "prop_dt": export_prop_tree_json(dt_model),
+        "prop_dt": {**export_prop_tree_json(dt_model), "format": 1},
         "prop_rf_count": len(prop_rf),
         "prop_rf": prop_rf,
         "prop_mlp_ready": 1,
@@ -548,7 +553,7 @@ int main(void) {{
         c_file = tmp / "p9.c"
         bin_file = tmp / "p9"
         c_file.write_text(harness_code)
-        subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unknown-pragmas", str(c_file), "-o", str(bin_file)], check=True)
+        subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unknown-pragmas", f"-I{pathlib.Path(__file__).resolve().parents[1] / 'include'}", str(c_file), "-o", str(bin_file)], check=True)
         lines = [
             f"{int(X[i,0])} {int(X[i,1])} {int(X[i,2])} {int(X[i,3])} {int(X[i,4])} {int(X[i,5])} {int(X[i,6])} {int(X[i,7])} {int(X[i,8])} {int(py_preds[i])}\n"
             for i in range(len(py_preds))
@@ -573,6 +578,7 @@ def certify_ebpf_verifier(hdr_path: pathlib.Path, model_tag: str) -> dict:
             "clang-18", "-O2", "-g", "-target", "bpf", "-mcpu=v3",
             "-I/usr/include/x86_64-linux-gnu",
             f"-I{hdr_path.parent}",
+            f"-I{stub.parents[1] / 'include'}",
             f"-DMODEL_H=\"{hdr_path.name}\"",
             type_macro,
             f"-DMODEL_PREDICT_FN={pred_fn}",
@@ -627,7 +633,7 @@ def evaluate_dataset_suite(
     y = df["label"].values.astype(int)
 
     if "arm" in df.columns:
-        groups = df["arm"].astype(str).str.removeprefix("calibrate_").values
+        groups = df["arm"].astype(str).map(base_arm).values
     elif "scenario_id" in df.columns:
         t_col = df["timestamp_sec"].values.astype(int) if "timestamp_sec" in df.columns else np.arange(len(df))
         s_col = df["scenario_id"].astype(str).values

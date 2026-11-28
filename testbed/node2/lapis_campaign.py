@@ -26,6 +26,7 @@ import sys as _sys
 
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
 import env as _env  # noqa: E402
+from ml_schedule import schedule_overlap
 import argparse
 from collections import defaultdict
 import csv
@@ -48,7 +49,6 @@ PROFILE_TO_CLS = {
     "dns-amp": 4,
     "dns-response": 4,
 }
-STIM_ACTIVE_MIN_HALF = (12, 25, 50, 42, 40)
 FEAT_NAMES = (
     "F_PPS", "F_PPSU", "F_UNVR", "F_VS", "F_NEWSRC", "F_UNIQ",
     "F_TOP1", "F_TOP8", "F_AVG", "F_SZMODE", "F_BURST", "F_BASE", "F_POOL", "F_DROP"
@@ -255,8 +255,9 @@ def extract_dataset_from_runs(runs_manifest, out_csv, out_json=None, ablate_gene
 
     Follows the E13 pre-action feature contract (`docs/ARSITEKTUR-DUAL-MODE-DAN-ADAPTIVE-ML.md`):
     - Uses `enc[0..12]` (u16 integer features) emitted directly by the kernel in `EV_WINDOW`.
-    - Enforces `enc[F_VS] == 0` for `C_TCP` and `enc[F_DROP] == 0`.
-    - Excludes windows straddling or touching attack start/stop boundaries (`s_ns - pad <= boundary <= e_ns + pad`).
+    - Accepts legacy and P2 encodings and enforces `enc[F_DROP] == 0`.
+    - Uses schedule overlaps when the manifest contains generator intervals.
+      Legacy manifests retain their boundary padding and use the declared span.
     - `mode="observe"` (default) enforces observe-only logs; `mode="enforce"` enforces closed-loop enforce logs;
       `mode="any"` accepts either and records `enforce` and `mode_at_window` per row.
     """
@@ -273,6 +274,7 @@ def extract_dataset_from_runs(runs_manifest, out_csv, out_json=None, ablate_gene
         target_cls = PROFILE_TO_CLS.get(profile)
         attack_start_ns = item.get("attack_start_ns")
         attack_end_ns = item.get("attack_end_ns")
+        intervals = item.get("attack_intervals_ns")
         seed = int(item.get("seed", 0))
 
         if profile not in PROFILE_TO_CLS:
@@ -281,6 +283,10 @@ def extract_dataset_from_runs(runs_manifest, out_csv, out_json=None, ablate_gene
             if (type(attack_start_ns) is not int or type(attack_end_ns) is not int
                     or attack_start_ns < 0 or attack_end_ns <= attack_start_ns):
                 raise ValueError(f"{run_id}: attack_start_ns/end_ns must define a valid interval")
+            if intervals is not None and (
+                not intervals or any(not attack_start_ns <= start < end <= attack_end_ns for start, end in intervals)
+            ):
+                raise ValueError(f"{run_id}: invalid generator intervals")
 
         parsed = parse_lapis_jsonl(jsonl_path)
         if not parsed["evidence_valid"]:
@@ -321,6 +327,9 @@ def extract_dataset_from_runs(runs_manifest, out_csv, out_json=None, ablate_gene
             if profile == "control" or attack_start_ns is None or attack_end_ns is None:
                 in_attack = False
                 near_boundary = False
+            elif intervals is not None:
+                in_attack = schedule_overlap(s_ns, e_ns, intervals) > 0
+                near_boundary = False
             else:
                 near_start = (s_ns - boundary_pad_ns <= attack_start_ns <= e_ns + boundary_pad_ns)
                 near_end = (s_ns - boundary_pad_ns <= attack_end_ns <= e_ns + boundary_pad_ns)
@@ -336,19 +345,14 @@ def extract_dataset_from_runs(runs_manifest, out_csv, out_json=None, ablate_gene
                 raw = w.get("raw")
                 if (not isinstance(enc_all, list) or len(enc_all) != 16
                         or any(type(value) is not int or not 0 <= value <= 65535 for value in enc_all)
-                        or enc_all[13:] != [0, 0, 0]):
+                        or enc_all[13] or enc_all[14] not in (0, 1) or enc_all[15]):
                     raise ValueError(f"{run_id}: epoch {ep} class {cls_id} has an invalid encoded feature vector")
                 if (not isinstance(raw, list) or len(raw) != 14
                         or any(type(value) is not int or value < 0 for value in raw)):
                     raise ValueError(f"{run_id}: epoch {ep} class {cls_id} has an invalid raw vector")
-                # Skip calm / benign-only pulsed-trough windows inside attack spans so label=1 never leaks onto quiet windows.
-                if in_attack and cls_id == target_cls:
-                    min_half = STIM_ACTIVE_MIN_HALF[cls_id]
-                    if w.get("off_pkts", 0) < min_half and raw[0] < min_half:
-                        continue
                 enc = list(enc_all[:13])
-                if cls_id == 2:
-                    enc[3] = 0  # Pre-action contract: TCP F_VS is always 0 in model input
+                if cls_id == 2 and not enc_all[14]:
+                    enc[3] = 0
                 if ablate_generator_features:
                     enc[9] = 0   # F_SZMODE
                     enc[10] = 0  # F_BURST
@@ -568,6 +572,8 @@ def main():
                         help="Emit only the 5 supplemental arms for incremental recording")
     p_plan.add_argument("--only-challenge", action="store_true",
                         help="Emit only the 6 Challenge Set arms for frozen-model testing")
+    p_plan.add_argument("--benign-diversity", action="store_true",
+                        help="Cross each arm with 4, 8, 32, 128 and 500 provisioned benign client IPs")
     p_plan.add_argument("--out", type=Path, required=True)
 
     args = parser.parse_args()
@@ -603,6 +609,12 @@ def main():
                 include_extended=True,
                 include_supplemental=args.include_supplemental,
             )
+        if args.benign_diversity:
+            jobs = [
+                {**job, "id": f"{job['id']}-benign{count}",
+                 "benign_sources": count, "benign_diversity": True}
+                for job in jobs for count in (4, 8, 32, 128, 500)
+            ]
         plan_obj = {"abi": 10, "seed": args.seed, "enforce": args.enforce, "jobs": jobs}
         if args.model:
             plan_obj["model"] = args.model

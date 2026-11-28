@@ -54,7 +54,7 @@ LP int gcra_local(__u64 *tat, __u64 now, __u64 T, __u64 tau)
 }
 
 /* Monotone log-like encoding, 8 steps per octave, used for u16 model inputs. */
-LP __u32 q_log2(__u32 x)
+LP __u32 q_log2(__u64 x)
 {
 	if (x < 8)
 		return x;

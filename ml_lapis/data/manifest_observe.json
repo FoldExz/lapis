@@ -4,48 +4,123 @@
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-arp-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 1001,
-      "attack_start_ns": 67922677743798,
-      "attack_end_ns": 67948671138303,
+      "attack_start_ns": 67924677743798,
+      "attack_end_ns": 67948677743798,
+      "attack_intervals_ns": [
+        [
+          67924677743798,
+          67948677743798
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-arp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-arppulse-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 1001,
-      "attack_start_ns": 68094066025151,
-      "attack_end_ns": 68118391094101,
+      "attack_start_ns": 68096382481151,
+      "attack_end_ns": 68118392734151,
+      "attack_intervals_ns": [
+        [
+          68096382481151,
+          68096632481151
+        ],
+        [
+          68098592860151,
+          68098842860151
+        ],
+        [
+          68100633724151,
+          68100883724151
+        ],
+        [
+          68102415039151,
+          68102665039151
+        ],
+        [
+          68104806501151,
+          68105056501151
+        ],
+        [
+          68106294340151,
+          68106544340151
+        ],
+        [
+          68108169825151,
+          68108419825151
+        ],
+        [
+          68110389823151,
+          68110639823151
+        ],
+        [
+          68112198340151,
+          68112448340151
+        ],
+        [
+          68114593797151,
+          68114843797151
+        ],
+        [
+          68116259021151,
+          68116509021151
+        ],
+        [
+          68118142734151,
+          68118392734151
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-arppulse-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-arpreply-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 1001,
-      "attack_start_ns": 68179786338251,
-      "attack_end_ns": 68205753097392,
+      "attack_start_ns": 68181786338251,
+      "attack_end_ns": 68205786338251,
+      "attack_intervals_ns": [
+        [
+          68181786338251,
+          68205786338251
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-arpreply-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-arpspoof-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 1001,
-      "attack_start_ns": 69755246637856,
-      "attack_end_ns": 69781226689467,
+      "attack_start_ns": 69757246637856,
+      "attack_end_ns": 69781246637856,
+      "attack_intervals_ns": [
+        [
+          69757246637856,
+          69781246637856
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-arpspoof-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-arpsteady-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 1001,
-      "attack_start_ns": 68008345455455,
-      "attack_end_ns": 68034312237950,
+      "attack_start_ns": 68010345455455,
+      "attack_end_ns": 68034345455455,
+      "attack_intervals_ns": [
+        [
+          68010345455455,
+          68034345455455
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-arpsteady-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-control-r1/lapis-events.jsonl",
       "profile": "control",
       "seed": 1001,
-      "attack_start_ns": 67129143375180,
-      "attack_end_ns": 67159206585671,
+      "attack_start_ns": 0,
+      "attack_end_ns": 0,
+      "attack_intervals_ns": [],
       "run_id": "runs-new-1001/lapis-1001-control-r1"
     },
     {
@@ -54,6 +129,12 @@
       "seed": 1001,
       "attack_start_ns": 68976543782152,
       "attack_end_ns": 69000540927051,
+      "attack_intervals_ns": [
+        [
+          68976543782152,
+          69000540927051
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-dns-r1"
     },
     {
@@ -62,6 +143,12 @@
       "seed": 1001,
       "attack_start_ns": 69062515556616,
       "attack_end_ns": 69086512596182,
+      "attack_intervals_ns": [
+        [
+          69062515556616,
+          69086512596182
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-dnsa-r1"
     },
     {
@@ -70,6 +157,12 @@
       "seed": 1001,
       "attack_start_ns": 69148520636448,
       "attack_end_ns": 69172519855544,
+      "attack_intervals_ns": [
+        [
+          69148520636448,
+          69172519855544
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-dnshigh-r1"
     },
     {
@@ -78,6 +171,20 @@
       "seed": 1001,
       "attack_start_ns": 69235083004041,
       "attack_end_ns": 69259082236628,
+      "attack_intervals_ns": [
+        [
+          69235083004041,
+          69239081868827
+        ],
+        [
+          69245083688646,
+          69249082667511
+        ],
+        [
+          69255083371210,
+          69259082236628
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-dnspulse-r1"
     },
     {
@@ -86,70 +193,234 @@
       "seed": 1001,
       "attack_start_ns": 69321247479461,
       "attack_end_ns": 69341248099970,
+      "attack_intervals_ns": [
+        [
+          69321247479461,
+          69325242671962
+        ],
+        [
+          69329247580431,
+          69333245367360
+        ],
+        [
+          69337249234403,
+          69341248099970
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-dnsramp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-flash-r1/lapis-events.jsonl",
       "profile": "control",
       "seed": 1001,
-      "attack_start_ns": 67214238305384,
-      "attack_end_ns": 67244306590508,
+      "attack_start_ns": 0,
+      "attack_end_ns": 0,
+      "attack_intervals_ns": [],
       "run_id": "runs-new-1001/lapis-1001-flash-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-hop-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 1001,
-      "attack_start_ns": 67565795078410,
-      "attack_end_ns": 67589792907153,
+      "attack_start_ns": 67567795078410,
+      "attack_end_ns": 67589795078410,
+      "attack_intervals_ns": [
+        [
+          67567795078410,
+          67568795078410
+        ],
+        [
+          67569795078410,
+          67571795078410
+        ],
+        [
+          67572795078410,
+          67573795078410
+        ],
+        [
+          67574795078410,
+          67577795078410
+        ],
+        [
+          67578795078410,
+          67587795078410
+        ],
+        [
+          67588795078410,
+          67589795078410
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-hop-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-icmp-r1/lapis-events.jsonl",
       "profile": "icmp",
       "seed": 1001,
-      "attack_start_ns": 68265769458344,
-      "attack_end_ns": 68291589850556,
+      "attack_start_ns": 68268085914344,
+      "attack_end_ns": 68291590238344,
+      "attack_intervals_ns": [
+        [
+          68268085914344,
+          68268335914344
+        ],
+        [
+          68269509934344,
+          68269759934344
+        ],
+        [
+          68269901773344,
+          68270151773344
+        ],
+        [
+          68270994614344,
+          68271244614344
+        ],
+        [
+          68272088656344,
+          68272338656344
+        ],
+        [
+          68272858528344,
+          68273108528344
+        ],
+        [
+          68273836872344,
+          68274086872344
+        ],
+        [
+          68275324580344,
+          68275574580344
+        ],
+        [
+          68275832172344,
+          68276082172344
+        ],
+        [
+          68277294488344,
+          68277544488344
+        ],
+        [
+          68277837173344,
+          68278087173344
+        ],
+        [
+          68279449258344,
+          68279699258344
+        ],
+        [
+          68280394811344,
+          68280644811344
+        ],
+        [
+          68281416224344,
+          68281666224344
+        ],
+        [
+          68282276982344,
+          68282526982344
+        ],
+        [
+          68283258443344,
+          68283508443344
+        ],
+        [
+          68284265052344,
+          68284515052344
+        ],
+        [
+          68284993105344,
+          68285243105344
+        ],
+        [
+          68286153472344,
+          68286403472344
+        ],
+        [
+          68287275480344,
+          68287525480344
+        ],
+        [
+          68287972368344,
+          68288222368344
+        ],
+        [
+          68289047003344,
+          68289297003344
+        ],
+        [
+          68289771780344,
+          68290021780344
+        ],
+        [
+          68291340238344,
+          68291590238344
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-icmp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-icmpsteady-r1/lapis-events.jsonl",
       "profile": "icmp",
       "seed": 1001,
-      "attack_start_ns": 68352881829279,
-      "attack_end_ns": 68378871915158,
+      "attack_start_ns": 68354881829279,
+      "attack_end_ns": 68378881829279,
+      "attack_intervals_ns": [
+        [
+          68354881829279,
+          68378881829279
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-icmpsteady-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-icmpunreach-r1/lapis-events.jsonl",
       "profile": "icmp",
       "seed": 1001,
-      "attack_start_ns": 68439018417166,
-      "attack_end_ns": 68465011826376,
+      "attack_start_ns": 68441018417166,
+      "attack_end_ns": 68465018417166,
+      "attack_intervals_ns": [
+        [
+          68441018417166,
+          68465018417166
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-icmpunreach-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-ipproto-r1/lapis-events.jsonl",
       "profile": "control",
       "seed": 1001,
-      "attack_start_ns": 70198536918909,
-      "attack_end_ns": 70224532038286,
+      "attack_start_ns": 0,
+      "attack_end_ns": 0,
+      "attack_intervals_ns": [],
       "run_id": "runs-new-1001/lapis-1001-ipproto-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-matched-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 1001,
-      "attack_start_ns": 67833419299655,
-      "attack_end_ns": 67859418732704,
+      "attack_start_ns": 67835419299655,
+      "attack_end_ns": 67859419299655,
+      "attack_intervals_ns": [
+        [
+          67835419299655,
+          67859419299655
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-matched-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-morearp-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 1001,
-      "attack_start_ns": 69405487824149,
-      "attack_end_ns": 69431481271970,
+      "attack_start_ns": 69407487824149,
+      "attack_end_ns": 69431487824149,
+      "attack_intervals_ns": [
+        [
+          69407487824149,
+          69431487824149
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-morearp-r1"
     },
     {
@@ -158,182 +429,675 @@
       "seed": 1001,
       "attack_start_ns": 69670901124282,
       "attack_end_ns": 69694898490613,
+      "attack_intervals_ns": [
+        [
+          69670901124282,
+          69694898490613
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-moredns-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-moreicmp-r1/lapis-events.jsonl",
       "profile": "icmp",
       "seed": 1001,
-      "attack_start_ns": 69492764512431,
-      "attack_end_ns": 69518584897616,
+      "attack_start_ns": 69495080968431,
+      "attack_end_ns": 69518585292431,
+      "attack_intervals_ns": [
+        [
+          69495080968431,
+          69495330968431
+        ],
+        [
+          69496504988431,
+          69496754988431
+        ],
+        [
+          69496896827431,
+          69497146827431
+        ],
+        [
+          69497989668431,
+          69498239668431
+        ],
+        [
+          69499083710431,
+          69499333710431
+        ],
+        [
+          69499853582431,
+          69500103582431
+        ],
+        [
+          69500831926431,
+          69501081926431
+        ],
+        [
+          69502319634431,
+          69502569634431
+        ],
+        [
+          69502827226431,
+          69503077226431
+        ],
+        [
+          69504289542431,
+          69504539542431
+        ],
+        [
+          69504832227431,
+          69505082227431
+        ],
+        [
+          69506444312431,
+          69506694312431
+        ],
+        [
+          69507389865431,
+          69507639865431
+        ],
+        [
+          69508411278431,
+          69508661278431
+        ],
+        [
+          69509272036431,
+          69509522036431
+        ],
+        [
+          69510253497431,
+          69510503497431
+        ],
+        [
+          69511260106431,
+          69511510106431
+        ],
+        [
+          69511988159431,
+          69512238159431
+        ],
+        [
+          69513148526431,
+          69513398526431
+        ],
+        [
+          69514270534431,
+          69514520534431
+        ],
+        [
+          69514967422431,
+          69515217422431
+        ],
+        [
+          69516042057431,
+          69516292057431
+        ],
+        [
+          69516766834431,
+          69517016834431
+        ],
+        [
+          69518335292431,
+          69518585292431
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-moreicmp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-moresyn-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 1001,
-      "attack_start_ns": 69580326609904,
-      "attack_end_ns": 69606324163884,
+      "attack_start_ns": 69582326609904,
+      "attack_end_ns": 69606326609904,
+      "attack_intervals_ns": [
+        [
+          69582326609904,
+          69606326609904
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-moresyn-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-pulse-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 1001,
-      "attack_start_ns": 67477052096829,
-      "attack_end_ns": 67500579173234,
+      "attack_start_ns": 67479152105829,
+      "attack_end_ns": 67500579641829,
+      "attack_intervals_ns": [
+        [
+          67479152105829,
+          67479402105829
+        ],
+        [
+          67481312103829,
+          67481562103829
+        ],
+        [
+          67482541738829,
+          67482791738829
+        ],
+        [
+          67484180381829,
+          67484430381829
+        ],
+        [
+          67486606413829,
+          67486856413829
+        ],
+        [
+          67487119811829,
+          67487369811829
+        ],
+        [
+          67488731896829,
+          67488981896829
+        ],
+        [
+          67490677449829,
+          67490927449829
+        ],
+        [
+          67491698862829,
+          67491948862829
+        ],
+        [
+          67492559620829,
+          67492809620829
+        ],
+        [
+          67493541081829,
+          67493791081829
+        ],
+        [
+          67494547690829,
+          67494797690829
+        ],
+        [
+          67495275743829,
+          67495525743829
+        ],
+        [
+          67496436110829,
+          67496686110829
+        ],
+        [
+          67497558118829,
+          67497808118829
+        ],
+        [
+          67498255006829,
+          67498505006829
+        ],
+        [
+          67500329641829,
+          67500579641829
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-pulse-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-ramp-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 1001,
-      "attack_start_ns": 67387633537904,
-      "attack_end_ns": 67413632981727,
+      "attack_start_ns": 67389633537904,
+      "attack_end_ns": 67413633537904,
+      "attack_intervals_ns": [
+        [
+          67389633537904,
+          67413633537904
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-ramp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-single-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 1001,
-      "attack_start_ns": 67741603398101,
-      "attack_end_ns": 67767602785698,
+      "attack_start_ns": 67743603398101,
+      "attack_end_ns": 67767603398101,
+      "attack_intervals_ns": [
+        [
+          67743603398101,
+          67767603398101
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-single-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-syn-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 1001,
-      "attack_start_ns": 68525387144592,
-      "attack_end_ns": 68551384703423,
+      "attack_start_ns": 68527387144592,
+      "attack_end_ns": 68551387144592,
+      "attack_intervals_ns": [
+        [
+          68527387144592,
+          68551387144592
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-syn-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-synfin-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 1001,
-      "attack_start_ns": 68797555498624,
-      "attack_end_ns": 68823553090055,
+      "attack_start_ns": 68799555498624,
+      "attack_end_ns": 68823555498624,
+      "attack_intervals_ns": [
+        [
+          68799555498624,
+          68823555498624
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-synfin-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-synjitter-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 1001,
-      "attack_start_ns": 69932116171747,
-      "attack_end_ns": 69958113697158,
+      "attack_start_ns": 69934116171747,
+      "attack_end_ns": 69958116171747,
+      "attack_intervals_ns": [
+        [
+          69934116171747,
+          69958116171747
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-synjitter-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-synopts-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 1001,
-      "attack_start_ns": 68886381499143,
-      "attack_end_ns": 68912379034629,
+      "attack_start_ns": 68888381499143,
+      "attack_end_ns": 68912381499143,
+      "attack_intervals_ns": [
+        [
+          68888381499143,
+          68912381499143
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-synopts-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-synpulse-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 1001,
-      "attack_start_ns": 68614978618228,
-      "attack_end_ns": 68640477890659,
+      "attack_start_ns": 68616978618228,
+      "attack_end_ns": 68640478618228,
+      "attack_intervals_ns": [
+        [
+          68616978618228,
+          68617478618228
+        ],
+        [
+          68617978618228,
+          68618478618228
+        ],
+        [
+          68618978618228,
+          68619478618228
+        ],
+        [
+          68619978618228,
+          68620478618228
+        ],
+        [
+          68620978618228,
+          68621478618228
+        ],
+        [
+          68621978618228,
+          68622478618228
+        ],
+        [
+          68622978618228,
+          68623478618228
+        ],
+        [
+          68623978618228,
+          68624478618228
+        ],
+        [
+          68624978618228,
+          68625478618228
+        ],
+        [
+          68625978618228,
+          68626478618228
+        ],
+        [
+          68626978618228,
+          68627478618228
+        ],
+        [
+          68627978618228,
+          68628478618228
+        ],
+        [
+          68628978618228,
+          68629478618228
+        ],
+        [
+          68629978618228,
+          68630478618228
+        ],
+        [
+          68630978618228,
+          68631478618228
+        ],
+        [
+          68631978618228,
+          68632478618228
+        ],
+        [
+          68632978618228,
+          68633478618228
+        ],
+        [
+          68633978618228,
+          68634478618228
+        ],
+        [
+          68634978618228,
+          68635478618228
+        ],
+        [
+          68635978618228,
+          68636478618228
+        ],
+        [
+          68636978618228,
+          68637478618228
+        ],
+        [
+          68637978618228,
+          68638478618228
+        ],
+        [
+          68638978618228,
+          68639478618228
+        ],
+        [
+          68639978618228,
+          68640478618228
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-synpulse-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-synsweep-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 1001,
-      "attack_start_ns": 68706024343908,
-      "attack_end_ns": 68732023136241,
+      "attack_start_ns": 68708024343908,
+      "attack_end_ns": 68732024343908,
+      "attack_intervals_ns": [
+        [
+          68708024343908,
+          68732024343908
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-synsweep-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-tcpack-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 1001,
-      "attack_start_ns": 69841796901223,
-      "attack_end_ns": 69867794944867,
+      "attack_start_ns": 69843796901223,
+      "attack_end_ns": 69867796901223,
+      "attack_intervals_ns": [
+        [
+          69843796901223,
+          69867796901223
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-tcpack-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-udp-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 1001,
-      "attack_start_ns": 67299437826455,
-      "attack_end_ns": 67325337953734,
+      "attack_start_ns": 67301437826455,
+      "attack_end_ns": 67325437826455,
+      "attack_intervals_ns": [
+        [
+          67301437826455,
+          67304437826455
+        ],
+        [
+          67305437826455,
+          67312437826455
+        ],
+        [
+          67313437826455,
+          67320437826455
+        ],
+        [
+          67321437826455,
+          67325437826455
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-udp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-udpfrag-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 1001,
-      "attack_start_ns": 70022010485670,
-      "attack_end_ns": 70048008191182,
+      "attack_start_ns": 70024010485670,
+      "attack_end_ns": 70048010485670,
+      "attack_intervals_ns": [
+        [
+          70024010485670,
+          70048010485670
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-udpfrag-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-udpjitter-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 1001,
-      "attack_start_ns": 70110330284411,
-      "attack_end_ns": 70134328140232,
+      "attack_start_ns": 70112419354411,
+      "attack_end_ns": 70134330284411,
+      "attack_intervals_ns": [
+        [
+          70112419354411,
+          70112619354411
+        ],
+        [
+          70114330284411,
+          70115330284411
+        ],
+        [
+          70116023961411,
+          70116223961411
+        ],
+        [
+          70117955637411,
+          70118305637411
+        ],
+        [
+          70119837808411,
+          70120037808411
+        ],
+        [
+          70120825878411,
+          70121175878411
+        ],
+        [
+          70121330284411,
+          70122330284411
+        ],
+        [
+          70123623507411,
+          70123973507411
+        ],
+        [
+          70124330284411,
+          70125330284411
+        ],
+        [
+          70125594721411,
+          70126094721411
+        ],
+        [
+          70126330284411,
+          70129330284411
+        ],
+        [
+          70129494464411,
+          70130244464411
+        ],
+        [
+          70130876365411,
+          70131076365411
+        ],
+        [
+          70131365068411,
+          70131565068411
+        ],
+        [
+          70133330284411,
+          70134330284411
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-udpjitter-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-1001/lapis-1001-udpslow-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 1001,
-      "attack_start_ns": 67653935176619,
-      "attack_end_ns": 67679868607605,
+      "attack_start_ns": 67655935176619,
+      "attack_end_ns": 67679935176619,
+      "attack_intervals_ns": [
+        [
+          67655935176619,
+          67679935176619
+        ]
+      ],
       "run_id": "runs-new-1001/lapis-1001-udpslow-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-arp-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 2002,
-      "attack_start_ns": 64663262197039,
-      "attack_end_ns": 64689255638958,
+      "attack_start_ns": 64665262197039,
+      "attack_end_ns": 64689262197039,
+      "attack_intervals_ns": [
+        [
+          64665262197039,
+          64689262197039
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-arp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-arppulse-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 2002,
-      "attack_start_ns": 64834803837352,
-      "attack_end_ns": 64859277272873,
+      "attack_start_ns": 64837178455352,
+      "attack_end_ns": 64859278889352,
+      "attack_intervals_ns": [
+        [
+          64837178455352,
+          64837428455352
+        ],
+        [
+          64839115016352,
+          64839365016352
+        ],
+        [
+          64840947323352,
+          64841197323352
+        ],
+        [
+          64843047957352,
+          64843297957352
+        ],
+        [
+          64845033308352,
+          64845283308352
+        ],
+        [
+          64847502237352,
+          64847752237352
+        ],
+        [
+          64849430171352,
+          64849680171352
+        ],
+        [
+          64850921871352,
+          64851171871352
+        ],
+        [
+          64853539963352,
+          64853789963352
+        ],
+        [
+          64855190035352,
+          64855440035352
+        ],
+        [
+          64857129972352,
+          64857379972352
+        ],
+        [
+          64859028889352,
+          64859278889352
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-arppulse-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-arpreply-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 2002,
-      "attack_start_ns": 64920614947099,
-      "attack_end_ns": 64946581706492,
+      "attack_start_ns": 64922614947099,
+      "attack_end_ns": 64946614947099,
+      "attack_intervals_ns": [
+        [
+          64922614947099,
+          64946614947099
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-arpreply-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-arpspoof-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 2002,
-      "attack_start_ns": 66497632808632,
-      "attack_end_ns": 66523612933575,
+      "attack_start_ns": 66499632808632,
+      "attack_end_ns": 66523632808632,
+      "attack_intervals_ns": [
+        [
+          66499632808632,
+          66523632808632
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-arpspoof-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-arpsteady-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 2002,
-      "attack_start_ns": 64749257962332,
-      "attack_end_ns": 64775224728764,
+      "attack_start_ns": 64751257962332,
+      "attack_end_ns": 64775257962332,
+      "attack_intervals_ns": [
+        [
+          64751257962332,
+          64775257962332
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-arpsteady-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-control-r1/lapis-events.jsonl",
       "profile": "control",
       "seed": 2002,
-      "attack_start_ns": 63868607608184,
-      "attack_end_ns": 63898668523971,
+      "attack_start_ns": 0,
+      "attack_end_ns": 0,
+      "attack_intervals_ns": [],
       "run_id": "runs-new-2002/lapis-2002-control-r1"
     },
     {
@@ -342,6 +1106,12 @@
       "seed": 2002,
       "attack_start_ns": 65718713200076,
       "attack_end_ns": 65742710299789,
+      "attack_intervals_ns": [
+        [
+          65718713200076,
+          65742710299789
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-dns-r1"
     },
     {
@@ -350,6 +1120,12 @@
       "seed": 2002,
       "attack_start_ns": 65804584952718,
       "attack_end_ns": 65828582063448,
+      "attack_intervals_ns": [
+        [
+          65804584952718,
+          65828582063448
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-dnsa-r1"
     },
     {
@@ -358,6 +1134,12 @@
       "seed": 2002,
       "attack_start_ns": 65890577981550,
       "attack_end_ns": 65914577142653,
+      "attack_intervals_ns": [
+        [
+          65890577981550,
+          65914577142653
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-dnshigh-r1"
     },
     {
@@ -366,6 +1148,20 @@
       "seed": 2002,
       "attack_start_ns": 65977017888353,
       "attack_end_ns": 66001015175595,
+      "attack_intervals_ns": [
+        [
+          65977017888353,
+          65981016869820
+        ],
+        [
+          65987015700882,
+          65991014671666
+        ],
+        [
+          65997016194241,
+          66001015175595
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-dnspulse-r1"
     },
     {
@@ -374,70 +1170,230 @@
       "seed": 2002,
       "attack_start_ns": 66063085148873,
       "attack_end_ns": 66083084055488,
+      "attack_intervals_ns": [
+        [
+          66063085148873,
+          66067080257119
+        ],
+        [
+          66071084305793,
+          66075082003555
+        ],
+        [
+          66079085194219,
+          66083084055488
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-dnsramp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-flash-r1/lapis-events.jsonl",
       "profile": "control",
       "seed": 2002,
-      "attack_start_ns": 63953695341784,
-      "attack_end_ns": 63983762746788,
+      "attack_start_ns": 0,
+      "attack_end_ns": 0,
+      "attack_intervals_ns": [],
       "run_id": "runs-new-2002/lapis-2002-flash-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-hop-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 2002,
-      "attack_start_ns": 64305736309895,
-      "attack_end_ns": 64330723075903,
+      "attack_start_ns": 64307736309895,
+      "attack_end_ns": 64330736309895,
+      "attack_intervals_ns": [
+        [
+          64307736309895,
+          64308736309895
+        ],
+        [
+          64309736309895,
+          64314736309895
+        ],
+        [
+          64315736309895,
+          64319736309895
+        ],
+        [
+          64321736309895,
+          64324736309895
+        ],
+        [
+          64326736309895,
+          64330736309895
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-hop-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-icmp-r1/lapis-events.jsonl",
       "profile": "icmp",
       "seed": 2002,
-      "attack_start_ns": 65006547715577,
-      "attack_end_ns": 65031934871882,
+      "attack_start_ns": 65008922333577,
+      "attack_end_ns": 65031935300577,
+      "attack_intervals_ns": [
+        [
+          65008922333577,
+          65009172333577
+        ],
+        [
+          65010246115577,
+          65010496115577
+        ],
+        [
+          65010933913577,
+          65011183913577
+        ],
+        [
+          65011742687577,
+          65011992687577
+        ],
+        [
+          65013040015577,
+          65013290015577
+        ],
+        [
+          65013917520577,
+          65014167520577
+        ],
+        [
+          65014883150577,
+          65015133150577
+        ],
+        [
+          65015725294577,
+          65015975294577
+        ],
+        [
+          65016558921577,
+          65016808921577
+        ],
+        [
+          65018274534577,
+          65018524534577
+        ],
+        [
+          65019222077577,
+          65019472077577
+        ],
+        [
+          65019620688577,
+          65019870688577
+        ],
+        [
+          65021276965577,
+          65021526965577
+        ],
+        [
+          65021575717577,
+          65021825717577
+        ],
+        [
+          65023165432577,
+          65023415432577
+        ],
+        [
+          65023561763577,
+          65023811763577
+        ],
+        [
+          65024694968577,
+          65024944968577
+        ],
+        [
+          65025829331577,
+          65026079331577
+        ],
+        [
+          65026589270577,
+          65026839270577
+        ],
+        [
+          65027627950577,
+          65027877950577
+        ],
+        [
+          65029061232577,
+          65029311232577
+        ],
+        [
+          65029809542577,
+          65030059542577
+        ],
+        [
+          65030912044577,
+          65031162044577
+        ],
+        [
+          65031685300577,
+          65031935300577
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-icmp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-icmpsteady-r1/lapis-events.jsonl",
       "profile": "icmp",
       "seed": 2002,
-      "attack_start_ns": 65093597014593,
-      "attack_end_ns": 65119587086901,
+      "attack_start_ns": 65095597014593,
+      "attack_end_ns": 65119597014593,
+      "attack_intervals_ns": [
+        [
+          65095597014593,
+          65119597014593
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-icmpsteady-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-icmpunreach-r1/lapis-events.jsonl",
       "profile": "icmp",
       "seed": 2002,
-      "attack_start_ns": 65179803704829,
-      "attack_end_ns": 65205797094297,
+      "attack_start_ns": 65181803704829,
+      "attack_end_ns": 65205803704829,
+      "attack_intervals_ns": [
+        [
+          65181803704829,
+          65205803704829
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-icmpunreach-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-ipproto-r1/lapis-events.jsonl",
       "profile": "control",
       "seed": 2002,
-      "attack_start_ns": 66936866745411,
-      "attack_end_ns": 66962861824992,
+      "attack_start_ns": 0,
+      "attack_end_ns": 0,
+      "attack_intervals_ns": [],
       "run_id": "runs-new-2002/lapis-2002-ipproto-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-matched-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 2002,
-      "attack_start_ns": 64570711587587,
-      "attack_end_ns": 64596710983311,
+      "attack_start_ns": 64572711587587,
+      "attack_end_ns": 64596711587587,
+      "attack_intervals_ns": [
+        [
+          64572711587587,
+          64596711587587
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-matched-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-morearp-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 2002,
-      "attack_start_ns": 66147310725745,
-      "attack_end_ns": 66173304138852,
+      "attack_start_ns": 66149310725745,
+      "attack_end_ns": 66173310725745,
+      "attack_intervals_ns": [
+        [
+          66149310725745,
+          66173310725745
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-morearp-r1"
     },
     {
@@ -446,214 +1402,880 @@
       "seed": 2002,
       "attack_start_ns": 66413306083794,
       "attack_end_ns": 66437303198431,
+      "attack_intervals_ns": [
+        [
+          66413306083794,
+          66437303198431
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-moredns-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-moreicmp-r1/lapis-events.jsonl",
       "profile": "icmp",
       "seed": 2002,
-      "attack_start_ns": 66233560496483,
-      "attack_end_ns": 66258947673289,
+      "attack_start_ns": 66235935114483,
+      "attack_end_ns": 66258948081483,
+      "attack_intervals_ns": [
+        [
+          66235935114483,
+          66236185114483
+        ],
+        [
+          66237258896483,
+          66237508896483
+        ],
+        [
+          66237946694483,
+          66238196694483
+        ],
+        [
+          66238755468483,
+          66239005468483
+        ],
+        [
+          66240052796483,
+          66240302796483
+        ],
+        [
+          66240930301483,
+          66241180301483
+        ],
+        [
+          66241895931483,
+          66242145931483
+        ],
+        [
+          66242738075483,
+          66242988075483
+        ],
+        [
+          66243571702483,
+          66243821702483
+        ],
+        [
+          66245287315483,
+          66245537315483
+        ],
+        [
+          66246234858483,
+          66246484858483
+        ],
+        [
+          66246633469483,
+          66246883469483
+        ],
+        [
+          66248289746483,
+          66248539746483
+        ],
+        [
+          66248588498483,
+          66248838498483
+        ],
+        [
+          66250178213483,
+          66250428213483
+        ],
+        [
+          66250574544483,
+          66250824544483
+        ],
+        [
+          66251707749483,
+          66251957749483
+        ],
+        [
+          66252842112483,
+          66253092112483
+        ],
+        [
+          66253602051483,
+          66253852051483
+        ],
+        [
+          66254640731483,
+          66254890731483
+        ],
+        [
+          66256074013483,
+          66256324013483
+        ],
+        [
+          66256822323483,
+          66257072323483
+        ],
+        [
+          66257924825483,
+          66258174825483
+        ],
+        [
+          66258698081483,
+          66258948081483
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-moreicmp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-moresyn-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 2002,
-      "attack_start_ns": 66321162282638,
-      "attack_end_ns": 66347159854232,
+      "attack_start_ns": 66323162282638,
+      "attack_end_ns": 66347162282638,
+      "attack_intervals_ns": [
+        [
+          66323162282638,
+          66347162282638
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-moresyn-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-pulse-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 2002,
-      "attack_start_ns": 64218086811122,
-      "attack_end_ns": 64242595386390,
+      "attack_start_ns": 64220456616122,
+      "attack_end_ns": 64242598638122,
+      "attack_intervals_ns": [
+        [
+          64220456616122,
+          64220706616122
+        ],
+        [
+          64222422246122,
+          64222672246122
+        ],
+        [
+          64223264390122,
+          64223514390122
+        ],
+        [
+          64224098017122,
+          64224348017122
+        ],
+        [
+          64225813630122,
+          64226063630122
+        ],
+        [
+          64226761173122,
+          64227011173122
+        ],
+        [
+          64228159784122,
+          64228409784122
+        ],
+        [
+          64229816061122,
+          64230066061122
+        ],
+        [
+          64230114813122,
+          64230364813122
+        ],
+        [
+          64231704528122,
+          64231954528122
+        ],
+        [
+          64234100859122,
+          64234350859122
+        ],
+        [
+          64235234064122,
+          64235484064122
+        ],
+        [
+          64236368427122,
+          64236618427122
+        ],
+        [
+          64239128366122,
+          64239378366122
+        ],
+        [
+          64240167046122,
+          64240417046122
+        ],
+        [
+          64241600328122,
+          64241850328122
+        ],
+        [
+          64242348638122,
+          64242598638122
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-pulse-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-ramp-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 2002,
-      "attack_start_ns": 64128772977339,
-      "attack_end_ns": 64154772402766,
+      "attack_start_ns": 64130772977339,
+      "attack_end_ns": 64154772977339,
+      "attack_intervals_ns": [
+        [
+          64130772977339,
+          64154772977339
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-ramp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-single-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 2002,
-      "attack_start_ns": 64480801178755,
-      "attack_end_ns": 64506800604882,
+      "attack_start_ns": 64482801178755,
+      "attack_end_ns": 64506801178755,
+      "attack_intervals_ns": [
+        [
+          64482801178755,
+          64506801178755
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-single-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-syn-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 2002,
-      "attack_start_ns": 65266134780847,
-      "attack_end_ns": 65292132340871,
+      "attack_start_ns": 65268134780847,
+      "attack_end_ns": 65292134780847,
+      "attack_intervals_ns": [
+        [
+          65268134780847,
+          65292134780847
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-syn-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-synfin-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 2002,
-      "attack_start_ns": 65539133511728,
-      "attack_end_ns": 65565131086214,
+      "attack_start_ns": 65541133511728,
+      "attack_end_ns": 65565133511728,
+      "attack_intervals_ns": [
+        [
+          65541133511728,
+          65565133511728
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-synfin-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-synjitter-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 2002,
-      "attack_start_ns": 66674227396758,
-      "attack_end_ns": 66700224924458,
+      "attack_start_ns": 66676227396758,
+      "attack_end_ns": 66700227396758,
+      "attack_intervals_ns": [
+        [
+          66676227396758,
+          66683227396758
+        ],
+        [
+          66683264209758,
+          66684184632758
+        ],
+        [
+          66684227396758,
+          66685227396758
+        ],
+        [
+          66685228358758,
+          66686220675758
+        ],
+        [
+          66686227396758,
+          66700227396758
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-synjitter-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-synopts-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 2002,
-      "attack_start_ns": 65627964076977,
-      "attack_end_ns": 65653961668078,
+      "attack_start_ns": 65629964076977,
+      "attack_end_ns": 65653964076977,
+      "attack_intervals_ns": [
+        [
+          65629964076977,
+          65653964076977
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-synopts-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-synpulse-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 2002,
-      "attack_start_ns": 65356452143700,
-      "attack_end_ns": 65381951380307,
+      "attack_start_ns": 65358452143700,
+      "attack_end_ns": 65381952143700,
+      "attack_intervals_ns": [
+        [
+          65358452143700,
+          65358952143700
+        ],
+        [
+          65359452143700,
+          65359952143700
+        ],
+        [
+          65360452143700,
+          65360952143700
+        ],
+        [
+          65361452143700,
+          65361952143700
+        ],
+        [
+          65362452143700,
+          65362952143700
+        ],
+        [
+          65363452143700,
+          65363952143700
+        ],
+        [
+          65364452143700,
+          65364952143700
+        ],
+        [
+          65365452143700,
+          65365952143700
+        ],
+        [
+          65366452143700,
+          65366952143700
+        ],
+        [
+          65367452143700,
+          65367952143700
+        ],
+        [
+          65368452143700,
+          65368952143700
+        ],
+        [
+          65369452143700,
+          65369952143700
+        ],
+        [
+          65370452143700,
+          65370952143700
+        ],
+        [
+          65371452143700,
+          65371952143700
+        ],
+        [
+          65372452143700,
+          65372952143700
+        ],
+        [
+          65373452143700,
+          65373952143700
+        ],
+        [
+          65374452143700,
+          65374952143700
+        ],
+        [
+          65375452143700,
+          65375952143700
+        ],
+        [
+          65376452143700,
+          65376952143700
+        ],
+        [
+          65377452143700,
+          65377952143700
+        ],
+        [
+          65378452143700,
+          65378952143700
+        ],
+        [
+          65379452143700,
+          65379952143700
+        ],
+        [
+          65380452143700,
+          65380952143700
+        ],
+        [
+          65381452143700,
+          65381952143700
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-synpulse-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-synsweep-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 2002,
-      "attack_start_ns": 65447400375006,
-      "attack_end_ns": 65473399253202,
+      "attack_start_ns": 65449400375006,
+      "attack_end_ns": 65473400375006,
+      "attack_intervals_ns": [
+        [
+          65449400375006,
+          65473400375006
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-synsweep-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-tcpack-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 2002,
-      "attack_start_ns": 66584066768802,
-      "attack_end_ns": 66610064841621,
+      "attack_start_ns": 66586066768802,
+      "attack_end_ns": 66610066768802,
+      "attack_intervals_ns": [
+        [
+          66586066768802,
+          66610066768802
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-tcpack-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-udp-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 2002,
-      "attack_start_ns": 64040253377072,
-      "attack_end_ns": 64066153467918,
+      "attack_start_ns": 64042253377072,
+      "attack_end_ns": 64066253377072,
+      "attack_intervals_ns": [
+        [
+          64042253377072,
+          64045253377072
+        ],
+        [
+          64046253377072,
+          64053253377072
+        ],
+        [
+          64054253377072,
+          64061253377072
+        ],
+        [
+          64062253377072,
+          64066253377072
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-udp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-udpfrag-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 2002,
-      "attack_start_ns": 66762818634817,
-      "attack_end_ns": 66788816170549,
+      "attack_start_ns": 66764818634817,
+      "attack_end_ns": 66788818634817,
+      "attack_intervals_ns": [
+        [
+          66764818634817,
+          66788818634817
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-udpfrag-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-udpjitter-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 2002,
-      "attack_start_ns": 66849715619240,
-      "attack_end_ns": 66874262454928,
+      "attack_start_ns": 66852053446240,
+      "attack_end_ns": 66874269042240,
+      "attack_intervals_ns": [
+        [
+          66852053446240,
+          66852553446240
+        ],
+        [
+          66853715619240,
+          66854715619240
+        ],
+        [
+          66855052800240,
+          66855552800240
+        ],
+        [
+          66856193739240,
+          66856543739240
+        ],
+        [
+          66856865890240,
+          66857065890240
+        ],
+        [
+          66858078565240,
+          66858578565240
+        ],
+        [
+          66859948424240,
+          66860698424240
+        ],
+        [
+          66860763656240,
+          66861263656240
+        ],
+        [
+          66861715619240,
+          66862715619240
+        ],
+        [
+          66863458898240,
+          66863658898240
+        ],
+        [
+          66865824739240,
+          66866574739240
+        ],
+        [
+          66866871875240,
+          66867071875240
+        ],
+        [
+          66867833918240,
+          66868183918240
+        ],
+        [
+          66871070296240,
+          66871570296240
+        ],
+        [
+          66871828334240,
+          66872578334240
+        ],
+        [
+          66873047463240,
+          66873247463240
+        ],
+        [
+          66873769042240,
+          66874269042240
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-udpjitter-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-new-2002/lapis-2002-udpslow-r1/lapis-events.jsonl",
       "profile": "udp",
       "seed": 2002,
-      "attack_start_ns": 64394595605303,
-      "attack_end_ns": 64420529018463,
+      "attack_start_ns": 64396595605303,
+      "attack_end_ns": 64420595605303,
+      "attack_intervals_ns": [
+        [
+          64396595605303,
+          64420595605303
+        ]
+      ],
       "run_id": "runs-new-2002/lapis-2002-udpslow-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-supp-1001/lapis-1001-benign_crowd-r1/lapis-events.jsonl",
       "profile": "control",
       "seed": 1001,
-      "attack_start_ns": 82245979531714,
-      "attack_end_ns": 82276042626734,
+      "attack_start_ns": 0,
+      "attack_end_ns": 0,
+      "attack_intervals_ns": [],
       "run_id": "runs-supp-1001/lapis-1001-benign_crowd-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-supp-1001/lapis-1001-benign_imperfect-r1/lapis-events.jsonl",
       "profile": "control",
       "seed": 1001,
-      "attack_start_ns": 82331698787635,
-      "attack_end_ns": 82364604652389,
+      "attack_start_ns": 0,
+      "attack_end_ns": 0,
+      "attack_intervals_ns": [],
       "run_id": "runs-supp-1001/lapis-1001-benign_imperfect-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-supp-1001/lapis-1001-single_arp-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 1001,
-      "attack_start_ns": 82416004817019,
-      "attack_end_ns": 82441998329550,
+      "attack_start_ns": 82418004817019,
+      "attack_end_ns": 82442004817019,
+      "attack_intervals_ns": [
+        [
+          82418004817019,
+          82442004817019
+        ]
+      ],
       "run_id": "runs-supp-1001/lapis-1001-single_arp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-supp-1001/lapis-1001-single_icmp-r1/lapis-events.jsonl",
       "profile": "icmp",
       "seed": 1001,
-      "attack_start_ns": 82502071314998,
-      "attack_end_ns": 82527891665499,
+      "attack_start_ns": 82504387770998,
+      "attack_end_ns": 82527892094998,
+      "attack_intervals_ns": [
+        [
+          82504387770998,
+          82504637770998
+        ],
+        [
+          82505811790998,
+          82506061790998
+        ],
+        [
+          82506203629998,
+          82506453629998
+        ],
+        [
+          82507296470998,
+          82507546470998
+        ],
+        [
+          82508390512998,
+          82508640512998
+        ],
+        [
+          82509160384998,
+          82509410384998
+        ],
+        [
+          82510138728998,
+          82510388728998
+        ],
+        [
+          82511626436998,
+          82511876436998
+        ],
+        [
+          82512134028998,
+          82512384028998
+        ],
+        [
+          82513596344998,
+          82513846344998
+        ],
+        [
+          82514139029998,
+          82514389029998
+        ],
+        [
+          82515751114998,
+          82516001114998
+        ],
+        [
+          82516696667998,
+          82516946667998
+        ],
+        [
+          82517718080998,
+          82517968080998
+        ],
+        [
+          82518578838998,
+          82518828838998
+        ],
+        [
+          82519560299998,
+          82519810299998
+        ],
+        [
+          82520566908998,
+          82520816908998
+        ],
+        [
+          82521294961998,
+          82521544961998
+        ],
+        [
+          82522455328998,
+          82522705328998
+        ],
+        [
+          82523577336998,
+          82523827336998
+        ],
+        [
+          82524274224998,
+          82524524224998
+        ],
+        [
+          82525348859998,
+          82525598859998
+        ],
+        [
+          82526073636998,
+          82526323636998
+        ],
+        [
+          82527642094998,
+          82527892094998
+        ]
+      ],
       "run_id": "runs-supp-1001/lapis-1001-single_icmp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-supp-1001/lapis-1001-single_syn-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 1001,
-      "attack_start_ns": 82589057345117,
-      "attack_end_ns": 82615057007791,
+      "attack_start_ns": 82591057345117,
+      "attack_end_ns": 82615057345117,
+      "attack_intervals_ns": [
+        [
+          82591057345117,
+          82615057345117
+        ]
+      ],
       "run_id": "runs-supp-1001/lapis-1001-single_syn-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-supp-2002/lapis-2002-benign_crowd-r1/lapis-events.jsonl",
       "profile": "control",
       "seed": 2002,
-      "attack_start_ns": 82676801113676,
-      "attack_end_ns": 82706871443431,
+      "attack_start_ns": 0,
+      "attack_end_ns": 0,
+      "attack_intervals_ns": [],
       "run_id": "runs-supp-2002/lapis-2002-benign_crowd-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-supp-2002/lapis-2002-benign_imperfect-r1/lapis-events.jsonl",
       "profile": "control",
       "seed": 2002,
-      "attack_start_ns": 82762273484312,
-      "attack_end_ns": 82795178547028,
+      "attack_start_ns": 0,
+      "attack_end_ns": 0,
+      "attack_intervals_ns": [],
       "run_id": "runs-supp-2002/lapis-2002-benign_imperfect-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-supp-2002/lapis-2002-single_arp-r1/lapis-events.jsonl",
       "profile": "arp",
       "seed": 2002,
-      "attack_start_ns": 82846998597423,
-      "attack_end_ns": 82872991993195,
+      "attack_start_ns": 82848998597423,
+      "attack_end_ns": 82872998597423,
+      "attack_intervals_ns": [
+        [
+          82848998597423,
+          82872998597423
+        ]
+      ],
       "run_id": "runs-supp-2002/lapis-2002-single_arp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-supp-2002/lapis-2002-single_icmp-r1/lapis-events.jsonl",
       "profile": "icmp",
       "seed": 2002,
-      "attack_start_ns": 82933030892031,
-      "attack_end_ns": 82958418071203,
+      "attack_start_ns": 82935405510031,
+      "attack_end_ns": 82958418477031,
+      "attack_intervals_ns": [
+        [
+          82935405510031,
+          82935655510031
+        ],
+        [
+          82936729292031,
+          82936979292031
+        ],
+        [
+          82937417090031,
+          82937667090031
+        ],
+        [
+          82938225864031,
+          82938475864031
+        ],
+        [
+          82939523192031,
+          82939773192031
+        ],
+        [
+          82940400697031,
+          82940650697031
+        ],
+        [
+          82941366327031,
+          82941616327031
+        ],
+        [
+          82942208471031,
+          82942458471031
+        ],
+        [
+          82943042098031,
+          82943292098031
+        ],
+        [
+          82944757711031,
+          82945007711031
+        ],
+        [
+          82945705254031,
+          82945955254031
+        ],
+        [
+          82946103865031,
+          82946353865031
+        ],
+        [
+          82947760142031,
+          82948010142031
+        ],
+        [
+          82948058894031,
+          82948308894031
+        ],
+        [
+          82949648609031,
+          82949898609031
+        ],
+        [
+          82950044940031,
+          82950294940031
+        ],
+        [
+          82951178145031,
+          82951428145031
+        ],
+        [
+          82952312508031,
+          82952562508031
+        ],
+        [
+          82953072447031,
+          82953322447031
+        ],
+        [
+          82954111127031,
+          82954361127031
+        ],
+        [
+          82955544409031,
+          82955794409031
+        ],
+        [
+          82956292719031,
+          82956542719031
+        ],
+        [
+          82957395221031,
+          82957645221031
+        ],
+        [
+          82958168477031,
+          82958418477031
+        ]
+      ],
       "run_id": "runs-supp-2002/lapis-2002-single_icmp-r1"
     },
     {
       "jsonl": "/home/fxz/lapis/runs-supp-2002/lapis-2002-single_syn-r1/lapis-events.jsonl",
       "profile": "syn",
       "seed": 2002,
-      "attack_start_ns": 83020102326286,
-      "attack_end_ns": 83046101983392,
+      "attack_start_ns": 83022102326286,
+      "attack_end_ns": 83046102326286,
+      "attack_intervals_ns": [
+        [
+          83022102326286,
+          83046102326286
+        ]
+      ],
       "run_id": "runs-supp-2002/lapis-2002-single_syn-r1"
     }
   ]

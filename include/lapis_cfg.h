@@ -84,7 +84,7 @@ static inline void cfg_defaults(struct lapis_cfg *c, __u32 outside_if, __u32 ins
 	c->inside_net = ip4("192.168.20.0");  c->inside_mask = ip4("255.255.255.0");
 	c->allow_net[0] = ip4("198.18.0.0");  c->allow_mask[0] = ip4("255.255.255.0");   /* RFC 6890 / RFC 2544 benchmark reflector prefix allow-list */
 	/* Minimum class PPS floors required to enter ATTACK mode. */
-	unsigned floor_[C_N]  = { 200, 200, 500, 300, 100 };
+	unsigned floor_[C_N]  = { 15, 150, 500, 300, 80 };
 	unsigned l1v[C_N][2]  = { {0,0}, {100,200}, {2000,4000}, {5000,10000}, {200,400} };
 	unsigned l1u[C_N][2]  = { {0,0}, {10,20},   {50,100},    {40,40},      {20,40} };
 	unsigned l2[C_N][2]   = { {0,0}, {100,200}, {500,1000},  {1000,2000},  {100,200} };
@@ -239,9 +239,10 @@ static inline int cfg_add_service(struct lapis_cfg *cfg, const struct svc_key *s
 	return 0;
 }
 
-static inline int cfg_check_tree(const struct lapis_ml_tree *tree, unsigned inputs, unsigned labels)
+static inline int cfg_check_tree(const struct lapis_ml_tree *tree, unsigned inputs, unsigned labels,
+                                 unsigned formats)
 {
-	if (tree->count > MAX_NODES || tree->reserved) return -1;
+	if (tree->count > MAX_NODES || (tree->reserved & ~formats)) return -1;
 	unsigned depths[MAX_NODES] = {1};
 	for (unsigned i = 0; i < tree->count; i++) {
 		const struct lapis_ml_node *node = &tree->nodes[i];
@@ -263,23 +264,26 @@ static inline int cfg_check_ml_bank(const struct lapis_ml_bank *ml)
 {
 	for (unsigned k = 0; k < C_N; k++) {
 		const struct lapis_ml_class *m = &ml->per_class[k];
-		if (m->rf_count > ML_RF_TREES || m->mlp_ready > 1 || cfg_check_tree(&m->dt, ML_INPUTS, 2)) return -1;
+		if (m->rf_count > ML_RF_TREES || m->mlp_ready > 1 ||
+		    cfg_check_tree(&m->dt, ML_INPUTS, 2, ML_E13_P2 | ML_E13_ABLATED) ||
+		    m->dt.reserved == ML_E13_ABLATED) return -1;
 		for (unsigned i = 0; i < m->rf_count; i++)
-			if (!m->rf[i].count || cfg_check_tree(&m->rf[i], ML_INPUTS, 2)) return -1;
+			if (!m->rf[i].count || cfg_check_tree(&m->rf[i], ML_INPUTS, 2, 0)) return -1;
 		if (!m->mlp_ready) continue;
 		for (unsigned f = 0; f < ML_INPUTS; f++)
 			if (m->mlp.scale[f] < 0 || m->mlp.scale[f] > (1 << 24)) return -1;
 		for (unsigned i = 0; i < ML_HIDDEN; i++) {
 			if (m->mlp.output[i] < -(1 << 17) || m->mlp.output[i] > (1 << 17)) return -1;
-			for (unsigned f = 0; f < ML_INPUTS; f++)
-				if (m->mlp.weight[i][f] < -4096 || m->mlp.weight[i][f] > 4096) return -1;
+			if (!(m->dt.reserved & ML_E13_P2))
+				for (unsigned f = 0; f < ML_INPUTS; f++)
+					if (m->mlp.weight[i][f] < -4096 || m->mlp.weight[i][f] > 4096) return -1;
 		}
 	}
 #if LAPIS_ENABLE_PROPOSAL
 	if (ml->prop_rf_count > ML_PROP_RF_TREES || ml->prop_mlp_ready > 1 ||
-	    cfg_check_tree(&ml->prop_dt, ML_PROP_INPUTS, ML_PROP_CLASSES)) return -1;
+	    cfg_check_tree(&ml->prop_dt, ML_PROP_INPUTS, ML_PROP_CLASSES, ML_PROP_P2)) return -1;
 	for (unsigned i = 0; i < ml->prop_rf_count; i++)
-		if (!ml->prop_rf[i].count || cfg_check_tree(&ml->prop_rf[i], ML_PROP_INPUTS, ML_PROP_CLASSES)) return -1;
+		if (!ml->prop_rf[i].count || cfg_check_tree(&ml->prop_rf[i], ML_PROP_INPUTS, ML_PROP_CLASSES, 0)) return -1;
 	for (unsigned f = 0; f < ML_PROP_INPUTS; f++)
 		if (ml->prop_mlp.scale[f] > (1U << 24)) return -1;
 #endif

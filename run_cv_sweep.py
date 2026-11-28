@@ -41,13 +41,7 @@ import export_kernel_header  # noqa: E402
 import train_and_export as e13t  # noqa: E402
 import train_and_export_9feat as p9t  # noqa: E402
 
-FROZEN_SHA256 = {
-    "testbed_dir": "3379f99071ec622a97ef6455fd67f065fbe400239133184997333b7336228082",
-    "ml_lapis/data/dataset_e13_full.csv": "fcfb17408fca52b90cb7549f1c8bdd93b315d6ab8c0cfb300ba481b62b0b49ea",
-    "ml_lapis/data/dataset_e13_ablated.csv": "5f056a61954b762e7ae4563fa283a2668e3bb775df89a290be2179f74023d4d3",
-    "ml_lapis/data/manifest_observe.json": "c11b9e539778afe7fbd4ddd4836ffa748668b7713c6dc59f0bce56cce6f2ece9",
-    "ml_proposal/data/dataset_campaign_9feat_1s.csv": "dbfede1cbf5a69b595ae00aad2269c06cec6a9c321909ca7863a42d5675f0a8e",
-}
+PREREGISTRATION = ROOT / "eval_suite_preregistration_p2.json"
 
 
 def check_frozen_hashes() -> dict:
@@ -71,7 +65,10 @@ def check_frozen_hashes() -> dict:
     ):
         actual[rel] = hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()
 
-    for k, exp in FROZEN_SHA256.items():
+    frozen = json.loads(PREREGISTRATION.read_text())["training_artifacts_sha256"]
+    if frozen.keys() != actual.keys():
+        raise RuntimeError("Preregistration does not list every training artifact")
+    for k, exp in frozen.items():
         if actual[k] != exp:
             raise RuntimeError(f"Frozen artifact mismatch for {k}: got {actual[k]}, expected {exp}")
     return actual
@@ -97,7 +94,7 @@ def measure_9feat_bpf_insns(hdr_text: str, model_tag: str) -> Tuple[bool, int]:
         hdr.write_text(hdr_text)
         cmd = [
             "clang-18", "-O2", "-g", "-target", "bpf", "-mcpu=v3",
-            "-I/usr/include/x86_64-linux-gnu", f"-I{tmp}",
+            "-I/usr/include/x86_64-linux-gnu", f"-I{tmp}", f"-I{ROOT / 'include'}",
             f"-DMODEL_H=\"{hdr.name}\"", macro,
             f"-DMODEL_PREDICT_FN={model_tag}_final_predict",
             "-c", str(stub), "-o", str(obj),
@@ -173,7 +170,7 @@ def sweep_9feat_cv(df_camp: pd.DataFrame) -> dict:
     df_tr = df_camp[df_camp["seed"] == 1001].reset_index(drop=True)
     X_tr = np.round(df_tr[p9t.FEATURE_COLS].values).astype(np.int64)
     y_tr = df_tr["label"].values.astype(int)
-    g_tr = df_tr["arm"].astype(str).str.removeprefix("calibrate_").values
+    g_tr = df_tr["arm"].astype(str).map(e13t.base_arm).values
 
     min_arms = min(len(set(g_tr[y_tr == c].tolist())) for c in range(6))
     n_splits = max(2, min(5, min_arms))
@@ -261,16 +258,15 @@ def sweep_9feat_cv(df_camp: pd.DataFrame) -> dict:
 
 def sweep_e13_cv(e13_rows: List[dict]) -> dict:
     # Prepare per-class train (seed=1001) arrays and StratifiedGroupKFold splits (ablated 11 features)
-    zero_set = {9, 10}
+    zero_set = e13t.DEPLOY_ABLATIONS
     feat_map = [i for i in range(13) if i not in zero_set]
     per_cls = {}
     for k in range(e13t.C_N):
         kr = [r for r in e13_rows if r["cls"] == k and r["seed"] == 1001]
         X = np.array([r["enc"] for r in kr], dtype=np.int64)
-        X[:, 9] = 0
-        X[:, 10] = 0
+        X[:, sorted(zero_set)] = 0
         y = np.array([r["y"] for r in kr], dtype=int)
-        g = np.array([r["arm"] for r in kr])
+        g = np.array([e13t.base_arm(r["arm"]) for r in kr])
         n_pos_g = len(set(g[y == 1].tolist()))
         ns = max(2, min(5, n_pos_g))
         folds = list(StratifiedGroupKFold(n_splits=ns).split(X, y, g))
@@ -415,7 +411,7 @@ def run_9feat_leave_arm_out(df_camp: pd.DataFrame, dt_p: dict, rf_p: dict, mlp_p
     }
     out = {}
     for gname, arm_set in groups.items():
-        tr_keep = ~arms_tr.isin(arm_set).values
+        tr_keep = ~arms_tr.map(e13t.base_arm).isin({e13t.base_arm(a) for a in arm_set}).values
         te_fam = arms_te.isin(arm_set).values
         Xtr, ytr = X_tr_all[tr_keep], y_tr_all[tr_keep]
         Xfam, yfam = X_te_all[te_fam], y_te_all[te_fam]
@@ -454,15 +450,16 @@ def run_e13_leave_arm_out(e13_rows: List[dict], dt_p: dict, rf_p: dict, mlp_p: d
     out = {}
     for gname, arm_set in groups.items():
         fam_res = {}
+        base_set = {e13t.base_arm(a) for a in arm_set}
         for k in range(e13t.C_N):
-            kr_tr = [r for r in e13_rows if r["cls"] == k and r["seed"] == 1001 and r["arm"] not in arm_set]
+            kr_tr = [r for r in e13_rows if r["cls"] == k and r["seed"] == 1001 and e13t.base_arm(r["arm"]) not in base_set]
             kr_te = [r for r in e13_rows if r["cls"] == k and r["seed"] == 2002 and r["arm"] in arm_set]
             Xtr = np.array([r["enc"] for r in kr_tr], dtype=np.int64)
             ytr = np.array([r["y"] for r in kr_tr], dtype=int)
             Xte = np.array([r["enc"] for r in kr_te], dtype=np.int64)
             yte = np.array([r["y"] for r in kr_te], dtype=int)
-            Xtr[:, 9] = 0; Xtr[:, 10] = 0
-            Xte[:, 9] = 0; Xte[:, 10] = 0
+            Xtr[:, sorted(e13t.DEPLOY_ABLATIONS)] = 0
+            Xte[:, sorted(e13t.DEPLOY_ABLATIONS)] = 0
 
             dt, rf, mlp = e13t.train_models_for_class(Xtr, ytr, ablate=True, dt_params=dt_p, rf_params=rf_p, mlp_params=mlp_p)
             n_pos = int(np.sum(yte == 1))
@@ -568,6 +565,7 @@ def main() -> int:
 
     ablation_13 = {}
     for aname, zfeats in (
+        ("deployed", e13t.DEPLOY_ABLATIONS),
         ("ablated_11", {9, 10}),
         ("no_F_AVG", {8, 9, 10}),
         ("no_F_UNIQ", {5, 9, 10}),

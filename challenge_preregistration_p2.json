@@ -1,0 +1,47 @@
+{
+  "schema": 2,
+  "challenge_seed": 3003,
+  "feature_encoding": "e13-p2",
+  "created_before_recording": false,
+  "interpretation": "Retrospective evaluation of the previously used seed-3003 capture. Freeze models before this replay. Window-level Wilson intervals are descriptive.",
+  "frozen_artifacts_sha256": {
+    "models/models.h": "8154ce7c8abe4ed695306489878cfa1bde8fa8e34af1d1ecbf0bcd0fd36decd4",
+    "models/models.json": "dc10376642aee005cff3a3ef8bc5dc957fbb8e84d9264d6cd6a4e46e973faf33",
+    "models/models_prop.h": "916c9129bbf00d4eb51f73a49aacb3f23c2dbb2f43bffca1b34f335410a71316",
+    "models/models_prop.json": "47b0b5eac92a437ffb52ae7128f674bcf3b45a715d207a13f6a2148c4f540899",
+    "eval_suite_preregistration_p2.json": "68b891626f0b631fdb1269cb970da43be16cd04d4260b4e741e7a355f163d236",
+    "eval_challenge_set.py": "10f84684c7c609b31cd6f8c7ec98c1202e99e3b5b6273df32a4510a71470e925",
+    "ml_lapis/results/holdout_per_arm_and_thresh_baseline.json": "6f256fa5ab1fae508b6a6b11c55ea2d8336b9c41043931710de6f642d0878157"
+  },
+  "retrospective_gates": {
+    "model": "RF",
+    "busy_fpr_max": 0.05,
+    "step_recall_min": 0.9,
+    "primary_rates_pps": {
+      "chal_arp_ramp": [
+        28,
+        48
+      ],
+      "chal_icmp_ramp": [
+        60,
+        120
+      ],
+      "chal_syn_ramp": [
+        240
+      ],
+      "chal_udp_ramp": [
+        200
+      ],
+      "chal_dns_ramp": [
+        96,
+        160
+      ]
+    }
+  },
+  "method": {
+    "labels": "A positive rate step covers at least half of the evaluation window. Report each step and protocol independently.",
+    "baseline": "Use the existing thresholds fit on seed 1001 for comparison.",
+    "legacy_tcp": "Reconstruct the offered SYN fraction from the observe-mode capture using the same clock anchor as the kernel windows.",
+    "scope": "Evaluate C model classification. A classification gate does not measure controller transitions or on-wire mitigation."
+  }
+}

@@ -288,6 +288,8 @@ static __noinline int pk_offered(struct pctx *x, const struct lapis_cfg *c)
 	pb->off_total++;
 	pb->off_pkts[k]++;
 	pb->off_bytes[k] += x->p.len;
+	if (k == C_TCP && !x->p.is_frag && (x->p.tcpflags & 0x12) == 0x02)
+		pb->tcp_syn++;
 #if LAPIS_ENABLE_PROPOSAL
 	if (x->p.proto == 6 && !x->p.is_frag && (x->p.tcpflags & 0x12) == 0x02) pb->syn_cnt++;   /* RFC 9293 SYN without ACK */
 	if (x->p.proto == 17 && !x->p.is_frag && (x->p.sport == 53 || x->p.dport == 53)) pb->dns_cnt++; /* RFC 1035 */

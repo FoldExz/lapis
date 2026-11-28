@@ -15,6 +15,7 @@ import time
 import zlib
 
 import env as _env
+from benchmark_metrics import benign_completion
 from .defaults import KINDS, RATES, SOURCES
 from .policy import inflight_limit
 
@@ -399,5 +400,7 @@ def report(rows, phases):
                 p95_success_ms=latency[max(0, math.ceil(.95*len(latency))-1)] if latency else None,
                 p99_success_ms=latency[math.ceil(.99 * len(latency)) - 1] if latency else None,
                 success_bytes=sum(r['response_bytes'] for r in selected if r['outcome'] == 'success'),
-                service_effect_usable=bool(selected) and not counts['generator_miss'])
+                client_ips_submitted=len({r["source"] for r in selected if r.get("submitted") and r.get("source")}),
+                service_effect_usable=bool(selected) and not counts['generator_miss'],
+                **benign_completion(selected, begin, end))
     return result

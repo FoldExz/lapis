@@ -221,6 +221,10 @@ static __inline __attribute__((always_inline)) int lapis_cps_index(const struct 
 #define ML_PROP_RF_TREES 5
 #endif
 #define ML_LEAF 255
+/* Per-class DT header metadata applies to all three E13 models for this class. */
+#define ML_E13_P2 1U
+#define ML_E13_ABLATED 2U
+#define ML_PROP_P2 1U
 
 struct lapis_ml_node {
 	__u64 threshold;
@@ -421,7 +425,8 @@ struct pc_bank {
 	__u64 syn_cnt, dns_cnt;                           /* proposal features: SYN w/o ACK, any UDP port 53 */
 #endif
 	__u64 v6_off_pkts, v6_off_bytes, v6_pass_pkts, v6_drop_pkts, v6_ver_pkts;
-	__u32 sketch_factor, pad;
+	__u32 sketch_factor;
+	union { __u32 pad, tcp_syn; };
 };
 #define HLL_M 1024
 struct hll_reg { __u8 r[HLL_M]; };
@@ -462,8 +467,8 @@ struct mode_s { __u32 mode, since_epoch, stable, streak_atk, ncold, pad; __u64 b
 
 /* model input vector (13 features, u16, <= 32767)
  * raw[NFEAT] is the log vector: 13 model features + F_DROP (metric, R_hard; post-action, never a model input).
- * enc.f[0..12] is the model input. enc.f[F_DROP] = enc.f[14] = enc.f[15] = 0 always.
- * For C_TCP, enc.f[F_VS] = 0 as well: the SYN success rate depends on challenge intervention in enforce mode. */
+ * enc.f[0..12] is the model input. F_DROP and trailing fields in struct feat stay zero.
+ * For C_TCP, enc.f[F_VS] is the offered SYN fraction. raw[F_VS] is verification success. */
 #define NFEAT 14
 struct feat { __u16 f[16]; };
 enum { F_PPS, F_PPSU, F_UNVR, F_VS, F_NEWSRC, F_UNIQ, F_TOP1, F_TOP8, F_AVG, F_SZMODE,

@@ -72,7 +72,7 @@ def validate_tree(tree: dict, max_features: int, max_labels: int, ctx: str) -> d
     return {"count": count, "nodes": out_nodes}
 
 
-def validate_per_class_mlp(mlp: dict, ctx: str) -> dict:
+def validate_per_class_mlp(mlp: dict, ctx: str, e13_format: int) -> dict:
     scale = [int(x) for x in mlp["scale"]]
     bias = [int(x) for x in mlp["bias"]]
     output = [int(x) for x in mlp["output"]]
@@ -89,12 +89,13 @@ def validate_per_class_mlp(mlp: dict, ctx: str) -> dict:
         if len(weight[i]) != ML_INPUTS:
             raise ValueError(f"{ctx}: weight[{i}] length mismatch")
         for f, w in enumerate(weight[i]):
-            if w < -4096 or w > 4096:
-                raise ValueError(f"{ctx}: weight[{i}][{f}]={w} out of Q14 bounds [-4096, 4096]")
+            lower, upper = (-32768, 32767) if e13_format & 1 else (-4096, 4096)
+            if not lower <= w <= upper:
+                raise ValueError(f"{ctx}: weight[{i}][{f}]={w} out of [{lower}, {upper}]")
     return {"scale": scale, "bias": bias, "output": output, "intercept": intercept, "weight": weight}
 
 
-def validate_prop_mlp(mlp: dict, ctx: str) -> dict:
+def validate_prop_mlp(mlp: dict, ctx: str, prop_format: int) -> dict:
     clip = [int(x) for x in mlp["clip"]]
     mean = [int(x) for x in mlp["mean"]]
     scale = [int(x) for x in mlp["scale"]]
@@ -107,20 +108,23 @@ def validate_prop_mlp(mlp: dict, ctx: str) -> dict:
             len(weight) != ML_PROP_HIDDEN or len(output) != ML_PROP_CLASSES):
         raise ValueError(f"{ctx}: invalid proposal MLP dimensions")
     for f, s in enumerate(scale):
+        if not 0 <= mean[f] <= clip[f] <= 0xFFFFFFFF:
+            raise ValueError(f"{ctx}: invalid clip/mean at feature {f}")
         if s < 0 or s > (1 << 24):
             raise ValueError(f"{ctx}: scale[{f}]={s} out of Q14 bounds")
     for i in range(ML_PROP_HIDDEN):
         if len(weight[i]) != ML_PROP_INPUTS:
             raise ValueError(f"{ctx}: weight[{i}] length mismatch")
         for f, w in enumerate(weight[i]):
-            if w < -4096 or w > 4096:
-                raise ValueError(f"{ctx}: weight[{i}][{f}]={w} out of Q14 bounds [-4096, 4096]")
+            lower, upper = (-32768, 32767) if prop_format == 1 else (-4096, 4096)
+            if not lower <= w <= upper:
+                raise ValueError(f"{ctx}: weight[{i}][{f}]={w} out of [{lower}, {upper}]")
     for k in range(ML_PROP_CLASSES):
         if len(output[k]) != ML_PROP_HIDDEN:
             raise ValueError(f"{ctx}: output[{k}] length mismatch")
         for i, w in enumerate(output[k]):
-            if w < -(1 << 17) or w > (1 << 17):
-                raise ValueError(f"{ctx}: output[{k}][{i}]={w} out of Q14 bounds")
+            if not -32768 <= w <= 32767:
+                raise ValueError(f"{ctx}: output[{k}][{i}]={w} out of signed 16-bit bounds")
     return {
         "clip": clip, "mean": mean, "scale": scale,
         "bias": bias, "intercept": intercept, "weight": weight, "output": output,
@@ -133,12 +137,14 @@ def c_array(values) -> str:
 
 def render_tree_c(tree: dict) -> str:
     if not tree["count"]:
-        return "{0}"
+        return "{.reserved = %d}" % tree.get("format", 0)
     rows = [
         f"\t{{{n['threshold']}ULL, {n['feature']}, {n['left']}, {n['right']}, {n['label']}, 0}}"
         for n in tree["nodes"]
     ]
-    return "{.count = %d, .nodes = {\n%s\n}}" % (tree["count"], ",\n".join(rows))
+    return "{.count = %d, .reserved = %d, .nodes = {\n%s\n}}" % (
+        tree["count"], tree.get("format", 0), ",\n".join(rows),
+    )
 
 
 def render_pc_mlp_c(mlp: dict) -> str:
@@ -172,6 +178,10 @@ def load_and_validate(pc_path: Path, prop_path: Path | None) -> tuple[dict, dict
         validated_pc = []
         for cls, entry in enumerate(classes):
             dt = validate_tree(entry["dt"], ML_INPUTS, 2, f"per_class[{cls}].dt")
+            e13_format = int(entry["dt"].get("format", 0))
+            if e13_format not in (0, 1, 3):
+                raise ValueError(f"per_class[{cls}].dt: unsupported format {e13_format}")
+            dt["format"] = e13_format
             rf_list = entry.get("rf", [])
             rf_count = int(entry.get("rf_count", len(rf_list)))
             if rf_count != len(rf_list) or rf_count > ML_RF_TREES:
@@ -180,7 +190,7 @@ def load_and_validate(pc_path: Path, prop_path: Path | None) -> tuple[dict, dict
             mlp_ready = int(entry.get("mlp_ready", 1))
             if mlp_ready not in (0, 1):
                 raise ValueError(f"per_class[{cls}]: invalid mlp_ready {mlp_ready}")
-            mlp = validate_per_class_mlp(entry["mlp"], f"per_class[{cls}].mlp")
+            mlp = validate_per_class_mlp(entry["mlp"], f"per_class[{cls}].mlp", e13_format)
             validated_pc.append({"dt": dt, "rf_count": rf_count, "rf": rf, "mlp_ready": mlp_ready, "mlp": mlp})
         pc_validated = {"ready": True, "per_class": validated_pc}
     else:
@@ -193,6 +203,10 @@ def load_and_validate(pc_path: Path, prop_path: Path | None) -> tuple[dict, dict
             prop_data = prop_data["proposal"]
         if prop_data.get("ready", True):
             dt = validate_tree(prop_data["prop_dt"], ML_PROP_INPUTS, ML_PROP_CLASSES, "prop_dt")
+            prop_format = int(prop_data["prop_dt"].get("format", 0))
+            if prop_format not in (0, 1):
+                raise ValueError(f"prop_dt: unsupported format {prop_format}")
+            dt["format"] = prop_format
             rf_list = prop_data.get("prop_rf", [])
             rf_count = int(prop_data.get("prop_rf_count", len(rf_list)))
             if rf_count != len(rf_list) or rf_count > ML_PROP_RF_TREES:
@@ -201,7 +215,7 @@ def load_and_validate(pc_path: Path, prop_path: Path | None) -> tuple[dict, dict
             mlp_ready = int(prop_data.get("prop_mlp_ready", 1))
             if mlp_ready not in (0, 1):
                 raise ValueError(f"invalid prop_mlp_ready {mlp_ready}")
-            mlp = validate_prop_mlp(prop_data["prop_mlp"], "prop_mlp")
+            mlp = validate_prop_mlp(prop_data["prop_mlp"], "prop_mlp", prop_format)
             prop_validated = {
                 "ready": True, "prop_dt": dt, "prop_rf_count": rf_count,
                 "prop_rf": rf, "prop_mlp_ready": mlp_ready, "prop_mlp": mlp,
@@ -236,11 +250,11 @@ def generate_header(pc_validated: dict, prop_validated: dict | None) -> str:
 
 
 def pack_tree(tree: dict) -> bytes:
-    buf = bytearray(struct.pack("<II", tree["count"], 0))
+    buf = bytearray(struct.pack("<II", tree["count"], tree.get("format", 0)))
     for i in range(MAX_NODES):
         if i < len(tree["nodes"]):
             n = tree["nodes"][i]
-            buf.extend(struct.pack("<QBBBBBB", n["threshold"], n["feature"], n["left"], n["right"], n["label"], 0, 0))
+            buf.extend(struct.pack("<QBBBBI", n["threshold"], n["feature"], n["left"], n["right"], n["label"], 0))
         else:
             buf.extend(b"\x00" * 16)
     return bytes(buf)
@@ -259,7 +273,6 @@ def pack_binary_bank(pc_validated: dict, prop_validated: dict | None) -> bytes:
         buf.extend(struct.pack(f"<{ML_INPUTS}i{ML_HIDDEN}i{ML_HIDDEN}ii", *m["scale"], *m["bias"], *m["output"], m["intercept"]))
         for i in range(ML_HIDDEN):
             buf.extend(struct.pack(f"<{ML_INPUTS}h", *m["weight"][i]))
-        buf.extend(b"\x00\x00")  # 4-byte alignment padding at end of struct lapis_q14_mlp (180 + 416 = 596 -> 600)
     if prop_validated is not None:
         buf.extend(pack_tree(prop_validated["prop_dt"]))
         for i in range(ML_PROP_RF_TREES):
@@ -275,6 +288,7 @@ def pack_binary_bank(pc_validated: dict, prop_validated: dict | None) -> bytes:
         for k in range(ML_PROP_CLASSES):
             buf.extend(struct.pack(f"<{ML_PROP_HIDDEN}h", *pm["output"][k]))
         buf.extend(struct.pack("<II", prop_validated["prop_rf_count"], prop_validated["prop_mlp_ready"]))
+        buf.extend(b"\x00" * 4)  # align the bank to the u64 tree fields
     return bytes(buf)
 
 

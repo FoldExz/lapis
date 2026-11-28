@@ -41,6 +41,7 @@ from typing import Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "testbed" / "common"))
 from pcap_reader import read_pcap_frames
+from ml_schedule import schedule_overlap, scheduled_intervals
 
 L_NS = 1_000_000_000
 DEFAULT_SEED = 0x5EED1234
@@ -221,8 +222,7 @@ def classify_packet_9feat(
 def extract_9feat_windows_from_pcap(
     pcap_path: pathlib.Path,
     target_label: int = 0,
-    stim_start_wall_ns: Optional[int] = None,
-    stim_end_wall_ns: Optional[int] = None,
+    intervals: Optional[list[tuple[int, int]]] = None,
     scenario_id: str = "pcap",
     arm: str = "pcap",
     seed: int = 1001,
@@ -274,9 +274,6 @@ def extract_9feat_windows_from_pcap(
         elif ptype == "dns":
             dns_cnt[w_idx] += 1
 
-    # Minimum class-specific rate floors to avoid labeling off-pulse quiet seconds as Attack
-    floor_by_label = {1: 15, 2: 50, 3: 150, 4: 150, 5: 80}
-
     rows = []
     # Drop final partial second if < 0.5s
     max_w = n_windows - 1 if (n_windows > 1 and (t_end - (t0 + (n_windows - 1) * L_NS)) < L_NS // 2) else n_windows
@@ -288,37 +285,7 @@ def extract_9feat_windows_from_pcap(
         avg_sz = (br // pr) if pr > 0 else 0
         uniq = hlls[w].estimate()
 
-        cls_cnt = {
-            1: arp_cnt[w],
-            2: icmp_cnt[w],
-            3: syn_cnt[w],
-            4: udp_cnt[w],
-            5: dns_cnt[w],
-        }.get(target_label, 0)
-
-        if target_label == 0:
-            lbl = 0
-        else:
-            in_stim = True
-            near_stim = True
-            if stim_start_wall_ns is not None and stim_end_wall_ns is not None:
-                in_stim = (ws >= stim_start_wall_ns - L_NS // 2) and (we <= stim_end_wall_ns + L_NS // 2)
-                near_stim = (we > stim_start_wall_ns - L_NS // 2) and (ws < stim_end_wall_ns + L_NS // 2)
-                if ws >= stim_end_wall_ns:
-                    continue  # Skip post-attack cooldown tail
-                if near_stim and not in_stim:
-                    continue  # Skip partial startup/shutdown straddling boundary windows
-            floor = floor_by_label.get(target_label, 20)
-            if in_stim and cls_cnt >= floor:
-                lbl = target_label
-            elif in_stim and cls_cnt < floor:
-                # Pulsed trough inside attack interval: skip ambiguous inter-pulse quiet window
-                continue
-            elif cls_cnt >= floor:
-                # Pre-stimulus clock-skew guard: never label active attack traffic as Normal (0)
-                continue
-            else:
-                lbl = 0
+        lbl = target_label if intervals is None or schedule_overlap(ws, we, intervals) else 0
 
         rows.append({
             "timestamp_sec": w,
@@ -352,14 +319,13 @@ def extract_campaign_9feat(runs_dirs: List[pathlib.Path]) -> List[dict]:
             res_path = jdir / "result.json"
             cli_path = jdir / "lapis-client.json"
             ing_path = jdir / "lapis" / "ingress.pcap"
-            cal_path = jdir / "calibrate" / "ingress.pcap"
 
             if not (job_path.exists() and res_path.exists() and cli_path.exists()):
                 continue
 
             job = json.loads(job_path.read_text())
             res = json.loads(res_path.read_text())
-            if res.get("status") not in ("PASS", "PARTIAL"):
+            if res.get("status") not in ("PASS", "PARTIAL") or res.get("enforce", False):
                 continue
             cli = json.loads(cli_path.read_text())
 
@@ -368,57 +334,19 @@ def extract_campaign_9feat(runs_dirs: List[pathlib.Path]) -> List[dict]:
             profile = str(job.get("profile", "control"))
             if res.get("kind") == "control":
                 profile = "control"
-            # Exclude arms outside the 6-class 9-feature feature schema:
-            # - `ipproto` (RFC 2784 GRE proto=47, 800 pps): handled at Stage S0 (W_DROP_PROTO);
-            #   labeling it Normal (0) would contaminate normal traffic boundaries.
-            # - `tcpack` (RFC 9293 bare-ACK flags=0x10): Feature 3 (`syn_count`, bpf/amod.h)
-            #   strictly counts `(flags & 0x12) == 0x02` per RFC 4987, so bare-ACK belongs to E13 W_CHALLENGE.
-            # - `udpslow` (60 pps sub-floor spoofed UDP): below flash benign UDP (80 pps), so excluding
-            #   across both calibrate and lapis avoids mixing sub-floor attack seconds with Normal (0).
-            if arm in ("ipproto", "tcpack", "udpslow"):
+            if profile not in PROFILE_TO_PROPOSAL_LABEL or arm == "ipproto":
                 continue
-            target_lbl = PROFILE_TO_PROPOSAL_LABEL.get(profile, 0)
-
+            target_lbl = PROFILE_TO_PROPOSAL_LABEL[profile]
             offset_ns = int((res.get("clock") or {}).get("offset_ns", 0))
-            c_start = cli.get("start_ns") if "start_ns" in cli else cli.get("reflection", {}).get("start_ns", 0)
-            c_end = cli.get("end_ns") if "end_ns" in cli else cli.get("reflection", {}).get("end_ns", 0)
-            stim_start_wall = int(c_start) - offset_ns if c_start else None
-            stim_end_wall = int(c_end) - offset_ns if c_end else None
-
-            # 1. Calibrate phase ingress.pcap (pass-1 without LAPIS):
-            #    For attack arms, label active stimulus seconds with target_lbl using calibrate-client.json.
-            if cal_path.exists():
-                cal_cli_path = jdir / "calibrate-client.json"
-                cal_cli = json.loads(cal_cli_path.read_text()) if cal_cli_path.exists() else {}
-                cal_start = cal_cli.get("start_ns") if "start_ns" in cal_cli else cal_cli.get("reflection", {}).get("start_ns", 0)
-                cal_end = cal_cli.get("end_ns") if "end_ns" in cal_cli else cal_cli.get("reflection", {}).get("end_ns", 0)
-                cal_stim_start = int(cal_start) - offset_ns if cal_start else None
-                cal_stim_end = int(cal_end) - offset_ns if cal_end else None
-                all_rows.extend(
-                    extract_9feat_windows_from_pcap(
-                        cal_path,
-                        target_label=target_lbl,
-                        stim_start_wall_ns=cal_stim_start,
-                        stim_end_wall_ns=cal_stim_end,
-                        scenario_id=f"{campaign_tag}/{jdir.name}/calibrate",
-                        arm=f"calibrate_{arm}",
-                        seed=seed,
-                    )
-                )
-
-            # 2. Lapis phase ingress.pcap (stimulus + background)
+            intervals = scheduled_intervals(cli, offset_ns) if target_lbl else []
+            if target_lbl and not intervals:
+                print(f"[WARN] No generator schedule for {jdir}", file=sys.stderr)
+                continue
             if ing_path.exists():
-                all_rows.extend(
-                    extract_9feat_windows_from_pcap(
-                        ing_path,
-                        target_label=target_lbl,
-                        stim_start_wall_ns=stim_start_wall,
-                        stim_end_wall_ns=stim_end_wall,
-                        scenario_id=f"{campaign_tag}/{jdir.name}/lapis",
-                        arm=arm,
-                        seed=seed,
-                    )
-                )
+                all_rows.extend(extract_9feat_windows_from_pcap(
+                    ing_path, target_label=target_lbl, intervals=intervals,
+                    scenario_id=f"{campaign_tag}/{jdir.name}/lapis", arm=arm, seed=seed,
+                ))
     return all_rows
 
 

@@ -190,6 +190,9 @@ def _summarize_benign(benign_json):
             "sr_pct": sr,
             "p95_ms": round(float(p95), 2) if p95 is not None else None,
             "p99_ms": round(float(p99), 2) if p99 is not None else None,
+            **{k: dur[k] for k in ("p99_right_censored", "p99_lower_bound_ms",
+                                  "blackout_duration_ms", "blackout_observed_seconds") if k in dur},
+            "censored_p99_ms": dur.get("p99_ms"),
         }
     return {
         "min_sr_pct": min(srs) if srs else None,

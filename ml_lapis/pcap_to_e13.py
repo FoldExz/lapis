@@ -14,14 +14,12 @@ Standards & Literature Grounding:
   - Flajolet et al. (AOFA 2007): HyperLogLog cardinality estimation (m=1024, p=10) + linear counting
   - Metwally, Agrawal, El Abbadi (ICDT 2005): Space-Saving heavy-hitter summary (32 sets x 4 ways)
   - Sommer & Paxson (IEEE S&P 2010) / Arp et al. (USENIX Security 2022):
-      Pre-action feature invariance (F_DROP excluded; C_TCP F_VS excluded) and
+      Pre-action feature invariance (F_DROP excluded; C_TCP F_VS is the offered SYN fraction) and
       generator-artifact ablation (--ablate-generator-features zeros F_SZMODE and F_BURST).
 
 Supports two modes:
   1. `--runs-dir <dir1> [<dir2> ...]`:
-     Extracts in-kernel EV_WINDOW E13 records from campaign runs, cross-validating window labels
-     against actual stimulus arrivals in `lapis/ingress.pcap` (solving clock offset & pulsed-arm
-     inter-burst intervals). Also generates `manifest_observe.json` for `lapis_campaign.py`.
+     Extracts in-kernel EV_WINDOW E13 records from campaign runs and labels them by generator schedule. Also generates `manifest_observe.json` for `lapis_campaign.py`.
   2. `--from-pcap <ingress.pcap> [--egress-pcap <egress.pcap>]`:
      Pure offline bit-accurate reconstruction of LAPIS ABI 10 S0-S3 state & bpf_timer E13 features
      directly from raw `.pcap` captures without requiring a live kernel run.
@@ -40,6 +38,7 @@ from typing import Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "testbed" / "common"))
 from pcap_reader import read_pcap_frames
+from ml_schedule import base_arm, schedule_overlap, scheduled_intervals
 
 # LAPIS ABI 10 Constants & Integer Primitives (Bit-Exact with include/lapis_prim.h)
 LAPIS_ABI = 10
@@ -59,11 +58,7 @@ SS_SETS = 32
 SS_WAYS = 4
 CAND_N = 512
 
-DEFAULT_FLOOR_PPS = [200, 200, 500, 300, 100]
-# Wire stimulus presence threshold to distinguish active attack seconds from 0-pps pulsed troughs
-# and sub-floor evasion probes (`udpslow` = 60 pps) without dropping moderate attacks like
-# `arpsteady` (120 pps > Cisco DAI 15 pps) or `arpreply` (120 pps).
-STIM_ACTIVE_MIN_PPS = [25, 50, 100, 85, 80]
+DEFAULT_FLOOR_PPS = [15, 150, 500, 300, 80]
 DEFAULT_L3_RATE = [20, 200, 1000, 1000, 100]
 DEFAULT_REFL_PORTS = {123, 161, 1900, 11211}
 DEFAULT_SERVER_UDP_PORTS = {53, 9000, 9001, 9002}
@@ -307,6 +302,7 @@ class OfflineLapisE13Extractor:
     def _reset_window_bank(self, ws_ns: int) -> None:
         self.ws_ns = ws_ns
         self.off_pkts = [0] * C_N
+        self.tcp_syn = 0
         self.off_bytes = [0] * C_N
         self.off_unver = [0] * C_N
         self.try_ = [0] * C_N
@@ -380,6 +376,7 @@ class OfflineLapisE13Extractor:
 
         # S0: Offered counters
         self.off_pkts[cls] += 1
+        self.tcp_syn += cls == C_TCP and (p["tcpflags"] & 0x12) == 0x02
         self.off_bytes[cls] += wire_len
         if wire_len <= 64:
             b = 0
@@ -548,11 +545,11 @@ class OfflineLapisE13Extractor:
                 base = self.baseline_pps[k]
             if base == 0:
                 base = 1
-            ratio = tclamp((pps * 1000) // base, 32767)
-            pool = tclamp((ppsu * 1000) // DEFAULT_L3_RATE[k], 32767) if DEFAULT_L3_RATE[k] else 0
+            ratio = tclamp((pps * 1000) // base, 0x7FFFFFFF)
+            pool = tclamp((ppsu * 1000) // DEFAULT_L3_RATE[k], 0x7FFFFFFF) if DEFAULT_L3_RATE[k] else 0
 
             # Update clean baseline if normal-like
-            if pps < DEFAULT_FLOOR_PPS[k] or (pool < 500 and ratio < 2000):
+            if unver < 600 and pool < 500 and ratio < 2000:
                 if pps >= self.baseline_pps[k]:
                     self.baseline_pps[k] += (pps - self.baseline_pps[k]) // 8
                 else:
@@ -565,16 +562,16 @@ class OfflineLapisE13Extractor:
                 q_log2(tclamp(pps, 0xFFFFFFFF)),
                 q_log2(tclamp(ppsu, 0xFFFFFFFF)),
                 unver,
-                0 if k == C_TCP else vs,
+                (1000 * self.tcp_syn // off if off else 0) if k == C_TCP else vs,
                 q_log2(tclamp(newsrc_rate, 0xFFFFFFFF)),
-                q_log2(uniq),
+                q_log2(tclamp(uniq * L_NS // dt_ns, 0xFFFFFFFF)),
                 top1,
                 top8,
                 avg,
                 szm,
                 burst,
-                ratio,
-                pool,
+                q_log2(ratio),
+                q_log2(pool),
             ]
             rows.append({
                 "epoch": epoch,
@@ -620,7 +617,7 @@ def extract_from_pcap_files(
         while ts_ns >= next_we:
             w_rows = sim.finalize_window(next_we, epoch)
             for r in w_rows:
-                y = 1 if (label_cls == r["cls"] and r["off_pkts"] >= DEFAULT_FLOOR_PPS[r["cls"]]) else 0
+                y = 1 if (label_cls == r["cls"]) else 0
                 r["y"] = y
                 r["run_id"] = run_id
                 r["arm"] = arm
@@ -647,37 +644,38 @@ def extract_from_pcap_files(
     return out_rows
 
 
-# Campaign Run + PCAP Ground-Truth E13 Dataset Extraction
-# Attack stimulus packet detector in ingress.pcap (distinguishes attack packets from background)
-def count_pcap_stimulus_per_second(ingress_pcap: pathlib.Path, arm: str, atk_cls: int) -> Dict[int, int]:
-    """
-    Counts stimulus/attack packets per wall-clock second in `lapis/ingress.pcap`.
-    Used to verify that pulsed/intermittent/ramped attack windows actually contain
-    attack arrivals on the wire during that specific 1-second window.
-    """
-    counts: Dict[int, int] = {}
-    if atk_cls < 0 or not ingress_pcap.exists():
-        return counts
-    protected_ip_int = int(ipaddress.IPv4Address("192.168.20.3"))
-    gateway_ip_int = int(ipaddress.IPv4Address("192.168.10.2"))
-    benign_lo = int(ipaddress.IPv4Address("192.168.10.100"))
-    benign_hi = int(ipaddress.IPv4Address("192.168.10.107"))
-    crowd_lo = int(ipaddress.IPv4Address("192.168.10.60"))
-    crowd_hi = int(ipaddress.IPv4Address("192.168.10.79"))
-    for ts_ns, wlen, buf in read_pcap_frames(ingress_pcap):
-        p = parse_l2_l3_l4(buf)
-        if p is None or p["cls"] != atk_cls:
+def captured_syn_ratios(path: pathlib.Path, windows: list[tuple[int, int]], protected_ip: str) -> list[int]:
+    """Recover the offered TCP SYN fraction for legacy event encodings."""
+    counts = [[0, 0] for _ in windows]
+    target = int(ipaddress.IPv4Address(protected_ip))
+    index = 0
+    for timestamp, _, buf in read_pcap_frames(path):
+        while index < len(windows) and timestamp >= windows[index][1]:
+            index += 1
+        if index == len(windows):
+            break
+        if timestamp < windows[index][0]:
             continue
-        if p["is_arp"]:
-            if p["dst"] != gateway_ip_int:
-                continue
-        elif p["dst"] != protected_ip_int:
-            continue
-        if (benign_lo <= p["src"] <= benign_hi) or (crowd_lo <= p["src"] <= crowd_hi):
-            continue
-        sec = ts_ns // L_NS
-        counts[sec] = counts.get(sec, 0) + 1
-    return counts
+        packet = parse_l2_l3_l4(buf)
+        if packet is not None and packet["cls"] == C_TCP and packet["dst"] == target:
+            counts[index][0] += 1
+            counts[index][1] += (packet["tcpflags"] & 0x12) == 0x02
+    return [1000 * syn // total if total else 0 for total, syn in counts]
+
+
+def migrate_legacy_encoding(raw: list[int], enc: list[int], cls: int, dt: int, syn_ratio: int) -> None:
+    if cls == C_TCP:
+        enc[F_VS] = syn_ratio
+    enc[F_UNIQ] = q_log2(tclamp(raw[F_UNIQ] * L_NS // dt, 0xFFFFFFFF))
+    # The historical floor was used as the baseline denominator until the
+    # EWMA exceeded it. An unsaturated historic ratio preserves that evidence.
+    old_floor = (200, 200, 500, 300, 100)[cls]
+    ratio = raw[F_BASE]
+    if ratio >= raw[F_PPS] * 1000 // old_floor or ratio == 32767:
+        ratio = raw[F_PPS] * 1000 // DEFAULT_FLOOR_PPS[cls]
+    enc[F_BASE] = q_log2(tclamp(ratio, 0x7FFFFFFF))
+    pool = raw[F_PPSU] * 1000 // DEFAULT_L3_RATE[cls]
+    enc[F_POOL] = q_log2(tclamp(pool, 0x7FFFFFFF))
 
 
 PROFILE_TO_CLS = {
@@ -698,7 +696,7 @@ def extract_campaign_runs(
     """
     Extracts all valid E13 window records across campaign run directories, combining:
       1. In-kernel `EV_WINDOW` records from `lapis-events.jsonl` aligned with
-         `lapis/manifest.json` and `lapis/ingress.pcap` wire arrival verification.
+         the generator schedule using `lapis/manifest.json` for the clock anchor.
       2. Optional PCAP-reconstructed `calibrate` windows for genuine control runs.
       3. Manifest entries for `testbed/node2/lapis_campaign.py extract-dataset`.
     """
@@ -751,25 +749,28 @@ def extract_campaign_runs(
 
             # Compute exact clock conversion between Node 2 CLOCK_REALTIME and Node 2 CLOCK_MONOTONIC:
             # host_stats.before.wall_ns is sampled immediately before epoch 1 starts (w1.start_ns).
-            w1_start_mono = min(int(e["start_ns"]) for e in win_events)
+            w1_start_mono = min(int(e["start_ns"]) for e in events if e.get("ev") == "window")
             host_before_wall = int(man["host_stats"]["before"]["wall_ns"])
             wall_minus_mono = host_before_wall - w1_start_mono
 
-            # Stimulus window in Node 2 CLOCK_REALTIME and CLOCK_MONOTONIC
             offset_ns = int((res.get("clock") or {}).get("offset_ns", 0))
-            c_start = cli.get("start_ns") if "start_ns" in cli else cli.get("reflection", {}).get("start_ns", host_before_wall)
-            c_end = cli.get("end_ns") if "end_ns" in cli else cli.get("reflection", {}).get("end_ns", host_before_wall + 30 * L_NS)
-            client_start_wall = int(c_start) - offset_ns
-            client_end_wall = int(c_end) - offset_ns
-            stim_start_mono = max(0, client_start_wall - wall_minus_mono)
-            stim_end_mono = max(stim_start_mono + L_NS, client_end_wall - wall_minus_mono)
-
-            # For protocol 47 (ipproto), packets are classified into C_N (W_DROP_PROTO), NOT C_UDP.
             effective_atk_cls = -1 if arm == "ipproto" else atk_cls
             effective_profile = "control" if effective_atk_cls < 0 else profile
+            intervals = scheduled_intervals(cli, offset_ns) if effective_atk_cls >= 0 else []
+            if effective_atk_cls >= 0 and not intervals:
+                print(f"[WARN] No generator schedule for {jdir}", file=sys.stderr)
+                continue
+            stim_start_mono = intervals[0][0] - wall_minus_mono if intervals else 0
+            stim_end_mono = intervals[-1][1] - wall_minus_mono if intervals else 0
 
-            # Count wire arrivals per second in ingress.pcap for pulsed/intermittent validation
-            pcap_sec_counts = count_pcap_stimulus_per_second(ing_path, arm, effective_atk_cls)
+            legacy_tcp = sorted({
+                (int(e["start_ns"]) + wall_minus_mono, int(e["end_ns"]) + wall_minus_mono)
+                for e in win_events if int(e["cls"]) == C_TCP and not (e["enc"] + [0] * 15)[14]
+            })
+            syn_by_window = {}
+            if legacy_tcp and ing_path.exists() and not res.get("enforce", False):
+                protected_ip = job.get("protected_ip", "192.168.20.3")
+                syn_by_window = dict(zip(legacy_tcp, captured_syn_ratios(ing_path, legacy_tcp, protected_ip)))
 
             manifest_runs.append({
                 "jsonl": str(ev_path.resolve()),
@@ -777,6 +778,8 @@ def extract_campaign_runs(
                 "seed": seed,
                 "attack_start_ns": int(stim_start_mono),
                 "attack_end_ns": int(stim_end_mono),
+                "attack_intervals_ns": [[begin - wall_minus_mono, end - wall_minus_mono]
+                                        for begin, end in intervals],
                 "run_id": f"{campaign_tag}/{jname}",
             })
 
@@ -790,29 +793,12 @@ def extract_campaign_runs(
                 raw = [int(x) for x in e["raw"]]
                 enc = [int(x) for x in e["enc"][:13]]
 
-                # Enforce pre-action invariance: C_TCP F_VS is always 0
-                if k == C_TCP:
-                    enc[F_VS] = 0
-
-                in_stim_window = (ws_mono >= stim_start_mono - L_NS // 2) and (we_mono <= stim_end_mono + L_NS // 2)
-                near_stim_window = (we_mono > stim_start_mono - L_NS // 2) and (ws_mono < stim_end_mono + L_NS // 2)
-                w_wall_sec = (ws_mono + wall_minus_mono) // L_NS
-                pcap_pkts = pcap_sec_counts.get(w_wall_sec, 0)
-                thr = STIM_ACTIVE_MIN_PPS[k]
-                has_active_stimulus = int(e["off_pkts"]) > 0 and (
-                    int(e["off_pkts"]) >= thr
-                    or raw[F_PPS] >= thr
-                    or (int(e["off_pkts"]) >= (thr // 2) and pcap_pkts >= max(20, thr // 2))
-                )
-                y = 1 if (k == effective_atk_cls and in_stim_window and has_active_stimulus) else 0
-
-                is_pulsed_trough = (k == effective_atk_cls and in_stim_window and not has_active_stimulus)
-                is_post_atk_cooldown = (k == effective_atk_cls and ws_mono >= stim_end_mono)
-                is_boundary_straddle = (k == effective_atk_cls and near_stim_window and not in_stim_window)
-                is_pre_stim_spill = (k == effective_atk_cls and not near_stim_window and has_active_stimulus)
-
-                if is_pulsed_trough or is_post_atk_cooldown or is_boundary_straddle or is_pre_stim_spill:
-                    continue
+                window = (ws_mono + wall_minus_mono, we_mono + wall_minus_mono)
+                if not (e["enc"] + [0] * 15)[14]:
+                    if k == C_TCP and window not in syn_by_window:
+                        continue
+                    migrate_legacy_encoding(raw, enc, k, max(1, we_mono - ws_mono), syn_by_window.get(window, 0))
+                y = int(k == effective_atk_cls and schedule_overlap(*window, intervals) > 0)
 
                 dataset_rows.append({
                     "run_id": f"{campaign_tag}/{jname}",

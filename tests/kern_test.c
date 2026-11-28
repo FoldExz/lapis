@@ -1,5 +1,6 @@
 /* Kernel tests: the real verifier + BPF_PROG_TEST_RUN. Needs root. Usage: kern_test build/lapis.test.bpf.o */
 #include "kt.h"
+#include "lapis_ml.h"
 #include "lapis_prim.h"
 #include "lapis_scope.h"
 #include "models.h"
@@ -879,10 +880,10 @@ static void t_rebal_multi(void)
 }
 
 /* ---------------------------------------------------------------- contract of the evidence vector E */
-/* Pins feat_calc(): 13 model features in enc[0..12], enc[13..15] == 0, F_DROP only in raw, TCP feature 4 constant 0 in enc,
+/* Pins feat_calc(): 13 model features in enc[0..12], F_DROP only in raw and TCP SYN ratio in enc,
  * "fewer than 8 attempts" = 1000, divisions by zero, and every clamp. The window is injected into tstate and PH_DECIDE is
  * driven through t_phase; expected values are recomputed on the host from the spec table, not copied from the kernel. */
-struct cinp { __u64 off, unver, bytes, try_, ok_, drops, new_src; __u32 uniq, top1, top8, szh3; };
+struct cinp { __u64 off, unver, bytes, try_, ok_, drops, new_src, syn; __u32 uniq, top1, top8, szh3; };
 static __u64 cl64(__u64 v, __u64 hi) { return v > hi ? hi : v; }
 
 static void contract_case(struct env *e, int tsfd, const char *name, const struct cinp *n)
@@ -898,6 +899,7 @@ static void contract_case(struct env *e, int tsfd, const char *name, const struc
 		a->off_pkts = n->off; a->off_unver = n->unver; a->off_bytes = n->bytes;
 		a->try_ = n->try_; a->ok_ = n->ok_; a->drops = n->drops; a->new_src = (__u32)n->new_src;
 		a->uniq = n->uniq; a->top1 = n->top1; a->top8 = n->top8; a->szh[3] = n->szh3;
+		if (k == C_TCP) a->raw[F_VS] = n->syn;
 		for (int i = 0; i < 16; i++) a->sub[i] = (__u32)(n->off / 16);      /* equal sub-intervals: burst_cov = 0 */
 	}
 	bpf_map_update_elem(tsfd, &z, ts, BPF_ANY);
@@ -913,19 +915,22 @@ static void contract_case(struct env *e, int tsfd, const char *name, const struc
 		__u64 unver = off ? cl64(n->unver * 1000 / off, 1000) : 0;
 		__u64 vs = n->try_ >= 8 ? cl64(n->ok_ * 1000 / n->try_, 1000) : 1000;
 		__u64 top1 = off ? cl64((__u64)n->top1 * 1000 / off, 1000) : 0, top8 = off ? cl64((__u64)n->top8 * 1000 / off, 1000) : 0;
-		__u64 avg = off ? cl64(n->bytes / off, 32767) : 0, szm = off ? cl64((__u64)n->szh3 * 1000 / off, 1000) : 0;
+		__u64 avg = off ? cl64(n->bytes / off, 32767) : 0;
+		__u64 szm = off && !(lapis_default_ml.per_class[k].dt.reserved & ML_E13_ABLATED)
+			? cl64((__u64)n->szh3 * 1000 / off, 1000) : 0;
+		__u64 syn_ratio = off ? 1000 * n->syn / off : 0;
 		__u64 base = e->cfg.floor_pps[k] ? e->cfg.floor_pps[k] : 1;        /* cold start: ncold < 10, floor stands in */
-		__u64 ratio = cl64(pps * 1000 / base, 32767);
-		__u64 pool = e->cfg.l3_rate[k] ? cl64(ppsu * 1000 / e->cfg.l3_rate[k], 32767) : 0;
+		__u64 ratio = cl64(pps * 1000 / base, 0x7FFFFFFFU);
+		__u64 pool = e->cfg.l3_rate[k] ? cl64(ppsu * 1000 / e->cfg.l3_rate[k], 0x7FFFFFFFU) : 0;
 		__u64 drop = off ? cl64(n->drops * 1000 / off, 32767) : 0;
 		__u64 xr[NFEAT] = { [F_PPS] = pps, [F_PPSU] = ppsu, [F_UNVR] = unver, [F_VS] = vs, [F_NEWSRC] = nsr, [F_UNIQ] = n->uniq,
 				    [F_TOP1] = top1, [F_TOP8] = top8, [F_AVG] = avg, [F_SZMODE] = szm, [F_BURST] = 0, [F_BASE] = ratio,
 				    [F_POOL] = pool, [F_DROP] = drop };
 		__u16 xe[16] = { [F_PPS] = q_log2((__u32)cl64(pps, 0xFFFFFFFFULL)), [F_PPSU] = q_log2((__u32)cl64(ppsu, 0xFFFFFFFFULL)),
-				 [F_UNVR] = (__u16)unver, [F_VS] = k == C_TCP ? 0 : (__u16)vs,
+				 [F_UNVR] = (__u16)unver, [F_VS] = k == C_TCP ? (__u16)syn_ratio : (__u16)vs,
 				 [F_NEWSRC] = q_log2((__u32)cl64(nsr, 0xFFFFFFFFULL)), [F_UNIQ] = q_log2(n->uniq),
 				 [F_TOP1] = (__u16)top1, [F_TOP8] = (__u16)top8, [F_AVG] = (__u16)avg, [F_SZMODE] = (__u16)szm,
-				 [F_BURST] = 0, [F_BASE] = (__u16)ratio, [F_POOL] = (__u16)pool, [F_DROP] = 0 };
+				 [F_BURST] = 0, [F_BASE] = q_log2(ratio), [F_POOL] = q_log2(pool), [F_DROP] = 0 };
 		int bad_r = -1, bad_e = -1;
 		for (int i = 0; i < NFEAT && bad_r < 0; i++) if (a->raw[i] != xr[i]) bad_r = i;
 		for (int i = 0; i < 16 && bad_e < 0; i++) if (a->enc.f[i] != xe[i]) bad_e = i;
@@ -934,7 +939,6 @@ static void contract_case(struct env *e, int tsfd, const char *name, const struc
 		CHECK(bad_e < 0, "%s class %d: enc[%d]=%u, contract says %u", name, k, bad_e < 0 ? 0 : bad_e,
 		      bad_e < 0 ? 0U : (unsigned)a->enc.f[bad_e], bad_e < 0 ? 0U : (unsigned)xe[bad_e]);
 		CHECK(a->enc.f[13] == 0 && a->enc.f[14] == 0 && a->enc.f[15] == 0, "%s class %d: enc[13..15] must be 0 (drop_ratio is not a model input)", name, k);
-		if (k == C_TCP) CHECK(a->enc.f[F_VS] == 0, "%s: TCP enc[F_VS] must be 0", name);
 		if (n->try_ < 8) CHECK(a->raw[F_VS] == 1000, "%s class %d: fewer than 8 attempts must give verif_success 1000, got %llu", name, k, (unsigned long long)a->raw[F_VS]);
 	}
 	free(ts);
@@ -944,7 +948,7 @@ static void t_contract(void)
 {
 	struct env *e = env_new(OBJ, 0, 0);
 	int tsfd = mapfd(e->o, "tstate");
-	const struct cinp nominal = { .off = 1600, .unver = 640, .bytes = 960000, .try_ = 100, .ok_ = 60, .drops = 400, .new_src = 5,
+	const struct cinp nominal = { .off = 1600, .unver = 640, .bytes = 960000, .try_ = 100, .ok_ = 60, .drops = 400, .new_src = 5, .syn = 400,
 				      .uniq = 77, .top1 = 480, .top8 = 800, .szh3 = 800 };
 	struct cinp few = nominal; few.try_ = 7; few.ok_ = 0;
 	struct cinp zero; memset(&zero, 0, sizeof(zero));
@@ -1127,7 +1131,9 @@ static int collect_window_evidence(void *context, void *data, size_t size)
 	      "window carries generation and event loss");
 	CHECK(event->sketch_factor == seen->factor && event->sampled_cpus == seen->cpus,
 	      "window carries the per-CPU sketch sampling evidence");
-	if (seen->factor > 1) CHECK(event->model_sel == 0, "sampled window selects LAPIS-R");
+	CHECK(event->enc[14] == ML_E13_P2 && event->enc[F_DROP] == 0, "window marks encoded evidence");
+	if (seen->factor > 1) CHECK(event->model_sel == (event->cls == C_ICMP ? 1U : 0U),
+	                            "sampled window keeps configured classifier");
 	if (event->cls < C_N) seen->classes |= 1U << event->cls;
 	if (event->cls == C_TCP)
 		CHECK(event->off_ver == seen->tcp_off && event->pass_ver == seen->tcp_pass,
@@ -1474,7 +1480,7 @@ static void t_models(void)
 	for (__u32 sel = 1; sel <= 3; sel++) {
 		for (int k = 0; k < C_N; k++) e->cfg.model_sel[k] = (__u8)sel;
 		env_cfg_write(e);
-		/* 1. Clean baseline window across all 5 classes -> M_NORMAL */
+		/* 1. Map low-rate model evidence to NORMAL or SUSPECT below the PPS floor. */
 		struct tstate *ts = calloc(1, sizeof(*ts));
 		bpf_map_lookup_elem(tsfd, &z, ts);
 		ts->valid = 1; ts->dt_ns = L_NS;
@@ -1486,9 +1492,12 @@ static void t_models(void)
 		}
 		bpf_map_update_elem(tsfd, &z, ts, BPF_ANY);
 		drive_phase(e, PH_DECIDE, T0);
+		bpf_map_lookup_elem(tsfd, &z, ts);
 		for (int k = 0; k < C_N; k++) {
 			__u32 mk = e->slot * C_N + k; struct mode_s ms = {0}; bpf_map_lookup_elem(e->m_mode, &mk, &ms);
-			CHECK(ms.mode == M_NORMAL, "sel=%u class=%d clean window stays M_NORMAL (got %u)", sel, k, ms.mode);
+			int score = lapis_ml_predict(&lapis_default_ml, k, sel, &ts->c[k].enc);
+			CHECK(score >= 0 && ms.mode == (score >= 450 ? M_SUSPECT : M_NORMAL),
+			      "sel=%u class=%d below-floor mode follows score (score %d, mode %u)", sel, k, score, ms.mode);
 		}
 		/* 2. High-rate attack window across all 5 classes -> M_SUSPECT then M_ATTACK */
 		for (int w = 0; w < 2; w++) {

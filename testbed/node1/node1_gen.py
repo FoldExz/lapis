@@ -286,7 +286,7 @@ def build_benign_cfg(job, extra_cfg=None):
     cfg = dict(
         seconds=job.get("phase_seconds", suite.PHASE),
         rates=rates,
-        sources=bdef.SOURCES[:n_src],
+        sources=bdef.SOURCES,
         pattern=job.get("benign_pattern", "steady"),
         seed=int(job.get("seed", 1001)),
         vary_sizes=job.get("vary_benign_sizes", True),
@@ -308,6 +308,10 @@ def build_benign_cfg(job, extra_cfg=None):
         cfg["imperfect"] = dict(job["benign_imperfect"])
     if extra_cfg:
         cfg.update(extra_cfg)
+    if job.get("benign_diversity"):
+        cfg["sources"] = bdef.select_sources(cfg["sources"], n_src, cfg["seed"], diverse=True)
+    elif not extra_cfg or "sources" not in extra_cfg:
+        cfg["sources"] = bdef.select_sources(cfg["sources"], n_src, cfg["seed"])
     return cfg
 
 

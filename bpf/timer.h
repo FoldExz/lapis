@@ -14,10 +14,11 @@
 #define LAPIS_TIMER_H
 #include "pktpath.h"
 #include "ln_tab.h"
-static __noinline int run_pc_q14(const struct lapis_q14_mlp *m, const struct feat *enc);
+static __always_inline int run_pc_q14(const struct lapis_q14_mlp *m, const struct feat *enc, __u32 format);
 #if LAPIS_ENABLE_PROPOSAL
 struct lapis_prop_features;
-static __noinline int run_prop_q14(const struct lapis_prop_mlp *m, const struct lapis_prop_features *enc);
+static __always_inline int run_prop_q14(const struct lapis_prop_mlp *m, const struct lapis_prop_features *enc,
+                                  __u32 format);
 #define ML_PROP_Q14_CALL run_prop_q14
 #endif
 #define ML_FN static __noinline
@@ -32,23 +33,24 @@ static __noinline int run_prop_q14(const struct lapis_prop_mlp *m, const struct 
 /* Linux 6.8 treats global BPF subprogram pointer arguments as writable.
  * Copy only the selected MLP into scratch so the verifier can check the
  * arithmetic once, while the published bank stays read-only. */
-static __noinline int run_pc_q14(const struct lapis_q14_mlp *m, const struct feat *enc)
+static __always_inline int run_pc_q14(const struct lapis_q14_mlp *m, const struct feat *enc, __u32 format)
 {
 	__u32 zero = 0;
 	union ml_workspace *scratch = bpf_map_lookup_elem(&ml_scratch, &zero);
 	if (!scratch || !m) return -1;
 	__builtin_memcpy(&scratch->pc, m, sizeof(*m));
-	return lapis_ml_q14(&scratch->pc, enc);
+	return lapis_ml_q14(&scratch->pc, enc, format);
 }
 
 #if LAPIS_ENABLE_PROPOSAL
-static __noinline int run_prop_q14(const struct lapis_prop_mlp *m, const struct lapis_prop_features *enc)
+static __always_inline int run_prop_q14(const struct lapis_prop_mlp *m, const struct lapis_prop_features *enc,
+                                  __u32 format)
 {
 	__u32 zero = 0;
 	union ml_workspace *scratch = bpf_map_lookup_elem(&ml_scratch, &zero);
 	if (!scratch || !m) return -1;
 	__builtin_memcpy(&scratch->prop, m, sizeof(*m));
-	return lapis_ml_prop_q14(&scratch->prop, enc);
+	return lapis_ml_prop_q14(&scratch->prop, enc, format);
 }
 #endif
 
@@ -149,7 +151,10 @@ static long sum_cpu_cb(__u32 cpu, void *vctx)
 		a->try_ += pb->try_[k]; a->ok_ += pb->ok_[k]; a->drops += pb->drops[k]; a->l4hit += pb->l4hit[k];
 		a->off_ver += pb->off_ver[k];
 		a->pass_ver += pb->pass_ver[k];
-		if (k == C_TCP) a->hs_ack_matched += pb->hs_ack_matched;
+		if (k == C_TCP) {
+			a->hs_ack_matched += pb->hs_ack_matched;
+			a->raw[F_VS] += pb->tcp_syn; /* scratch until feat_calc publishes raw features */
+		}
 		a->cpu_pkts[cpu] = pb->off_pkts[k];
 #pragma unroll
 		for (int i = 0; i < 8; i++) a->szh[i] += pb->szh[k][i];
@@ -276,7 +281,8 @@ static __noinline int ph_hll(struct tstate *ts, const struct lapis_cfg *c, __u32
 	const __u64 ZMASK = (1ULL << 48) - 1;
 	__u32 ec = hll_from(m.Sc & ZMASK, (__u32)(m.Sc >> 48)), eu = hll_from(m.Su & ZMASK, (__u32)(m.Su >> 48)), ep = ts->prev_uniq[k];
 	ts->c[k].uniq = ec;
-	ts->c[k].new_src = !ts->prev_hll_invalid && eu > ep ? eu - ep : 0;
+	ts->c[k].new_src = !ts->prev_hll_invalid && !ts->prev_sampled &&
+	                  ts->sketch_factor <= 1 && eu > ep ? eu - ep : 0;
 	ts->prev_uniq[k] = ec;
 #if LAPIS_ENABLE_PROPOSAL
 	if (k == C_N - 1) ph_a_uniq(ts);                      /* all class registers of this window are now merged */
@@ -337,6 +343,7 @@ static long hh_scan_cb(__u32 i, void *vctx)
 	if (k >= C_N) return 0;
 	struct cagg *a = &sc->ts->c[k];
 	__u32 v = e->est;
+	if (sc->ts->sketch_factor > 1) v = e->est > e->err ? e->est - e->err : 0;
 #pragma unroll
 	for (int j = 0; j < 8; j++)
 		if (v > a->top[j]) { __u32 t = a->top[j]; a->top[j] = v; v = t; }
@@ -442,49 +449,60 @@ __noinline __u32 f_burst(struct cagg *a)
 }
 
 /* Per-class E13 evidence features: raw counters for telemetry, encoded u16 vector for models. */
-static __noinline int feat_calc(struct tstate *ts, const struct lapis_cfg *c, __u32 k)
+static __noinline int feat_calc(struct tstate *ts, const struct lapis_cfg *c, __u32 k, __u32 ablated)
 {
 	if (!ts || !c || k >= C_N) return -1;
 	struct mode_s *ms = mode_get(ts->policy_slot, k);
 	if (!ms) return -1;
 	struct cagg *a = &ts->c[k];
-	__u64 dt = ts->dt_ns ? ts->dt_ns : c->window_ns, off = a->off_pkts;
-	__u64 pps = off * L_NS / dt, ppsu = a->off_unver * L_NS / dt, newsrc = (__u64)a->new_src * L_NS / dt;
-	__u32 unver = off ? tclamp(a->off_unver * 1000 / off, 1000) : 0;
-	__u32 vs = a->try_ >= 8 ? tclamp(a->ok_ * 1000 / a->try_, 1000) : 1000;     /* < 8 attempts: no evidence = healthy */
-	__u32 top1 = off ? tclamp((__u64)a->top1 * 1000 / off, 1000) : 0;
-	__u32 top8 = off ? tclamp((__u64)a->top8 * 1000 / off, 1000) : 0;
-	__u32 avg = off ? tclamp(a->off_bytes / off, 32767) : 0;
-	__u32 szm = f_szmode(a), burst = f_burst(a);
-	__u64 base = c->floor_pps[k];
-	if (ms->ncold >= 10 && ms->baseline_pps > base) base = ms->baseline_pps;      /* cold start: floor stands in */
-	if (!base) base = 1;
-	__u32 ratio = tclamp(pps * 1000 / base, 32767);
-	__u32 pool = c->l3_rate[k] ? tclamp(ppsu * 1000 / c->l3_rate[k], 32767) : 0;
-	__u32 drop = off ? tclamp((__u64)a->drops * 1000 / off, 32767) : 0;
-	a->raw[F_PPS] = pps; a->raw[F_PPSU] = ppsu; a->raw[F_UNVR] = unver; a->raw[F_VS] = vs; a->raw[F_NEWSRC] = newsrc;
-	a->raw[F_UNIQ] = a->uniq; a->raw[F_TOP1] = top1; a->raw[F_TOP8] = top8; a->raw[F_AVG] = avg; a->raw[F_SZMODE] = szm;
-	a->raw[F_BURST] = burst; a->raw[F_BASE] = ratio; a->raw[F_POOL] = pool; a->raw[F_DROP] = drop;
 	struct feat *e = &a->enc;
-	e->f[F_PPS] = q_log2(tclamp(pps, 0xFFFFFFFFU)); e->f[F_PPSU] = q_log2(tclamp(ppsu, 0xFFFFFFFFU));
-	e->f[F_UNVR] = unver; e->f[F_VS] = (k == C_TCP) ? 0 : vs;   /* zeroed for C_TCP: challenge-dependent in enforce mode */ e->f[F_NEWSRC] = q_log2(tclamp(newsrc, 0xFFFFFFFFU));
-	e->f[F_UNIQ] = q_log2(a->uniq); e->f[F_TOP1] = top1; e->f[F_TOP8] = top8; e->f[F_AVG] = avg; e->f[F_SZMODE] = szm;
-	e->f[F_BURST] = burst; e->f[F_BASE] = ratio; e->f[F_POOL] = pool;
-	e->f[F_DROP] = 0;                                  /* post-action metric: kept in raw[] only, never fed to models */
-	e->f[14] = e->f[15] = 0;
+	__u64 dt = ts->dt_ns ? ts->dt_ns : c->window_ns;
+	__u64 off = a->off_pkts;
+	__u64 pps = off * L_NS / dt, ppsu = a->off_unver * L_NS / dt;
+	a->raw[F_PPS] = pps;
+	a->raw[F_PPSU] = ppsu;
+	e->f[F_PPS] = q_log2(tclamp(pps, 0xFFFFFFFFU));
+	e->f[F_PPSU] = q_log2(tclamp(ppsu, 0xFFFFFFFFU));
+	a->raw[F_UNVR] = e->f[F_UNVR] = off ? tclamp(a->off_unver * 1000 / off, 1000) : 0;
+
+	__u32 vs = a->try_ >= 8 ? tclamp(a->ok_ * 1000 / a->try_, 1000) : 1000;
+	e->f[F_VS] = k != C_TCP ? vs : off ? tclamp(a->raw[F_VS] * 1000 / off, 1000) : 0;
+	a->raw[F_VS] = vs;
+	a->raw[F_NEWSRC] = (__u64)a->new_src * L_NS / dt;
+	e->f[F_NEWSRC] = q_log2(tclamp(a->raw[F_NEWSRC], 0xFFFFFFFFU));
+	a->raw[F_UNIQ] = a->uniq;
+	e->f[F_UNIQ] = q_log2(tclamp((__u64)a->uniq * L_NS / dt, 0xFFFFFFFFU));
+	a->raw[F_TOP1] = e->f[F_TOP1] = off ? tclamp((__u64)a->top1 * 1000 / off, 1000) : 0;
+	a->raw[F_TOP8] = e->f[F_TOP8] = off ? tclamp((__u64)a->top8 * 1000 / off, 1000) : 0;
+	a->raw[F_AVG] = e->f[F_AVG] = off ? tclamp(a->off_bytes / off, 32767) : 0;
+
+	__u64 base = c->floor_pps[k];
+	if (ms->ncold >= 10 && ms->baseline_pps > base) base = ms->baseline_pps;
+	if (!base) base = 1;
+	__u32 ratio = tclamp(pps * 1000 / base, 0x7FFFFFFFU);
+	__u32 pool = c->l3_rate[k] ? tclamp(ppsu * 1000 / c->l3_rate[k], 0x7FFFFFFFU) : 0;
+	a->raw[F_BASE] = ratio;
+	a->raw[F_POOL] = pool;
+	e->f[F_BASE] = q_log2(ratio);
+	e->f[F_POOL] = q_log2(pool);
+	a->raw[F_DROP] = off ? tclamp((__u64)a->drops * 1000 / off, 32767) : 0;
+	a->raw[F_SZMODE] = e->f[F_SZMODE] = ablated ? 0 : f_szmode(a);
+	a->raw[F_BURST] = e->f[F_BURST] = ablated ? 0 : f_burst(a);
+	e->f[F_DROP] = e->f[14] = e->f[15] = 0;
 	return 0;
 }
 
-static __always_inline void emit_window(struct tstate *ts, const struct lapis_cfg *c, __u32 k, __u32 mode, __u32 prev, __u32 sel)
+static __noinline void emit_window(struct tstate *ts, const struct lapis_cfg *c, __u32 k, __u32 modes, __u32 sel)
 {
 	struct lapis_event *ev = bpf_ringbuf_reserve(&events, sizeof(*ev), 0);
 	if (!ev) { ts->ev_drops++; return; }
 	struct cagg *a = &ts->c[k];
 	ev->abi = LAPIS_ABI; ev->type = EV_WINDOW; ev->cls = k; ev->valid = ts->valid;
-	ev->mode = mode; ev->prev_mode = prev; ev->enforce = !!(c->flags & F_ENFORCE); ev->model_sel = sel;
+	ev->mode = modes & 0xff; ev->prev_mode = modes >> 8; ev->enforce = !!(c->flags & F_ENFORCE); ev->model_sel = sel;
 	ev->epoch = ts->ep_old; ev->start_ns = ts->ws_old; ev->end_ns = ts->we_old;
 	for (int i = 0; i < NFEAT; i++) ev->raw[i] = a->raw[i];
 	for (int i = 0; i < 16; i++) ev->enc[i] = a->enc.f[i];
+	ev->enc[14] = ML_E13_P2; /* telemetry encoding version, outside the model input */
 	ev->off_pkts = a->off_pkts; ev->off_unver = a->off_unver; ev->drops = a->drops;
 	ev->off_ver = a->off_ver; ev->pass_ver = a->pass_ver;
 	ev->hs_ack_matched = a->hs_ack_matched; ev->hs_ack_admitted = k == C_TCP ? a->ok_ : 0;
@@ -507,21 +525,30 @@ static __noinline int mode_step(struct tstate *ts, const struct lapis_cfg *c, __
 	struct cagg *a = &ts->c[k];
 	__u64 pps = a->raw[F_PPS];
 	__u32 pool = (__u32)a->raw[F_POOL], prev = ms->mode;
-	ms->streak_atk = raw == 2 ? ms->streak_atk + 1 : 0;
+	/* Retain one unit of evidence across a single quiet window. The pinned field
+	 * keeps its ABI name, and the configured threshold still counts full windows. */
+	__u32 limit = (c->escalate_windows ? c->escalate_windows : 1) * 2;
+	__u32 debt = ms->streak_atk;
+	if (raw == M_ATTACK && pps >= c->floor_pps[k])
+		debt = debt >= limit - 2 ? limit : debt + 2;
+	else if (debt)
+		debt--;
+	ms->streak_atk = debt;
 	__u32 lvl = raw;
-	if (raw == 2 && ms->streak_atk < 2) lvl = 1;                  /* attack needs two consecutive windows */
-	if (lvl == 2 && pps < c->floor_pps[k]) lvl = 1;               /* enforce class PPS floor */
+	if (lvl == M_ATTACK && (debt < limit || pps < c->floor_pps[k])) lvl = M_SUSPECT;
 	__u32 target = lvl > prev + 1 ? prev + 1 : lvl;               /* step up at most one level per window */
 	if (target > prev) { ms->mode = target; ms->stable = 0; ms->since_epoch = ts->ep_old; }
 	else if (lvl < prev) {
 		if (stay >= prev) ms->stable = 0;                         /* exit thresholds not yet met */
 		else if (++ms->stable >= 5) { ms->mode = prev - 1; ms->stable = 0; ms->since_epoch = ts->ep_old; }   /* hysteresis exit after 5 calm windows */
 	} else ms->stable = 0;
-	if ((c->l3_rate[k] && pool >= 950) || a->l4hit) {             /* hard pool/L4 saturation override */
+	if (pps >= c->floor_pps[k] && ((c->l3_rate[k] && pool >= 950) || a->l4hit)) {
 		if (ms->mode != M_ATTACK) ms->since_epoch = ts->ep_old;
 		ms->mode = M_ATTACK;
+		ms->stable = 0;
 	}
-	if (prev == M_NORMAL && ms->mode == M_NORMAL) {               /* baseline only from clean windows */
+	if (prev == M_NORMAL && ms->mode == M_NORMAL && !raw &&
+	    a->raw[F_UNVR] < 600 && ts->sketch_factor <= 1) {
 		if (pps >= ms->baseline_pps) ms->baseline_pps += (pps - ms->baseline_pps) / 8;     /* EWMA alpha 1/8 */
 		else ms->baseline_pps -= (ms->baseline_pps - pps) / 8;
 		if (ms->ncold < 1000) ms->ncold++;
@@ -529,11 +556,30 @@ static __noinline int mode_step(struct tstate *ts, const struct lapis_cfg *c, __
 	return 0;
 }
 
+static __always_inline int predict_class(const struct lapis_ml_bank *ml, __u32 k, __u32 sel, struct cagg *a)
+{
+	if (!ml || !a || k >= C_N) return -1;
+	if (ml->per_class[k].dt.reserved & ML_E13_P2)
+		return lapis_ml_predict(ml, k, sel, &a->enc);
+	__u16 vs = a->enc.f[F_VS], uniq = a->enc.f[F_UNIQ];
+	if (k == C_TCP) a->enc.f[F_VS] = 0;
+	a->enc.f[F_UNIQ] = q_log2(a->uniq);
+	a->enc.f[F_BASE] = tclamp(a->raw[F_BASE], 32767);
+	a->enc.f[F_POOL] = tclamp(a->raw[F_POOL], 32767);
+	int score = lapis_ml_predict(ml, k, sel, &a->enc);
+	a->enc.f[F_VS] = vs;
+	a->enc.f[F_UNIQ] = uniq;
+	a->enc.f[F_BASE] = q_log2(a->raw[F_BASE]);
+	a->enc.f[F_POOL] = q_log2(a->raw[F_POOL]);
+	return score;
+}
+
 static __noinline int decide_class(struct tstate *ts, const struct lapis_gen_bundle *b, __u32 k, __u64 now)
 {
 	if (!ts || !b || k >= C_N) return -1;
 	const struct lapis_cfg *c = &b->cfg;
-	if (feat_calc(ts, c, k)) return -1;
+	__u32 format = b->ml.per_class[k].dt.reserved;
+	if (feat_calc(ts, c, k, format & ML_E13_ABLATED)) return -1;
 	struct mode_s *ms = mode_get(ts->policy_slot, k);
 	if (!ms) return -1;
 	asm volatile("" : "+r"(k));
@@ -541,17 +587,25 @@ static __noinline int decide_class(struct tstate *ts, const struct lapis_gen_bun
 	struct cagg *a = &ts->c[k];
 	__u32 prev = ms->mode, sel = c->model_sel[k], raw, stay;
 	if (sel > LAPIS_MODEL_MAX) sel = 0;
-	if (!ts->valid || ts->sketch_factor > 1 || ts->prev_sampled || ts->prev_hll_invalid) sel = 0;
+	if (!ts->valid) sel = 0;
 	int pred = -1;
 #if LAPIS_ENABLE_PROPOSAL
 	if (sel >= 4) {                                        /* proposal: one window-wide verdict, mapped to this class */
-		if (ts->a_pred >= 0) pred = ts->a_pred == (int)(k + 1) ? 1 : 0;
+		if (ts->a_pred >= 0) pred = ts->a_pred == (int)(k + 1) ? 1000 : 0;
 	} else
 #endif
-	if (sel) pred = lapis_ml_predict(&b->ml, k, sel, &a->enc);
-	if (pred >= 0) {                                       /* LAPIS-M: binary attack decision */
-		raw = pred ? 2 : 0;
-		stay = raw;
+	if (sel) pred = predict_class(&b->ml, k, sel, a);
+	if (pred >= 0) {
+		raw = pred >= 650 ? M_ATTACK : pred >= 450 ? M_SUSPECT : M_NORMAL;
+		stay = pred >= 500 ? M_ATTACK : pred >= 350 ? M_SUSPECT : M_NORMAL;
+		if (ts->sketch_factor > 1 || ts->prev_sampled || ts->prev_hll_invalid) {
+			/* Sampled source evidence can raise suspicion. Escalation requires
+			 * corroboration from rules that use complete offered counters. */
+			__u32 corroboration = rule_level(c, ts, k, 0);
+			if (raw == M_ATTACK && corroboration < M_ATTACK) raw = M_SUSPECT;
+			if (corroboration > raw) raw = corroboration;
+			stay = rule_level(c, ts, k, 1);
+		}
 	} else {                                               /* LAPIS-R (also the fallback when no model is deployed) */
 		sel = 0;
 		raw = rule_level(c, ts, k, 0);
@@ -561,7 +615,7 @@ static __noinline int decide_class(struct tstate *ts, const struct lapis_gen_bun
 	else if (ts->invalid_run >= FAILSAFE_INVALID_WINDOWS && ms->mode < M_ATTACK) {   /* watchdog: blind, assume the worst */
 		ms->mode++; ms->stable = 0; ms->since_epoch = ts->ep_old;
 	}
-	emit_window(ts, c, k, ms->mode, prev, sel);
+	emit_window(ts, c, k, ms->mode | (prev << 8), sel);
 	if (ms->mode != prev) {
 		struct lapis_event *ev = bpf_ringbuf_reserve(&events, sizeof(*ev), 0);
 		if (ev) {
@@ -594,9 +648,7 @@ static __noinline int ph_decide(struct tstate *ts, const struct lapis_gen_bundle
 	if (ts->generation_changed) return 0;
 	ts->invalid_run = ts->valid ? 0 : ts->invalid_run == 0xffffffffU ? ts->invalid_run : ts->invalid_run + 1;
 #if LAPIS_ENABLE_PROPOSAL
-	/* The preceding window must provide a complete comparison sketch. */
-	if (!ts->valid || ts->sketch_factor > 1 || ts->prev_sampled || ts->prev_hll_invalid) ts->a_pred = -1;
-	else ph_a(ts, b, now);
+	ph_a(ts, b, now);
 #endif
 	struct decide_ctx ctx = {.ts = ts, .bundle = b, .now = now};
 	bpf_loop(C_N, decide_cb, &ctx, 0);
@@ -710,6 +762,8 @@ static long blk_thr_cb(__u32 k, void *vctx)
 	struct cagg *a = &bc->ts->c[k];
 	/* Candidate counts and hh_min_pkts are per window, while l3_rate is PPS. */
 	__u64 window_packets = (__u64)bc->c->l3_rate[k] * bc->ts->dt_ns / L_NS;
+	/* A sampled cardinality reduces the denominator and raises the minimum
+	 * evidence required. Candidate counts remain observed lower bounds. */
 	__u64 fair = window_packets / (a->uniq ? a->uniq : 1);
 	__u64 t = fair * bc->c->hh_mult;
 	if (t < bc->c->hh_min_pkts[k]) t = bc->c->hh_min_pkts[k];
@@ -735,7 +789,6 @@ static long blk_cand_cb(__u32 i, void *vctx)
 static __noinline int ph_block(struct tstate *ts, const struct lapis_cfg *c, __u64 now)
 {
 	if (!ts || !c) return -1;
-	if (ts->sketch_factor > 1) return 0;
 	struct blk_ctx bc = { .ts = ts, .c = c, .now = now, .nblk = 0 };
 	bpf_loop(C_N, blk_thr_cb, &bc, 0);
 	bpf_loop(CAND_N, blk_cand_cb, &bc, 0);

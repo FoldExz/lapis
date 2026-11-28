@@ -291,6 +291,20 @@ def compare_runs(calibrate_dir, lapis_dir, client):
                           "counters. Compare with the LAPIS JSONL verdict delta; ARP is not forwarded."),
         calibrate_kernel_drops={k: v["kernel_drops"] for k, v in cal["captures"].items()},
         lapis_kernel_drops={k: v["kernel_drops"] for k, v in lap["captures"].items()})
+    # Optional evidence from a pre-DUT monitor and a stimulus-scoped verdict
+    # counter on this pass. The regular ingress PCAP is post-XDP.
+    wire = lap.get("wire_accounting") or {}
+    report["Delta_wire"] = None
+    if (profile != "arp" and wire.get("scope") == "stimulus"
+            and wire.get("capture_kernel_drops") == 0
+            and lap["captures"]["egress"]["kernel_drops"] == 0):
+        from benchmark_metrics import delta_wire
+        report["Delta_wire"] = delta_wire(wire.get("pre_dut_ingress"), total(forwarded),
+                                           wire.get("dut_not_forwarded"))
+    report["post_xdp_to_egress_gap_pkts"] = (
+        total(post_xdp) - total(forwarded) if profile != "arp" and
+        all(value == 0 for value in report["lapis_kernel_drops"].values()) else None
+    )
     jsonl_candidate = Path(lapis_dir).parent / "lapis-events.jsonl"
     if jsonl_candidate.is_file():
         try:

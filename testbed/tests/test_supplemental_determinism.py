@@ -150,27 +150,28 @@ class SupplementalDeterminismTest(unittest.TestCase):
             self.assertGreater(every, 1)
             self.assertNotEqual((0 + 1) % every, 0, f"{key} must never miss warmup number=0")
 
-    def test_pcap_to_e13_excludes_crowd_ip_pool(self):
-        # Verify count_pcap_stimulus_per_second treats .60..79 as benign alongside .100..107
-        import tempfile, struct
-        frames = []
-        dst_gw = b"\x02\x00\x00\x00\x00\x02"
-        gw_ip = bytes([192, 168, 10, 2])
-        for ip_last, mac_b in ((65, b"\x02\x24\x11\xa8\x0a\x41"), (100, b"\x02\x00\x00\x00\x00\x01"), (120, b"\x02\x24\x11\xa8\x0a\x78")):
-            smac = mac_b
-            src_ip = bytes([192, 168, 10, ip_last])
-            body = struct.pack("!HHBBH6s4s6s4s", 1, 0x0800, 6, 4, 1, smac, src_ip, b"\x00" * 6, gw_ip)
-            frames.append((1_000_000_000, (dst_gw + smac + b"\x08\x06" + body).ljust(60, b"\x00")))
-        with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "test.pcap"
-            hdr = struct.pack("<IHHIIII", 0xA1B23C4D, 2, 4, 0, 0, 65535, 1)
-            body_bytes = b"".join(
-                struct.pack("<IIII", ts // 1_000_000_000, ts % 1_000_000_000, len(f), len(f)) + f
-                for ts, f in frames
-            )
-            p.write_bytes(hdr + body_bytes)
-            counts = e13.count_pcap_stimulus_per_second(p, "single_arp", e13.C_ARP)
-            self.assertEqual(counts, {1: 1})
+    def test_schedule_and_cv_arms(self):
+        self.assertEqual(e13.base_arm("calibrate_morearp"), "arp")
+        self.assertEqual(e13.base_arm("matched"), "ramp")
+        client = {"start_ns": 1000, "variable_schedule": [
+            {"offset_us": 100, "span_us": 50, "packets": 1},
+            {"offset_us": 100, "span_us": 50, "packets": 5},
+            {"offset_us": 150, "span_us": 25, "packets": 0},
+        ]}
+        intervals = e13.scheduled_intervals(client, offset_ns=1000)
+        self.assertEqual(intervals, [(100_000, 150_000)])
+        self.assertEqual(e13.schedule_overlap(149_999, 200_000, intervals), 1)
+        self.assertEqual(e13.schedule_overlap(150_000, 200_000, intervals), 0)
+
+    def test_benign_cohorts_span_prefixes(self):
+        from benign.defaults import select_sources
+
+        pool = [f"198.19.{prefix}.{host}" for prefix in range(20) for host in range(2, 27)]
+        for n in (4, 8, 32, 128, 500):
+            selected = select_sources(pool, n, 202, diverse=True)
+            self.assertEqual(len(set(selected)), n)
+            self.assertGreater(len({ip.rsplit(".", 1)[0] for ip in selected}), 1)
+            self.assertEqual(selected, select_sources(pool, n, 202, diverse=True))
 
 
 if __name__ == "__main__":

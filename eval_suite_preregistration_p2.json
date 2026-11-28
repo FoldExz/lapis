@@ -1,0 +1,86 @@
+{
+  "schema": 2,
+  "protocol": "LAPIS P2",
+  "qualification": {
+    "archived_reanalysis": "Seeds 1001 and 2002 reuse the same experimental configuration. Seed 3003 has previously been evaluated. These results are retrospective.",
+    "prospective": "Capture new runs after freezing this protocol and the model hashes. Keep those runs out of fitting and threshold selection."
+  },
+  "training_artifacts_sha256": {
+    "testbed_dir": "85b7a1b30d0e6ccc50f3cb0b93569d4bfeaf6bb7a1fdc26af9614ba56af06d8d",
+    "ml_lapis/data/dataset_e13_full.csv": "53b827542eafb8757eace9d45b0dd01b7855f16c0506c93e8e6e35e834ff8673",
+    "ml_lapis/data/dataset_e13_ablated.csv": "b03ce2177c4177fbce0fcb7cd55d42a056e0a10a5df49e46ae0e382386813e27",
+    "ml_lapis/data/manifest_observe.json": "50c6c46b929ea3eeeadb2517d7d6a16d30d86926aba0c95f12ee3738c3a76b30",
+    "ml_proposal/data/dataset_campaign_9feat_1s.csv": "03c5e06c5caa0fe76618abbffa2134e973d57ac3d5a80daf2e1f942ca9045acf"
+  },
+  "design": {
+    "training_seed": 1001,
+    "replication_seed": 2002,
+    "retrospective_challenge_seed": 3003,
+    "split_unit": "Base arm. Calibrate prefixes and paired or expanded arms share a group. Keep one observation pass per job.",
+    "training_label": "An E13 class or LAPIS+A window is positive when its generator-on interval overlaps that window. Keep quiet and boundary windows.",
+    "e13_deployed_ablations": [
+      "F_NEWSRC",
+      "F_UNIQ",
+      "F_SZMODE",
+      "F_BURST"
+    ],
+    "prospective_cohorts": [
+      4,
+      8,
+      32,
+      128,
+      500
+    ],
+    "client_scope": "Provision clients across multiple /24s. Record distinct submitted client IPs by protocol, generator misses, traffic mix and overload.",
+    "unit_of_replication": "Independent run with a cleared device state and a new seed. Pair engines on each seed. Report run-level intervals; archival window-level Wilson intervals are descriptive.",
+    "minimum_independent_runs_per_primary_condition": 80,
+    "primary_comparisons": [
+      "LAPIS-R",
+      "LAPIS-M RF",
+      "LAPIS+A RF (demo)",
+      "no device policy"
+    ],
+    "external_baselines": "Report hook, inspection layers, worker queues and rules. Keep L3/L4 controls and L7 IDS outcomes tied to their configured scope."
+  },
+  "primary_gates": {
+    "per_class_busy_benign_fpr_upper_95_max": 0.05,
+    "primary_step_detection_recall_lower_95_min": 0.9,
+    "cold_benign_success_pct_min": 95,
+    "warm_benign_success_pct_min": 99,
+    "interactive_completion_p99_ms_max": 1000,
+    "interactive_blackout_ms_max": 2000,
+    "ttm_ms_max": 5000,
+    "cgnat_shared_24_success_pct_min": 95,
+    "ipv6_aggregate_udp_drop_ratio_min": 0.9,
+    "cookie_tfo_succeeded_min": 1,
+    "wire_residual_fraction_abs_max": 0.01
+  },
+  "metric_definitions": {
+    "Delta_wire": "Same-pass pre-DUT stimulus packets minus forwarded stimulus packets minus instrumented DUT handling that intentionally does not forward. Require the same counting scope, valid timing and zero capture drops. Missing measurements invalidate this gate.",
+    "cold_warm": "Cold peer has no prior successful exchange or grant at the first measurement. Warm peer has established proof before sustain. Report attempts and successes for each.",
+    "censored_p99": "Use the common deadline across submitted operations. If fewer than ceil(0.99*n) complete by the deadline, report an unidentified P99 with the deadline as the lower bound. Count generator misses separately.",
+    "blackout": "Longest consecutive run of complete one-second buckets containing submitted interactive probes and no successful completions. Empty buckets break observed runs. Report covered seconds.",
+    "ttm": "First effective mitigation on the wire measured from scheduled onset on an aligned clock. A mode event alone provides detection timing.",
+    "rfc9411_scope": "This protocol adapts RFC 9411 isolation, traffic phases and transaction latency reporting to LAPIS. The four named project metrics are local adaptations."
+  },
+  "sensitivity": {
+    "window_ms": [
+      500,
+      1000,
+      2000
+    ],
+    "wan_rtt_ms": [
+      0,
+      25,
+      100
+    ],
+    "max_cold_sr_loss_percentage_points": 5,
+    "max_p99_increase_ms": 500
+  },
+  "sources": [
+    "https://www.icir.org/robin/papers/oakland10-ml.pdf",
+    "https://www.usenix.org/conference/usenixsecurity22/presentation/arp",
+    "https://www.rfc-editor.org/rfc/rfc9411.html#section-4",
+    "https://www.rfc-editor.org/rfc/rfc9411.html#section-7.4"
+  ]
+}

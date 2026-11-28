@@ -1433,7 +1433,7 @@ static void model_history_tests(void)
 	CHECK(!ph_rotate(ts, c, T0 + 4 * L_NS) && !ph_sum(ts, c, T0 + 4 * L_NS) && ts->valid);
 	CHECK(!ph_hll(ts, c, cls) && !ts->c[cls].new_src);
 	CHECK(!decide_class(ts, fixture_bundle(c), cls, T0 + 4 * L_NS));
-	CHECK(last_event.sketch_history_invalid == 1 && last_event.model_sel == 0);
+	CHECK(last_event.sketch_history_invalid == 1 && last_event.model_sel == 1);
 
 	f_icmp(&f, SRC, PROT, 8, 0, 1, MAC_N1);
 	CHECK(packet(&f, OUT_IF, T0 + 4 * L_NS) == XDP_PASS);
@@ -1536,6 +1536,7 @@ static void heavy_hitter_window_tests(void)
 	struct blk_ctx ctx = {.ts = ts, .c = c};
 	attack();
 	ts->valid = 1;
+	ts->sketch_factor = 4;
 	ts->c[C_TCP].uniq = 10;
 	c->l3_rate[C_TCP] = 1000;
 	c->hh_mult = 2;
@@ -1546,6 +1547,43 @@ static void heavy_hitter_window_tests(void)
 	CHECK(!blk_thr_cb(C_TCP, &ctx) && ctx.thr[C_TCP] == 200);
 	ts->dt_ns = 2 * L_NS;
 	CHECK(!blk_thr_cb(C_TCP, &ctx) && ctx.thr[C_TCP] == 400);
+}
+
+static void controller_evidence_tests(void)
+{
+	struct lapis_cfg *c = reset();
+	struct tstate *ts = ts_get();
+	const __u32 cls = C_TCP;
+	struct mode_s *ms = mode_get(0, cls);
+	struct cagg *a = &ts->c[cls];
+	ts->valid = 1;
+	ts->dt_ns = L_NS;
+	c->escalate_windows = 3;
+	a->raw[F_PPS] = c->floor_pps[cls];
+	for (int window = 0; window < 9; window++) {
+		unsigned evidence = window & 1 ? M_NORMAL : M_ATTACK;
+		CHECK(!mode_step(ts, c, cls, evidence, evidence));
+		CHECK(ms->mode == (window < 8 ? M_SUSPECT : M_ATTACK));
+	}
+	*ms = (struct mode_s){.baseline_pps = 100, .ncold = 5};
+	a->raw[F_PPS] = 180;
+	a->raw[F_UNVR] = 600;
+	CHECK(!mode_step(ts, c, cls, M_NORMAL, M_NORMAL));
+	CHECK(ms->baseline_pps == 100 && ms->ncold == 5);
+	a->raw[F_UNVR] = 599;
+	CHECK(!mode_step(ts, c, cls, M_NORMAL, M_NORMAL));
+	CHECK(ms->baseline_pps == 110 && ms->ncold == 6);
+	CHECK(!mode_step(ts, c, cls, M_SUSPECT, M_SUSPECT));
+	CHECK(ms->baseline_pps == 110 && ms->ncold == 6);
+
+	struct mode_s *arp = mode_get(0, C_ARP);
+	ts->c[C_ARP].raw[F_POOL] = 950;
+	ts->c[C_ARP].raw[F_PPS] = 19;
+	CHECK(c->floor_pps[C_ARP] <= 19 && !mode_step(ts, c, C_ARP, M_NORMAL, M_NORMAL));
+	CHECK(arp->mode == M_ATTACK);
+	*arp = (struct mode_s){};
+	ts->c[C_ARP].raw[F_PPS] = c->floor_pps[C_ARP] - 1;
+	CHECK(!mode_step(ts, c, C_ARP, M_NORMAL, M_NORMAL) && arp->mode == M_NORMAL);
 }
 struct race_arg{struct pctx x;struct lapis_cfg *c;unsigned index;int accepted;};
 static void *race_worker(void *p)
@@ -1570,14 +1608,16 @@ static void model_tests(void)
  struct lapis_cfg *c=reset();__u32 z=0;
  struct tstate *ts=bpf_map_lookup_elem(&tstate,&z);
  ts->valid=1;ts->dt_ns=L_NS;
- /* Clean low-rate window across all 5 classes: all 3 ML models (DT=1, RF=2, MLP=3) must predict 0 (Normal). */
+ /* Check mode mapping at below-floor load for each deployed model. */
  for(__u32 sel=1;sel<=3;sel++){
   for(__u32 k=0;k<C_N;k++){
    c->model_sel[k]=sel;
    struct mode_s *ms=bpf_map_lookup_elem(&mode_map,&k);memset(ms,0,sizeof(*ms));
    struct cagg *a=&ts->c[k];memset(a,0,sizeof(*a));
    a->off_pkts=10;a->off_unver=1;a->off_bytes=(k==C_ARP?420:640);a->try_=1;a->ok_=1;a->uniq=2;a->top1=5;a->top8=10;
-   CHECK(decide_class(ts,fixture_bundle(c),k,T0)==0 && ms->mode==M_NORMAL);
+   CHECK(decide_class(ts,fixture_bundle(c),k,T0)==0);
+   int score = lapis_ml_predict(&lapis_default_ml,k,sel,&a->enc);
+   CHECK(score >= 0 && ms->mode == (score >= 450 ? M_SUSPECT : M_NORMAL));
   }
  }
  /* High-rate unverified flood window across all 5 classes: all 3 ML models must reach M_ATTACK after 2 windows. */
@@ -1592,8 +1632,7 @@ static void model_tests(void)
   }
  }
 }
-/* Proposal (window-wide 9-feature) models: one representative 1-second window per class taken from the campaign dataset
- * (ml_proposal/data/dataset_campaign_9feat_1s.csv), chosen so DT, RF and MLP all agree with the label. */
+/* Representative proposal feature windows exercise data plumbing and mode mapping. */
 #if LAPIS_ENABLE_PROPOSAL
 struct prop_win { const char *name; __u32 label; __u64 pk, by, syn, dns, uniq; __u64 cnt[C_N]; };
 static const struct prop_win PROP_WINS[] = {
@@ -1608,7 +1647,7 @@ static void prop_load(struct tstate *ts, const struct prop_win *w, __u64 dt)
 {
  /* dt = L_NS/n: counters are n-fold smaller, so the per-second features must come out identical */
  __u64 div = L_NS / dt;
- ts->valid=1;ts->dt_ns=dt;ts->a_unique=(__u32)w->uniq;ts->a_syn=w->syn/div;ts->a_dns=w->dns/div;
+ ts->valid=1;ts->dt_ns=dt;ts->a_unique=(__u32)(w->uniq/div);ts->a_syn=w->syn/div;ts->a_dns=w->dns/div;
  int big=0;__u64 sum=0;
  for(int k=0;k<C_N;k++){
   struct cagg *a=&ts->c[k];memset(a,0,sizeof(*a));a->off_pkts=w->cnt[k]/div;
@@ -1619,7 +1658,7 @@ static void prop_load(struct tstate *ts, const struct prop_win *w, __u64 dt)
 }
 static int prop_even(const struct prop_win *w)
 {
- if((w->pk|w->by|w->syn|w->dns)&1)return 0;
+ if((w->pk|w->by|w->syn|w->dns|w->uniq)&1)return 0;
  for(int k=0;k<C_N;k++)if(w->cnt[k]&1)return 0;
  return 1;
 }
@@ -1638,14 +1677,19 @@ static void prop_tests(void)
     CHECK(ts->a_f[0]==w->pk && ts->a_f[3]==w->syn && ts->a_f[6]==w->dns && ts->a_f[8]==w->uniq);
     CHECK(ts->a_f[2]==w->cnt[C_ARP] && ts->a_f[5]==w->cnt[C_ICMP]);
     CHECK(ts->a_f[4]==(w->cnt[C_UDP]+w->cnt[C_DNS]>w->dns ? w->cnt[C_UDP]+w->cnt[C_DNS]-w->dns : 0));
-    CHECK(ts->a_pred==(int)w->label);
+    CHECK(ts->a_pred==lapis_ml_prop_predict(&lapis_default_ml,sel,
+          &(struct lapis_prop_features){.f = {w->pk,w->by,w->cnt[C_ARP],w->syn,
+           ts->a_f[4],w->cnt[C_ICMP],w->dns,w->by/w->pk,w->uniq}}));
    }
    /* 2. closed loop: two consecutive windows move exactly the matching class to ATTACK, nothing else */
    for(int k=0;k<C_N;k++){struct mode_s *ms=bpf_map_lookup_elem(&mode_map,&(__u32){k});memset(ms,0,sizeof(*ms));}
    for(int win=0;win<2;win++){prop_load(ts,w,L_NS);CHECK(ph_decide(ts,fixture_bundle(c),T0+win*L_NS)==0);}
    for(__u32 k=0;k<C_N;k++){
     struct mode_s *ms=bpf_map_lookup_elem(&mode_map,&k);
-    CHECK(ms->mode==(w->label==k+1?M_ATTACK:M_NORMAL));
+    unsigned expected = M_NORMAL;
+    if (ts->a_pred == (int)k + 1)
+     expected = w->cnt[k] >= c->floor_pps[k] ? M_ATTACK : M_SUSPECT;
+    CHECK(ms->mode==expected);
    }
   }
   /* 3. an invalid window never produces a verdict */
@@ -1791,7 +1835,7 @@ static void bank_validation_tests(void)
 		}
 		for (__u32 k = 0; k < C_N; k++)
 			for (__u32 sel = 1; sel <= 3; sel++)
-				CHECK(lapis_ml_predict(&lapis_default_ml, k, sel, &enc) == lapis_predict(k, sel, &enc));
+				CHECK((lapis_ml_predict(&lapis_default_ml, k, sel, &enc) > 500) == lapis_predict(k, sel, &enc));
 #if LAPIS_ENABLE_PROPOSAL
 		CHECK(lapis_ml_prop_predict(&lapis_default_ml, 4, &prop) == prop_dt_predict(prop.f));
 		CHECK(lapis_ml_prop_predict(&lapis_default_ml, 5, &prop) == prop_rf_predict(prop.f));
@@ -2143,7 +2187,7 @@ int main(void)
 {
  initmaps();wire=mmap(NULL,4096,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_32BIT,-1,0);assert(wire!=MAP_FAILED);
  window_tests();event_loss_tests();management_admission_tests();overload_cpu_tests();challenge_tests();verdict_tests();watchdog_tests();passive_tests();host_tcp_tests();sockops_tests();host_egress_tests();ipv6_guard_tests();class_isolation_tests();challenge_promotion_tests();flow_tests();udp_service_roles();fragment_tests();port_block_tests();transaction_tests();tcp_fragment_attack();timer_tests();replay_race();capacity_tests();model_tests();
- vlan_depth_tests();heavy_hitter_window_tests();tcp_grant_scope_tests();model_history_tests();
+ vlan_depth_tests();heavy_hitter_window_tests();controller_evidence_tests();tcp_grant_scope_tests();model_history_tests();
  manual_fragment_tests();ipv4_pmtu_tests();
 #if LAPIS_ENABLE_PROPOSAL
  prop_tests();

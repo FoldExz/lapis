@@ -1651,6 +1651,10 @@ static int json_parse_tree(const char *obj, const char *end, struct lapis_ml_tre
 	unsigned long long cnt = 0;
 	if (json_parse_u64(&cnt_p, obj_end, &cnt) || cnt > MAX_NODES) return -1;
 	tree->count = (__u32)cnt;
+	const char *fmt = json_find_key(obj, obj_end, "format");
+	unsigned long long format = 0;
+	if (fmt && (json_parse_u64(&fmt, obj_end, &format) || format > UINT32_MAX)) return -1;
+	tree->reserved = (__u32)format;
 	const char *nodes_p = json_find_key(obj, obj_end, "nodes");
 	if (!nodes_p) return cnt == 0 ? 0 : -1;
 	const char *nodes_end = json_span_end(nodes_p, obj_end);

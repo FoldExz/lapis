@@ -389,27 +389,24 @@ filters = (
     {{
         enabled = true,
         action = 0,
-        srcip = "192.168.10.1",
-        protocol = "tcp",
-        flow_pps = 100,
+        dst_ip = "{protected_ip}",
+        flow_pps = 100L,
         block_time = 10,
         tcp_enabled = true
     }},
     {{
         enabled = true,
         action = 0,
-        srcip = "192.168.10.1",
-        protocol = "udp",
-        flow_pps = 100,
+        dst_ip = "{protected_ip}",
+        flow_pps = 100L,
         block_time = 10,
         udp_enabled = true
     }},
     {{
         enabled = true,
         action = 0,
-        srcip = "192.168.10.1",
-        protocol = "icmp",
-        flow_pps = 20,
+        dst_ip = "{protected_ip}",
+        flow_pps = 20L,
         block_time = 10,
         icmp_enabled = true
     }}

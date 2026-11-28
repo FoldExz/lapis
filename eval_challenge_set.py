@@ -18,6 +18,7 @@ Strict scientific safeguards:
 from __future__ import annotations
 
 import hashlib
+import argparse
 import json
 import math
 import pathlib
@@ -121,7 +122,7 @@ def match_window_to_schedule(ws_wall: int, we_wall: int, intervals: List[Tuple[i
     return "calm", 0
 
 
-def extract_challenge_windows(runs_dir: pathlib.Path) -> Tuple[List[dict], List[dict], dict]:
+def extract_challenge_windows(runs_dir: pathlib.Path, *, p2: bool = False) -> Tuple[List[dict], List[dict], dict]:
     rows_9: List[dict] = []
     rows_13: List[dict] = []
     counts_summary: dict = {}
@@ -150,7 +151,7 @@ def extract_challenge_windows(runs_dir: pathlib.Path) -> Tuple[List[dict], List[
             profile = "control"
         target_lbl = p9.PROFILE_TO_PROPOSAL_LABEL.get(profile, 0)
         atk_cls = e13.PROFILE_TO_CLS.get(profile, -1)
-        offset_ns = int(res.get("clock", {}).get("offset_ns", 0))
+        offset_ns = int((res.get("clock") or {}).get("offset_ns", 0))
 
         intervals, stim_end_wall = build_active_intervals(cli, offset_ns, arm)
 
@@ -214,15 +215,26 @@ def extract_challenge_windows(runs_dir: pathlib.Path) -> Tuple[List[dict], List[
         events = [json.loads(line) for line in ev_p.read_text().splitlines() if line.strip()]
         win_events = [e for e in events if e.get("ev") == "window" and e.get("valid") == 1]
         if win_events:
-            w1_start_mono = min(int(e["start_ns"]) for e in win_events)
+            w1_start_mono = min(int(e["start_ns"]) for e in events if e.get("ev") == "window")
             wall_minus_mono = int(man["host_stats"]["before"]["wall_ns"]) - w1_start_mono
+            legacy_tcp = sorted({
+                (int(e["start_ns"]) + wall_minus_mono, int(e["end_ns"]) + wall_minus_mono)
+                for e in win_events if int(e["cls"]) == e13.C_TCP and not (e["enc"] + [0] * 15)[14]
+            })
+            if p2 and legacy_tcp and res.get("enforce", False):
+                raise ValueError(f"{jdir}: legacy enforced capture cannot reconstruct offered SYN ratio")
+            syn_ratios = dict(zip(legacy_tcp, e13.captured_syn_ratios(
+                ing_p, legacy_tcp, p9.DEFAULT_PROTECTED_IP,
+            ))) if p2 and legacy_tcp else {}
             for e in win_events:
                 k = int(e["cls"])
                 ws_w = int(e["start_ns"]) + wall_minus_mono
                 we_w = int(e["end_ns"]) + wall_minus_mono
                 raw = [int(x) for x in e["raw"]]
                 enc = [int(x) for x in e["enc"][:13]]
-                if k == e13.C_TCP:
+                if p2 and not (e["enc"] + [0] * 15)[14]:
+                    e13.migrate_legacy_encoding(raw, enc, k, we_w - ws_w, syn_ratios.get((ws_w, we_w), 0))
+                elif not p2 and k == e13.C_TCP:
                     enc[e13.F_VS] = 0
 
                 if k != atk_cls:
@@ -287,7 +299,8 @@ int main(void) {{
         cf = pathlib.Path(td) / "eval9.c"
         bf = pathlib.Path(td) / "eval9"
         cf.write_text(c_code)
-        subprocess.run(["cc", "-O2", "-Wall", "-Wextra", str(cf), "-o", str(bf)], check=True)
+        subprocess.run(["cc", "-O2", "-Wall", "-Wextra", f"-I{ROOT / 'include'}",
+                        str(cf), "-o", str(bf)], check=True)
         inp = "".join(" ".join(str(v) for v in r["features"]) + "\n" for r in rows_9)
         out = subprocess.check_output([str(bf)], input=inp, text=True)
         return [tuple(int(x) for x in line.split()) for line in out.splitlines() if line.strip()]
@@ -323,8 +336,43 @@ int main(void) {{
         return [tuple(int(x) for x in line.split()) for line in out.splitlines() if line.strip()]
 
 
+def retrospective_gates(prereg: dict, proposal: dict, e13_report: dict) -> list[dict]:
+    criteria = prereg.get("retrospective_gates")
+    if not criteria:
+        return []
+    model = criteria["model"]
+    gates = []
+
+    def add(name, statistic, limit, minimum):
+        rate = statistic.get("rate")
+        passed = rate is not None and (rate >= limit if minimum else rate <= limit)
+        gates.append({"name": name, "threshold": limit, **statistic, "passed": passed})
+
+    busy = "chal_benign_busy"
+    max_fpr = criteria["busy_fpr_max"]
+    add("proposal_busy_fpr", proposal.get(busy, {}).get("fpr", {}).get(model, {}), max_fpr, False)
+    for cls in e13.CLS_NAMES:
+        fpr = e13_report.get(busy, {}).get("y0_fpr_by_cls", {}).get(cls, {}).get(model, {})
+        add(f"e13_busy_fpr_{cls}", fpr, max_fpr, False)
+    for arm, rates in criteria["primary_rates_pps"].items():
+        for rate in rates:
+            p9_step = proposal.get(arm, {}).get("by_rate_step_pps", {}).get(str(rate), {})
+            p13_step = e13_report.get(arm, {}).get("by_rate_step_pps", {}).get(str(rate), {})
+            for name, stats in (
+                ("proposal", p9_step.get("models", {}).get(model, {}).get("exact_cls", {})),
+                ("e13", p13_step.get("models", {}).get(model, {})),
+            ):
+                add(f"{name}_{arm}_{rate}", stats, criteria["step_recall_min"], True)
+    return gates
+
+
 def main() -> int:
-    prereg = json.loads((ROOT / "challenge_preregistration.json").read_text())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prereg", type=pathlib.Path, default=ROOT / "challenge_preregistration_p2.json")
+    parser.add_argument("--runs-dir", type=pathlib.Path, default=ROOT / "runs-challenge-3003")
+    parser.add_argument("--out", type=pathlib.Path, default=ROOT / "ml_lapis/results/challenge_set_eval_p2.json")
+    args = parser.parse_args()
+    prereg = json.loads(args.prereg.read_text())
     verify_frozen_artifacts(prereg)
     print("[1/4] Verified frozen model & preregistration hashes (zero retraining).")
 
@@ -332,8 +380,9 @@ def main() -> int:
     th9 = thresh_info["proposal_9feat_thresholds"]
     th13 = {c: v["threshold_raw_pps_gt"] for c, v in thresh_info["lapis_e13_holdout_2002_with_thresh"].items()}
 
-    runs_dir = ROOT / "runs-challenge-3003"
-    rows_9, rows_13, counts_summary = extract_challenge_windows(runs_dir)
+    rows_9, rows_13, counts_summary = extract_challenge_windows(
+        args.runs_dir, p2=prereg.get("feature_encoding") == "e13-p2",
+    )
     print("[2/4] Schedule-extracted window counts (verifying y=1 / y=0 per arm & step):")
     print(json.dumps(counts_summary, indent=2))
 
@@ -455,13 +504,15 @@ def main() -> int:
                 }
         report_13[arm] = arm_res
 
-    out_path = ROOT / "ml_lapis/results/challenge_set_eval.json"
+    out_path = args.out
     out_path.write_text(json.dumps({
-        "preregistration_sha256": hashlib.sha256((ROOT / "challenge_preregistration.json").read_bytes()).hexdigest(),
+        "preregistration_sha256": hashlib.sha256(args.prereg.read_bytes()).hexdigest(),
+        "interpretation": prereg.get("interpretation", "historical"),
         "frozen_artifacts_sha256": prereg["frozen_artifacts_sha256"],
         "window_counts": counts_summary,
         "proposal_9feat_c": report_9,
         "lapis_e13_c": report_13,
+        "retrospective_gates": retrospective_gates(prereg, report_9, report_13),
     }, indent=2))
     print(f"[4/4] Wrote challenge evaluation report -> {out_path}")
     return 0

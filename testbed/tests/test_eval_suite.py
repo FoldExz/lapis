@@ -351,11 +351,54 @@ class EvalSuiteTests(unittest.TestCase):
         self.assertIn("lapis-r", md)
         self.assertIn("16.0", md)
 
+    def test_p2_completion_and_wire_accounting(self):
+        from benchmark_metrics import benign_completion, delta_wire
+
+        second = 1_000_000_000
+        rows = [
+            {"scheduled_ns": 0, "outcome": "success", "latency_ns": 12_000_000},
+            {"scheduled_ns": second, "outcome": "timeout"},
+            {"scheduled_ns": 2 * second, "outcome": "timeout"},
+            {"scheduled_ns": 3 * second, "outcome": "generator_miss"},
+            {"scheduled_ns": 4 * second, "outcome": "timeout"},
+        ]
+        result = benign_completion(rows, 0, 5 * second)
+        self.assertEqual(result["submitted"], 4)
+        self.assertTrue(result["p99_right_censored"])
+        self.assertIsNone(result["p99_ms"])
+        self.assertEqual(result["p99_lower_bound_ms"], 3000)
+        self.assertEqual(result["blackout_duration_ms"], 2000)
+        self.assertEqual(result["blackout_observed_seconds"], 4)
+        self.assertEqual(delta_wire(100, 62, 37), 1)
+        self.assertEqual(delta_wire(100, 62, 39), -1)
+        self.assertIsNone(delta_wire(None, 62, 38))
+
+    def test_p2_scenario_gates_reject_missing_evidence(self):
+        from eval_suite.host_2vm_security_scenarios import evaluate_security_scenario_gates
+
+        lapis = {"kind": "lapis", "enforce": True}
+        fixtures = [
+            ("syn_evasion_tfo", {"legit_peer_sr_pct": 100, "attack_app_connections_admitted": 0,
+                                 "mitigation_pct": 100, "challenge_tx_delta": 100},
+             {"tfo_cookie_syn_data_acked": 1}),
+            ("cgnat_post_auth_containment", {"alice_false_drop_pct": 0, "disjoint_udp_dns_sr_pct": 100,
+                                             "bot_success_pct": 0, "bot_containment_drops": 300},
+             {"cgnat_shared_24_sr_pct": 95}),
+            ("ipv6_extension_nd_guard", {"benign_v6_sr_pct": 100, "drop_ipv6_ext": 100, "drop_v6_spoof": 50,
+                                          "drop_v6_frag": 500, "atk_udp_tx": 1000},
+             {"drop_v6_l4": 900}),
+        ]
+        for scenario, metrics, new_evidence in fixtures:
+            with self.subTest(scenario=scenario):
+                self.assertFalse(evaluate_security_scenario_gates(scenario, metrics, lapis)["passed"])
+                self.assertTrue(evaluate_security_scenario_gates(scenario, metrics | new_evidence, lapis)["passed"])
+
     def test_xdpfw_config_empty_benign_and_zero_timestamp_ttm_fixes(self):
         files = baselines.write_baseline_configs("xdpfw", self.tmp / "xdpfw", "ens18", "ens20")
         cfg_txt = Path(files["config"]).read_text()
         self.assertIn("update_time = 10;", cfg_txt)
-        self.assertIn('protocol = "tcp",', cfg_txt)
+        self.assertIn('dst_ip = "192.168.20.3",', cfg_txt)
+        self.assertIn("tcp_enabled = true", cfg_txt)
 
         nft = baselines.render_nftables_ruleset("ens18", "ens20", "192.168.20.3")
         self.assertIn("udp sport != 53 udp dport != 53", nft)

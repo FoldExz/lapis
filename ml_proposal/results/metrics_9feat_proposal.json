@@ -1,223 +1,211 @@
 {
   "campaign_pcap_dataset": {
-    "dataset_name": "Live Campaign PCAPs (3607 windows)",
-    "total_windows": 3607,
-    "train_windows": 1802,
-    "test_windows": 1805,
-    "cv_splits": 5,
+    "dataset_name": "Live Campaign PCAPs (2574 windows)",
+    "total_windows": 2574,
+    "train_windows": 1295,
+    "test_windows": 1279,
+    "cv_splits": 3,
     "class_distribution": {
-      "Normal": 548,
-      "ARP Flood": 665,
-      "ICMP Flood": 422,
-      "SYN Flood": 792,
-      "UDP Flood": 688,
-      "DNS Amplification": 492
+      "Normal": 883,
+      "ARP Flood": 336,
+      "ICMP Flood": 223,
+      "SYN Flood": 450,
+      "UDP Flood": 422,
+      "DNS Amplification": 260
     },
     "cv_5fold_grouped": {
       "DT": {
-        "accuracy": 0.958935,
-        "macro_precision": 0.963662,
-        "macro_recall": 0.954867,
-        "macro_f1": 0.957101,
-        "fpr": 0.226415,
-        "tnr": 0.773585,
-        "adr": 0.990891,
+        "accuracy": 0.901158,
+        "macro_precision": 0.930249,
+        "macro_recall": 0.918481,
+        "macro_f1": 0.920755,
+        "fpr": 0.135556,
+        "tnr": 0.864444,
+        "adr": 0.92071,
         "per_class_f1": {
-          "Normal": 0.850622,
-          "ARP Flood": 0.896067,
-          "ICMP Flood": 1.0,
-          "SYN Flood": 1.0,
-          "UDP Flood": 1.0,
-          "DNS Amplification": 0.995918
+          "Normal": 0.89118,
+          "ARP Flood": 0.990937,
+          "ICMP Flood": 0.958525,
+          "SYN Flood": 0.933649,
+          "UDP Flood": 0.754098,
+          "DNS Amplification": 0.996139
         }
       },
       "RF": {
-        "accuracy": 0.963929,
-        "macro_precision": 0.974296,
-        "macro_recall": 0.959399,
-        "macro_f1": 0.963989,
-        "fpr": 0.226415,
-        "tnr": 0.773585,
-        "adr": 0.996747,
+        "accuracy": 0.957529,
+        "macro_precision": 0.959468,
+        "macro_recall": 0.961281,
+        "macro_f1": 0.959612,
+        "fpr": 0.066667,
+        "tnr": 0.933333,
+        "adr": 0.970414,
         "per_class_f1": {
-          "Normal": 0.866808,
-          "ARP Flood": 0.989442,
-          "ICMP Flood": 1.0,
-          "SYN Flood": 0.931765,
-          "UDP Flood": 1.0,
-          "DNS Amplification": 0.995918
+          "Normal": 0.945946,
+          "ARP Flood": 0.981928,
+          "ICMP Flood": 0.958525,
+          "SYN Flood": 0.993289,
+          "UDP Flood": 0.933333,
+          "DNS Amplification": 0.944649
         }
       },
       "MLP": {
-        "accuracy": 0.918979,
-        "macro_precision": 0.912879,
-        "macro_recall": 0.91588,
-        "macro_f1": 0.913263,
-        "fpr": 0.226415,
-        "tnr": 0.773585,
-        "adr": 0.944047,
+        "accuracy": 0.935135,
+        "macro_precision": 0.92808,
+        "macro_recall": 0.955373,
+        "macro_f1": 0.938407,
+        "fpr": 0.126667,
+        "tnr": 0.873333,
+        "adr": 0.968047,
         "per_class_f1": {
-          "Normal": 0.740072,
-          "ARP Flood": 0.918587,
-          "ICMP Flood": 0.892779,
-          "SYN Flood": 0.979381,
-          "UDP Flood": 0.973761,
-          "DNS Amplification": 0.975
+          "Normal": 0.923619,
+          "ARP Flood": 0.911111,
+          "ICMP Flood": 0.986547,
+          "SYN Flood": 0.953488,
+          "UDP Flood": 0.95672,
+          "DNS Amplification": 0.898955
         }
       }
     },
     "holdout": {
       "DT": {
-        "accuracy": 0.997784,
-        "macro_precision": 0.997677,
-        "macro_recall": 0.998004,
-        "macro_f1": 0.997826,
-        "fpr": 0.0,
-        "tnr": 1.0,
-        "adr": 0.997372,
+        "accuracy": 0.978108,
+        "macro_precision": 0.982556,
+        "macro_recall": 0.979583,
+        "macro_f1": 0.980826,
+        "fpr": 0.036952,
+        "tnr": 0.963048,
+        "adr": 0.985816,
         "per_class_f1": {
-          "Normal": 0.992982,
-          "ARP Flood": 0.993976,
-          "ICMP Flood": 1.0,
-          "SYN Flood": 1.0,
-          "UDP Flood": 1.0,
-          "DNS Amplification": 1.0
+          "Normal": 0.968641,
+          "ARP Flood": 0.994118,
+          "ICMP Flood": 0.971963,
+          "SYN Flood": 0.997773,
+          "UDP Flood": 0.956322,
+          "DNS Amplification": 0.996139
         }
       },
       "RF": {
-        "accuracy": 0.997784,
-        "macro_precision": 0.997677,
-        "macro_recall": 0.998004,
-        "macro_f1": 0.997826,
-        "fpr": 0.0,
-        "tnr": 1.0,
-        "adr": 0.997372,
+        "accuracy": 0.989054,
+        "macro_precision": 0.993536,
+        "macro_recall": 0.985063,
+        "macro_f1": 0.989131,
+        "fpr": 0.004619,
+        "tnr": 0.995381,
+        "adr": 0.985816,
         "per_class_f1": {
-          "Normal": 0.992982,
-          "ARP Flood": 0.993976,
-          "ICMP Flood": 1.0,
-          "SYN Flood": 1.0,
-          "UDP Flood": 1.0,
-          "DNS Amplification": 1.0
+          "Normal": 0.984018,
+          "ARP Flood": 0.994118,
+          "ICMP Flood": 0.971963,
+          "SYN Flood": 0.993289,
+          "UDP Flood": 0.995261,
+          "DNS Amplification": 0.996139
         }
       },
       "MLP": {
-        "accuracy": 0.961219,
-        "macro_precision": 0.96695,
-        "macro_recall": 0.963063,
-        "macro_f1": 0.962621,
-        "fpr": 0.0,
-        "tnr": 1.0,
-        "adr": 0.954008,
+        "accuracy": 0.993745,
+        "macro_precision": 0.996362,
+        "macro_recall": 0.991241,
+        "macro_f1": 0.993732,
+        "fpr": 0.002309,
+        "tnr": 0.997691,
+        "adr": 0.991726,
         "per_class_f1": {
-          "Normal": 0.889937,
-          "ARP Flood": 0.95625,
-          "ICMP Flood": 0.975369,
-          "SYN Flood": 0.982005,
-          "UDP Flood": 0.974203,
-          "DNS Amplification": 0.997963
+          "Normal": 0.990826,
+          "ARP Flood": 0.99705,
+          "ICMP Flood": 0.981481,
+          "SYN Flood": 0.997773,
+          "UDP Flood": 0.995261,
+          "DNS Amplification": 1.0
         }
       }
     }
   },
   "campaign_pcap_cross_holdout": {
     "split": "cross_seed (test_seed=2002)",
-    "train_windows": 1802,
-    "test_windows": 1805,
+    "train_windows": 1295,
+    "test_windows": 1279,
     "DT": {
-      "accuracy": 0.997784,
-      "macro_precision": 0.997677,
-      "macro_recall": 0.998004,
-      "macro_f1": 0.997826,
-      "fpr": 0.0,
-      "tnr": 1.0,
-      "adr": 0.997372,
+      "accuracy": 0.978108,
+      "macro_precision": 0.982556,
+      "macro_recall": 0.979583,
+      "macro_f1": 0.980826,
+      "fpr": 0.036952,
+      "tnr": 0.963048,
+      "adr": 0.985816,
       "per_class_f1": {
-        "Normal": 0.992982,
-        "ARP Flood": 0.993976,
-        "ICMP Flood": 1.0,
-        "SYN Flood": 1.0,
-        "UDP Flood": 1.0,
-        "DNS Amplification": 1.0
+        "Normal": 0.968641,
+        "ARP Flood": 0.994118,
+        "ICMP Flood": 0.971963,
+        "SYN Flood": 0.997773,
+        "UDP Flood": 0.956322,
+        "DNS Amplification": 0.996139
       }
     },
     "RF": {
-      "accuracy": 0.997784,
-      "macro_precision": 0.997677,
-      "macro_recall": 0.998004,
-      "macro_f1": 0.997826,
-      "fpr": 0.0,
-      "tnr": 1.0,
-      "adr": 0.997372,
+      "accuracy": 0.989054,
+      "macro_precision": 0.993536,
+      "macro_recall": 0.985063,
+      "macro_f1": 0.989131,
+      "fpr": 0.004619,
+      "tnr": 0.995381,
+      "adr": 0.985816,
       "per_class_f1": {
-        "Normal": 0.992982,
-        "ARP Flood": 0.993976,
-        "ICMP Flood": 1.0,
-        "SYN Flood": 1.0,
-        "UDP Flood": 1.0,
-        "DNS Amplification": 1.0
+        "Normal": 0.984018,
+        "ARP Flood": 0.994118,
+        "ICMP Flood": 0.971963,
+        "SYN Flood": 0.993289,
+        "UDP Flood": 0.995261,
+        "DNS Amplification": 0.996139
       }
     },
     "MLP": {
-      "accuracy": 0.961219,
-      "macro_precision": 0.96695,
-      "macro_recall": 0.963063,
-      "macro_f1": 0.962621,
-      "fpr": 0.0,
-      "tnr": 1.0,
-      "adr": 0.954008,
+      "accuracy": 0.993745,
+      "macro_precision": 0.996362,
+      "macro_recall": 0.991241,
+      "macro_f1": 0.993732,
+      "fpr": 0.002309,
+      "tnr": 0.997691,
+      "adr": 0.991726,
       "per_class_f1": {
-        "Normal": 0.889937,
-        "ARP Flood": 0.95625,
-        "ICMP Flood": 0.975369,
-        "SYN Flood": 0.982005,
-        "UDP Flood": 0.974203,
-        "DNS Amplification": 0.997963
+        "Normal": 0.990826,
+        "ARP Flood": 0.99705,
+        "ICMP Flood": 0.981481,
+        "SYN Flood": 0.997773,
+        "UDP Flood": 0.995261,
+        "DNS Amplification": 1.0
       }
     }
   },
   "exported_source": "campaign_testbed_only",
   "c_vs_python_parity": {
     "DT": {
-      "total": 3607,
+      "total": 2574,
       "mismatches": 0
     },
     "RF": {
-      "total": 3607,
+      "total": 2574,
       "mismatches": 0
     },
     "MLP": {
-      "total": 3607,
+      "total": 2574,
       "mismatches": 0
     }
   },
   "ebpf_verifier_certification": {
     "DT": {
       "bpf_compile_pass": true,
-      "verifier_pass": true,
-      "insns_processed": 559,
-      "insn_limit": 1000000,
-      "max_states_per_insn": 7,
-      "total_states": 62,
-      "peak_states": 57
+      "verifier_pass": "SKIPPED_NO_SUDO",
+      "note": "BPF object compiled cleanly; run with passwordless sudo to execute bpftool prog load"
     },
     "RF": {
       "bpf_compile_pass": true,
-      "verifier_pass": true,
-      "insns_processed": 115916,
-      "insn_limit": 1000000,
-      "max_states_per_insn": 17,
-      "total_states": 8548,
-      "peak_states": 359
+      "verifier_pass": "SKIPPED_NO_SUDO",
+      "note": "BPF object compiled cleanly; run with passwordless sudo to execute bpftool prog load"
     },
     "MLP": {
       "bpf_compile_pass": true,
-      "verifier_pass": true,
-      "insns_processed": 73092,
-      "insn_limit": 1000000,
-      "max_states_per_insn": 17,
-      "total_states": 2491,
-      "peak_states": 213
+      "verifier_pass": "SKIPPED_NO_SUDO",
+      "note": "BPF object compiled cleanly; run with passwordless sudo to execute bpftool prog load"
     }
   }
 }

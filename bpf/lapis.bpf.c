@@ -284,7 +284,8 @@ SEC("xdp") int t_model(struct xdp_md *ctx)
 	struct bundle_view view = {};
 	const struct lapis_gen_bundle *b = bundle_select(L_BOOT(), &view);
 	if (!io || !b) return XDP_ABORTED;
-	io->code = lapis_ml_predict(&b->ml, io->ml_class, io->ml_selector, &io->ml_input);
+	int score = lapis_ml_predict(&b->ml, io->ml_class, io->ml_selector, &io->ml_input);
+	io->code = score < 0 ? score : score > 500;
 	return XDP_PASS;
 }
 #endif
