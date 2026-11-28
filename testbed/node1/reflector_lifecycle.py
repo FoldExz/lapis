@@ -1,7 +1,3 @@
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
 """Owned lab-resource cleanup. No packet generation; no global forwarding writes.
 
 Kernel mutations and disk writes are not one atomic transaction. A namespace
@@ -11,36 +7,47 @@ require a later remove(), whereas ordinary setup failures roll back immediately.
 """
 from contextlib import contextmanager
 import fcntl
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import signal
 import subprocess
-import sys
+import sys as _sys
 import uuid
+
+_sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
+from labutil import save  # noqa: E402
+
+sys = _sys
+NODE1_IFACE = _env.get_env('LAPIS_NODE1_IFACE', 'ens21')
+OUTBOUND_IP = _env.get_env('LAPIS_NODE1_OUTBOUND_IP', '192.168.10.100')
+GATEWAY_IP = _env.get_env('LAPIS_GATEWAY_IP', '192.168.10.2')
+PROTECTED_IP = _env.get_env('LAPIS_PROTECTED_IP', '192.168.20.3')
+REFLECTOR_IPS = tuple(_env.get_env_list(
+    'LAPIS_REFLECTOR_IPS',
+    ('198.18.0.2', '198.18.0.6', '198.18.0.10', '198.18.0.14'),
+))
+
+
+def _cidr24(ip):
+    return str(ipaddress.ip_network(f'{ip}/24', strict=False))
+
+
+OUTBOUND_CIDR = _cidr24(OUTBOUND_IP)
+PROTECTED_CIDR = _cidr24(PROTECTED_IP)
+REFLECTOR_CIDR = _cidr24(REFLECTOR_IPS[0])
+REFLECTOR_NAMESPACES = tuple(f'lapis-ref-{i}' for i in range(len(REFLECTOR_IPS)))
 
 FORWARD = Path('/proc/sys/net/ipv4/ip_forward')
 NETNS = Path('/run/netns')
 ROUTES = (
-    ['192.168.10.0/24', 'dev', 'ens21', 'src', '192.168.10.100'],
-    ['192.168.20.0/24', 'via', '192.168.10.2', 'dev', 'ens21'],
+    [OUTBOUND_CIDR, 'dev', NODE1_IFACE, 'src', OUTBOUND_IP],
+    [PROTECTED_CIDR, 'via', GATEWAY_IP, 'dev', NODE1_IFACE],
 )
-RULE = ['pref', '1122', 'from', '198.18.0.0/24', 'lookup', '122']
-
-
-def atomic_save(path, record):
-    path = Path(path)
-    tmp = path.with_suffix('.tmp')
-    with tmp.open('w') as f:
-        json.dump(record, f, indent=2)
-        f.write('\n'); f.flush(); os.fsync(f.fileno())
-    os.replace(tmp, path)
-    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+RULE = ['pref', '1122', 'from', REFLECTOR_CIDR, 'lookup', '122']
 
 
 @contextmanager
@@ -77,10 +84,10 @@ def _remove(path, boot_id, run):
         raise ValueError('Invalid ownership token')
     if (not isinstance(state.get('namespaces'), dict)
             or not isinstance(state.get('pending'), list)
-            or not set(state['namespaces']) <= {f'ddos-ref-{i}' for i in range(4)}
-            or not set(state['pending']) <= {f'ddos-ref-{i}' for i in range(4)}):
+            or not set(state['namespaces']) <= set(REFLECTOR_NAMESPACES)
+            or not set(state['pending']) <= set(REFLECTOR_NAMESPACES)):
         raise ValueError('Invalid namespace journal')
-    expected_units = {f'ddos-reflector-{token}-{i}.service' for i in range(4)}
+    expected_units = {f'lapis-reflector-{token}-{i}.service' for i in range(len(REFLECTOR_IPS))}
     if not isinstance(state.get('units'), list) or not set(state['units']) <= expected_units:
         raise ValueError('Invalid service journal')
     errors = []
@@ -118,21 +125,22 @@ def _remove(path, boot_id, run):
     if state.get('table_reserved'):
         try:
             # Match the full rule; never delete by priority alone or flush a shared table.
+            ref_net = REFLECTOR_CIDR.split('/')[0]
             for row in _json(run, ['ip', '-j', '-4', 'rule', 'show']):
-                src_ok = (row.get('src') == '198.18.0.0/24'
-                          or (row.get('src') == '198.18.0.0' and row.get('srclen') == 24))
+                src_ok = (row.get('src') == REFLECTOR_CIDR
+                          or (row.get('src') == ref_net and row.get('srclen') == 24))
                 if (row.get('priority') == 1122 and str(row.get('table')) == '122'
                         and src_ok and row.get('dst', 'all') == 'all'
                         and not (set(row) - {'priority', 'table', 'src', 'srclen', 'dst', 'protocol'})):
                     run(['ip', '-4', 'rule', 'del', *RULE])
             # Showing all routes avoids treating a missing table as a command error.
             for row in _json(run, ['ip', '-j', '-4', 'route', 'show', 'table', 'all']):
-                if str(row.get('table')) != '122' or row.get('dev') != 'ens21':
+                if str(row.get('table')) != '122' or row.get('dev') != NODE1_IFACE:
                     continue
-                if (row.get('dst') == '192.168.10.0/24' and row.get('prefsrc') == '192.168.10.100'
+                if (row.get('dst') == OUTBOUND_CIDR and row.get('prefsrc') == OUTBOUND_IP
                         and not row.get('gateway')):
                     run(['ip', '-4', 'route', 'del', 'table', '122', *ROUTES[0]])
-                elif row.get('dst') == '192.168.20.0/24' and row.get('gateway') == '192.168.10.2':
+                elif row.get('dst') == PROTECTED_CIDR and row.get('gateway') == GATEWAY_IP:
                     run(['ip', '-4', 'route', 'del', 'table', '122', *ROUTES[1]])
         except Exception as exc:
             errors.append(str(exc))
@@ -158,14 +166,14 @@ def setup(root, boot_id, run, server_script):
         # sysctls. Treat it as an administrator-owned prerequisite, not ours.
         if FORWARD.read_text().strip() != '1':
             raise ValueError('Host forwarding must already be enabled by the lab administrator')
-        if _names(run) & {f'ddos-ref-{i}' for i in range(4)}:
+        if _names(run) & set(REFLECTOR_NAMESPACES):
             raise ValueError('Namespace name collision')
         links = _json(run, ['ip', '-j', 'link', 'show'])
-        if {r.get('ifname') for r in links} & {f'ddr{i}{s}' for i in range(4) for s in ('h', 'n')}:
+        if {r.get('ifname') for r in links} & {f'ddr{i}{s}' for i in range(len(REFLECTOR_IPS)) for s in ('h', 'n')}:
             raise ValueError('Veth name collision')
-        addresses = _json(run, ['ip', '-j', '-4', 'addr', 'show', 'dev', 'ens21'])
-        if not any(a.get('local') == '192.168.10.100' for r in addresses for a in r.get('addr_info', [])):
-            raise ValueError('Node1 ens21 must own 192.168.10.100')
+        addresses = _json(run, ['ip', '-j', '-4', 'addr', 'show', 'dev', NODE1_IFACE])
+        if not any(a.get('local') == OUTBOUND_IP for r in addresses for a in r.get('addr_info', [])):
+            raise ValueError(f'Node1 {NODE1_IFACE} must own {OUTBOUND_IP}')
         rules = _json(run, ['ip', '-j', '-4', 'rule', 'show'])
         routes = _json(run, ['ip', '-j', '-4', 'route', 'show', 'table', 'all'])
         if any(r.get('priority') == 1122 or str(r.get('table')) == '122' for r in rules + routes):
@@ -173,37 +181,39 @@ def setup(root, boot_id, run, server_script):
         token = uuid.uuid4().hex
         state = dict(schema=2, owner=token, boot_id=boot_id, namespaces={}, pending=[], units=[],
                      table_reserved=False, complete=False)
-        atomic_save(path, state)
+        save(path, state)
         previous_handler = signal.getsignal(signal.SIGTERM)
         def interrupted(*_):
             raise InterruptedError('SIGTERM during reflector setup')
         signal.signal(signal.SIGTERM, interrupted)
         try:
-            for i in range(4):
-                ns=f'ddos-ref-{i}'; host=f'ddr{i}h'; peer=f'ddr{i}n'
-                state['pending'].append(ns); atomic_save(path, state)
+            for i, ref_ip in enumerate(REFLECTOR_IPS):
+                ns=f'lapis-ref-{i}'; host=f'ddr{i}h'; peer=f'ddr{i}n'
+                net = ipaddress.ip_network(f'{ref_ip}/30', strict=False)
+                host_ip = str(next(h for h in net.hosts() if str(h) != ref_ip))
+                state['pending'].append(ns); save(path, state)
                 run(['ip', 'netns', 'add', ns])
-                state['namespaces'][ns] = _identity(ns); atomic_save(path, state)
+                state['namespaces'][ns] = _identity(ns); save(path, state)
                 run(['ip', 'link', 'add', host, 'alias', 'lapis-reflector:' + token,
                      'type', 'veth', 'peer', 'name', peer])
                 run(['ip', 'link', 'set', peer, 'netns', ns])
-                run(['ip', 'addr', 'add', f'198.18.0.{4*i+1}/30', 'dev', host])
+                run(['ip', 'addr', 'add', f'{host_ip}/30', 'dev', host])
                 run(['ip', 'link', 'set', host, 'up'])
                 prefix = ['ip', 'netns', 'exec', ns, 'ip']
                 run(prefix + ['link', 'set', 'lo', 'up'])
-                run(prefix + ['addr', 'add', f'198.18.0.{4*i+2}/30', 'dev', peer])
+                run(prefix + ['addr', 'add', f'{ref_ip}/30', 'dev', peer])
                 run(prefix + ['link', 'set', peer, 'up'])
-                run(prefix + ['route', 'add', 'default', 'via', f'198.18.0.{4*i+1}'])
-            state['table_reserved'] = True; atomic_save(path, state)
+                run(prefix + ['route', 'add', 'default', 'via', host_ip])
+            state['table_reserved'] = True; save(path, state)
             for route in ROUTES:
                 run(['ip', '-4', 'route', 'add', 'table', '122', *route])
             run(['ip', '-4', 'rule', 'add', *RULE])
-            for i in range(4):
-                unit=f'ddos-reflector-{token}-{i}.service'
-                state['units'].append(unit); atomic_save(path, state)
+            for i in range(len(REFLECTOR_IPS)):
+                unit=f'lapis-reflector-{token}-{i}.service'
+                state['units'].append(unit); save(path, state)
                 run(['systemd-run', '--collect', '--unit', unit, '--property', 'WorkingDirectory='+str(root),
-                     'ip', 'netns', 'exec', f'ddos-ref-{i}', sys.executable, str(server_script), 'serve', '--index', str(i)])
-            state['complete'] = True; atomic_save(path, state)
+                     'ip', 'netns', 'exec', f'lapis-ref-{i}', sys.executable, str(server_script), 'serve', '--index', str(i)])
+            state['complete'] = True; save(path, state)
         except BaseException as setup_error:
             try:
                 _remove(path, boot_id, run)

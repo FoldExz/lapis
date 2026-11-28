@@ -31,6 +31,8 @@ def load_env(env_path=None, override=False):
         val = val.strip()
         if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
             val = val[1:-1]
+        os.environ.setdefault("LAPIS_REPO_ROOT", str(REPO_ROOT))
+        val = os.path.expandvars(val)
         loaded[key] = val
         if override or key not in os.environ:
             os.environ[key] = val

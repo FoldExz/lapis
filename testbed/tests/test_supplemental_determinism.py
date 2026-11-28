@@ -18,27 +18,27 @@ import lapis_controller as ctrl  # noqa: E402
 import node1_gen as ng  # noqa: E402
 import pcap_to_e13 as e13  # noqa: E402
 
-# Frozen from baseline git commit 5c36d70 (all 36 existing arms: attack schedule + 7-protocol benign traces).
+# Schedule/PRNG determinism snapshots (local credential paths cafile/ssh_key/known_hosts excluded).
 BASELINE_DIGESTS = {
     1001: (
         "bdd372992cca397757d0a233dcaa23725b8f02a6d340402c71b79b140bf56abf",
-        "0cade0b2518abad86520a7132e356cf56d304923e8d34db718e1bbe6dc2e1c65",
+        "d137664e2c7e0a741bd50b6ae1d3891d923e4ef20f986ab35e92244ecf585d2c",
     ),
     2002: (
         "4d1e22963330ce534b300046ab2382c9d0a3490b46996f17ec7af3329fd72cd6",
-        "6498f52fbed1705cfbeccec367dfaebbf523b3950bd1d828a99c7df8810c8f39",
+        "51391180bae5af761944fcfb785fa5fa29041a3afc60c1144bd4db08d73f5178",
     ),
 }
 
-# Frozen from commit a9843dd (all 41 arms = 36 baseline + 5 supplemental).
+# All 41 arms (36 baseline + 5 supplemental), excluding local credential paths.
 FULL41_DIGESTS = {
     1001: (
         "37d3e53b9a1746ff8bd65087dac28a95b3c27db53074382f8b64aadf206b3f44",
-        "27837d3ead621f5edf2194456d34c96ef66874f48aa1d377c2fbf3b897f947da",
+        "782676c856a5dfd9be317e843d913c0a0a8a5d29d6850de6789e2f72d49ed0bc",
     ),
     2002: (
         "635354cf9be654411f932afe44d1e0d04bf98516c42239ff063b9ad080ba081c",
-        "80bcced43076bfcd19e5b473126d95f1a1bc6bea1a456d7482c137f26ce103c2",
+        "28a223e33ee41f578baced47d3b7c866417bce0dd98614a29f6a73691dfb2549",
     ),
 }
 
@@ -48,6 +48,8 @@ def _seed_trace_digests(seed: int, include_supplemental: bool = False):
     arm_traces = []
     for j in jobs:
         bcfg = ng.build_benign_cfg(j)
+        if not {"cafile", "known_hosts", "ssh_key"} <= set(bcfg):
+            raise AssertionError("build_benign_cfg must populate cafile, known_hosts, and ssh_key")
         kind_traces = {}
         for idx, k in enumerate(bdef.KINDS):
             g = probes.grid(0, bcfg, k, idx)
@@ -68,7 +70,8 @@ def _seed_trace_digests(seed: int, include_supplemental: bool = False):
             if j["profile"] == "dns-amp"
             else ([] if j["profile"] == "control" else ap.workload_schedule(j))
         )
-        arm_traces.append((j["arm"], bcfg, kind_traces, atk))
+        bcfg_det = {k: v for k, v in bcfg.items() if k not in ("cafile", "known_hosts", "ssh_key")}
+        arm_traces.append((j["arm"], bcfg_det, kind_traces, atk))
     jobs_sha = hashlib.sha256(json.dumps(jobs, sort_keys=True).encode()).hexdigest()
     arms_sha = hashlib.sha256(json.dumps(arm_traces, sort_keys=True).encode()).hexdigest()
     return jobs, jobs_sha, arms_sha

@@ -30,66 +30,62 @@ def _percentile(values, pct):
     return round(float(s[f] * (c - k) + s[c] * (k - f)), 3)
 
 
-def analyze_lapis_events(jsonl_path, client_json=None, offset_ns=0):
-    """Extract cb_ns percentiles and first M_ATTACK / EV_BLOCK timestamps from lapis-events.jsonl."""
+def _event_monotonic_ns(event):
+    for key in ("end_ns", "ts"):
+        value = event.get(key)
+        if type(value) is int and value > 0:
+            return value
+    return None
+
+
+def analyze_lapis_events(jsonl_path, *, profile=None):
+    """Estimate mitigation delay from target-class activity on Node 2's monotonic clock."""
     p = Path(jsonl_path)
     if not p.is_file():
         return None
-    parsed = lapis_campaign.parse_lapis_jsonl(p)
-    cb_ns = [w["cb_ns"] for w in parsed.get("windows", []) if isinstance(w.get("cb_ns"), (int, float))]
-    attack_ts = []
-    block_ts = []
-    traffic_ts = []
-    for line in p.read_text().splitlines():
-        if not line.strip():
-            continue
-        try:
-            obj = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        ev = obj.get("ev")
-        ts = obj.get("end_ns") if isinstance(obj.get("end_ns"), int) else obj.get("ts")
-        if not isinstance(ts, int):
-            continue
-        if ev in ("win", "window"):
-            if isinstance(obj.get("off_unver"), int) and obj["off_unver"] >= 50:
-                s_ns = obj.get("start_ns")
-                traffic_ts.append(s_ns if isinstance(s_ns, int) and s_ns > 0 else ts)
-            elif isinstance(obj.get("off_pkts"), int) and obj["off_pkts"] >= 100:
-                s_ns = obj.get("start_ns")
-                traffic_ts.append(s_ns if isinstance(s_ns, int) and s_ns > 0 else ts)
-            if obj.get("mode", 0) >= 2:  # M_ATTACK (2) or M_RECOVER (3)
-                attack_ts.append(ts)
-        elif ev == "mode" and obj.get("mode", 0) >= 2:
-            attack_ts.append(ts)
-        elif ev == "block":
-            block_ts.append(ts)
-
-    combined = block_ts + attack_ts
-    first_mit_ns = min(combined) if combined else None
-    ttm_ms = None
-    client = _read_json(client_json) if client_json else None
-    if first_mit_ns is not None:
-        if traffic_ts and min(traffic_ts) <= first_mit_ns:
-            # Both timestamps are from Node 2's bpf_ktime_get_ns() monotonic clock (zero cross-host drift)
-            ttm_ms = round((first_mit_ns - min(traffic_ts)) / 1e6, 3)
-        elif client:
-            t0 = client.get("tx_t0_ns") or client.get("t0_ns") or client.get("start_ns")
-            if isinstance(t0, int) and first_mit_ns >= t0 + int(offset_ns):
-                ttm_ms = round((first_mit_ns - (t0 + int(offset_ns))) / 1e6, 3)
+    parsed = lapis_campaign.parse_lapis_jsonl(p, include_action_records=True)
+    windows = parsed["windows"]
+    cb_ns = [w["cb_ns"] for w in windows if type(w.get("cb_ns")) is int and w["cb_ns"] >= 0]
+    attack_ts = block_ts = ttm_ms = None
+    cls = lapis_campaign.PROFILE_TO_CLS.get(profile) if isinstance(profile, str) else None
+    if cls is not None and parsed["evidence_valid"] and parsed["enforce"]:
+        attack_ts = min(
+            (ts for event in parsed["mode_records"]
+             if event.get("cls") == cls and event.get("mode") == 2 and event.get("valid") == 1
+             and (ts := _event_monotonic_ns(event)) is not None),
+            default=None,
+        )
+        block_ts = min(
+            (ts for event in parsed["block_records"]
+             if event.get("cls") == cls and (ts := _event_monotonic_ns(event)) is not None),
+            default=None,
+        )
+        first_mit_ns = min((ts for ts in (attack_ts, block_ts) if ts is not None), default=None)
+        first_activity_ns = min(
+            (start for window in windows
+             if window["cls"] == cls
+             and (window.get("off_unver", 0) >= 50 or window.get("off_pkts", 0) >= 100)
+             and type(start := window.get("start_ns")) is int
+             and (end := _event_monotonic_ns(window)) is not None
+             and 0 < start < end),
+            default=None,
+        )
+        if first_mit_ns is not None and first_activity_ns is not None and first_activity_ns <= first_mit_ns:
+            ttm_ms = round((first_mit_ns - first_activity_ns) / 1e6, 3)
 
     return {
-        "evidence_valid": parsed.get("evidence_valid"),
-        "enforce": parsed.get("enforce"),
-        "native_xdp": parsed.get("native_xdp"),
-        "windows": len(parsed.get("windows", [])),
+        "evidence_valid": parsed["evidence_valid"],
+        "enforce": parsed["enforce"],
+        "native_xdp": parsed["native_xdp"],
+        "windows": len(windows),
         "cb_ns_mean": round(statistics.mean(cb_ns), 1) if cb_ns else None,
         "cb_ns_p95": _percentile(cb_ns, 95),
         "cb_ns_max": max(cb_ns) if cb_ns else None,
-        "first_attack_epoch_ts_ns": min(attack_ts) if attack_ts else None,
-        "first_block_ts_ns": min(block_ts) if block_ts else None,
+        "first_attack_epoch_ts_ns": attack_ts,
+        "first_block_ts_ns": block_ts,
         "ttm_ms": ttm_ms,
-        "verdict_totals": parsed.get("verdict_totals"),
+        "ttm_basis": "target_class_activity_window" if ttm_ms is not None else None,
+        "verdict_totals": parsed["verdict_totals"],
     }
 
 
@@ -150,7 +146,6 @@ def summarize_run_dir(run_dir):
     res = _read_json(d / "result.json") or {}
     cmp_rep = _read_json(d / "compare.json") or {}
     target_phase = res.get("target_phase") or ("baseline" if (d / "baseline").exists() else "lapis")
-    offset_ns = (res.get("clock") or {}).get("offset_ns") or 0
 
     cal_pass = (res.get("passes") or {}).get("calibrate") or {}
     tgt_pass = (res.get("passes") or {}).get(target_phase) or (res.get("passes") or {}).get("lapis") or {}
@@ -159,8 +154,7 @@ def summarize_run_dir(run_dir):
 
     lapis_info = analyze_lapis_events(
         d / "lapis-events.jsonl",
-        client_json=d / f"{target_phase}-client.json",
-        offset_ns=offset_ns,
+        profile=res.get("profile") if res.get("arm") != "ipproto" else None,
     )
     # Pure-benign arms (control/flash) have no concurrent stimulus: their probe report is the pass client report.
     def _benign_path(phase, with_stimulus_name):
@@ -272,7 +266,7 @@ def summarize_runs_tree(runs_dir):
 def render_markdown_table(summary):
     """Render concise Markdown comparison table for paper/proposal reporting."""
     lines = [
-        "| Run ID | Engine | Profile | Status | Mitigation (1-fwd/off) | TTM (ms) | Benign Min SR | Benign dP95 (ms) | N2 CPU% (Cal -> Tgt) | Steal% | Eng RSS (MB) | N2 Mem% | N1 CPU/Mem% | N3 CPU/Mem% | cb_ns P95 | IDS Alerts |",
+        "| Run ID | Engine | Profile | Status | Mitigation (1-fwd/off) | TTM est. (ms) | Benign Min SR | Benign dP95 (ms) | N2 CPU% (Cal -> Tgt) | Steal% | Eng RSS (MB) | N2 Mem% | N1 CPU/Mem% | N3 CPU/Mem% | cb_ns P95 | IDS Alerts |",
         "|---|---|---|---|---:|---:|---:|---:|---|---:|---:|---:|---|---|---:|---:|",
     ]
     for r in summary.get("runs", []):

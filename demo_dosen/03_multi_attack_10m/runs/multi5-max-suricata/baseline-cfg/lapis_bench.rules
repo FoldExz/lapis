@@ -1,0 +1,5 @@
+# LAPIS benchmark baseline IPS rules (protecting 192.168.20.3)
+drop tcp any any -> 192.168.20.3 any (msg:"LAPIS_BENCH TCP SYN flood"; flags:S; detection_filter:track by_src, count 50, seconds 1; sid:9100001; rev:1;)
+drop udp any any -> 192.168.20.3 any (msg:"LAPIS_BENCH UDP flood"; ttl:>0; detection_filter:track by_src, count 100, seconds 1; sid:9100002; rev:1;)
+drop udp any 53 -> 192.168.20.3 any (msg:"LAPIS_BENCH DNS amplification burst"; ttl:>0; detection_filter:track by_src, count 40, seconds 1; sid:9100003; rev:1;)
+drop icmp any any -> 192.168.20.3 any (msg:"LAPIS_BENCH ICMP flood"; itype:8; detection_filter:track by_src, count 20, seconds 1; sid:9100004; rev:1;)

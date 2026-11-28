@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """
-LAPIS ABI 8 — Pipeline 1: Raw PCAP & Campaign Telemetry -> E13 Dataset Extractor
-=================================================================================
+LAPIS ABI 10 — Pipeline 1: Raw PCAP & Campaign Telemetry -> E13 Dataset Extractor
 Constructs the 13-feature per-class evidence dataset (E13: enc[0..12], u16 in 0..32767)
-for the 5 mutually exclusive protocol classes of LAPIS ABI 8:
+for the 5 mutually exclusive protocol classes of LAPIS ABI 10:
   C_ARP = 0, C_ICMP = 1, C_TCP = 2, C_UDP = 3, C_DNS = 4
 
 Standards & Literature Grounding:
@@ -15,7 +14,7 @@ Standards & Literature Grounding:
   - Flajolet et al. (AOFA 2007): HyperLogLog cardinality estimation (m=1024, p=10) + linear counting
   - Metwally, Agrawal, El Abbadi (ICDT 2005): Space-Saving heavy-hitter summary (32 sets x 4 ways)
   - Sommer & Paxson (IEEE S&P 2010) / Arp et al. (USENIX Security 2022):
-      Pre-action feature invariance (G2: F_DROP excluded; C_TCP F_VS excluded) and
+      Pre-action feature invariance (F_DROP excluded; C_TCP F_VS excluded) and
       generator-artifact ablation (--ablate-generator-features zeros F_SZMODE and F_BURST).
 
 Supports two modes:
@@ -24,7 +23,7 @@ Supports two modes:
      against actual stimulus arrivals in `lapis/ingress.pcap` (solving clock offset & pulsed-arm
      inter-burst intervals). Also generates `manifest_observe.json` for `lapis_campaign.py`.
   2. `--from-pcap <ingress.pcap> [--egress-pcap <egress.pcap>]`:
-     Pure offline bit-accurate reconstruction of LAPIS ABI 8 S0-S3 state & bpf_timer E13 features
+     Pure offline bit-accurate reconstruction of LAPIS ABI 10 S0-S3 state & bpf_timer E13 features
      directly from raw `.pcap` captures without requiring a live kernel run.
 """
 
@@ -37,12 +36,13 @@ import math
 import pathlib
 import struct
 import sys
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
-# ---------------------------------------------------------------------------
-# LAPIS ABI 8 Constants & Integer Primitives (Bit-Exact with include/lapis_prim.h)
-# ---------------------------------------------------------------------------
-LAPIS_ABI = 8
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "testbed" / "common"))
+from pcap_reader import read_pcap_frames
+
+# LAPIS ABI 10 Constants & Integer Primitives (Bit-Exact with include/lapis_prim.h)
+LAPIS_ABI = 10
 L_NS = 1_000_000_000
 C_ARP, C_ICMP, C_TCP, C_UDP, C_DNS, C_N = 0, 1, 2, 3, 4, 5
 CLS_NAMES = ["ARP", "ICMP", "TCP", "UDP", "DNS"]
@@ -137,41 +137,7 @@ def hll_from(S: int, zeros: int) -> int:
     return min(E, 0xFFFFFFFF)
 
 
-# ---------------------------------------------------------------------------
 # Zero-Dependency Binary PCAP Reader & L2/L3/L4 Parser
-# ---------------------------------------------------------------------------
-def read_pcap_frames(path: pathlib.Path) -> Iterator[Tuple[int, int, bytes]]:
-    """Yields (timestamp_ns, wire_len, raw_bytes) from classic microsecond or nanosecond PCAP."""
-    if not path.exists() or path.stat().st_size < 24:
-        return
-    with path.open("rb") as f:
-        ghdr = f.read(24)
-        if len(ghdr) < 24:
-            return
-        magic = ghdr[:4]
-        if magic == b"\xd4\xc3\xb2\xa1":
-            endian, ns_scale = "<", 1000
-        elif magic == b"\x4d\x3c\xb2\xa1":
-            endian, ns_scale = "<", 1
-        elif magic == b"\xa1\xb2\xc3\xd4":
-            endian, ns_scale = ">", 1000
-        elif magic == b"\xa1\xb2\x3c\x4d":
-            endian, ns_scale = ">", 1
-        else:
-            return
-        phdr_fmt = endian + "IIII"
-        while True:
-            sh = f.read(16)
-            if len(sh) < 16:
-                break
-            ts_sec, ts_sub, incl_len, orig_len = struct.unpack(phdr_fmt, sh)
-            buf = f.read(incl_len)
-            if len(buf) < incl_len:
-                break
-            ts_ns = int(ts_sec) * L_NS + int(ts_sub) * ns_scale
-            yield ts_ns, int(orig_len), buf
-
-
 def parse_l2_l3_l4(buf: bytes, dir_fwd: bool = True) -> Optional[dict]:
     """Parses Ethernet (+ up to 2 VLAN tags) -> ARP or IPv4 -> ICMP/TCP/UDP/DNS matching bpf/pktpath.h."""
     n = len(buf)
@@ -304,12 +270,10 @@ def mac64(mac: bytes) -> int:
     return val
 
 
-# ---------------------------------------------------------------------------
 # Pure Offline PCAP-to-E13 Simulator (Matches bpf/pktpath.h + bpf/timer.h)
-# ---------------------------------------------------------------------------
 class OfflineLapisE13Extractor:
     """
-    Reconstructs LAPIS ABI 8 S0-S3 verification state and periodic 1-second E13 windows
+    Reconstructs LAPIS ABI 10 S0-S3 verification state and periodic 1-second E13 windows
     directly from raw ingress (and optional egress) PCAP files.
     """
 
@@ -683,9 +647,7 @@ def extract_from_pcap_files(
     return out_rows
 
 
-# ---------------------------------------------------------------------------
 # Campaign Run + PCAP Ground-Truth E13 Dataset Extraction
-# ---------------------------------------------------------------------------
 # Attack stimulus packet detector in ingress.pcap (distinguishes attack packets from background)
 def count_pcap_stimulus_per_second(ingress_pcap: pathlib.Path, arm: str, atk_cls: int) -> Dict[int, int]:
     """
@@ -737,9 +699,7 @@ def extract_campaign_runs(
     Extracts all valid E13 window records across campaign run directories, combining:
       1. In-kernel `EV_WINDOW` records from `lapis-events.jsonl` aligned with
          `lapis/manifest.json` and `lapis/ingress.pcap` wire arrival verification.
-      2. Optional PCAP-reconstructed `calibrate` windows ONLY for pure-control arms
-         (`effective_profile == "control"`), never for attack arms (since pass-1
-         `calibrate` executes the active attack without LAPIS mitigation).
+      2. Optional PCAP-reconstructed `calibrate` windows for genuine control runs.
       3. Manifest entries for `testbed/node2/lapis_campaign.py extract-dataset`.
     """
     dataset_rows: List[dict] = []
@@ -774,10 +734,15 @@ def extract_campaign_runs(
             seed = int(job.get("seed", 1001))
             rep = 1
             jname = jdir.name
-            profile = str(job.get("profile", "control"))
-            if res.get("kind") == "control":
+            profile = str(job.get("profile", ""))
+            is_control = res.get("kind") == "control" or (
+                res.get("kind") is None and profile == "control"
+            )
+            if is_control:
                 profile = "control"
-            atk_cls = PROFILE_TO_CLS.get(profile, -1)
+            if profile not in PROFILE_TO_CLS or (profile == "control" and not is_control):
+                continue
+            atk_cls = PROFILE_TO_CLS[profile]
 
             events = [json.loads(line) for line in ev_path.read_text().splitlines() if line.strip()]
             win_events = [e for e in events if e.get("ev") == "window" and e.get("valid") == 1]
@@ -791,7 +756,7 @@ def extract_campaign_runs(
             wall_minus_mono = host_before_wall - w1_start_mono
 
             # Stimulus window in Node 2 CLOCK_REALTIME and CLOCK_MONOTONIC
-            offset_ns = int(res.get("clock", {}).get("offset_ns", 0))
+            offset_ns = int((res.get("clock") or {}).get("offset_ns", 0))
             c_start = cli.get("start_ns") if "start_ns" in cli else cli.get("reflection", {}).get("start_ns", host_before_wall)
             c_end = cli.get("end_ns") if "end_ns" in cli else cli.get("reflection", {}).get("end_ns", host_before_wall + 30 * L_NS)
             client_start_wall = int(c_start) - offset_ns
@@ -816,13 +781,16 @@ def extract_campaign_runs(
             })
 
             for e in win_events:
+                if (e.get("sketch_factor", 1) != 1 or e.get("sketch_history_sampled", 0) != 0 or
+                        e.get("sketch_history_invalid", 0) != 0):
+                    continue
                 k = int(e["cls"])
                 ws_mono = int(e["start_ns"])
                 we_mono = int(e["end_ns"])
                 raw = [int(x) for x in e["raw"]]
                 enc = [int(x) for x in e["enc"][:13]]
 
-                # Enforce G2 invariant (spec 9): C_TCP F_VS is always 0
+                # Enforce pre-action invariance: C_TCP F_VS is always 0
                 if k == C_TCP:
                     enc[F_VS] = 0
 
@@ -869,7 +837,7 @@ def extract_campaign_runs(
             # (attack arms execute active stimulus during calibrate/ without LAPIS mitigation).
             cal_ing = jdir / "calibrate" / "ingress.pcap"
             cal_egr = jdir / "calibrate" / "egress.pcap"
-            if include_ctrl_calibrate and effective_profile == "control" and cal_ing.exists():
+            if include_ctrl_calibrate and is_control and cal_ing.exists():
                 cal_rows = extract_from_pcap_files(
                     cal_ing,
                     cal_egr if cal_egr.exists() else None,
@@ -926,7 +894,7 @@ def write_e13_csv(path: pathlib.Path, rows: List[dict], ablate: bool = False) ->
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="LAPIS ABI 8 PCAP & Campaign -> E13 Dataset Extractor")
+    ap = argparse.ArgumentParser(description="LAPIS ABI 10 PCAP & Campaign -> E13 Dataset Extractor")
     ap.add_argument(
         "--runs-dir",
         nargs="+",
@@ -934,11 +902,12 @@ def main() -> int:
         help="One or more campaign run directories",
     )
     ap.add_argument("--from-pcap", help="Optional standalone ingress.pcap to reconstruct E13 offline")
+    repo_root = pathlib.Path(__file__).resolve().parents[1]
     ap.add_argument("--egress-pcap", help="Optional standalone egress.pcap for reverse state tracking")
     ap.add_argument("--pcap-cls", type=int, default=-1, help="Attack class (0..4 or -1 normal) for --from-pcap")
     ap.add_argument(
         "--out-dir",
-        default="/home/fxz/lapis/ml_lapis/data",
+        default=str(repo_root / "ml_lapis/data"),
         help="Output directory for E13 CSV datasets and manifests",
     )
     args = ap.parse_args()
@@ -959,7 +928,11 @@ def main() -> int:
 
     raw_dirs = args.runs_dir
     if not raw_dirs:
-        raw_dirs = ["/home/fxz/lapis/runs-20261113-100937", "/home/fxz/lapis/runs-20261113-063550"]
+        raw_dirs = [
+            str(repo_root / d)
+            for d in ("runs-new-1001", "runs-new-2002", "runs-supp-1001", "runs-supp-2002")
+            if (repo_root / d).exists()
+        ]
         print(f"[WARN] No --runs-dir given; using default {raw_dirs}", file=sys.stderr)
     runs_dirs = [pathlib.Path(p) for p in raw_dirs if pathlib.Path(p).exists()]
     rows, manifest_runs = extract_campaign_runs(runs_dirs)

@@ -15,12 +15,13 @@ import socket
 import struct
 import sys
 import time
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 import env
 import frames
 import attack_profiles as suite
-from labutil import read_host_metrics, read_proc_tree_stats, run, save
+from labutil import ROOT, monotonic_clock_id, read_host_metrics, read_proc_tree_stats, run, save
 
 MGMT_ADDRS = set(env.get_env_list("LAPIS_MGMT_ADDRS", ("10.0.0.101", "10.0.0.102", "10.0.0.103")))
 LAB_OCTETS = set(range(10, 18)) | set(range(120, 240))
@@ -295,9 +296,9 @@ def build_benign_cfg(job, extra_cfg=None):
         icmp_bytes=job.get("icmp_bytes", 56),
         server=env.get_env("LAPIS_PROTECTED_IP", "192.168.20.3"),
         iface=env.get_env("LAPIS_NODE1_BENIGN_IFACE", "ens21"),
-        ssh_key=env.get_env("LAPIS_BENIGN_SSH_KEY", "/home/fxz/.ssh/xdp_lab_ed25519"),
-        known_hosts=env.get_env("LAPIS_BENIGN_KNOWN_HOSTS", "/home/fxz/.ssh/known_hosts"),
-        cafile=env.get_env("LAPIS_BENIGN_CAFILE", "/home/fxz/ddos-next-01/cert.pem"),
+        ssh_key=env.get_env("LAPIS_BENIGN_SSH_KEY", str(Path.home() / ".ssh/xdp_lab_ed25519")),
+        known_hosts=env.get_env("LAPIS_BENIGN_KNOWN_HOSTS", str(Path.home() / ".ssh/known_hosts")),
+        cafile=env.get_env("LAPIS_BENIGN_CAFILE", str(ROOT / "cert.pem")),
     )
     if job.get("benign_crowd_sources"):
         cfg["crowd_arp_sources"] = list(job["benign_crowd_sources"])
@@ -318,7 +319,7 @@ def cmd_benign(args):
     job = load_job(args)
     extra = json.loads(Path(args.benign_cfg).read_text()) if getattr(args, "benign_cfg", None) else None
     cfg = build_benign_cfg(job, extra)
-    assert_lab_iface(cfg.get("iface", "ens21"))
+    assert_lab_iface(cfg.get("iface", env.get_env("LAPIS_NODE1_BENIGN_IFACE", "ens21")))
     w0, m0 = time.time_ns(), time.monotonic_ns()
     host_before = read_host_metrics()
     handle = probes.launch(cfg)
@@ -326,14 +327,18 @@ def cmd_benign(args):
     end_mono = time.monotonic_ns()
     host_after = read_host_metrics()
     start_mono = handle["start_ns"]
-    phases = [("during", start_mono, start_mono + int(cfg["seconds"] * 1e9))]
+    sustain_end = start_mono + int(cfg["seconds"] * 1e9)
+    phases = [("during", start_mono, sustain_end)]
     summary = probes.report(rows, phases)
     usable = all(v["during"]["service_effect_usable"] for v in summary.values())
     out = dict(
         job=job,
+        capture_id=uuid.uuid4().hex,
+        clock_id=monotonic_clock_id(),
         start_ns=w0 + (start_mono - m0),
         end_ns=w0 + (end_mono - m0),
         mono_start_ns=start_mono,
+        mono_sustain_end_ns=sustain_end,
         mono_end_ns=end_mono,
         host_stats={"before": host_before, "after": host_after, "self_proc": read_proc_tree_stats(os.getpid())},
         protocols=summary,
@@ -356,7 +361,7 @@ def main(argv=None):
         s.add_argument("--out", required=True)
         s.add_argument("--isolated-confirmed", action="store_true")
         if name == "run":
-            s.add_argument("--iface", default=env.get_env("LAPIS_NODE1_IFACE", "ens18"))
+            s.add_argument("--iface", default=env.get_env("LAPIS_NODE1_IFACE", "ens21"))
             s.add_argument("--dst-mac", default=env.get_env("LAPIS_NODE2_OUTSIDE_MAC", "bc:24:11:62:80:25"),
                            help="MAC of the LAPIS outside interface on Node2")
             s.add_argument("--src-mac", default=None)

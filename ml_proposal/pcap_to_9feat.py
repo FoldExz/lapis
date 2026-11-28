@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """
-LAPIS — Pipeline 2 (Proposal / academic_resource): Raw PCAP -> 9-Feature 1s Dataset
-===================================================================================
+LAPIS — Pipeline 2 (LAPIS+A): Raw PCAP -> 9-Feature 1s Dataset
 Extracts the 9-feature 1-second continuous window dataset for the single-head 6-class
-multiclass architecture (`academic_resource` / Proposal Bab 3 & LAPIS+A `bpf/amod.h`):
+multiclass LAPIS+A model (`bpf/amod.h`):
 
   f[0] packet_rate      : Total packets per 1s window
   f[1] byte_rate        : Total wire bytes per 1s window
@@ -25,7 +24,7 @@ Multiclass Target Labels (`label` 0..5):
 
 Supports:
   1. `--runs-dir`: Extracts 1s windows directly from raw `ingress.pcap` files across our
-     validated campaign runs (`runs-20261113-100937`, `runs-20261113-063550`).
+     validated campaign runs (`runs-new-1001`, `runs-new-2002`).
   2. `--pcap-dir`: Extracts 1s windows from a folder of raw `.pcap` files (CIC-DDoS2019 / TRex).
 """
 
@@ -38,7 +37,10 @@ import math
 import pathlib
 import struct
 import sys
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "testbed" / "common"))
+from pcap_reader import read_pcap_frames
 
 L_NS = 1_000_000_000
 DEFAULT_SEED = 0x5EED1234
@@ -66,9 +68,7 @@ PROFILE_TO_PROPOSAL_LABEL = {
     "dns-response": 5,
 }
 
-# ---------------------------------------------------------------------------
 # HyperLogLog (m = 1024, b = 10, Flajolet et al. 2007 — Matches bpf/amod.h & pktpath.h)
-# ---------------------------------------------------------------------------
 HLL_M = 1024
 LN_TAB = [0] * HLL_M
 for _z in range(1, HLL_M):
@@ -137,40 +137,7 @@ class HLL1024:
         return hll_from(S, zeros)
 
 
-# ---------------------------------------------------------------------------
 # Classic PCAP Reader & Packet Classifier (Matches bpf/pktpath.h + bpf/amod.h)
-# ---------------------------------------------------------------------------
-def read_pcap_frames(path: pathlib.Path) -> Iterator[Tuple[int, int, bytes]]:
-    if not path.exists() or path.stat().st_size < 24:
-        return
-    with path.open("rb") as f:
-        ghdr = f.read(24)
-        if len(ghdr) < 24:
-            return
-        magic = ghdr[:4]
-        if magic == b"\xd4\xc3\xb2\xa1":
-            endian, ns_scale = "<", 1000
-        elif magic == b"\x4d\x3c\xb2\xa1":
-            endian, ns_scale = "<", 1
-        elif magic == b"\xa1\xb2\xc3\xd4":
-            endian, ns_scale = ">", 1000
-        elif magic == b"\xa1\xb2\x3c\x4d":
-            endian, ns_scale = ">", 1
-        else:
-            return
-        phdr_fmt = endian + "IIII"
-        while True:
-            sh = f.read(16)
-            if len(sh) < 16:
-                break
-            ts_sec, ts_sub, incl_len, orig_len = struct.unpack(phdr_fmt, sh)
-            buf = f.read(incl_len)
-            if len(buf) < incl_len:
-                break
-            ts_ns = int(ts_sec) * L_NS + int(ts_sub) * ns_scale
-            yield ts_ns, int(orig_len), buf
-
-
 def classify_packet_9feat(
     buf: bytes,
     protected_ip_int: Optional[int] = None,
@@ -250,9 +217,7 @@ def classify_packet_9feat(
     return None
 
 
-# ---------------------------------------------------------------------------
 # 1-Second Continuous Window Extractor from PCAP
-# ---------------------------------------------------------------------------
 def extract_9feat_windows_from_pcap(
     pcap_path: pathlib.Path,
     target_label: int = 0,
@@ -414,7 +379,7 @@ def extract_campaign_9feat(runs_dirs: List[pathlib.Path]) -> List[dict]:
                 continue
             target_lbl = PROFILE_TO_PROPOSAL_LABEL.get(profile, 0)
 
-            offset_ns = int(res.get("clock", {}).get("offset_ns", 0))
+            offset_ns = int((res.get("clock") or {}).get("offset_ns", 0))
             c_start = cli.get("start_ns") if "start_ns" in cli else cli.get("reflection", {}).get("start_ns", 0)
             c_end = cli.get("end_ns") if "end_ns" in cli else cli.get("reflection", {}).get("end_ns", 0)
             stim_start_wall = int(c_start) - offset_ns if c_start else None
@@ -490,11 +455,12 @@ def main() -> int:
         default=None,
         help="Campaign directories containing calibrate/ingress.pcap and lapis/ingress.pcap",
     )
+    repo_root = pathlib.Path(__file__).resolve().parents[1]
     ap.add_argument("--from-pcap", help="Optional standalone .pcap file")
     ap.add_argument("--pcap-label", type=int, default=0, help="Target label (0..5) for --from-pcap")
     ap.add_argument(
         "--out-csv",
-        default="/home/fxz/lapis/ml_proposal/data/dataset_campaign_9feat_1s.csv",
+        default=str(repo_root / "ml_proposal/data/dataset_campaign_9feat_1s.csv"),
         help="Output 9-feature CSV path",
     )
     args = ap.parse_args()
@@ -512,7 +478,11 @@ def main() -> int:
 
     raw_dirs = args.runs_dir
     if not raw_dirs:
-        raw_dirs = ["/home/fxz/lapis/runs-20261113-100937", "/home/fxz/lapis/runs-20261113-063550"]
+        raw_dirs = [
+            str(repo_root / d)
+            for d in ("runs-new-1001", "runs-new-2002", "runs-supp-1001", "runs-supp-2002")
+            if (repo_root / d).exists()
+        ]
         print(f"[WARN] No --runs-dir given; using default {raw_dirs}", file=sys.stderr)
     rdirs = [pathlib.Path(d) for d in raw_dirs if pathlib.Path(d).exists()]
     rows = extract_campaign_9feat(rdirs)

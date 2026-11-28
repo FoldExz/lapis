@@ -1,0 +1,67 @@
+[Unit]
+Description=LAPIS eBPF/XDP anti-DDoS control plane
+Documentation=file:/usr/local/share/doc/lapis/CONTROL-PLANE.md
+After=network.target sys-fs-bpf.mount
+
+[Service]
+Type=simple
+User=root
+Group=root
+# Default topology arguments can be overridden in /etc/lapis/lapisd.env:
+#   Standby (GUI-managed): LAPIS_TOPOLOGY_ARGS="--standby"
+#   Host (1-NIC):          LAPIS_TOPOLOGY_ARGS="--host ens18"
+#   Inline (2-NIC):        LAPIS_TOPOLOGY_ARGS="ens18 ens20" LAPIS_XDP_MODE_ARGS="--require-native"
+#   Confirm probe:         LAPIS_CONFIRM_PROBE_ARGS="--confirm-probe 192.0.2.10:9876"
+#   TCP observer cgroup:   LAPIS_TCP_OBSERVER_ARGS="--tcp-observer-cgroup /sys/fs/cgroup"
+Environment="LAPIS_BPF_OBJ=/usr/local/lib/lapis/lapis.bpf.o"
+Environment="LAPIS_TOPOLOGY_ARGS=--standby"
+Environment="LAPIS_LOG_PATH=/var/log/lapis/lapis.jsonl"
+Environment="LAPIS_XDP_MODE_ARGS="
+Environment="LAPIS_CONFIRM_PROBE_ARGS="
+Environment="LAPIS_TCP_OBSERVER_ARGS="
+Environment="LAPIS_EXTRA_ARGS="
+EnvironmentFile=-/etc/lapis/lapisd.env
+# Note: Use unbraced $VAR (not ${VAR}) so systemd splits multi-word values like "--host ens18"
+# on whitespace and omits empty optional variables per systemd.service(5).
+ExecStart=/usr/local/sbin/lapis_run $LAPIS_BPF_OBJ $LAPIS_TOPOLOGY_ARGS $LAPIS_LOG_PATH --append-log $LAPIS_XDP_MODE_ARGS --control-socket /run/lapis/lapisd.sock --control-user lapis-webui --config /var/lib/lapis/config --audit /var/log/lapis/lapisd.audit --pin-dir /sys/fs/bpf/lapis/abi10 $LAPIS_CONFIRM_PROBE_ARGS $LAPIS_TCP_OBSERVER_ARGS $LAPIS_EXTRA_ARGS
+ExecReload=/bin/kill -HUP $MAINPID
+ExecStopPost=/usr/local/sbin/lapis_run --cleanup-tc /run/lapis/tc_lease.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+StandardOutput=journal
+StandardError=journal
+
+# Linux 6.8 BPF capability set: CAP_SYS_ADMIN is required by Linux 6.8 for BPF_MAP_GET_FD_BY_ID
+# (ARRAY_OF_MAPS bundle_outer reuse & pinned-link recovery) and BPF_PROG_TEST_RUN (lapis_admin).
+CapabilityBoundingSet=CAP_BPF CAP_NET_ADMIN CAP_PERFMON CAP_CHOWN CAP_SYS_ADMIN
+AmbientCapabilities=CAP_BPF CAP_NET_ADMIN CAP_PERFMON CAP_CHOWN CAP_SYS_ADMIN
+LimitMEMLOCK=infinity
+MemoryMax=512M
+TasksMax=16
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+# ProtectKernelTunables=yes remounts /sys read-only after ReadWritePaths=/sys/fs/bpf in systemd 255,
+# causing "Read-only file system" on --pin-dir. Keep sysctl/kernel trees read-only explicitly while
+# leaving /sys/fs/bpf writable for pin creation and crash recovery.
+ProtectKernelTunables=no
+ReadOnlyPaths=/proc/sys /sys/kernel /sys/module
+ReadWritePaths=/sys/fs/bpf
+ProtectKernelModules=yes
+ProtectClock=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET
+RestrictSUIDSGID=yes
+
+RuntimeDirectory=lapis
+RuntimeDirectoryMode=0755
+StateDirectory=lapis
+StateDirectoryMode=0750
+LogsDirectory=lapis
+LogsDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target

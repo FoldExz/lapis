@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
 """Node2 recorder: tcpdump on the LAPIS outside/inside interfaces plus arrival verification and host impact stats."""
+from pathlib import Path as _Path
+import sys as _sys
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
 import argparse
 from collections import Counter
 import json
@@ -18,11 +19,11 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import capture_wire
-from labutil import read_proc_loadavg, read_proc_meminfo, read_proc_stat, run, save, sha256_file
+from labutil import read_proc_loadavg, read_proc_meminfo, read_proc_softnet, read_proc_stat, run, save, sha256_file
 from verify_arrivals import fields as frame_fields, frames as read_frames, verify, verify_reflection
 
-IFACE_RE = re.compile(r"[A-Za-z0-9_.-]{1,15}")
-HOST_RE = re.compile(r"[A-Za-z0-9_.@-]{1,64}")
+IFACE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
+HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}")
 
 
 def xdp_attached(iface, runner=run):
@@ -51,24 +52,6 @@ def _read_arp_cache_stats():
         return None
 
 
-def _read_softnet_stats():
-    """Read total processed, time_squeeze, and dropped packets across CPUs from /proc/net/softnet_stat."""
-    path = Path("/proc/net/softnet_stat")
-    if not path.is_file():
-        return None
-    try:
-        processed = dropped = time_squeeze = 0
-        for line in path.read_text().splitlines():
-            cols = line.split()
-            if len(cols) >= 3:
-                processed += int(cols[0], 16)
-                dropped += int(cols[1], 16)
-                time_squeeze += int(cols[2], 16)
-        return dict(processed=processed, dropped=dropped, time_squeeze=time_squeeze)
-    except (OSError, ValueError):
-        return None
-
-
 def _read_nic_stats(iface):
     base = Path(f"/sys/class/net/{iface}/statistics")
     if not base.is_dir():
@@ -80,11 +63,6 @@ def _read_nic_stats(iface):
         except (OSError, ValueError):
             pass
     return out
-
-
-def _read_proc_stat():
-    """Backward-compatible wrapper around labutil.read_proc_stat()."""
-    return read_proc_stat()
 
 
 def node2_host_stats(iface, runner=run):
@@ -101,7 +79,7 @@ def node2_host_stats(iface, runner=run):
         wall_ns=time.time_ns(),
         iface=iface,
         arp_cache=_read_arp_cache_stats(),
-        softnet=_read_softnet_stats(),
+        softnet=read_proc_softnet(),
         nic=_read_nic_stats(iface),
         cpu=read_proc_stat(),
         mem=read_proc_meminfo(),
@@ -205,12 +183,19 @@ def estimate_offset(host, samples=9, runner=run):
     best = None
     for _ in range(samples):
         t0 = time.time_ns()
-        out = runner(["ssh", *ssh_opts, host, "date +%s%N"]).stdout
+        res = runner(["ssh", *ssh_opts, "--", host, "date +%s%N"])
         t1 = time.time_ns()
-        remote = int(out.strip())
+        if getattr(res, "returncode", 0) != 0:
+            continue
+        try:
+            remote = int(res.stdout.strip())
+        except ValueError:
+            continue
         rtt = t1 - t0
         if best is None or rtt < best[0]:
             best = (rtt, remote - (t0 + t1) // 2)
+    if best is None:
+        raise RuntimeError(f"clock sync failed: unable to sample {host}")
     return dict(offset_ns=best[1], bound_ns=best[0] // 2, rtt_ns=best[0])
 
 
@@ -279,9 +264,10 @@ def compare_runs(calibrate_dir, lapis_dir, client):
         refl = client["reflection"]
         indices = refl["reflector_indices"]
         parts = refl.get("segments", [refl])
-        pool = {f"198.18.0.{4 * i + 2}" for i in indices}
+        reflectors = _env.get_env_list("LAPIS_REFLECTOR_IPS", ("198.18.0.2", "198.18.0.6", "198.18.0.10", "198.18.0.14"))
+        pool = {reflectors[i] for i in indices}
         for pos, idx in enumerate(indices):
-            ip = f"198.18.0.{4 * idx + 2}"
+            ip = reflectors[idx]
             planned[ip] = sum((part["scheduled_queries"] + len(indices) - 1 - pos) // len(indices) for part in parts)
         proto = 17
     else:

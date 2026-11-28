@@ -1,4 +1,4 @@
-/* AUTO-GENERATED 9-Feature Random Forest Header (Proposal / academic_resource) */
+/* AUTO-GENERATED 9-Feature Random Forest Header (LAPIS+A, bpf/amod.h) */
 #ifndef RF_FINAL_H
 #define RF_FINAL_H
 #include <linux/types.h>

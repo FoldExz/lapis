@@ -1,170 +1,202 @@
-/* LAPIS daemon: attach to two interfaces, start the periodic timer, consume the event ring buffer as JSON lines,
- * report health, and stop cleanly on SIGINT/SIGTERM (timer stopped, XDP detached).
- * Usage: sudo ./build/lapis_run build/lapis.bpf.o OUTSIDE_IF INSIDE_IF LOG.jsonl [--enforce] [--require-native] [--seconds N]
- * Observe mode unless --enforce. The model program is separate and reads this log / the same maps; it is not loaded here. */
-#include <stdio.h>
+/* LAPIS daemon: attach XDP (inline two-interface, --host single-interface with TC egress and
+ * optional cgroup sock_ops TCP observer, or --standby), run the periodic bpf_timer and in-kernel ML
+ * pipeline, stream ringbuf telemetry/audit logs, serve the lapisctl candidate/confirm/rollback socket,
+ * and detach cleanly on SIGINT/SIGTERM. See print_usage() or README.md for CLI flags. */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/if_link.h>
+#include <math.h>
+#include <poll.h>
+#include <pwd.h>
 #include <stdlib.h>
 #include <string.h>
-#include <signal.h>
-#include <time.h>
-#include <math.h>
+#include <sys/socket.h>
+#include <sys/utsname.h>
 #include <unistd.h>
-#include <net/if.h>
-#include <linux/if_link.h>
-#include <bpf/libbpf.h>
-#include <bpf/bpf.h>
-#include "lapis.h"
-#include "lapis_cfg.h"
-#include "lapis_prim.h"
+#include "daemon_state.h"
+#include "cfg_store.h"
+#include "storage_paths.h"
+#include "lapis_bundle.h"
+#include "netif_xdp.h"
+#include "telemetry.h"
+#include "ctl_server.h"
+#include "egress.h"
+#include "lapis_load.h"
 
-static volatile sig_atomic_t stop_req;
-static void on_sig(int s) { (void)s; stop_req = 1; }
-static double mono(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
-
-static const char *EVNAME[] = { "", "window", "mode", "block", "summary", "a" };
-static FILE *log_file;
-static unsigned long long n_window_events, n_invalid, n_blocks, n_modes;
-static double last_window_at;
-static int verdict_fd = -1, why_fd = -1, g_ncpu;
-static unsigned long long verdict_errors, prev_act[5];
-
-/* Sum a PERCPU_ARRAY value over all possible CPUs. */
-static int sum_percpu_u64(int fd, __u32 key, __u64 *out)
+static void read_start_boot_id(char id[37])
 {
-	__u64 *v = calloc((size_t)g_ncpu, sizeof(*v));
-	if (!v) return -1;
-	int rc = bpf_map_lookup_elem(fd, &key, v);
-	if (!rc) { __u64 s = 0; for (int i = 0; i < g_ncpu; i++) s += v[i]; *out = s; }
-	free(v);
-	return rc;
-}
-
-/* One record per window: the verdicts LAPIS actually returned (verdict_cnt, independent of every guard and window counter)
- * plus the challenge counters from why_cnt. Values are cumulative since attach; d_* is the change since the previous record.
- * The read happens when the window event is consumed, so it is not aligned to start_ns/end_ns: difference the cumulative
- * counters over a run for exact totals. Report would_drop (window E), each XDP action (including REDIRECT), and challenge_tx separately. */
-static void emit_verdict(unsigned long long epoch)
-{
-	if (verdict_fd < 0 || why_fd < 0) return;
-	__u64 cur[5];
-	for (__u32 a = 0; a < 5; a++) if (sum_percpu_u64(verdict_fd, a, &cur[a])) { verdict_errors++; return; }
-	struct why_s *w = calloc((size_t)g_ncpu, sizeof(*w));
-	if (!w) { verdict_errors++; return; }
-	__u32 z = 0; __u64 ch_tx = 0, ch_ok = 0;
-	if (bpf_map_lookup_elem(why_fd, &z, w)) verdict_errors++;
-	else for (int i = 0; i < g_ncpu; i++) { ch_tx += w[i].c[C_TCP * W_N + W_CHALLENGE_TX]; ch_ok += w[i].c[C_TCP * W_N + W_CHALLENGE_OK]; }
-	free(w);
-	fprintf(log_file, "{\"t\":%.3f,\"ev\":\"verdict\",\"epoch\":%llu,\"rx\":%llu,\"pass\":%llu,\"drop\":%llu,\"tx\":%llu,\"aborted\":%llu,\"redirect\":%llu,"
-	        "\"d_pass\":%llu,\"d_drop\":%llu,\"d_tx\":%llu,\"d_redirect\":%llu,\"challenge_tx\":%llu,\"challenge_ok\":%llu}\n",
-	        mono(), epoch, cur[0] + cur[1] + cur[2] + cur[3] + cur[4], cur[2], cur[1], cur[3], cur[0], cur[4],
-	        cur[2] - prev_act[2], cur[1] - prev_act[1], cur[3] - prev_act[3], cur[4] - prev_act[4], ch_tx, ch_ok);
-	for (int a = 0; a < 5; a++) prev_act[a] = cur[a];
-}
-
-static int on_event(void *ctx, void *data, size_t len)
-{
-	(void)ctx;
-	const struct lapis_event *e = data;
-	if (len < sizeof(*e) || e->abi != LAPIS_ABI) return 0;
-	if (e->type == EV_WINDOW && e->cls == 0) emit_verdict(e->epoch);   /* once per window, ahead of the per-class records */
-	if (e->type == EV_WINDOW) { n_window_events++; last_window_at = mono(); if (!e->valid) n_invalid++; }
-	if (e->type == EV_BLOCK) n_blocks++;
-	if (e->type == EV_MODE) n_modes++;
-	unsigned t = e->type < 6 ? e->type : 0;
-	fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"%s\",\"cls\":%u,\"valid\":%u,\"mode\":%u,\"prev_mode\":%u,\"enforce\":%u,"
-	              "\"epoch\":%llu,\"start_ns\":%llu,\"end_ns\":%llu,\"off_pkts\":%llu,\"would_drop\":%llu",
-	        e->abi, mono(), EVNAME[t], e->cls, e->valid, e->mode, e->prev_mode, e->enforce,
-	        (unsigned long long)e->epoch, (unsigned long long)e->start_ns, (unsigned long long)e->end_ns,
-	        (unsigned long long)e->off_pkts, (unsigned long long)e->drops);
-	if (e->type == EV_BLOCK) {
-  if (e->cls == C_ARP) {
-   fprintf(log_file, ",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\"", (unsigned)(e->ip>>40)&255,
-    (unsigned)(e->ip>>32)&255, (unsigned)(e->ip>>24)&255, (unsigned)(e->ip>>16)&255,
-    (unsigned)(e->ip>>8)&255, (unsigned)e->ip&255);
-  } else {
-   struct in_addr a = { .s_addr = (__u32)e->ip }; char ip[INET_ADDRSTRLEN];
-   if (inet_ntop(AF_INET,&a,ip,sizeof(ip))) fprintf(log_file, ",\"ip\":\"%s\"",ip);
-  }
- }
-	if (e->type == EV_WINDOW) {
-		fprintf(log_file, ",\"raw\":[");
-		for (int i = 0; i < NFEAT; i++) fprintf(log_file, "%s%llu", i ? "," : "", (unsigned long long)e->raw[i]);
-		fprintf(log_file, "],\"enc\":[");
-  for (int i=0;i<16;i++) fprintf(log_file,"%s%u",i?",":"",e->enc[i]);
-  fprintf(log_file, "],\"off_unver\":%llu,\"model_sel\":%u,\"cb_ns\":%llu,\"cand_over\":%u",
-    (unsigned long long)e->off_unver,e->model_sel,(unsigned long long)e->cb_ns,e->aux1);
+	id[0] = 0;
+	int fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+	if (fd < 0) return;
+	char raw[38];
+	ssize_t n;
+	do n = read(fd, raw, sizeof(raw)); while (n < 0 && errno == EINTR);
+	close(fd);
+	if (n != 37 || raw[36] != '\n') return;
+	for (unsigned i = 0; i < 36; i++) {
+		if (i == 8 || i == 13 || i == 18 || i == 23) {
+			if (raw[i] != '-') return;
+		} else if (!((raw[i] >= '0' && raw[i] <= '9') || (raw[i] >= 'a' && raw[i] <= 'f'))) return;
 	}
-	fprintf(log_file, "}\n");
-	fflush(log_file);
-	return 0;
+	memcpy(id, raw, 36);
+	id[36] = 0;
+}
+#include "local_scope.h"
+#include "confirm_probe.h"
+
+/* libbpf 1.3 uses the bounded callback fallback. */
+extern int ring_buffer__consume_n(struct ring_buffer *rb, size_t n) __attribute__((weak));
+enum { EVENT_BATCH = 64 };
+
+static int bounded_event(void *ctx, void *data, size_t len)
+{
+	unsigned *remaining = ctx;
+	int rc = on_event(NULL, data, len);
+	if (rc || ring_buffer__consume_n) return rc;
+	return --*remaining ? 0 : -EAGAIN;
 }
 
-static void health(struct bpf_map *tsmap, int enforce, int degraded_only, double window_s)
+static void print_usage(const char *prog)
 {
-	__u32 z = 0; struct tstate ts; memset(&ts, 0, sizeof(ts));
-	int map_error = bpf_map_lookup_elem(bpf_map__fd(tsmap), &z, &ts);
-	unsigned long long update_errors = 0;
-	struct why_s *wc = calloc((size_t)g_ncpu, sizeof(*wc));
-	if (!wc || bpf_map_lookup_elem(why_fd, &z, wc)) map_error = 1;
-	else for (int cpu = 0; cpu < g_ncpu; cpu++)
-		for (int cls = 0; cls <= C_N; cls++) update_errors += wc[cpu].c[cls * W_N + W_FAILOPEN_FULL];
-	free(wc);
-	double age = last_window_at ? mono() - last_window_at : -1;
-	const char *state = "OK";
-	if (map_error) state = "DEGRADED: state lookup failed";
- else if (verdict_errors) state = "DEGRADED: verdict lookup failed";
- else if (ts.ev_drops) state = "DEGRADED: ring buffer events lost";
- else if (update_errors) state = "DEGRADED: state map updates failed";
- else if (last_window_at == 0 || age > 3 * window_s) state = "DEGRADED: no window closed recently";
-	else if (n_invalid) state = "DEGRADED: invalid windows seen";
-	if (degraded_only && !strcmp(state, "OK")) return;
-	fprintf(log_file, "{\"t\":%.3f,\"ev\":\"health\",\"state\":\"%s\",\"enforce\":%d,\"window_events\":%llu,\"invalid\":%llu,"
-	              "\"blocks\":%llu,\"mode_changes\":%llu,\"last_window_age_s\":%.2f,\"ts_windows\":%u,\"invalid_run\":%u,\"event_drops\":%llu,\"state_update_failures\":%llu}\n",
-	        mono(), state, enforce, n_window_events, n_invalid, n_blocks, n_modes, age, ts.windows, ts.invalid_run,
-	        (unsigned long long)ts.ev_drops, update_errors);
-	fflush(log_file);
+	fprintf(stderr,
+		"usage:\n"
+		"  %s --list-ifs [--json]\n"
+		"  %s OBJ --standby LOG [OPTIONS...]\n"
+		"  %s OBJ OUT_IF IN_IF LOG [OPTIONS...]\n"
+		"  %s OBJ --host IFACE LOG [OPTIONS...]\n"
+		"  %s --cleanup-tc LEASE\n"
+		"options: [--replace-log | --append-log] [--enforce] [--require-native] [--generic] [--seconds N]\n"
+		"         [--model " LAPIS_MODEL_NAMES "] [--window-ms MS]\n"
+		"         [--control-socket PATH] [--control-user USER] [--config PATH] [--audit PATH] [--pin-dir PATH]\n"
+		"         [--tc-clsact] [--tc-lease PATH] [--confirm-probe IPV4:PORT]\n"
+		"         [--tcp-observer-cgroup PATH (standby or host)]\n",
+		prog, prog, prog, prog, prog);
 }
 
-static int run_admin(struct bpf_program *p, unsigned char cmd)
+static int apply_startup_topology(struct lapis_cfg *cfg, int standby, int host, unsigned out, unsigned in)
 {
-	unsigned char in[64] = { 0 }, out[64];
-	in[14] = cmd;
-	LIBBPF_OPTS(bpf_test_run_opts, t, .data_in = in, .data_size_in = 64, .data_out = out,
-	            .data_size_out = sizeof(out), .repeat = 1);
-	return bpf_prog_test_run_opts(bpf_program__fd(p), &t) || t.retval != XDP_PASS;
+	unsigned topology = host ? TOPOLOGY_HOST : TOPOLOGY_INLINE;
+	if (standby || (cfg->topology == topology && cfg->outside_if &&
+	                (host || cfg->inside_if))) return 0;
+	cfg->topology = topology;
+	cfg->outside_if = out;
+	cfg->inside_if = in;
+	return 1;
 }
 
-/* Detach whatever is attached. Every error exit after the first attach goes through here, so a failed start never
- * leaves a half-configured XDP program on an interface. */
-static void detach_all(const unsigned ifs[2], const unsigned att[2], int fd)
+static int apply_startup_flags(struct lapis_cfg *cfg, int enforce, __u64 window_ms, int model)
 {
-	LIBBPF_OPTS(bpf_xdp_attach_opts, opts, .old_prog_fd = fd);
- for (int j = 0; j < 2; j++) if (att[j] && bpf_xdp_detach((int)ifs[j], att[j], &opts))
-  fprintf(stderr, "detach failed on ifindex %u (program ownership may have changed)\n", ifs[j]);
+	int changed = enforce && !(cfg->flags & F_ENFORCE);
+	if (enforce) cfg->flags |= F_ENFORCE;
+	if (window_ms && cfg->window_ns != window_ms * 1000000ULL) {
+		cfg->window_ns = window_ms * 1000000ULL;
+		cfg->recip_sub = (16ULL << 32) / cfg->window_ns;
+		changed = 1;
+	}
+	if (model >= 0) {
+		for (int k = 0; k < C_N; k++) {
+			changed |= cfg->model_sel[k] != model;
+			cfg->model_sel[k] = (__u8)model;
+		}
+	}
+	return changed;
 }
 
-static int parse_model_sel(const char *s)
+static int attach_tcp_observer(struct bpf_object *obj, const char *path, __u32 address)
 {
-	if (!strcmp(s, "r") || !strcmp(s, "R") || !strcmp(s, "0")) return 0;
-	if (!strcmp(s, "dt") || !strcmp(s, "DT") || !strcmp(s, "1")) return 1;
-	if (!strcmp(s, "rf") || !strcmp(s, "RF") || !strcmp(s, "2")) return 2;
-	if (!strcmp(s, "mlp") || !strcmp(s, "MLP") || !strcmp(s, "3")) return 3;
-	if (!strcmp(s, "prop-dt") || !strcmp(s, "4")) return 4;
-	if (!strcmp(s, "prop-rf") || !strcmp(s, "5")) return 5;
-	if (!strcmp(s, "prop-mlp") || !strcmp(s, "6")) return 6;
-	return -1;
+	struct bpf_program *prog = bpf_object__find_program_by_name(obj, "lapis_sockops");
+	int scope_fd = bpf_object__find_map_fd_by_name(obj, "sockobs_scope");
+	int count_fd = bpf_object__find_map_fd_by_name(obj, "sk_established");
+	if (!prog || scope_fd < 0 || count_fd < 0 || !address) {
+		errno = EINVAL;
+		return -1;
+	}
+	struct lapis_observer_scope scope = {
+		.local_ip = address,
+		.ifindex = running_cfg && running_cfg->topology == TOPOLOGY_HOST ? running_cfg->outside_if : 0,
+	};
+	socklen_t size = sizeof(scope.netns_cookie);
+	int sock = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (sock < 0) return -1;
+	int rc = getsockopt(sock, SOL_SOCKET, SO_NETNS_COOKIE, &scope.netns_cookie, &size);
+	int saved = errno;
+	close(sock);
+	if (rc) { errno = saved; return -1; }
+	if (size != sizeof(scope.netns_cookie) || !scope.netns_cookie) { errno = EINVAL; return -1; }
+	__u32 zero = 0;
+	if (bpf_map_update_elem(scope_fd, &zero, &scope, BPF_ANY)) return -1;
+
+	int cgroup = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (cgroup < 0) return -1;
+	int link = bpf_link_create(bpf_program__fd(prog), cgroup, BPF_CGROUP_SOCK_OPS, NULL);
+	saved = errno;
+	close(cgroup);
+	if (link < 0) { errno = saved; return -1; }
+	sockobs_scope_fd = scope_fd;
+	sockobs_netns_cookie = scope.netns_cookie;
+	sk_established_fd = count_fd;
+	return link;
 }
 
 int main(int argc, char **argv)
 {
-	if (argc < 5) { fprintf(stderr, "usage: %s OBJ OUT_IF IN_IF LOG [--enforce] [--require-native] [--seconds N] [--model r|dt|rf|mlp|prop-dt|prop-rf|prop-mlp] [--window-ms MS]\n", argv[0]); return 2; }
-	int enforce = 0, require_native = 0, model_sel = 0; double seconds = 0; __u64 window_ms = 0;
-	for (int i = 5; i < argc; i++) {
-		if (!strcmp(argv[i], "--enforce")) enforce = 1;
+	if (argc == 3 && !strcmp(argv[1], "--cleanup-tc")) {
+		int rc = egress_clean_lease(argv[2]);
+		if (rc) fprintf(stderr, "cannot clean TC lease: %s\n", strerror(-rc));
+		return rc ? 2 : 0;
+	}
+	/* Standalone interface discovery CLI (for GUI setup wizard / operator pre-flight). */
+	if (argc >= 2 && !strcmp(argv[1], "--list-ifs")) {
+		int as_json = (argc >= 3 && !strcmp(argv[2], "--json"));
+		if (argc > 3 || (argc == 3 && !as_json)) { print_usage(argv[0]); return 2; }
+		struct netif_info list[LAPIS_MAX_NETIFS];
+		int count = discover_interfaces(list, LAPIS_MAX_NETIFS);
+		if (count < 0) { perror("getifaddrs"); return 1; }
+		char out[LAPIS_CTL_MAX_RESPONSE];
+		if (as_json) format_interfaces_json(out, sizeof(out), list, count, 0);
+		else format_interfaces_text(out, sizeof(out), list, count, 0);
+		fputs(out, stdout);
+		return 0;
+	}
+
+	int standby = (argc >= 4 && !strcmp(argv[2], "--standby"));
+	int host = (argc >= 5 && !strcmp(argv[2], "--host"));
+	int opt_start = standby ? 4 : 5;
+	if ((standby && argc < 4) || (!standby && argc < 5)) { print_usage(argv[0]); return 2; }
+	const char *obj_arg = argv[1];
+	const char *out_arg = standby ? NULL : host ? argv[3] : argv[2];
+	const char *in_arg  = standby || host ? NULL : argv[3];
+	const char *log_arg = standby ? argv[3] : argv[4];
+	const char *observer_cgroup = NULL;
+	const char *tc_lease = LAPIS_TC_LEASE;
+	const char *probe = NULL;
+	int force_clsact = 0;
+
+	int enforce = 0, require_native = 0, force_generic = 0, replace_log = 0, model_sel = -1; double seconds = 0; __u64 window_ms = 0;
+	snprintf(ctl_socket_path, sizeof(ctl_socket_path), "%s", LAPIS_CTL_DEFAULT_SOCKET);
+	snprintf(config_path, sizeof(config_path), "%s", LAPIS_CTL_DEFAULT_CONFIG);
+	snprintf(audit_path, sizeof(audit_path), "%s", LAPIS_CTL_DEFAULT_AUDIT);
+	pin_dir[0] = '\0';
+	for (int i = opt_start; i < argc; i++) {
+		if (!strcmp(argv[i], "--replace-log") || !strcmp(argv[i], "--append-log")) {
+			int choice = !strcmp(argv[i], "--append-log") ? -1 : 1;
+			if (replace_log && replace_log != choice) {
+				fprintf(stderr, "--replace-log and --append-log cannot be combined\n"); return 2;
+			}
+			replace_log = choice;
+		}
+		else if (!strcmp(argv[i], "--enforce")) enforce = 1;
 		else if (!strcmp(argv[i], "--require-native")) require_native = 1;
+		else if (!strcmp(argv[i], "--generic")) force_generic = 1;
+		else if (!strcmp(argv[i], "--tc-clsact")) force_clsact = 1;
+		else if (!strcmp(argv[i], "--tc-lease") && i + 1 < argc) tc_lease = argv[++i];
+		else if (!strcmp(argv[i], "--confirm-probe") && i + 1 < argc) probe = argv[++i];
+		else if ((standby || host) && !strcmp(argv[i], "--tcp-observer-cgroup") && i + 1 < argc)
+			observer_cgroup = argv[++i];
 		else if (!strcmp(argv[i], "--model") && i + 1 < argc) {
 			model_sel = parse_model_sel(argv[++i]);
-			if (model_sel < 0) { fprintf(stderr, "invalid --model (expected r|dt|rf|mlp|prop-dt|prop-rf|prop-mlp)\n"); return 2; }
+			if (model_sel < 0) { fprintf(stderr, "invalid --model (expected " LAPIS_MODEL_NAMES ")\n"); return 2; }
 		}
 		else if (!strcmp(argv[i], "--window-ms") && i + 1 < argc) {
 			char *end; errno = 0; unsigned long long w = strtoull(argv[++i], &end, 10);
@@ -172,113 +204,412 @@ int main(int argc, char **argv)
 			window_ms = (__u64)w;
 		}
 		else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) {
-   char *end; errno=0; seconds=strtod(argv[++i],&end);
-   if(errno || *end || !isfinite(seconds) || seconds<=0) { fprintf(stderr,"invalid --seconds\n"); return 2; }
-  } else { fprintf(stderr,"unknown/incomplete option: %s\n",argv[i]); return 2; }
+			char *end; errno = 0; seconds = strtod(argv[++i], &end);
+			if (errno || *end || !isfinite(seconds) || seconds <= 0) { fprintf(stderr, "invalid --seconds\n"); return 2; }
+		} else if (!strcmp(argv[i], "--control-socket") && i + 1 < argc) {
+			if (snprintf(ctl_socket_path, sizeof(ctl_socket_path), "%s", argv[++i]) >= (int)sizeof(ctl_socket_path)) { fprintf(stderr, "control socket path too long\n"); return 2; }
+		} else if (!strcmp(argv[i], "--control-user") && i + 1 < argc) {
+			struct passwd *pw = getpwnam(argv[++i]);
+			if (!pw || !pw->pw_uid || !pw->pw_gid) { fprintf(stderr, "invalid unprivileged control user\n"); return 2; }
+			webui_uid = pw->pw_uid;
+			webui_gid = pw->pw_gid;
+		} else if (!strcmp(argv[i], "--config") && i + 1 < argc) {
+			if (snprintf(config_path, sizeof(config_path), "%s", argv[++i]) >= (int)sizeof(config_path)) { fprintf(stderr, "config path too long\n"); return 2; }
+		} else if (!strcmp(argv[i], "--audit") && i + 1 < argc) {
+			if (snprintf(audit_path, sizeof(audit_path), "%s", argv[++i]) >= (int)sizeof(audit_path)) { fprintf(stderr, "audit path too long\n"); return 2; }
+		} else if (!strcmp(argv[i], "--pin-dir") && i + 1 < argc) {
+			const char *path = argv[++i];
+			if (!strcmp(path, "/sys/fs/bpf/lapis")) path = LAPIS_PIN_DIR;
+			if (snprintf(pin_dir, sizeof(pin_dir), "%s", path) >= (int)sizeof(pin_dir)) { fprintf(stderr, "pin dir path too long\n"); return 2; }
+		} else { fprintf(stderr, "unknown/incomplete option: %s\n", argv[i]); return 2; }
 	}
-	unsigned ifo = if_nametoindex(argv[2]), ifi = if_nametoindex(argv[3]);
-	if (!ifo || !ifi || ifo == ifi) { fprintf(stderr, "unknown or identical interfaces\n"); return 2; }
-	/* One fresh file per attachment: never mix runs or overwrite old evidence. */
-	log_file = fopen(argv[4], "wx");
-	if (!log_file) { perror("log"); return 2; }
-
+	char path_error[256];
+	if (validate_storage_paths(obj_arg, log_arg, tc_lease, path_error, sizeof(path_error))) {
+		fprintf(stderr, "%s\n", path_error);
+		return 2;
+	}
+	unsigned ifo = 0, ifi = 0;
+	if (confirm_probe_configure(probe)) { fprintf(stderr, "invalid --confirm-probe (expected IPV4:PORT)\n"); return 2; }
+	if (!standby) {
+		ifo = if_nametoindex(out_arg); ifi = in_arg ? if_nametoindex(in_arg) : 0;
+		if (!ifo || (!host && (!ifi || ifo == ifi))) { fprintf(stderr, "unknown or identical interfaces\n"); return 2; }
+		char why[256];
+		if (iface_check_ethernet(out_arg, why, sizeof(why)) || (in_arg && iface_check_ethernet(in_arg, why, sizeof(why)))) {
+			fprintf(stderr, "%s\n", why);
+			return 2;
+		}
+	}
 	libbpf_set_strict_mode(LIBBPF_STRICT_ALL);
-	struct bpf_object *o = bpf_object__open_file(argv[1], NULL);
-	if (libbpf_get_error(o) || bpf_object__load(o)) { fprintf(stderr, "load failed\n"); return 2; }
+	struct bpf_object *o = bpf_object__open_file(obj_arg, NULL);
+	if (libbpf_get_error(o)) { fprintf(stderr, "open failed\n"); return 2; }
+	if (!lapis_object_profile_matches(o)) {
+		fprintf(stderr, "incompatible BPF object; expected LAPIS profile %s\n", LAPIS_BUILD_PROFILE);
+		bpf_object__close(o);
+		return 2;
+	}
+	if (atexit(control_close)) {
+		fprintf(stderr, "cannot register control socket cleanup\n");
+		return 2;
+	}
+	if (control_claim()) {
+		fprintf(stderr, "control socket %s: %s\n", ctl_socket_path, strerror(errno));
+		return 2;
+	}
+	int config_lock = -1;
+	const char *const protected_paths[] = {log_arg, audit_path, tc_lease, obj_arg};
+	if (config_path[0] && (config_lock = claim_config_store(protected_paths,
+	                         sizeof(protected_paths) / sizeof(*protected_paths))) < 0) {
+		fprintf(stderr, "cannot claim configuration store: %s\n", strerror(errno));
+		return 2;
+	}
+	if (open_event_log(log_arg, standby, replace_log)) {
+		if (errno == EEXIST && !standby)
+			fprintf(stderr, "log exists; use --replace-log or choose a new log path: %s\n", log_arg);
+		else
+			perror("log");
+		return 2;
+	}
+
+	int pin_lock = -1;
+	if (pin_dir[0] && (pin_lock = claim_pin_dir(pin_dir)) < 0) {
+		fprintf(stderr, "cannot claim pin directory: %s\n", pin_dir);
+		return 2;
+	}
+	if (pin_dir[0] && !standby) {
+		char links[PATH_MAX];
+		struct stat st;
+		const char *foreign = host ? "inline_links/outside" : "links/xdp";
+		if (snprintf(links, sizeof(links), "%s/%s", pin_dir, foreign) >= (int)sizeof(links) ||
+		    !lstat(links, &st) || errno != ENOENT) {
+			fprintf(stderr, "recover pinned %s links before changing topology\n", host ? "Inline" : "Host");
+			return 2;
+		}
+	}
+	if (lapis_configure_tcx(o, force_clsact)) { bpf_object__close(o); return 2; }
+	egress_configure(o, tc_lease, force_clsact);
+	if (reuse_pinned_maps(o)) { fprintf(stderr, "cannot reuse pinned LAPIS maps\n"); bpf_object__close(o); return 2; }
+	if (bpf_object__load(o)) { fprintf(stderr, "load failed\n"); bpf_object__close(o); return 2; }
 	struct bpf_program *in_p = bpf_object__find_program_by_name(o, "lapis_in");
 	struct bpf_program *adm = bpf_object__find_program_by_name(o, "lapis_admin");
-	struct bpf_map *m_cfg = bpf_object__find_map_by_name(o, "cfg");
-	struct bpf_map *m_idx = bpf_object__find_map_by_name(o, "cfg_idx");
+	struct bpf_map *m_bundle = bpf_object__find_map_by_name(o, "bundle_outer");
+	struct bpf_map *m_tx = bpf_object__find_map_by_name(o, "tx_ctrl");
+	struct bpf_map *m_meta = bpf_object__find_map_by_name(o, "abi_meta");
 	struct bpf_map *m_glob = bpf_object__find_map_by_name(o, "glob_bud");
+	struct bpf_map *m_scope = bpf_object__find_map_by_name(o, "local_scope_map");
 	struct bpf_map *m_ts = bpf_object__find_map_by_name(o, "tstate");
 	struct bpf_map *m_ev = bpf_object__find_map_by_name(o, "events");
 	struct bpf_map *m_svc = bpf_object__find_map_by_name(o, "svc_policy");
-	if (!in_p || !adm || !m_cfg || !m_idx || !m_glob || !m_ts || !m_ev || !m_svc) { fprintf(stderr, "missing LAPIS entry points or maps\n"); return 2; }
+	struct bpf_map *m_blk = bpf_object__find_map_by_name(o, "blocked");
+	struct bpf_map *m_manual = bpf_object__find_map_by_name(o, "manual_blocks");
+	struct bpf_map *m_proof = bpf_object__find_map_by_name(o, "proof_bud");
+	struct bpf_map *m_unv = bpf_object__find_map_by_name(o, "unv_bud");
+	struct bpf_map *m_ver = bpf_object__find_map_by_name(o, "ver_bud");
+	struct bpf_map *m_pfx = bpf_object__find_map_by_name(o, "pfx_bud");
+	struct bpf_map *m_tcp_cps = bpf_object__find_map_by_name(o, "tcp_cps_tat");
+	struct bpf_map *m_ingress = bpf_object__find_map_by_name(o, "ingress_blocks");
+	struct bpf_map *m_prefix = bpf_object__find_map_by_name(o, "ingress_prefix");
+	struct bpf_map *m_multi = bpf_object__find_map_by_name(o, "ingress_multi");
+	struct bpf_map *m_v6blk = bpf_object__find_map_by_name(o, "v6_blocks");
+	struct bpf_map *m_ports = m_ingress ? m_ingress : bpf_object__find_map_by_name(o, "port_blocks");
+	struct bpf_map *m_mode = bpf_object__find_map_by_name(o, "mode_map");
+	if (!in_p || !adm || !m_bundle || !m_tx || !m_meta || !m_glob || !m_ts || !m_ev || !m_svc || !m_blk || !m_mode ||
+	    !m_scope || !m_manual || !m_multi || !m_proof || !m_unv || !m_ver || !m_pfx || !m_tcp_cps ||
+	    bpf_map__value_size(m_tx) != sizeof(struct lapis_tx_ctrl)) {
+		fprintf(stderr, "incompatible LAPIS object or configuration map; use the matching build\n"); bpf_object__close(o); return 2;
+	}
+	g_in_prog = in_p; g_adm_prog = adm; g_require_native = require_native; g_force_generic = force_generic;
 
 	int ncpu = libbpf_num_possible_cpus();
-	if (ncpu < 1 || ncpu > LAPIS_MAXCPU) { fprintf(stderr, "unsupported CPU count %d\n", ncpu); return 2; }
+	if (ncpu < 1 || ncpu > LAPIS_MAXCPU) { fprintf(stderr, "unsupported CPU count %d\n", ncpu); bpf_object__close(o); return 2; }
 	g_ncpu = ncpu;
 	struct bpf_map *m_verd = bpf_object__find_map_by_name(o, "verdict_cnt"), *m_why = bpf_object__find_map_by_name(o, "why_cnt");
-	if (!m_verd || !m_why) { fprintf(stderr, "missing verdict_cnt or why_cnt map (rebuild the object)\n"); return 2; }
+	if (!m_verd || !m_why) { fprintf(stderr, "missing verdict_cnt or why_cnt map (rebuild the object)\n"); bpf_object__close(o); return 2; }
 	verdict_fd = bpf_map__fd(m_verd); why_fd = bpf_map__fd(m_why);
-	struct lapis_cfg c; cfg_defaults(&c, ifo, ifi, (unsigned)ncpu);
-	if (!enforce) c.flags &= ~F_ENFORCE;
-	if (window_ms) { c.window_ns = window_ms * 1000000ULL; c.recip_sub = (16ULL << 32) / c.window_ns; }
-	for (int k = 0; k < C_N; k++) c.model_sel[k] = (__u8)model_sel;
- char cfg_err[160];
- if (cfg_check(&c, cfg_err, sizeof(cfg_err))) { fprintf(stderr, "invalid config: %s\n", cfg_err); return 2; }
- if (cfg_seed_secret(&c)) { perror("getrandom challenge key"); return 2; }
-	__u32 z = 0, zero_idx = 0;
-	for (__u32 i = 0; i < 2; i++) if (bpf_map_update_elem(bpf_map__fd(m_cfg), &i, &c, BPF_ANY)) { perror("cfg update"); return 2; }
-	if (bpf_map_update_elem(bpf_map__fd(m_idx), &z, &zero_idx, BPF_ANY)) { perror("cfg index"); return 2; }
+	/* Configuration precedence: compiled defaults (observe) < persisted config file < explicit CLI flags. */
+	struct lapis_cfg c, candidate, previous;
+	cfg_defaults(&c, ifo, ifi, (unsigned)ncpu);
+	c.topology = host ? TOPOLOGY_HOST : TOPOLOGY_INLINE;
+	c.flags &= ~F_ENFORCE;
+	memset(running_services, 0, sizeof(running_services));
+	memset(candidate_services, 0, sizeof(candidate_services));
+	memset(rollback_services, 0, sizeof(rollback_services));
+	int config_present = 0;
+	if (load_config(&c, &config_present)) { fprintf(stderr, "invalid or unreadable config: %s\n", config_path); bpf_object__close(o); return 2; }
+	char cfg_err[256];
+	(void)apply_startup_topology(&c, standby, host, ifo, ifi);
+	if (validate_config(&c, cfg_err, sizeof(cfg_err))) { fprintf(stderr, "invalid config: %s\n", cfg_err); bpf_object__close(o); return 2; }
+	if (config_present && !history_has_snapshot(revision)) {
+		struct rev_meta seed_meta = { .rev = revision, .parent_rev = running_parent_rev, .bundle_gen = bundle_gen };
+		snprintf(seed_meta.tree_id, sizeof(seed_meta.tree_id), "%s",
+		         running_tree_id[0] ? running_tree_id : "1");
+		snprintf(seed_meta.label, sizeof(seed_meta.label), "%s", running_label);
+		if (save_history_snapshot(&c, candidate_services, revision, &seed_meta))
+			fprintf(stderr, "warning: could not record revision history next to %s\n", config_path);
+	}
+	(void)apply_startup_flags(&c, enforce, window_ms, model_sel);
+	if (validate_config(&c, cfg_err, sizeof(cfg_err))) { fprintf(stderr, "invalid startup override: %s\n", cfg_err); bpf_object__close(o); return 2; }
+	if (cfg_seed_secret(&c)) { perror("getrandom challenge key"); bpf_object__close(o); return 2; }
+	candidate = c; previous = c; running_cfg = &c; candidate_cfg = &candidate; rollback_cfg = &previous;
+	bundle_fd = bpf_map__fd(m_bundle); tx_fd = bpf_map__fd(m_tx); meta_fd = bpf_map__fd(m_meta);
+	svc_fd = bpf_map__fd(m_svc);
+	ts_fd = bpf_map__fd(m_ts);
+	local_scope_fd = bpf_map__fd(m_scope);
+	policy_maps = (struct lapis_policy_maps){
+		.blocks = bpf_map__fd(m_blk), .proof = bpf_map__fd(m_proof),
+		.unverified = bpf_map__fd(m_unv), .verified = bpf_map__fd(m_ver), .prefix = bpf_map__fd(m_pfx),
+		.mode = bpf_map__fd(m_mode), .budgets = bpf_map__fd(m_glob), .ncpu = (unsigned)ncpu,
+		.tcp_cps = bpf_map__fd(m_tcp_cps),
+	};
+	port_blocks_fd = m_ports ? bpf_map__fd(m_ports) : -1;
+	manual_blocks_fd = bpf_map__fd(m_manual);
+	v6_blocks_fd = m_v6blk ? bpf_map__fd(m_v6blk) : -1;
+	prefix_blocks_fd = m_prefix ? bpf_map__fd(m_prefix) : -1;
+	multi_blocks_fd = bpf_map__fd(m_multi);
+	struct bpf_map *gate = bpf_object__find_map_by_name(o, "block_gate");
+	init_block_gate(gate ? bpf_map__fd(gate) : -1);
+	ingress_blocks_supported = m_ingress && port_blocks_fd >= 0;
 	__u16 udp_ports[16];
 	int n_udp = cfg_default_udp_ports(udp_ports, 16);
-	for (int i = 0; i < n_udp; i++) {
-		struct svc_key sk = { .ip = c.protected_ip, .port = udp_ports[i], .proto = 17 };
-		struct svc_ent sv = { .role = SVC_SERVER };
-		if (bpf_map_update_elem(bpf_map__fd(m_svc), &sk, &sv, BPF_ANY)) { perror("svc_policy update"); return 2; }
-	}
-
-	struct slice *buf = calloc(ncpu, sizeof(*buf));
-	if (!buf) { perror("calloc"); return 2; }
-	for (__u32 k = 0; k < C_N; k++)
-		for (__u32 lv = 0; lv < LV_N; lv++) {
-			const struct gcra_p *g = cfg_slice_param(&c, k, lv);
-			if (!g) continue;
-			for (int i = 0; i < ncpu; i++) slice_calc(&buf[i], g, SHARE_ONE / (unsigned)ncpu, SHARE_ONE);
-			__u32 idx = k * LV_N + lv;
-			if (bpf_map_update_elem(bpf_map__fd(m_glob), &idx, buf, BPF_ANY)) { perror("budget init"); free(buf); return 2; }
+	if (!config_present) {
+		for (int i = 0; i < n_udp; i++) {
+			struct svc_key sk = { .ip = c.protected_ip, .port = udp_ports[i], .proto = 17 };
+			set_service(candidate_services, &sk, SVC_SERVER);
 		}
-	free(buf);
-
-	signal(SIGINT, on_sig); signal(SIGTERM, on_sig);
-	unsigned flags[2] = { XDP_FLAGS_DRV_MODE, XDP_FLAGS_SKB_MODE }, ifs[2] = { ifo, ifi }, attached[2] = { 0, 0 };
-	int fd = bpf_program__fd(in_p);
-	if (run_admin(adm, 1)) { fprintf(stderr, "timer start failed\n"); return 2; }
-	for (int j = 0; j < 2; j++) {
-		int ok = 0;
-		for (int m = 0; m < (require_native ? 1 : 2) && !ok; m++)   /* --require-native: no generic fallback */
-			if (!bpf_xdp_attach((int)ifs[j], fd, flags[m] | XDP_FLAGS_UPDATE_IF_NOEXIST, NULL)) { ok = 1; attached[j] = flags[m]; }
-		if (!ok) {
-			fprintf(stderr, "xdp attach failed on ifindex %u (%s)\n", ifs[j], require_native ? "native mode required; check MTU/frags support" : "driver and generic mode");
-			detach_all(ifs, attached, fd);
+	}
+	memcpy(running_services, candidate_services, sizeof(running_services));
+	enum attach_mode requested_mode = require_native ? ATTACH_NATIVE : force_generic ? ATTACH_GENERIC : ATTACH_DEFAULT;
+	if (!standby) {
+		int rc = validate_pinned_pair_binding(out_arg, in_arg, requested_mode);
+		if (rc) {
+			fprintf(stderr, "cannot validate pinned interface binding: %s\n", strerror(-rc));
+			bpf_object__close(o); return 2;
+		}
+	}
+	if (init_generation(&c, running_services)) {
+		fprintf(stderr, "cannot initialize or recover LAPIS generation\n"); bpf_object__close(o); return 2;
+	}
+	candidate = previous = c;
+	if (reconcile_services(running_services) || pin_object(o)) {
+		fprintf(stderr, "cannot reconcile services or pin LAPIS object\n"); bpf_object__close(o); return 2;
+	}
+	/* Adopt the retained links before publishing flags that could supersede
+	 * an expired first-attach transaction and its passive fallback. */
+	int recovered = recover_startup_attachment(out_arg, in_arg, requested_mode);
+	if (recovered < 0) {
+		fprintf(stderr, "cannot recover pinned startup links: %s\n", strerror(-recovered));
+		bpf_object__close(o); return 2;
+	}
+	candidate = c;
+	int topology_changed = apply_startup_topology(&candidate, standby, host, ifo, ifi);
+	if (apply_startup_flags(&candidate, enforce, window_ms, model_sel) || topology_changed) {
+		if (validate_config(&candidate, cfg_err, sizeof(cfg_err))) {
+			fprintf(stderr, "invalid startup override on recovered generation: %s\n", cfg_err);
+			bpf_object__close(o); return 2;
+		}
+		if (commit_startup_override(&candidate)) {
+			fprintf(stderr, "cannot publish or persist startup override\n");
+			bpf_object__close(o); return 2;
+		}
+	}
+	candidate = previous = c;
+	memcpy(candidate_services, running_services, sizeof(candidate_services));
+	memcpy(rollback_services, running_services, sizeof(rollback_services));
+	candidate_generation = mono_ns();
+	int observer_link = -1;
+	if (observer_cgroup) {
+		observer_link = attach_tcp_observer(o, observer_cgroup, running_cfg->protected_ip);
+		if (observer_link < 0) {
+			perror("attach TCP observer");
+			bpf_object__close(o);
 			return 2;
 		}
 	}
 
+	/* POSIX sigaction(2) without SA_RESTART so SIGINT/SIGTERM/SIGHUP interrupt poll() immediately. */
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = on_sig;
+	sigemptyset(&sa.sa_mask);
+	(void)sigaction(SIGINT, &sa, NULL);
+	(void)sigaction(SIGTERM, &sa, NULL);
+	sa.sa_handler = on_hup;
+	(void)sigaction(SIGHUP, &sa, NULL);
+	sa.sa_handler = SIG_IGN;
+	(void)sigaction(SIGXFSZ, &sa, NULL);
 
-	fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"start\",\"out\":\"%s\",\"in\":\"%s\",\"enforce\":%d,\"cpus\":%d,"
-	              "\"counter_scope\":\"attachment_all_ingress\",\"xdp\":[\"%s\",\"%s\"]}\n", LAPIS_ABI, mono(), argv[2], argv[3], enforce, ncpu,
-	        attached[0] == XDP_FLAGS_DRV_MODE ? "native" : "generic", attached[1] == XDP_FLAGS_DRV_MODE ? "native" : "generic");
-	fflush(log_file);
+	if (!standby && !g_xdp_attached) {
+		if (attach_pair(out_arg, in_arg, ATTACH_DEFAULT, cfg_err, sizeof(cfg_err))) {
+			fprintf(stderr, "%s\n", cfg_err);
+			bpf_object__close(o);
+			return 2;
+		}
+	}
 
-	signal(SIGINT, on_sig); signal(SIGTERM, on_sig);
-	struct ring_buffer *rb = ring_buffer__new(bpf_map__fd(m_ev), on_event, NULL, NULL);
-	if (!rb) { fprintf(stderr, "ring buffer failed\n"); run_admin(adm, 2); detach_all(ifs, attached, fd); return 2; }
-	int runtime_error=0;
- double t0 = mono(), last_health = t0;
+	if (open_audit_log()) {
+		fprintf(stderr, "audit open failed: %s: %s\n", audit_path, strerror(errno));
+		(void)detach_pair();
+		bpf_object__close(o);
+		return 2;
+	}
+	if (control_open()) { perror("control socket"); fclose(audit_file); (void)detach_pair(); bpf_object__close(o); return 2; }
+	if (start_async_logs()) {
+		perror("log worker");
+		control_close();
+		fclose(audit_file); fclose(log_file);
+		(void)detach_pair(); bpf_object__close(o); return 2;
+	}
+	enable_async_confirmation();
+	enable_async_commits();
+	maintain_logs();
+	audit("start", g_xdp_attached ? "accepted" : "standby");
+
+	char start_boot_id[37];
+	read_start_boot_id(start_boot_id);
+	if (telemetry_begin_record(log_file)) {
+		if (g_xdp_attached) {
+			fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"out\":\"%s\",\"in\":\"%s\",\"enforce\":%d,\"cpus\":%d,"
+			              "\"counter_scope\":\"attachment_all_ingress\",\"xdp\":[\"%s\",\"%s\"]}\n", LAPIS_ABI, mono(), start_boot_id, g_ifnames[0], g_ifnames[1], !!(running_cfg->flags & F_ENFORCE), ncpu,
+			        g_attached_flags[0] == XDP_FLAGS_DRV_MODE ? "native" : "generic", g_attached_flags[1] == XDP_FLAGS_DRV_MODE ? "native" : "generic");
+		} else {
+			fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"standby\":true,\"enforce\":%d,\"cpus\":%d}\n",
+			        LAPIS_ABI, mono(), start_boot_id, !!(running_cfg->flags & F_ENFORCE), ncpu);
+		}
+		telemetry_flush(log_file);
+	}
+
+	unsigned events_remaining;
+	struct ring_buffer *rb = ring_buffer__new(bpf_map__fd(m_ev), bounded_event, &events_remaining, NULL);
+	if (!rb) {
+		fprintf(stderr, "ring buffer failed\n");
+		control_close();
+		int log_failed = stop_async_logs(2000);
+		(void)detach_pair(); bpf_object__close(o);
+		if (log_failed) _Exit(2);
+		return 2;
+	}
+	int rb_fd = ring_buffer__epoll_fd(rb);
+	if (!g_xdp_attached)
+		fprintf(stderr, "LAPIS ready in standby. Control socket: %s. Log: %s\n", ctl_socket_path, log_path);
+	int runtime_error = 0;
+	double t0 = mono(), last_health = t0;
+	double next_socket_check = t0 + 1.0;
+	double next_trial_sync = 0;
 	while (!stop_req) {
-		int poll_rc=ring_buffer__poll(rb, 200);
-  if (poll_rc<0 && poll_rc!=-EINTR) { runtime_error=1; break; }
-  if (ferror(log_file)) { runtime_error=1; break; }
+		if (reopen_req) {
+			reopen_req = 0;
+			reopen_logs();
+		}
+		maintain_logs();
+		double now = mono();
+		if (now >= next_socket_check) {
+			struct stat current;
+			if (lstat(ctl_socket_path, &current) && errno == ENOENT) {
+				if (control_open()) {
+					fprintf(stderr, "cannot restore control socket %s: %s\n", ctl_socket_path, strerror(errno));
+				} else {
+					audit("control-socket", "restored");
+					fprintf(stderr, "Restored control socket %s\n", ctl_socket_path);
+				}
+			}
+			next_socket_check = now + 1.0;
+		}
+		double wait_s = 0.2;
+		if (control_buffered()) wait_s = 0;
+		if (confirm_pending && confirm_deadline > 0 && now >= next_trial_sync) {
+			double rem = confirm_deadline - (double)boot_ns() / L_NS;
+			if (rem < wait_s) wait_s = rem > 0.0 ? rem : 0.0;
+		}
+		if (ctl_client >= 0 && ctl_client_deadline > 0.0) {
+			double rem = ctl_client_deadline - now;
+			if (rem < wait_s) wait_s = rem > 0.0 ? rem : 0.0;
+		}
+		if (seconds > 0) {
+			double rem = (t0 + seconds) - now;
+			if (rem < wait_s) wait_s = rem > 0.0 ? rem : 0.0;
+		}
+		int timeout_ms = (int)(wait_s * 1000.0);
+		if (timeout_ms < 1 && wait_s > 0.0) timeout_ms = 1;
+		struct pollfd pfds[3 + LAPIS_CONFIRM_POLL_MAX];
+		nfds_t nfds = 0;
+		pfds[nfds++] = (struct pollfd){ .fd = rb_fd, .events = POLLIN };
+		if (ctl_client >= 0) pfds[nfds++] = (struct pollfd){ .fd = ctl_client, .events = POLLIN };
+		else if (ctl_fd >= 0) pfds[nfds++] = (struct pollfd){ .fd = ctl_fd, .events = POLLIN };
+		int control_index = nfds == 2 ? 1 : -1;
+		int scope_index = -1, scope_monitor = local_scope_poll_fd();
+		if (scope_monitor >= 0) {
+			scope_index = nfds;
+			pfds[nfds++] = (struct pollfd){ .fd = scope_monitor, .events = POLLIN };
+		}
+		nfds_t probe_index = nfds;
+		nfds_t probe_fds = confirm_probe_poll_fds(pfds + probe_index);
+		nfds += probe_fds;
+		int prc = poll(pfds, nfds, timeout_ms);
+		if (prc < 0) {
+			if (errno == EINTR) continue;
+			runtime_error = 1; break;
+		}
+		if (pfds[0].revents & POLLIN) {
+			events_remaining = EVENT_BATCH;
+			int crc = ring_buffer__consume_n ? ring_buffer__consume_n(rb, EVENT_BATCH) : ring_buffer__consume(rb);
+			if (crc < 0 && crc != -EINTR && crc != -EAGAIN) { runtime_error = 1; break; }
+		}
+		local_scope_tick(scope_index >= 0 && (pfds[scope_index].revents & (POLLIN | POLLERR)));
+		confirm_probe_poll(pfds + probe_index, probe_fds);
+		control_expire_client();
+		if (control_buffered() || (control_index >= 0 && (pfds[control_index].revents & (POLLIN | POLLHUP | POLLERR))))
+			control_poll();
+		if (control_fault) { runtime_error = 1; break; }
+		ctl_peer_valid = 0;
+		sync_pending_commit();
+		if (confirm_pending && mono() >= next_trial_sync) {
+			if (sync_pending_trial()) {
+				audit("transaction", "reconciliation-failed");
+				next_trial_sync = mono() + 1.0;
+			} else {
+				next_trial_sync = 0;
+			}
+		}
+		if (!confirm_pending) next_trial_sync = 0;
+		release_retained_bundles(0);
 		if (seconds > 0 && mono() - t0 >= seconds) break;
-		if (mono() - last_health >= 5.0) { health(m_ts, enforce, 0, c.window_ns / 1e9); last_health = mono(); }
+		if (g_xdp_attached && mono() - last_health >= 5.0) {
+			health(m_ts, !!(running_cfg->flags & F_ENFORCE), 0, running_cfg->window_ns / 1e9);
+			last_health = mono();
+		}
 	}
 	/* Stop the producer before consuming its final queued events. The open
-  * window remains explicitly excluded; it is not a complete training sample. */
- if (run_admin(adm, 2)) runtime_error=1;
- detach_all(ifs, attached, fd);
- for (;;) {
-  int rc=ring_buffer__poll(rb, 0);
-  if (rc == -EINTR) continue;
-  if (rc < 0) runtime_error=1;
-  if (rc <= 0) break;
- }
- emit_verdict(0); /* final cumulative sample; epoch 0 means shutdown */
- health(m_ts, enforce, 0, c.window_ns / 1e9);
- ring_buffer__free(rb);
-	fprintf(log_file, "{\"t\":%.3f,\"ev\":\"stop\",\"window_events\":%llu,\"invalid\":%llu,\"blocks\":%llu,\"verdict_read_errors\":%llu,\"runtime_error\":%d,\"active_tail_excluded\":true}\n", mono(), n_window_events, n_invalid, n_blocks, verdict_errors, runtime_error);
-	if (fclose(log_file)) runtime_error=1;
+	 * window remains explicitly excluded; it is not a complete training sample. */
+	confirm_probe_stop();
+	if ((g_xdp_attached || egress_cleanup_pending()) && detach_pair()) {
+		runtime_error = 1;
+		if (g_xdp_attached) (void)run_admin(g_adm_prog, ADMIN_TIMER_STOP, NULL, 0);
+	}
+	if (observer_link >= 0) close(observer_link);
+	for (;;) {
+		int rc = ring_buffer__poll(rb, 0);
+		if (rc == -EINTR) continue;
+		if (rc < 0) runtime_error = 1;
+		if (rc <= 0) break;
+	}
+	emit_verdict(0); /* final cumulative sample; epoch 0 means shutdown */
+	health(m_ts, !!(running_cfg->flags & F_ENFORCE), 0, running_cfg->window_ns / 1e9);
+	ring_buffer__free(rb);
+	ctl_close_client();
+	control_close();
+	audit("stop", runtime_error ? "error" : "accepted");
+	int commit_failed = stop_commit_writer(2000);
+	int config_failed = stop_confirmation_writer(2000) || commit_failed;
+	if (config_failed) runtime_error = 1;
+	if (telemetry_begin_record(log_file))
+		fprintf(log_file, "{\"t\":%.3f,\"ev\":\"stop\",\"window_events\":%llu,\"invalid\":%llu,\"blocks\":%llu,\"verdict_read_errors\":%llu,\"runtime_error\":%d,\"active_tail_excluded\":true}\n", mono(), n_window_events, n_invalid, n_blocks, verdict_errors, runtime_error);
+	telemetry_flush(log_file);
+	int log_failed = stop_async_logs(2000);
+	if (log_failed) runtime_error = 1;
+	release_retained_bundles(1);
+	if (pin_lock >= 0) close(pin_lock);
+	/* Keep exclusive ownership until exit_group if a file worker may remain. */
+	if (config_lock >= 0 && !config_failed) close(config_lock);
 	bpf_object__close(o);
+	if (log_failed || config_failed) _Exit(1);
 	return runtime_error ? 1 : 0;
 }

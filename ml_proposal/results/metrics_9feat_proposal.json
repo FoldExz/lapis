@@ -1,82 +1,83 @@
 {
   "campaign_pcap_dataset": {
-    "dataset_name": "Live Campaign PCAPs (3071 windows)",
-    "total_windows": 3071,
-    "train_windows": 2437,
-    "test_windows": 634,
+    "dataset_name": "Live Campaign PCAPs (3607 windows)",
+    "total_windows": 3607,
+    "train_windows": 1802,
+    "test_windows": 1805,
+    "cv_splits": 5,
     "class_distribution": {
-      "Normal": 284,
-      "ARP Flood": 567,
-      "ICMP Flood": 348,
-      "SYN Flood": 692,
+      "Normal": 548,
+      "ARP Flood": 665,
+      "ICMP Flood": 422,
+      "SYN Flood": 792,
       "UDP Flood": 688,
       "DNS Amplification": 492
     },
     "cv_5fold_grouped": {
       "DT": {
-        "accuracy": 1.0,
-        "macro_precision": 1.0,
-        "macro_recall": 1.0,
-        "macro_f1": 1.0,
-        "fpr": 0.0,
-        "tnr": 1.0,
-        "adr": 1.0,
+        "accuracy": 0.958935,
+        "macro_precision": 0.963662,
+        "macro_recall": 0.954867,
+        "macro_f1": 0.957101,
+        "fpr": 0.226415,
+        "tnr": 0.773585,
+        "adr": 0.990891,
         "per_class_f1": {
-          "Normal": 1.0,
-          "ARP Flood": 1.0,
+          "Normal": 0.850622,
+          "ARP Flood": 0.896067,
           "ICMP Flood": 1.0,
           "SYN Flood": 1.0,
           "UDP Flood": 1.0,
-          "DNS Amplification": 1.0
+          "DNS Amplification": 0.995918
         }
       },
       "RF": {
-        "accuracy": 0.998769,
-        "macro_precision": 0.998528,
-        "macro_recall": 0.998168,
-        "macro_f1": 0.998347,
-        "fpr": 0.008772,
-        "tnr": 0.991228,
-        "adr": 0.999547,
+        "accuracy": 0.963929,
+        "macro_precision": 0.974296,
+        "macro_recall": 0.959399,
+        "macro_f1": 0.963989,
+        "fpr": 0.226415,
+        "tnr": 0.773585,
+        "adr": 0.996747,
         "per_class_f1": {
-          "Normal": 0.993407,
-          "ARP Flood": 0.996678,
+          "Normal": 0.866808,
+          "ARP Flood": 0.989442,
           "ICMP Flood": 1.0,
-          "SYN Flood": 1.0,
+          "SYN Flood": 0.931765,
           "UDP Flood": 1.0,
-          "DNS Amplification": 1.0
+          "DNS Amplification": 0.995918
         }
       },
       "MLP": {
-        "accuracy": 0.993435,
-        "macro_precision": 0.990804,
-        "macro_recall": 0.995062,
-        "macro_f1": 0.992837,
-        "fpr": 0.0,
-        "tnr": 1.0,
-        "adr": 0.992757,
+        "accuracy": 0.918979,
+        "macro_precision": 0.912879,
+        "macro_recall": 0.91588,
+        "macro_f1": 0.913263,
+        "fpr": 0.226415,
+        "tnr": 0.773585,
+        "adr": 0.944047,
         "per_class_f1": {
-          "Normal": 0.978541,
-          "ARP Flood": 0.992282,
-          "ICMP Flood": 1.0,
-          "SYN Flood": 0.992701,
-          "UDP Flood": 0.9935,
-          "DNS Amplification": 1.0
+          "Normal": 0.740072,
+          "ARP Flood": 0.918587,
+          "ICMP Flood": 0.892779,
+          "SYN Flood": 0.979381,
+          "UDP Flood": 0.973761,
+          "DNS Amplification": 0.975
         }
       }
     },
-    "temporal_holdout_20pct": {
+    "holdout": {
       "DT": {
-        "accuracy": 1.0,
-        "macro_precision": 1.0,
-        "macro_recall": 1.0,
-        "macro_f1": 1.0,
+        "accuracy": 0.997784,
+        "macro_precision": 0.997677,
+        "macro_recall": 0.998004,
+        "macro_f1": 0.997826,
         "fpr": 0.0,
         "tnr": 1.0,
-        "adr": 1.0,
+        "adr": 0.997372,
         "per_class_f1": {
-          "Normal": 1.0,
-          "ARP Flood": 1.0,
+          "Normal": 0.992982,
+          "ARP Flood": 0.993976,
           "ICMP Flood": 1.0,
           "SYN Flood": 1.0,
           "UDP Flood": 1.0,
@@ -84,16 +85,16 @@
         }
       },
       "RF": {
-        "accuracy": 0.998423,
-        "macro_precision": 0.998575,
-        "macro_recall": 0.997024,
-        "macro_f1": 0.997783,
-        "fpr": 0.017857,
-        "tnr": 0.982143,
-        "adr": 1.0,
+        "accuracy": 0.997784,
+        "macro_precision": 0.997677,
+        "macro_recall": 0.998004,
+        "macro_f1": 0.997826,
+        "fpr": 0.0,
+        "tnr": 1.0,
+        "adr": 0.997372,
         "per_class_f1": {
-          "Normal": 0.990991,
-          "ARP Flood": 0.995708,
+          "Normal": 0.992982,
+          "ARP Flood": 0.993976,
           "ICMP Flood": 1.0,
           "SYN Flood": 1.0,
           "UDP Flood": 1.0,
@@ -101,39 +102,39 @@
         }
       },
       "MLP": {
-        "accuracy": 0.988959,
-        "macro_precision": 0.981481,
-        "macro_recall": 0.989943,
-        "macro_f1": 0.985011,
+        "accuracy": 0.961219,
+        "macro_precision": 0.96695,
+        "macro_recall": 0.963063,
+        "macro_f1": 0.962621,
         "fpr": 0.0,
         "tnr": 1.0,
-        "adr": 0.987889,
+        "adr": 0.954008,
         "per_class_f1": {
-          "Normal": 0.941176,
-          "ARP Flood": 0.968889,
-          "ICMP Flood": 1.0,
-          "SYN Flood": 1.0,
-          "UDP Flood": 1.0,
-          "DNS Amplification": 1.0
+          "Normal": 0.889937,
+          "ARP Flood": 0.95625,
+          "ICMP Flood": 0.975369,
+          "SYN Flood": 0.982005,
+          "UDP Flood": 0.974203,
+          "DNS Amplification": 0.997963
         }
       }
     }
   },
   "campaign_pcap_cross_holdout": {
-    "split": "cross_campaign (test=runs-new-2002)",
-    "train_windows": 1540,
-    "test_windows": 1531,
+    "split": "cross_seed (test_seed=2002)",
+    "train_windows": 1802,
+    "test_windows": 1805,
     "DT": {
-      "accuracy": 1.0,
-      "macro_precision": 1.0,
-      "macro_recall": 1.0,
-      "macro_f1": 1.0,
+      "accuracy": 0.997784,
+      "macro_precision": 0.997677,
+      "macro_recall": 0.998004,
+      "macro_f1": 0.997826,
       "fpr": 0.0,
       "tnr": 1.0,
-      "adr": 1.0,
+      "adr": 0.997372,
       "per_class_f1": {
-        "Normal": 1.0,
-        "ARP Flood": 1.0,
+        "Normal": 0.992982,
+        "ARP Flood": 0.993976,
         "ICMP Flood": 1.0,
         "SYN Flood": 1.0,
         "UDP Flood": 1.0,
@@ -141,16 +142,16 @@
       }
     },
     "RF": {
-      "accuracy": 0.999347,
-      "macro_precision": 0.998851,
-      "macro_recall": 0.999415,
-      "macro_f1": 0.99913,
+      "accuracy": 0.997784,
+      "macro_precision": 0.997677,
+      "macro_recall": 0.998004,
+      "macro_f1": 0.997826,
       "fpr": 0.0,
       "tnr": 1.0,
-      "adr": 0.999279,
+      "adr": 0.997372,
       "per_class_f1": {
-        "Normal": 0.99654,
-        "ARP Flood": 0.998243,
+        "Normal": 0.992982,
+        "ARP Flood": 0.993976,
         "ICMP Flood": 1.0,
         "SYN Flood": 1.0,
         "UDP Flood": 1.0,
@@ -158,228 +159,65 @@
       }
     },
     "MLP": {
-      "accuracy": 0.98759,
-      "macro_precision": 0.980893,
-      "macro_recall": 0.99001,
-      "macro_f1": 0.984847,
+      "accuracy": 0.961219,
+      "macro_precision": 0.96695,
+      "macro_recall": 0.963063,
+      "macro_f1": 0.962621,
       "fpr": 0.0,
       "tnr": 1.0,
-      "adr": 0.986301,
+      "adr": 0.954008,
       "per_class_f1": {
-        "Normal": 0.941176,
-        "ARP Flood": 0.992958,
-        "ICMP Flood": 1.0,
-        "SYN Flood": 0.997101,
-        "UDP Flood": 0.981928,
-        "DNS Amplification": 0.995918
+        "Normal": 0.889937,
+        "ARP Flood": 0.95625,
+        "ICMP Flood": 0.975369,
+        "SYN Flood": 0.982005,
+        "UDP Flood": 0.974203,
+        "DNS Amplification": 0.997963
       }
     }
   },
   "exported_source": "campaign_testbed_only",
-  "academic_resource_dataset": {
-    "dataset_name": "CIC-DDoS2019 + TRex (academic_resource, per-IP)",
-    "total_windows": 187132,
-    "train_windows": 152137,
-    "test_windows": 34995,
-    "class_distribution": {
-      "Normal": 113018,
-      "ARP Flood": 36120,
-      "ICMP Flood": 35540,
-      "SYN Flood": 719,
-      "UDP Flood": 1131,
-      "DNS Amplification": 604
-    },
-    "cv_5fold_grouped": {
-      "DT": {
-        "accuracy": 0.999941,
-        "macro_precision": 0.999984,
-        "macro_recall": 0.999091,
-        "macro_f1": 0.999537,
-        "fpr": 0.0,
-        "tnr": 1.0,
-        "adr": 0.999848,
-        "per_class_f1": {
-          "Normal": 0.999952,
-          "ARP Flood": 0.999896,
-          "ICMP Flood": 1.0,
-          "SYN Flood": 1.0,
-          "UDP Flood": 0.999447,
-          "DNS Amplification": 0.997925
-        }
-      },
-      "RF": {
-        "accuracy": 0.999671,
-        "macro_precision": 0.998859,
-        "macro_recall": 0.998676,
-        "macro_f1": 0.998767,
-        "fpr": 1.1e-05,
-        "tnr": 0.999989,
-        "adr": 0.999173,
-        "per_class_f1": {
-          "Normal": 0.999747,
-          "ARP Flood": 0.999896,
-          "ICMP Flood": 0.999313,
-          "SYN Flood": 1.0,
-          "UDP Flood": 0.997788,
-          "DNS Amplification": 0.995859
-        }
-      },
-      "MLP": {
-        "accuracy": 0.999711,
-        "macro_precision": 0.993304,
-        "macro_recall": 0.998788,
-        "macro_f1": 0.995991,
-        "fpr": 0.000215,
-        "tnr": 0.999785,
-        "adr": 0.999595,
-        "per_class_f1": {
-          "Normal": 0.999763,
-          "ARP Flood": 1.0,
-          "ICMP Flood": 0.999648,
-          "SYN Flood": 1.0,
-          "UDP Flood": 0.998893,
-          "DNS Amplification": 0.977642
-        }
-      }
-    },
-    "temporal_holdout_20pct": {
-      "DT": {
-        "accuracy": 0.999714,
-        "macro_precision": 0.999799,
-        "macro_recall": 0.997822,
-        "macro_f1": 0.998807,
-        "fpr": 0.000397,
-        "tnr": 0.999603,
-        "adr": 0.999865,
-        "per_class_f1": {
-          "Normal": 0.999752,
-          "ARP Flood": 0.999448,
-          "ICMP Flood": 1.0,
-          "SYN Flood": 1.0,
-          "UDP Flood": 0.997792,
-          "DNS Amplification": 0.995851
-        }
-      },
-      "RF": {
-        "accuracy": 0.999714,
-        "macro_precision": 0.999799,
-        "macro_recall": 0.997822,
-        "macro_f1": 0.998807,
-        "fpr": 0.000397,
-        "tnr": 0.999603,
-        "adr": 0.999865,
-        "per_class_f1": {
-          "Normal": 0.999752,
-          "ARP Flood": 0.999448,
-          "ICMP Flood": 1.0,
-          "SYN Flood": 1.0,
-          "UDP Flood": 0.997792,
-          "DNS Amplification": 0.995851
-        }
-      },
-      "MLP": {
-        "accuracy": 0.999857,
-        "macro_precision": 0.997849,
-        "macro_recall": 0.995768,
-        "macro_f1": 0.996805,
-        "fpr": 5e-05,
-        "tnr": 0.99995,
-        "adr": 0.999731,
-        "per_class_f1": {
-          "Normal": 0.999901,
-          "ARP Flood": 1.0,
-          "ICMP Flood": 1.0,
-          "SYN Flood": 1.0,
-          "UDP Flood": 0.993377,
-          "DNS Amplification": 0.987552
-        }
-      }
-    }
-  },
-  "academic_to_campaign_cross_domain": {
-    "note": "Trained purely on academic_resource (per-IP CIC+TRex); tested on campaign testbed (window-wide)",
-    "test_windows": 3071,
-    "DT": {
-      "accuracy": 0.583523,
-      "macro_precision": 0.742652,
-      "macro_recall": 0.585563,
-      "macro_f1": 0.525518,
-      "fpr": 0.0,
-      "tnr": 1.0,
-      "adr": 0.541084,
-      "per_class_f1": {
-        "Normal": 0.425468,
-        "ARP Flood": 0.971895,
-        "ICMP Flood": 0.242424,
-        "SYN Flood": 0.976331,
-        "UDP Flood": 0.260652,
-        "DNS Amplification": 0.276339
-      }
-    },
-    "RF": {
-      "accuracy": 0.637903,
-      "macro_precision": 0.615041,
-      "macro_recall": 0.612759,
-      "macro_f1": 0.559831,
-      "fpr": 0.0,
-      "tnr": 1.0,
-      "adr": 0.601005,
-      "per_class_f1": {
-        "Normal": 0.376159,
-        "ARP Flood": 0.964384,
-        "ICMP Flood": 0.0,
-        "SYN Flood": 0.943511,
-        "UDP Flood": 0.717614,
-        "DNS Amplification": 0.35732
-      }
-    },
-    "MLP": {
-      "accuracy": 0.336373,
-      "macro_precision": 0.435817,
-      "macro_recall": 0.400778,
-      "macro_f1": 0.284623,
-      "fpr": 0.0,
-      "tnr": 1.0,
-      "adr": 0.268748,
-      "per_class_f1": {
-        "Normal": 0.288911,
-        "ARP Flood": 0.933208,
-        "ICMP Flood": 0.064725,
-        "SYN Flood": 0.0,
-        "UDP Flood": 0.005797,
-        "DNS Amplification": 0.415094
-      }
-    }
-  },
   "c_vs_python_parity": {
     "DT": {
-      "total": 3071,
+      "total": 3607,
       "mismatches": 0
     },
     "RF": {
-      "total": 3071,
+      "total": 3607,
       "mismatches": 0
     },
     "MLP": {
-      "total": 3071,
+      "total": 3607,
       "mismatches": 0
     }
   },
   "ebpf_verifier_certification": {
     "DT": {
       "bpf_compile_pass": true,
-      "verifier_pass": "SKIPPED_NO_SUDO",
-      "note": "BPF object compiled cleanly; run with passwordless sudo to execute bpftool prog load"
+      "verifier_pass": true,
+      "insns_processed": 559,
+      "insn_limit": 1000000,
+      "max_states_per_insn": 7,
+      "total_states": 62,
+      "peak_states": 57
     },
     "RF": {
       "bpf_compile_pass": true,
-      "verifier_pass": "SKIPPED_NO_SUDO",
-      "note": "BPF object compiled cleanly; run with passwordless sudo to execute bpftool prog load"
+      "verifier_pass": true,
+      "insns_processed": 115916,
+      "insn_limit": 1000000,
+      "max_states_per_insn": 17,
+      "total_states": 8548,
+      "peak_states": 359
     },
     "MLP": {
       "bpf_compile_pass": true,
-      "verifier_pass": "SKIPPED_NO_SUDO",
-      "note": "BPF object compiled cleanly; run with passwordless sudo to execute bpftool prog load"
+      "verifier_pass": true,
+      "insns_processed": 73092,
+      "insn_limit": 1000000,
+      "max_states_per_insn": 17,
+      "total_states": 2491,
+      "peak_states": 213
     }
   }
 }

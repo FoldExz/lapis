@@ -4,7 +4,7 @@
  * any window (landed in a bank after its SUM, or in a bank that SUM skipped), and does ts->valid notice?
  * Ground truth is the producers' own send counters. Packet time is fixed during this accounting-only stress test to avoid racing the mock test clock.
  * NOT a kernel/scheduling validation: threads here are preempted by the
- * host OS, which stands in for a vCPU stall; true simultaneous multi-core skew needs >1 core (see STATUS.md). */
+ * host OS, which stands in for a vCPU stall; true simultaneous multi-core skew needs >1 core. */
 #define SECURITY_HOST_NO_MAIN
 #include "security_host.c"
 #include <time.h>

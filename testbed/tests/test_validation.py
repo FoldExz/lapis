@@ -1,8 +1,9 @@
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
 """Offline regression checks; these tests never transmit packets."""
+from pathlib import Path as _Path
+import sys as _sys
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
 from pathlib import Path
 import sys
 import unittest

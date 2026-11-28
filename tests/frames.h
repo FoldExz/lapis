@@ -25,6 +25,28 @@ static int f_ip(struct frame *f, int o, __u32 src, __u32 dst, int proto, unsigne
 static void f_done(struct frame *f, int len) { f->n = len; p16(f->b, 14 + 2, len - 14); }
 static void f_pad(struct frame *f) { if (f->n < 60) { f->n = 60; } }
 
+static inline void f_vlan(struct frame *f, unsigned eth, unsigned vid)
+{
+	memmove(f->b + 16, f->b + 12, f->n - 12);
+	p16(f->b, 12, eth);
+	p16(f->b, 14, vid);
+	f->n += 4;
+}
+
+static inline void f_ipv6(struct frame *f, const __u8 *src, const __u8 *dst,
+                          unsigned next, unsigned hop, unsigned payload)
+{
+	f_eth(f, MAC_N2, MAC_N1, 0x86dd);
+	f->n = 54 + payload;
+	f->b[14] = 0x60;
+	p16(f->b, 18, payload);
+	f->b[20] = next;
+	f->b[21] = hop;
+	memcpy(f->b + 22, src, 16);
+	memcpy(f->b + 38, dst, 16);
+	if (next == 17 && payload >= 8) p16(f->b, 58, payload);
+}
+
 static void f_tcp(struct frame *f, __u32 s, __u32 d, int sp, int dp, unsigned flags, unsigned seq, unsigned ack,
 		  const unsigned char *smac)
 {
@@ -42,6 +64,23 @@ static void f_udp(struct frame *f, __u32 s, __u32 d, int sp, int dp, int paylen,
 	p16(f->b, o, sp); p16(f->b, o + 2, dp); p16(f->b, o + 4, 8 + paylen);
 	f_done(f, o + 8 + paylen);
 }
+
+static inline void f_dhcp_reply(struct frame *f, __u32 server, __u32 destination,
+                                const unsigned char *client)
+{
+	f_udp(f, server, destination, 67, 68, 244, MAC_N1);
+	unsigned char *bootp = f->b + 42;
+	bootp[0] = 2;
+	bootp[1] = 1;
+	bootp[2] = 6;
+	memcpy(bootp + 28, client, 6);
+	p32(bootp, 236, 0x63825363U);
+	bootp[240] = 53;
+	bootp[241] = 1;
+	bootp[242] = 2;
+	bootp[243] = 255;
+}
+
 static void f_icmp(struct frame *f, __u32 s, __u32 d, int type, int code, int id, const unsigned char *smac)
 {
 	int o = f_eth(f, MAC_N2, smac, 0x0800);

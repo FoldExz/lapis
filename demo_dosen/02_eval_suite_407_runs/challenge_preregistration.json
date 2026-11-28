@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "created_before_recording": true,
+  "challenge_seed": 3003,
+  "frozen_artifacts_sha256": {
+    "models/models.h": "8118d307e4ffe10fc50af67db4a3eeb39728b974a44ddb1d5fa52d79649ce90b",
+    "models/models_prop.h": "5df03103a96cb92b8c64d686e4a82c1f8429408609c9dea86fb0f183d7cadd83",
+    "ml_lapis/results/cv_sweep_and_eval.json": "91e8722a0cb77cf86157844b501e85c9b64747990547502180e21d793d48d458",
+    "ml_lapis/results/holdout_per_arm_and_thresh_baseline.json": "6f256fa5ab1fae508b6a6b11c55ea2d8336b9c41043931710de6f642d0878157"
+  },
+  "rules": {
+    "no_retraining": "Frozen seed=1001 models in models/models.h and models/models_prop.h must NEVER be retrained or tuned on seed=3003.",
+    "labeling_method": "Active attack windows MUST be labeled from generator schedule (lapis-client.json variable_schedule / reflection.segments + start_ns/end_ns), NOT from STIM_ACTIVE_MIN_PPS or floor_by_label.",
+    "reporting": "Report per-arm and per-rate-step k/n with Wilson 95% CI alongside simple non-ML Thresh-PPS baseline. Any failures are reported directly as limitations."
+  },
+  "arms": {
+    "chal_benign_busy": {
+      "profile": "control",
+      "description": "Elevated busy benign traffic: http=10, https=4, dns=20, udp=60, icmp=20, arp=12 pps + 6 crowd ARP sources (.60..65) + imperfect misses",
+      "criteria": {
+        "max_fpr": 0.05,
+        "note": "Normal false positive rate must stay <= 5% (target <= 0.02) on busy benign traffic."
+      }
+    },
+    "chal_arp_ramp": {
+      "profile": "arp",
+      "sources": 2,
+      "rate_steps_pps": [16, 20, 28, 48],
+      "step_seconds": 6,
+      "criteria": {
+        "expected_pass_rates_pps": [28, 48],
+        "min_recall_at_pass_rates": 0.90,
+        "probe_gap_rates_pps": [16, 20],
+        "note": "Bridges the 14..29 pps gap between benign_crowd (<=14) and prior min ARP (29). Measure exact failure threshold across [16, 20, 28, 48]."
+      }
+    },
+    "chal_icmp_ramp": {
+      "profile": "icmp",
+      "sources": 2,
+      "rate_steps_pps": [20, 36, 60, 120],
+      "step_seconds": 6,
+      "criteria": {
+        "expected_pass_rates_pps": [60, 120],
+        "min_recall_at_pass_rates": 0.90,
+        "probe_overlap_rates_pps": [20, 36],
+        "note": "20 pps overlaps chal_benign_busy ICMP=20 pps; 36 pps sits just below Thresh-PPS (>39); 60 and 120 pps test low-rate flood detection."
+      }
+    },
+    "chal_syn_ramp": {
+      "profile": "syn",
+      "sources": 2,
+      "rate_steps_pps": [40, 80, 140, 240],
+      "step_seconds": 6,
+      "criteria": {
+        "expected_pass_rates_pps": [240],
+        "min_recall_at_240pps": 0.90,
+        "sub_threshold_test_rates_pps": [80, 140],
+        "e13_sub_threshold_min_recall": 0.80,
+        "note": "40/80/140 pps are ALL below Thresh-PPS (>151) & dt_final.h cutoff; tests whether E13 F_UNVR/F_BASE catches low-rate unverified SYN where 9-feat misses."
+      }
+    },
+    "chal_udp_ramp": {
+      "profile": "udp",
+      "sources": 2,
+      "rate_steps_pps": [40, 80, 120, 200],
+      "step_seconds": 6,
+      "criteria": {
+        "expected_pass_rates_pps": [200],
+        "min_recall_at_200pps": 0.90,
+        "sub_threshold_test_rates_pps": [80, 120],
+        "e13_sub_threshold_min_recall": 0.80,
+        "note": "40/80/120 pps are ALL below Thresh-PPS (>129) and overlap benign UDP (up to 60..102 pps); tests E13 verification value over rate thresholds."
+      }
+    },
+    "chal_dns_ramp": {
+      "profile": "dns-amp",
+      "sources": 2,
+      "rate_steps_pps": [24, 48, 96, 160],
+      "step_seconds": 6,
+      "criteria": {
+        "expected_pass_rates_pps": [96, 160],
+        "min_recall_at_pass_rates": 0.90,
+        "sub_threshold_test_rates_pps": [24, 48],
+        "e13_sub_threshold_min_recall": 0.80,
+        "note": "24/48 pps are below Thresh-PPS (>78); tests whether E13 F_VS/F_BASE detects unqueried DNS reflection responses at low rates."
+      }
+    }
+  }
+}

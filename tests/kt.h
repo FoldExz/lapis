@@ -13,7 +13,10 @@
 #include <bpf/bpf.h>
 #include "lapis.h"
 #include "lapis_cfg.h"
+#include "lapis_bundle.h"
+#include "lapis_ml_defaults.h"
 #include "lapis_parse.h"
+#include "lapis_load.h"
 
 #define OUT_IF 11
 #define IN_IF  12
@@ -26,9 +29,12 @@ static int g_fail, g_pass;
 /* ------------------------------------------------------------------ environment */
 struct env {
 	struct bpf_object *o;
-	int pfd, m_cfg, m_idx, m_epoch, m_now, m_if, m_why, m_pcb, m_glob, m_btag, m_ss, m_hll;
-	int m_verified, m_blocked, m_svc, m_mode, m_arp, m_hs, m_flow, m_dnsq, m_assoc, m_echo, m_io, m_events;
+	int pfd, admin_fd, m_bundle, m_tx, m_epoch, m_now, m_if, m_why, m_pcb, m_glob, m_btag, m_ss, m_hll;
+	int m_verified, m_svc, m_mode, m_arp, m_hs, m_flow, m_dnsq, m_assoc, m_echo, m_io, m_events;
+	struct lapis_policy_maps policy;
 	int ncpu;
+	__u32 slot;
+	__u64 gen;
 	struct lapis_cfg cfg;
 };
 static int mapfd(struct bpf_object *o, const char *n) { struct bpf_map *m = bpf_object__find_map_by_name(o, n); return m ? bpf_map__fd(m) : -1; }
@@ -36,18 +42,40 @@ static int prn(enum libbpf_print_level l, const char *f, va_list a) { if (l == L
 
 static void env_cfg_write(struct env *e)
 {
-	for (__u32 i = 0; i < 2; i++) bpf_map_update_elem(e->m_cfg, &i, &e->cfg, BPF_ANY);
-	__u32 z = 0, idx = 0;
-	bpf_map_update_elem(e->m_idx, &z, &idx, BPF_ANY);
+	struct lapis_gen_bundle b = {
+		.gen_id = ++e->gen, .schema_hash = LAPIS_SCHEMA_HASH, .cfg = e->cfg, .ml = lapis_default_ml,
+	};
+	cfg_prepare_slices(&b.cfg);
+	int rc = lapis_bundle_publish_confirmed(e->m_bundle, e->m_tx, e->admin_fd, &e->policy, &b);
+	if (rc) { fprintf(stderr, "bundle publication: %s\n", strerror(-rc)); exit(2); }
+	struct lapis_tx_ctrl tx;
+	if (lapis_tx_read(e->m_tx, &tx)) {
+		perror("fixture policy slot");
+		exit(2);
+	}
+	e->slot = tx.cur_slot;
+	int state_fd = mapfd(e->o, "tstate");
+	__u32 zero = 0;
+	struct tstate ts;
+	if (!bpf_map_lookup_elem(state_fd, &zero, &ts)) {
+		/* Individual fixtures can start directly at DECIDE without rotating. */
+		ts.window_gen_id = e->gen;
+		ts.policy_slot = e->slot;
+		bpf_map_update_elem(state_fd, &zero, &ts, BPF_ANY);
+	}
 }
 static void env_slices(struct env *e)
 {
 	struct slice *v = calloc(e->ncpu, sizeof(*v));
 	for (int k = 0; k < C_N; k++) {
-		const struct gcra_p *g[LV_N] = { &e->cfg.l3[k], &e->cfg.l4[k], &e->cfg.dns_unm, &e->cfg.icmp_err, &e->cfg.icmp_unpaired, &e->cfg.chal, &e->cfg.chal };
 		for (int lv = 0; lv < LV_N; lv++) {
-			for (int c = 0; c < e->ncpu; c++) slice_calc(&v[c], g[lv], 1, 1);   /* single-CPU model: the pinned CPU gets the whole budget */
-			__u32 key = k * LV_N + lv;
+			const struct gcra_p *g = cfg_slice_param(&e->cfg, k, lv);
+			if (!g) continue;
+			for (int c = 0; c < e->ncpu; c++) {
+				slice_calc(&v[c], g, 1, 1);
+				v[c].gen_id = e->gen;
+			}   /* single-CPU model: the pinned CPU gets the whole budget */
+			__u32 key = (e->slot * C_N + k) * LV_N + lv;
 			bpf_map_update_elem(e->m_glob, &key, v, BPF_ANY);
 		}
 	}
@@ -64,17 +92,28 @@ static struct env *env_new(const char *obj, unsigned flags_or, unsigned flags_cl
 	struct rlimit lim = { RLIM_INFINITY, RLIM_INFINITY }; setrlimit(RLIMIT_MEMLOCK, &lim);
 	libbpf_set_print(prn);
 	e->o = bpf_object__open_file(obj, NULL);
-	if (libbpf_get_error(e->o) || bpf_object__load(e->o)) { fprintf(stderr, "object load failed\n"); exit(2); }
+	if (libbpf_get_error(e->o) || lapis_configure_tcx(e->o, 0) || bpf_object__load(e->o)) {
+		fprintf(stderr, "object load failed\n"); exit(2);
+	}
 	e->pfd = bpf_program__fd(bpf_object__find_program_by_name(e->o, "lapis_in"));
-	e->m_cfg = mapfd(e->o, "cfg"); e->m_idx = mapfd(e->o, "cfg_idx"); e->m_epoch = mapfd(e->o, "epoch");
+	e->admin_fd = bpf_program__fd(bpf_object__find_program_by_name(e->o, "lapis_admin"));
+	e->m_bundle = mapfd(e->o, "bundle_outer"); e->m_tx = mapfd(e->o, "tx_ctrl"); e->m_epoch = mapfd(e->o, "epoch");
 	e->m_now = mapfd(e->o, "test_now"); e->m_if = mapfd(e->o, "test_if"); e->m_why = mapfd(e->o, "why_cnt");
 	e->m_pcb = mapfd(e->o, "pcb"); e->m_glob = mapfd(e->o, "glob_bud"); e->m_btag = mapfd(e->o, "btag");
 	e->m_ss = mapfd(e->o, "ss"); e->m_hll = mapfd(e->o, "hll");
-	e->m_verified = mapfd(e->o, "verified"); e->m_blocked = mapfd(e->o, "blocked"); e->m_svc = mapfd(e->o, "svc_policy");
+	e->m_verified = mapfd(e->o, "verified"); e->m_svc = mapfd(e->o, "svc_policy");
+	e->policy = (struct lapis_policy_maps){
+		.blocks = mapfd(e->o, "blocked"), .proof = mapfd(e->o, "proof_bud"),
+		.unverified = mapfd(e->o, "unv_bud"), .verified = mapfd(e->o, "ver_bud"),
+		.prefix = mapfd(e->o, "pfx_bud"),
+		.mode = mapfd(e->o, "mode_map"), .budgets = e->m_glob,
+		.tcp_cps = mapfd(e->o, "tcp_cps_tat"),
+	};
 	e->m_mode = mapfd(e->o, "mode_map"); e->m_arp = mapfd(e->o, "arp_mac"); e->m_hs = mapfd(e->o, "tcp_hs"); e->m_flow = mapfd(e->o, "tcp_flow");
 	e->m_dnsq = mapfd(e->o, "dns_q"); e->m_assoc = mapfd(e->o, "udp_assoc"); e->m_echo = mapfd(e->o, "icmp_echo");
 	e->m_io = mapfd(e->o, "test_io"); e->m_events = mapfd(e->o, "events");
 	e->ncpu = libbpf_num_possible_cpus();
+	e->policy.ncpu = (unsigned)e->ncpu;
 	cfg_defaults(&e->cfg, OUT_IF, IN_IF, 1);
 	e->cfg.secret[0][0] = 0x0706050403020100ULL;
 	e->cfg.secret[0][1] = 0x0f0e0d0c0b0a0908ULL; /* deterministic TEST key only */
@@ -84,6 +123,7 @@ static struct env *env_new(const char *obj, unsigned flags_or, unsigned flags_cl
 		struct svc_key k = { .ip = e->cfg.protected_ip, .port = port, .proto = 17 };
 		struct svc_ent v = { .role = SVC_SERVER };
 		bpf_map_update_elem(e->m_svc, &k, &v, BPF_ANY);
+		cfg_add_service(&e->cfg, &k, v.role);
 	}
 	env_cfg_write(e); env_slices(e); env_epoch(e, 1, 0);
 	return e;
@@ -129,9 +169,11 @@ static struct pc_bank pcb_sum(struct env *e, int bank)
 	if (!bpf_map_lookup_elem(e->m_pcb, &b, v))
 		for (int c = 0; c < e->ncpu; c++) {
 			s.off_total += v[c].off_total;
+			s.hs_ack_matched += v[c].hs_ack_matched;
 			for (int k = 0; k < C_N; k++) {
 				s.off_pkts[k] += v[c].off_pkts[k]; s.off_bytes[k] += v[c].off_bytes[k];
 				s.off_unver[k] += v[c].off_unver[k]; s.try_[k] += v[c].try_[k]; s.ok_[k] += v[c].ok_[k];
+				s.off_ver[k] += v[c].off_ver[k]; s.pass_ver[k] += v[c].pass_ver[k];
 				s.drops[k] += v[c].drops[k]; s.l4hit[k] += v[c].l4hit[k];
 			}
 		}

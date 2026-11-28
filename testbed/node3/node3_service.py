@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
 """Node3 victim-side services for the LAPIS lab, with per-peer counters and kernel TCP/UDP telemetry.
 
 Serves what the benign probes in benign/probes.py expect:
@@ -32,8 +28,10 @@ import struct
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from labutil import read_proc_loadavg, read_proc_meminfo, read_proc_stat, read_proc_tree_stats, save
+import env as _env  # noqa: E402
+from labutil import read_proc_loadavg, read_proc_meminfo, read_proc_stat, read_proc_tcp_mib, read_proc_tree_stats, read_proc_udp_drops, save
 
 MAX_PEERS = 4096
 TARGET_SO_RCVBUF = 4 * 1024 * 1024
@@ -89,35 +87,12 @@ def dns_reply(data, address):
 
 def kernel_udp_drops(port):
     """Sum the 'drops' column of /proc/net/udp for sockets bound to this local port."""
-    total = 0
-    try:
-        for line in Path("/proc/net/udp").read_text().splitlines()[1:]:
-            cols = line.split()
-            if int(cols[1].rsplit(":", 1)[1], 16) == port:
-                total += int(cols[-1])
-    except (OSError, ValueError, IndexError):
-        return None
-    return total
+    return read_proc_udp_drops(port, default=None)
 
 
 def kernel_tcp_stats():
     """Read key victim-side TCP MIB counters from /proc/net/snmp and /proc/net/netstat (RFC 4987 / RFC 9411)."""
-    wanted = (
-        "ActiveOpens", "PassiveOpens", "AttemptFails", "EstabResets", "CurrEstab",
-        "InSegs", "OutSegs", "RetransSegs", "InErrs", "OutRsts",
-        "ListenOverflows", "ListenDrops", "SyncookiesSent", "SyncookiesRecv", "SyncookiesFailed",
-    )
-    out = {}
-    for proc_file, prefix in (("/proc/net/snmp", "Tcp:"), ("/proc/net/netstat", "TcpExt:")):
-        try:
-            lines = [l.split() for l in Path(proc_file).read_text().splitlines() if l.startswith(prefix)]
-            if len(lines) >= 2 and len(lines[0]) == len(lines[1]):
-                for k, v in zip(lines[0][1:], lines[1][1:]):
-                    if k in wanted:
-                        out[k] = int(v)
-        except (OSError, ValueError):
-            pass
-    return out
+    return read_proc_tcp_mib()
 
 
 def tune_udp_socket(transport, target_bytes=TARGET_SO_RCVBUF):
@@ -199,9 +174,12 @@ class UdpService(asyncio.DatagramProtocol):
 
 
 async def http_client(reader, writer, name, counters):
-    peer = writer.get_extra_info("peername")[0]
-    counters.add(name, peer, connections=1)
+    peer = "unknown"
     try:
+        peer_info = writer.get_extra_info("peername")
+        if peer_info:
+            peer = peer_info[0]
+        counters.add(name, peer, connections=1)
         for _ in range(32):
             try:
                 head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
@@ -341,13 +319,14 @@ def main(argv=None):
     if not (default_cert and default_key and Path(default_cert).is_file() and Path(default_key).is_file()):
         default_cert = default_key = None
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--bind", default="192.168.20.3")
-    p.add_argument("--state", default="/run/lapis-node3.json")
-    p.add_argument("--echo-ports", type=int, nargs="+", default=list(ECHO_PORTS))
-    p.add_argument("--dns-port", type=int, default=53)
+    p.add_argument("--bind", default=_env.get_env("LAPIS_PROTECTED_IP", "192.168.20.3"))
+    p.add_argument("--state", default=_env.get_env("LAPIS_NODE3_STATE", "/run/lapis-node3.json"))
+    p.add_argument("--echo-ports", type=int, nargs="+",
+                   default=[int(port) for port in _env.get_env_list("LAPIS_UDP_ECHO_PORTS", [str(x) for x in ECHO_PORTS])])
+    p.add_argument("--dns-port", type=int, default=_env.get_env_int("LAPIS_DNS_PORT", 53))
     p.add_argument("--no-dns", action="store_true", help="do not start the DNS responder")
-    p.add_argument("--http-port", type=int, default=8080)
-    p.add_argument("--https-port", type=int, default=8443)
+    p.add_argument("--http-port", type=int, default=_env.get_env_int("LAPIS_HTTP_PORT", 8080))
+    p.add_argument("--https-port", type=int, default=_env.get_env_int("LAPIS_HTTPS_PORT", 8443))
     p.add_argument("--cert", default=default_cert)
     p.add_argument("--key", default=default_key)
     p.add_argument("--stop", action="store_true", help="stop existing node3_service.py instances and exit")

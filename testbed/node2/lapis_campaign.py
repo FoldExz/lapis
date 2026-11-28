@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
-"""LAPIS ABI 8 campaign-plan builder, JSONL evidence validator, and E13 dataset extractor.
+"""LAPIS ABI 10 campaign-plan builder, JSONL evidence validator, and E13 dataset extractor.
 
 `plan` writes a declarative 36-job campaign plan (executed live via `lapis_controller.py`);
 `verify-log`, `counter-delta`, and `extract-dataset` operate on JSONL evidence from `user/lapis_run.c`.
@@ -19,12 +15,17 @@ Standards, Kernel & Enterprise Firewall Grounding:
    (`d_drop` = XDP_DROP, `d_pass` = XDP_PASS, `d_tx` = XDP_TX challenge).
 3. RFC 5452 (DNS forgery resistance):
    Its Section 9.1 requires matching response/query addresses, port, transaction ID, name, class, and type.
-   ABI 8 matches the canonical 132-byte question (`struct dnsq_key`) and consumes entries atomically via CAS.
-4. ML Anti-Artifact Dataset Extraction (Rancangan Section 7.6, Spesifikasi Section 10.1 & E-KONTRAK.md):
+   ABI 8+ matches the canonical 132-byte question (`struct dnsq_key`) and consumes entries atomically via CAS.
+4. ML Anti-Artifact Dataset Extraction (see `docs/ARSITEKTUR-DUAL-MODE-DAN-ADAPTIVE-ML.md`):
    Extracts `enc[0..12]` per class, excludes boundary transition windows at phase edges, supports both
    `observe` (default) and `enforce` (closed-loop) extraction modes (`--mode observe|enforce|any`), and
    supports optional ablation of generator-sensitive features (`F_SZMODE` idx 9 and `F_BURST` idx 10).
 """
+from pathlib import Path as _Path
+import sys as _sys
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
 import argparse
 from collections import defaultdict
 import csv
@@ -33,10 +34,11 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import multi_lab as suite
+import attack_profiles as suite
 
 CLS_NAMES = ("arp", "icmp", "tcp", "udp", "dns")
-SUPPORTED_ABIS = (7, 8)  # historical ABI 7 evidence remains readable; do not mix ABIs within one run
+SUPPORTED_ABIS = (7, 8, 10)
+SCOPED_COUNTER_ABIS = (8, 10)
 PROFILE_TO_CLS = {
     "control": None,
     "arp": 0,
@@ -53,8 +55,8 @@ FEAT_NAMES = (
 )
 
 
-def parse_lapis_jsonl(jsonl_path):
-    """Parse and fail closed on incomplete or internally inconsistent ABI 7/8 logs."""
+def parse_lapis_jsonl(jsonl_path, *, include_action_records=False):
+    """Parse supported telemetry and reject incomplete or internally inconsistent runs."""
     path = Path(jsonl_path)
     windows = []
     verdicts = []
@@ -173,12 +175,16 @@ def parse_lapis_jsonl(jsonl_path):
             for record in kernel_records
         )
     )
-    if abi == 8:
+    if abi in SCOPED_COUNTER_ABIS:
         health_ok = health_ok and all(
             type(h.get(key)) is int and h[key] == 0
             for h in healths for key in ("event_drops", "state_update_failures")
         )
         start_valid = start_valid and start_rec.get("counter_scope") == "attachment_all_ingress"
+    health_ok = health_ok and all(
+        type(h.get(key, 0)) is int and h.get(key, 0) == 0
+        for h in healths for key in ("log_write_errors", "audit_write_errors", "log_dropped_records", "audit_dropped_records")
+    )
     stop_valid = (
         stop_rec is not None
         and stop_rec.get("active_tail_excluded") is True
@@ -190,7 +196,7 @@ def parse_lapis_jsonl(jsonl_path):
     evidence_valid = (event_order_valid and start_valid and abi_events_valid and stop_valid and native_xdp
                       and verdict_conserved and no_unexpected_redirect and health_ok)
 
-    return {
+    result = {
         "abi": abi,
         "native_xdp": native_xdp,
         "enforce": bool(enforce_value) if start_valid else None,
@@ -224,6 +230,9 @@ def parse_lapis_jsonl(jsonl_path):
         "block_events": len(blocks),
         "windows": valid_windows,
     }
+    if include_action_records:
+        result.update(mode_records=modes, block_records=blocks)
+    return result
 
 
 def verdict_delta(jsonl_path, first, last):
@@ -244,12 +253,12 @@ def extract_dataset_from_runs(runs_manifest, out_csv, out_json=None, ablate_gene
                               boundary_pad_ns=0, mode="observe"):
     """Build a labeled Evidence Vector E dataset (13 model features enc[0..12]) from LAPIS runs.
 
-    Follows E-KONTRAK.md, Rancangan Section 7.6, and Spesifikasi Section 10.1:
+    Follows the E13 pre-action feature contract (`docs/ARSITEKTUR-DUAL-MODE-DAN-ADAPTIVE-ML.md`):
     - Uses `enc[0..12]` (u16 integer features) emitted directly by the kernel in `EV_WINDOW`.
     - Enforces `enc[F_VS] == 0` for `C_TCP` and `enc[F_DROP] == 0`.
     - Excludes windows straddling or touching attack start/stop boundaries (`s_ns - pad <= boundary <= e_ns + pad`).
-    - `mode="observe"` (default) enforces observe-only logs; `mode="enforce"` enforces closed-loop enforce logs
-      (Spesifikasi 10.1); `mode="any"` accepts either and records `enforce` and `mode_at_window` per row.
+    - `mode="observe"` (default) enforces observe-only logs; `mode="enforce"` enforces closed-loop enforce logs;
+      `mode="any"` accepts either and records `enforce` and `mode_at_window` per row.
     """
     if type(boundary_pad_ns) is not int or boundary_pad_ns < 0:
         raise ValueError("boundary_pad_ns must be a non-negative integer")
@@ -305,6 +314,9 @@ def extract_dataset_from_runs(runs_manifest, out_csv, out_json=None, ablate_gene
             if (type(s_ns) is not int or type(e_ns) is not int or e_ns <= s_ns
                     or any(w.get("start_ns") != s_ns or w.get("end_ns") != e_ns for w in w_list)):
                 raise ValueError(f"{run_id}: epoch {ep} windows are not synchronized")
+            if any(w.get("sketch_factor", 1) != 1 or w.get("sketch_history_sampled", 0) != 0 or
+                   w.get("sketch_history_invalid", 0) != 0 for w in w_list):
+                continue  # Training consumes complete E13 sketches and one complete predecessor.
 
             if profile == "control" or attack_start_ns is None or attack_end_ns is None:
                 in_attack = False
@@ -325,7 +337,7 @@ def extract_dataset_from_runs(runs_manifest, out_csv, out_json=None, ablate_gene
                 if (not isinstance(enc_all, list) or len(enc_all) != 16
                         or any(type(value) is not int or not 0 <= value <= 65535 for value in enc_all)
                         or enc_all[13:] != [0, 0, 0]):
-                    raise ValueError(f"{run_id}: epoch {ep} class {cls_id} has an invalid ABI 7/8 enc vector")
+                    raise ValueError(f"{run_id}: epoch {ep} class {cls_id} has an invalid encoded feature vector")
                 if (not isinstance(raw, list) or len(raw) != 14
                         or any(type(value) is not int or value < 0 for value in raw)):
                     raise ValueError(f"{run_id}: epoch {ep} class {cls_id} has an invalid raw vector")
@@ -336,7 +348,7 @@ def extract_dataset_from_runs(runs_manifest, out_csv, out_json=None, ablate_gene
                         continue
                 enc = list(enc_all[:13])
                 if cls_id == 2:
-                    enc[3] = 0  # E-KONTRAK rule 2: TCP F_VS is always 0 in model input
+                    enc[3] = 0  # Pre-action contract: TCP F_VS is always 0 in model input
                 if ablate_generator_features:
                     enc[9] = 0   # F_SZMODE
                     enc[10] = 0  # F_BURST
@@ -543,7 +555,7 @@ def main():
     p_ds.add_argument("--ablate-generator-features", action="store_true",
                       help="Zero F_SZMODE (idx 9) and F_BURST (idx 10) to prevent generator artifact overfitting")
 
-    p_plan = sub.add_parser("plan", help="Generate a LAPIS ABI 8 campaign plan JSON (including extended arms)")
+    p_plan = sub.add_parser("plan", help="Generate a LAPIS ABI 10 campaign plan JSON (including extended arms)")
     p_plan.add_argument("--seed", type=int, default=1001)
     p_plan.add_argument("--enforce", action="store_true")
     p_plan.add_argument("--model", choices=("r", "dt", "rf", "mlp", "prop-dt", "prop-rf", "prop-mlp"), default=None,
@@ -591,13 +603,13 @@ def main():
                 include_extended=True,
                 include_supplemental=args.include_supplemental,
             )
-        plan_obj = {"abi": 8, "seed": args.seed, "enforce": args.enforce, "jobs": jobs}
+        plan_obj = {"abi": 10, "seed": args.seed, "enforce": args.enforce, "jobs": jobs}
         if args.model:
             plan_obj["model"] = args.model
         if args.window_ms is not None:
             plan_obj["window_ms"] = args.window_ms
         args.out.write_text(json.dumps(plan_obj, indent=2) + "\n")
-        print(f"Wrote {len(jobs)} LAPIS ABI 8 jobs to {args.out}")
+        print(f"Wrote {len(jobs)} LAPIS ABI 10 jobs to {args.out}")
         return 0
 
 

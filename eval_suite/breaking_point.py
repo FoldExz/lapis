@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import time
@@ -18,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 import env  # noqa: E402
 import lapis_controller as lc  # noqa: E402
-from labutil import read_host_metrics, read_proc_tree_stats, save  # noqa: E402
+from labutil import read_host_metrics, read_proc_softnet, read_proc_tree_stats, save  # noqa: E402
 from eval_suite import baselines  # noqa: E402
 
 
@@ -34,17 +35,7 @@ def _read_iface_stats(iface):
 
 
 def _read_softnet():
-    proc = drop = squeeze = 0
-    try:
-        for line in Path("/proc/net/softnet_stat").read_text().splitlines():
-            cols = line.split()
-            if len(cols) >= 3:
-                proc += int(cols[0], 16)
-                drop += int(cols[1], 16)
-                squeeze += int(cols[2], 16)
-    except OSError:
-        pass
-    return {"processed": proc, "dropped": drop, "time_squeeze": squeeze}
+    return read_proc_softnet() or {"processed": 0, "dropped": 0, "time_squeeze": 0}
 
 
 def _cpu_delta_pct(a, b):
@@ -62,12 +53,37 @@ def _mem_used_pct(m):
 
 
 def _node3_snapshot(runner, node3_ssh, state_path="/run/lapis-node3.json"):
-    runner.run(["ssh", "-o", "BatchMode=yes", node3_ssh, "sudo -n pkill -USR1 -f node3_service.py || true"], timeout=8)
+    runner.run(["ssh", "-o", "BatchMode=yes", "--", node3_ssh, "sudo -n pkill -USR1 -f node3_service.py || true"], timeout=8)
     time.sleep(0.15)
-    r = runner.run(["ssh", "-o", "BatchMode=yes", node3_ssh, f"cat {state_path}"], timeout=8)
+    r = runner.run(["ssh", "-o", "BatchMode=yes", "--", node3_ssh, f"cat {shlex.quote(state_path)}"], timeout=8)
     if r.returncode != 0 or not r.stdout.strip():
         return None
     return json.loads(r.stdout)
+
+
+def _stop_proc(runner, proc):
+    if proc is None or proc.poll() is not None:
+        return
+    pid = getattr(proc, "pid", None)
+    try:
+        proc.terminate()
+    except PermissionError:
+        if isinstance(pid, int) and pid > 0:
+            runner.run(["sudo", "-n", "pkill", "-TERM", "-P", str(pid)], timeout=10)
+            runner.run(["sudo", "-n", "kill", "-TERM", str(pid)], timeout=10)
+    try:
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except PermissionError:
+            if isinstance(pid, int) and pid > 0:
+                runner.run(["sudo", "-n", "pkill", "-KILL", "-P", str(pid)], timeout=10)
+                runner.run(["sudo", "-n", "kill", "-KILL", str(pid)], timeout=10)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 @contextmanager
@@ -76,7 +92,8 @@ def _activate_defense(engine, run_dir, outside_if, inside_if, runner, lapis_obj,
         yield None, None
         return
     if engine.startswith("lapis-"):
-        model = engine[len("lapis-"):]
+        is_generic = "generic-" in engine
+        model = engine.replace("lapis-generic-", "").replace("lapis-", "")
         if model == "observe":
             model = "r"
         log_path = Path(run_dir) / "lapis-events.jsonl"
@@ -85,6 +102,8 @@ def _activate_defense(engine, run_dir, outside_if, inside_if, runner, lapis_obj,
             "sudo", "-n", lapis_run, lapis_obj, outside_if, inside_if, str(log_path),
             "--enforce", "--model", model, "--seconds", str(int(seconds + 5)),
         ]
+        if is_generic:
+            cmd.append("--generic")
         stderr_path = Path(run_dir) / "lapis-stderr.txt"
         proc = runner.popen(cmd, stderr_path=stderr_path)
         pstats = None
@@ -103,11 +122,7 @@ def _activate_defense(engine, run_dir, outside_if, inside_if, runner, lapis_obj,
         finally:
             if pstats:
                 save(Path(run_dir) / "engine-proc.json", pstats)
-            if proc.poll() is None:
-                try:
-                    proc.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    pass
+            _stop_proc(runner, proc)
         return
 
     with baselines.activate_baseline(
@@ -149,23 +164,39 @@ def _parse_lapis_jsonl(log_path):
 
 def _summarize_benign(benign_json):
     if not benign_json or not Path(benign_json).exists():
-        return {"min_sr_pct": None, "max_p95_ms": None, "per_proto": {}}
+        return {"min_sr_pct": None, "max_p95_ms": None, "max_p99_ms": None, "per_proto": {}}
     d = json.loads(Path(benign_json).read_text())
     protos = d.get("protocols") or {}
     per_proto = {}
-    min_sr = 100.0
+    srs = []
     max_p95 = 0.0
+    max_p99 = None
     for pname, info in protos.items():
         dur = (info or {}).get("during") or {}
         req = int(dur.get("requested") or 0)
         succ = int((dur.get("outcomes") or {}).get("success") or 0)
-        sr = round(100.0 * succ / req, 1) if req else 100.0
+        sr = round(100.0 * succ / req, 1) if req > 0 else None
         p95 = dur.get("p95_success_ms")
-        min_sr = min(min_sr, sr)
+        p99 = dur.get("p99_success_ms")
+        if sr is not None:
+            srs.append(sr)
         if p95 is not None:
             max_p95 = max(max_p95, float(p95))
-        per_proto[pname] = {"success": succ, "requested": req, "sr_pct": sr, "p95_ms": round(float(p95), 2) if p95 is not None else None}
-    return {"min_sr_pct": min_sr, "max_p95_ms": round(max_p95, 2), "per_proto": per_proto}
+        if p99 is not None:
+            max_p99 = float(p99) if max_p99 is None else max(max_p99, float(p99))
+        per_proto[pname] = {
+            "success": succ,
+            "requested": req,
+            "sr_pct": sr,
+            "p95_ms": round(float(p95), 2) if p95 is not None else None,
+            "p99_ms": round(float(p99), 2) if p99 is not None else None,
+        }
+    return {
+        "min_sr_pct": min(srs) if srs else None,
+        "max_p95_ms": round(max_p95, 2) if srs else None,
+        "max_p99_ms": round(max_p99, 2) if max_p99 is not None else None,
+        "per_proto": per_proto,
+    }
 
 
 def run_one(cfg, engine, profile, target_pps, seconds, runs_dir, with_benign=True):
@@ -182,7 +213,7 @@ def run_one(cfg, engine, profile, target_pps, seconds, runs_dir, with_benign=Tru
     remote_dir = cfg["remote_dir"]
 
     # Clean old state between steps (note: ssh to node1, local recover best-effort)
-    runner.run(["ssh", "-o", "BatchMode=yes", node1_ssh, "sudo -n ip neigh flush all || true"], timeout=8)
+    runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh, "sudo -n ip neigh flush all || true"], timeout=8)
     time.sleep(2.0)
 
     n3_before = _node3_snapshot(runner, node3_ssh, cfg["node3_state"])
@@ -191,26 +222,29 @@ def run_one(cfg, engine, profile, target_pps, seconds, runs_dir, with_benign=Tru
     remote_ben_out = f"/tmp/bp-benign-out-{run_id}.json"
     remote_blast_out = f"/tmp/bp-blast-out-{run_id}.json"
     if with_benign:
-        bjob = {"id": run_id, "arm": "control", "profile": "control", "phase_seconds": int(seconds), "benign_pattern": "burst", "benign_scale": 1, "benign_sources": 8}
+        benign_job = {"id": run_id, "arm": "control", "profile": "control", "phase_seconds": int(seconds), "benign_pattern": "burst", "benign_scale": 1, "benign_sources": 8}
         local_job = run_dir / "benign-job.json"
-        save(local_job, bjob)
+        save(local_job, benign_job)
         runner.put(node1_ssh, local_job, remote_job)
 
     timeseries = []
     with _activate_defense(engine, run_dir, outside_if, inside_if, runner, cfg["lapis_obj"], cfg["lapis_run"], seconds) as (_, lapis_log):
         # Launch concurrent blast + optional benign on Node 1
-        blast_cmd = [
-            "ssh", "-o", "BatchMode=yes", node1_ssh,
-            f"sudo -n python3 {remote_dir}/burst_sender.py --iface {cfg['node1_iface']} --dst-mac {cfg['dst_mac']} "
-            f"--profile {profile} --pps {int(target_pps)} --seconds {float(seconds)} --isolated-confirmed --out {remote_blast_out}",
-        ]
+        blast_remote = shlex.join([
+            "sudo", "-n", "python3", f"{remote_dir}/burst_sender.py",
+            "--iface", cfg["node1_iface"], "--dst-mac", cfg["dst_mac"],
+            "--profile", profile, "--pps", str(int(target_pps)), "--seconds", str(float(seconds)),
+            "--isolated-confirmed", "--out", remote_blast_out,
+        ])
+        blast_cmd = ["ssh", "-o", "BatchMode=yes", "--", node1_ssh, blast_remote]
         p_blast = subprocess.Popen(blast_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         p_ben = None
         if with_benign:
-            ben_cmd = [
-                "ssh", "-o", "BatchMode=yes", node1_ssh,
-                f"sudo -n python3 {remote_dir}/node1_gen.py benign --job {remote_job} --out {remote_ben_out} --isolated-confirmed",
-            ]
+            ben_remote = shlex.join([
+                "sudo", "-n", "python3", f"{remote_dir}/node1_gen.py", "benign",
+                "--job", remote_job, "--out", remote_ben_out, "--isolated-confirmed",
+            ])
+            ben_cmd = ["ssh", "-o", "BatchMode=yes", "--", node1_ssh, ben_remote]
             p_ben = subprocess.Popen(ben_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
         # Sample 1 Hz historical telemetry on Node 2 while burst runs (zero pcap)
@@ -219,38 +253,49 @@ def run_one(cfg, engine, profile, target_pps, seconds, runs_dir, with_benign=Tru
         prev_in = _read_iface_stats(inside_if)
         prev_sn = _read_softnet()
         t0 = time.monotonic()
+        prev_mono = t0
         t_stop = t0 + seconds + 1.0
         sec_idx = 0
-        while time.monotonic() < t_stop:
-            if p_blast.poll() is not None and (p_ben is None or p_ben.poll() is not None):
-                break
-            time.sleep(1.0)
-            sec_idx += 1
-            cur_h = read_host_metrics()
-            cur_out = _read_iface_stats(outside_if)
-            cur_in = _read_iface_stats(inside_if)
-            cur_sn = _read_softnet()
-            cd = _cpu_delta_pct(prev_h["cpu"], cur_h["cpu"])
-            rec = {
-                "t_s": sec_idx,
-                "n2_cpu_pct": cd["cpu_pct"],
-                "n2_softirq_pct": cd["softirq_pct"],
-                "n2_steal_pct": cd["steal_pct"],
-                "n2_mem_pct": _mem_used_pct(cur_h["mem"]),
-                "outside_rx_pps": cur_out["rx_packets"] - prev_out["rx_packets"],
-                "outside_rx_drop_s": cur_out["rx_dropped"] - prev_out["rx_dropped"],
-                "outside_rx_miss_s": cur_out["rx_missed_errors"] - prev_out["rx_missed_errors"],
-                "inside_tx_pps": cur_in["tx_packets"] - prev_in["tx_packets"],
-                "softnet_proc_s": cur_sn["processed"] - prev_sn["processed"],
-                "softnet_drop_s": cur_sn["dropped"] - prev_sn["dropped"],
-                "softnet_squeeze_s": cur_sn["time_squeeze"] - prev_sn["time_squeeze"],
-            }
-            timeseries.append(rec)
-            prev_h, prev_out, prev_in, prev_sn = cur_h, cur_out, cur_in, cur_sn
+        try:
+            while time.monotonic() < t_stop:
+                if p_blast.poll() is not None and (p_ben is None or p_ben.poll() is not None):
+                    break
+                time.sleep(1.0)
+                cur_mono = time.monotonic()
+                dt = max(1e-3, cur_mono - prev_mono)
+                sec_idx += 1
+                cur_h = read_host_metrics()
+                cur_out = _read_iface_stats(outside_if)
+                cur_in = _read_iface_stats(inside_if)
+                cur_sn = _read_softnet()
+                cd = _cpu_delta_pct(prev_h["cpu"], cur_h["cpu"])
+                rec = {
+                    "t_s": sec_idx,
+                    "n2_cpu_pct": cd["cpu_pct"],
+                    "n2_softirq_pct": cd["softirq_pct"],
+                    "n2_steal_pct": cd["steal_pct"],
+                    "n2_mem_pct": _mem_used_pct(cur_h["mem"]),
+                    "outside_rx_pps": round((cur_out["rx_packets"] - prev_out["rx_packets"]) / dt, 1),
+                    "outside_rx_drop_s": cur_out["rx_dropped"] - prev_out["rx_dropped"],
+                    "outside_rx_miss_s": cur_out["rx_missed_errors"] - prev_out["rx_missed_errors"],
+                    "inside_tx_pps": round((cur_in["tx_packets"] - prev_in["tx_packets"]) / dt, 1),
+                    "softnet_proc_s": cur_sn["processed"] - prev_sn["processed"],
+                    "softnet_drop_s": cur_sn["dropped"] - prev_sn["dropped"],
+                    "softnet_squeeze_s": cur_sn["time_squeeze"] - prev_sn["time_squeeze"],
+                }
+                timeseries.append(rec)
+                prev_h, prev_out, prev_in, prev_sn, prev_mono = cur_h, cur_out, cur_in, cur_sn, cur_mono
 
-        blast_out, blast_err = p_blast.communicate(timeout=20)
-        if p_ben is not None:
-            p_ben.communicate(timeout=20)
+            p_blast.communicate(timeout=20)
+            if p_ben is not None:
+                p_ben.communicate(timeout=20)
+        finally:
+            for p in (p_blast, p_ben):
+                if p is not None and p.poll() is None:
+                    p.terminate()
+            if (p_blast.poll() is None) or (p_ben is not None and p_ben.poll() is None):
+                runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
+                            "sudo -n pkill -TERM -f burst_sender.py || true; sudo -n pkill -TERM -f node1_gen.py || true"], timeout=8)
 
     n3_after = _node3_snapshot(runner, node3_ssh, cfg["node3_state"])
     with (run_dir / "timeseries.jsonl").open("w") as f:
@@ -347,18 +392,18 @@ def main():
     p.add_argument("--seconds", type=float, default=15.0)
     p.add_argument("--no-benign", action="store_true")
     p.add_argument("--resume", action="store_true")
-    p.add_argument("--runs-dir", type=Path, default=Path("/home/fxz/lapis/eval_results/eval_breaking_point"))
+    p.add_argument("--runs-dir", type=Path, default=ROOT / "eval_results" / "eval_breaking_point")
     p.add_argument("--isolated-confirmed", action="store_true")
     args = p.parse_args()
     if os.geteuid() == 0:
         raise SystemExit(
-            "Do NOT run with `sudo python3` (root lacks fxz SSH keys to Node 1/3 and creates root-owned files). "
-            "Run `sudo -v && python3 ...` as normal user `fxz` instead."
+            "Do NOT run with `sudo python3` (root lacks SSH keys to Node 1/3 and creates root-owned files). "
+            "Run `sudo -v && python3 ...` as a normal unprivileged user instead."
         )
     if not args.isolated_confirmed:
         raise SystemExit("Refusing to run without --isolated-confirmed")
 
-    lock_f = open("/tmp/lapis_breaking_point.lock", "w")
+    lock_f = open("/tmp/lapis_breaking_point.lock", "a")
     try:
         fcntl.flock(lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

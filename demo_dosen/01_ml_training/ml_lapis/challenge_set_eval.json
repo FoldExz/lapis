@@ -1,0 +1,4721 @@
+{
+  "preregistration_sha256": "4f0cfb1e4dac3444524a10002ee475825b612625c359e07656754d5ccce7bae1",
+  "frozen_artifacts_sha256": {
+    "models/models.h": "8118d307e4ffe10fc50af67db4a3eeb39728b974a44ddb1d5fa52d79649ce90b",
+    "models/models_prop.h": "5df03103a96cb92b8c64d686e4a82c1f8429408609c9dea86fb0f183d7cadd83",
+    "ml_lapis/results/cv_sweep_and_eval.json": "91e8722a0cb77cf86157844b501e85c9b64747990547502180e21d793d48d458",
+    "ml_lapis/results/holdout_per_arm_and_thresh_baseline.json": "6f256fa5ab1fae508b6a6b11c55ea2d8336b9c41043931710de6f642d0878157"
+  },
+  "window_counts": {
+    "chal_arp_ramp": {
+      "9feat_total": 26,
+      "9feat_pos": 24,
+      "9feat_neg": 2,
+      "9feat_by_step_pps": {
+        "16": 6,
+        "20": 6,
+        "28": 6,
+        "48": 6
+      },
+      "e13_target_cls_total": 26,
+      "e13_pos": 24,
+      "e13_neg": 2,
+      "e13_by_step_pps": {
+        "16": 6,
+        "20": 6,
+        "28": 6,
+        "48": 6
+      }
+    },
+    "chal_benign_busy": {
+      "9feat_total": 31,
+      "9feat_pos": 0,
+      "9feat_neg": 31,
+      "9feat_by_step_pps": {},
+      "e13_target_cls_total": 195,
+      "e13_pos": 0,
+      "e13_neg": 195,
+      "e13_by_step_pps": {}
+    },
+    "chal_dns_ramp": {
+      "9feat_total": 27,
+      "9feat_pos": 25,
+      "9feat_neg": 2,
+      "9feat_by_step_pps": {
+        "24": 6,
+        "48": 7,
+        "96": 6,
+        "160": 6
+      },
+      "e13_target_cls_total": 28,
+      "e13_pos": 26,
+      "e13_neg": 2,
+      "e13_by_step_pps": {
+        "24": 6,
+        "48": 7,
+        "96": 6,
+        "160": 7
+      }
+    },
+    "chal_icmp_ramp": {
+      "9feat_total": 26,
+      "9feat_pos": 24,
+      "9feat_neg": 2,
+      "9feat_by_step_pps": {
+        "20": 6,
+        "36": 6,
+        "60": 6,
+        "120": 6
+      },
+      "e13_target_cls_total": 26,
+      "e13_pos": 24,
+      "e13_neg": 2,
+      "e13_by_step_pps": {
+        "20": 6,
+        "36": 6,
+        "60": 6,
+        "120": 6
+      }
+    },
+    "chal_syn_ramp": {
+      "9feat_total": 26,
+      "9feat_pos": 24,
+      "9feat_neg": 2,
+      "9feat_by_step_pps": {
+        "40": 6,
+        "80": 6,
+        "140": 6,
+        "240": 6
+      },
+      "e13_target_cls_total": 26,
+      "e13_pos": 24,
+      "e13_neg": 2,
+      "e13_by_step_pps": {
+        "40": 6,
+        "80": 6,
+        "140": 6,
+        "240": 6
+      }
+    },
+    "chal_udp_ramp": {
+      "9feat_total": 26,
+      "9feat_pos": 24,
+      "9feat_neg": 2,
+      "9feat_by_step_pps": {
+        "40": 6,
+        "80": 6,
+        "120": 6,
+        "200": 6
+      },
+      "e13_target_cls_total": 26,
+      "e13_pos": 24,
+      "e13_neg": 2,
+      "e13_by_step_pps": {
+        "40": 6,
+        "80": 6,
+        "120": 6,
+        "200": 6
+      }
+    }
+  },
+  "proposal_9feat_c": {
+    "chal_arp_ramp": {
+      "n_total": 26,
+      "calm_fpr": {
+        "Thresh-PPS": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "DT": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "RF": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "MLP": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        }
+      },
+      "overall_attack_recall": {
+        "Thresh-PPS": {
+          "exact_cls": {
+            "k": 20,
+            "n": 24,
+            "rate": 0.833333,
+            "wilson95": [
+              0.641469,
+              0.933213
+            ]
+          },
+          "binary_atk": {
+            "k": 20,
+            "n": 24,
+            "rate": 0.833333,
+            "wilson95": [
+              0.641469,
+              0.933213
+            ]
+          }
+        },
+        "DT": {
+          "exact_cls": {
+            "k": 12,
+            "n": 24,
+            "rate": 0.5,
+            "wilson95": [
+              0.314274,
+              0.685726
+            ]
+          },
+          "binary_atk": {
+            "k": 12,
+            "n": 24,
+            "rate": 0.5,
+            "wilson95": [
+              0.314274,
+              0.685726
+            ]
+          }
+        },
+        "RF": {
+          "exact_cls": {
+            "k": 12,
+            "n": 24,
+            "rate": 0.5,
+            "wilson95": [
+              0.314274,
+              0.685726
+            ]
+          },
+          "binary_atk": {
+            "k": 12,
+            "n": 24,
+            "rate": 0.5,
+            "wilson95": [
+              0.314274,
+              0.685726
+            ]
+          }
+        },
+        "MLP": {
+          "exact_cls": {
+            "k": 0,
+            "n": 24,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.137976
+            ]
+          },
+          "binary_atk": {
+            "k": 0,
+            "n": 24,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.137976
+            ]
+          }
+        }
+      },
+      "by_rate_step_pps": {
+        "16": {
+          "n": 6,
+          "mean_pkt_rate": 122.7,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 2,
+                "n": 6,
+                "rate": 0.333333,
+                "wilson95": [
+                  0.096771,
+                  0.700007
+                ]
+              },
+              "binary_atk": {
+                "k": 2,
+                "n": 6,
+                "rate": 0.333333,
+                "wilson95": [
+                  0.096771,
+                  0.700007
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        },
+        "20": {
+          "n": 6,
+          "mean_pkt_rate": 130.7,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        },
+        "28": {
+          "n": 6,
+          "mean_pkt_rate": 134.2,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        },
+        "48": {
+          "n": 6,
+          "mean_pkt_rate": 149.0,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "chal_benign_busy": {
+      "n_total": 31,
+      "fpr": {
+        "Thresh-PPS": {
+          "fp": 1,
+          "n": 31,
+          "rate": 0.032258,
+          "wilson95": [
+            0.005717,
+            0.161941
+          ]
+        },
+        "DT": {
+          "fp": 0,
+          "n": 31,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.110255
+          ]
+        },
+        "RF": {
+          "fp": 0,
+          "n": 31,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.110255
+          ]
+        },
+        "MLP": {
+          "fp": 0,
+          "n": 31,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.110255
+          ]
+        }
+      }
+    },
+    "chal_dns_ramp": {
+      "n_total": 27,
+      "calm_fpr": {
+        "Thresh-PPS": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "DT": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "RF": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "MLP": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        }
+      },
+      "overall_attack_recall": {
+        "Thresh-PPS": {
+          "exact_cls": {
+            "k": 12,
+            "n": 25,
+            "rate": 0.48,
+            "wilson95": [
+              0.300313,
+              0.665015
+            ]
+          },
+          "binary_atk": {
+            "k": 12,
+            "n": 25,
+            "rate": 0.48,
+            "wilson95": [
+              0.300313,
+              0.665015
+            ]
+          }
+        },
+        "DT": {
+          "exact_cls": {
+            "k": 12,
+            "n": 25,
+            "rate": 0.48,
+            "wilson95": [
+              0.300313,
+              0.665015
+            ]
+          },
+          "binary_atk": {
+            "k": 12,
+            "n": 25,
+            "rate": 0.48,
+            "wilson95": [
+              0.300313,
+              0.665015
+            ]
+          }
+        },
+        "RF": {
+          "exact_cls": {
+            "k": 12,
+            "n": 25,
+            "rate": 0.48,
+            "wilson95": [
+              0.300313,
+              0.665015
+            ]
+          },
+          "binary_atk": {
+            "k": 12,
+            "n": 25,
+            "rate": 0.48,
+            "wilson95": [
+              0.300313,
+              0.665015
+            ]
+          }
+        },
+        "MLP": {
+          "exact_cls": {
+            "k": 12,
+            "n": 25,
+            "rate": 0.48,
+            "wilson95": [
+              0.300313,
+              0.665015
+            ]
+          },
+          "binary_atk": {
+            "k": 12,
+            "n": 25,
+            "rate": 0.48,
+            "wilson95": [
+              0.300313,
+              0.665015
+            ]
+          }
+        }
+      },
+      "by_rate_step_pps": {
+        "24": {
+          "n": 6,
+          "mean_pkt_rate": 129.2,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        },
+        "48": {
+          "n": 7,
+          "mean_pkt_rate": 150.9,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 0,
+                "n": 7,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.35433
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 7,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.35433
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 0,
+                "n": 7,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.35433
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 7,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.35433
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 0,
+                "n": 7,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.35433
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 7,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.35433
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 7,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.35433
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 7,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.35433
+                ]
+              }
+            }
+          }
+        },
+        "96": {
+          "n": 6,
+          "mean_pkt_rate": 199.2,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            }
+          }
+        },
+        "160": {
+          "n": 6,
+          "mean_pkt_rate": 252.3,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "chal_icmp_ramp": {
+      "n_total": 26,
+      "calm_fpr": {
+        "Thresh-PPS": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "DT": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "RF": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "MLP": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        }
+      },
+      "overall_attack_recall": {
+        "Thresh-PPS": {
+          "exact_cls": {
+            "k": 13,
+            "n": 24,
+            "rate": 0.541667,
+            "wilson95": [
+              0.350749,
+              0.721087
+            ]
+          },
+          "binary_atk": {
+            "k": 13,
+            "n": 24,
+            "rate": 0.541667,
+            "wilson95": [
+              0.350749,
+              0.721087
+            ]
+          }
+        },
+        "DT": {
+          "exact_cls": {
+            "k": 13,
+            "n": 24,
+            "rate": 0.541667,
+            "wilson95": [
+              0.350749,
+              0.721087
+            ]
+          },
+          "binary_atk": {
+            "k": 13,
+            "n": 24,
+            "rate": 0.541667,
+            "wilson95": [
+              0.350749,
+              0.721087
+            ]
+          }
+        },
+        "RF": {
+          "exact_cls": {
+            "k": 13,
+            "n": 24,
+            "rate": 0.541667,
+            "wilson95": [
+              0.350749,
+              0.721087
+            ]
+          },
+          "binary_atk": {
+            "k": 13,
+            "n": 24,
+            "rate": 0.541667,
+            "wilson95": [
+              0.350749,
+              0.721087
+            ]
+          }
+        },
+        "MLP": {
+          "exact_cls": {
+            "k": 7,
+            "n": 24,
+            "rate": 0.291667,
+            "wilson95": [
+              0.149146,
+              0.491677
+            ]
+          },
+          "binary_atk": {
+            "k": 7,
+            "n": 24,
+            "rate": 0.291667,
+            "wilson95": [
+              0.149146,
+              0.491677
+            ]
+          }
+        }
+      },
+      "by_rate_step_pps": {
+        "20": {
+          "n": 6,
+          "mean_pkt_rate": 125.2,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        },
+        "36": {
+          "n": 6,
+          "mean_pkt_rate": 150.5,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              },
+              "binary_atk": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              },
+              "binary_atk": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              },
+              "binary_atk": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        },
+        "60": {
+          "n": 6,
+          "mean_pkt_rate": 168.8,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              },
+              "binary_atk": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              }
+            }
+          }
+        },
+        "120": {
+          "n": 6,
+          "mean_pkt_rate": 216.0,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "chal_syn_ramp": {
+      "n_total": 26,
+      "calm_fpr": {
+        "Thresh-PPS": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "DT": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "RF": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "MLP": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        }
+      },
+      "overall_attack_recall": {
+        "Thresh-PPS": {
+          "exact_cls": {
+            "k": 6,
+            "n": 24,
+            "rate": 0.25,
+            "wilson95": [
+              0.119994,
+              0.448994
+            ]
+          },
+          "binary_atk": {
+            "k": 6,
+            "n": 24,
+            "rate": 0.25,
+            "wilson95": [
+              0.119994,
+              0.448994
+            ]
+          }
+        },
+        "DT": {
+          "exact_cls": {
+            "k": 6,
+            "n": 24,
+            "rate": 0.25,
+            "wilson95": [
+              0.119994,
+              0.448994
+            ]
+          },
+          "binary_atk": {
+            "k": 6,
+            "n": 24,
+            "rate": 0.25,
+            "wilson95": [
+              0.119994,
+              0.448994
+            ]
+          }
+        },
+        "RF": {
+          "exact_cls": {
+            "k": 6,
+            "n": 24,
+            "rate": 0.25,
+            "wilson95": [
+              0.119994,
+              0.448994
+            ]
+          },
+          "binary_atk": {
+            "k": 6,
+            "n": 24,
+            "rate": 0.25,
+            "wilson95": [
+              0.119994,
+              0.448994
+            ]
+          }
+        },
+        "MLP": {
+          "exact_cls": {
+            "k": 0,
+            "n": 24,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.137976
+            ]
+          },
+          "binary_atk": {
+            "k": 0,
+            "n": 24,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.137976
+            ]
+          }
+        }
+      },
+      "by_rate_step_pps": {
+        "40": {
+          "n": 6,
+          "mean_pkt_rate": 147.7,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        },
+        "80": {
+          "n": 6,
+          "mean_pkt_rate": 195.2,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        },
+        "140": {
+          "n": 6,
+          "mean_pkt_rate": 257.2,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              },
+              "binary_atk": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              },
+              "binary_atk": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              },
+              "binary_atk": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        },
+        "240": {
+          "n": 6,
+          "mean_pkt_rate": 329.2,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 5,
+                "n": 6,
+                "rate": 0.833333,
+                "wilson95": [
+                  0.436497,
+                  0.969947
+                ]
+              },
+              "binary_atk": {
+                "k": 5,
+                "n": 6,
+                "rate": 0.833333,
+                "wilson95": [
+                  0.436497,
+                  0.969947
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 5,
+                "n": 6,
+                "rate": 0.833333,
+                "wilson95": [
+                  0.436497,
+                  0.969947
+                ]
+              },
+              "binary_atk": {
+                "k": 5,
+                "n": 6,
+                "rate": 0.833333,
+                "wilson95": [
+                  0.436497,
+                  0.969947
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 5,
+                "n": 6,
+                "rate": 0.833333,
+                "wilson95": [
+                  0.436497,
+                  0.969947
+                ]
+              },
+              "binary_atk": {
+                "k": 5,
+                "n": 6,
+                "rate": 0.833333,
+                "wilson95": [
+                  0.436497,
+                  0.969947
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "chal_udp_ramp": {
+      "n_total": 26,
+      "calm_fpr": {
+        "Thresh-PPS": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "DT": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "RF": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        },
+        "MLP": {
+          "fp": 0,
+          "n": 2,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.65762
+          ]
+        }
+      },
+      "overall_attack_recall": {
+        "Thresh-PPS": {
+          "exact_cls": {
+            "k": 12,
+            "n": 24,
+            "rate": 0.5,
+            "wilson95": [
+              0.314274,
+              0.685726
+            ]
+          },
+          "binary_atk": {
+            "k": 12,
+            "n": 24,
+            "rate": 0.5,
+            "wilson95": [
+              0.314274,
+              0.685726
+            ]
+          }
+        },
+        "DT": {
+          "exact_cls": {
+            "k": 12,
+            "n": 24,
+            "rate": 0.5,
+            "wilson95": [
+              0.314274,
+              0.685726
+            ]
+          },
+          "binary_atk": {
+            "k": 12,
+            "n": 24,
+            "rate": 0.5,
+            "wilson95": [
+              0.314274,
+              0.685726
+            ]
+          }
+        },
+        "RF": {
+          "exact_cls": {
+            "k": 9,
+            "n": 24,
+            "rate": 0.375,
+            "wilson95": [
+              0.211594,
+              0.5729
+            ]
+          },
+          "binary_atk": {
+            "k": 9,
+            "n": 24,
+            "rate": 0.375,
+            "wilson95": [
+              0.211594,
+              0.5729
+            ]
+          }
+        },
+        "MLP": {
+          "exact_cls": {
+            "k": 4,
+            "n": 24,
+            "rate": 0.166667,
+            "wilson95": [
+              0.066787,
+              0.358531
+            ]
+          },
+          "binary_atk": {
+            "k": 5,
+            "n": 24,
+            "rate": 0.208333,
+            "wilson95": [
+              0.092448,
+              0.404705
+            ]
+          }
+        }
+      },
+      "by_rate_step_pps": {
+        "40": {
+          "n": 6,
+          "mean_pkt_rate": 147.2,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        },
+        "80": {
+          "n": 6,
+          "mean_pkt_rate": 195.0,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              },
+              "binary_atk": {
+                "k": 0,
+                "n": 6,
+                "rate": 0.0,
+                "wilson95": [
+                  0.0,
+                  0.390334
+                ]
+              }
+            }
+          }
+        },
+        "120": {
+          "n": 6,
+          "mean_pkt_rate": 230.0,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 3,
+                "n": 6,
+                "rate": 0.5,
+                "wilson95": [
+                  0.187616,
+                  0.812384
+                ]
+              },
+              "binary_atk": {
+                "k": 3,
+                "n": 6,
+                "rate": 0.5,
+                "wilson95": [
+                  0.187616,
+                  0.812384
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              },
+              "binary_atk": {
+                "k": 1,
+                "n": 6,
+                "rate": 0.166667,
+                "wilson95": [
+                  0.030053,
+                  0.563503
+                ]
+              }
+            }
+          }
+        },
+        "200": {
+          "n": 6,
+          "mean_pkt_rate": 289.8,
+          "models": {
+            "Thresh-PPS": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "DT": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "RF": {
+              "exact_cls": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              },
+              "binary_atk": {
+                "k": 6,
+                "n": 6,
+                "rate": 1.0,
+                "wilson95": [
+                  0.609666,
+                  1.0
+                ]
+              }
+            },
+            "MLP": {
+              "exact_cls": {
+                "k": 3,
+                "n": 6,
+                "rate": 0.5,
+                "wilson95": [
+                  0.187616,
+                  0.812384
+                ]
+              },
+              "binary_atk": {
+                "k": 4,
+                "n": 6,
+                "rate": 0.666667,
+                "wilson95": [
+                  0.299993,
+                  0.903229
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "lapis_e13_c": {
+    "chal_arp_ramp": {
+      "target_cls": "ARP",
+      "y0_fpr_by_cls": {
+        "ARP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          }
+        },
+        "ICMP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "TCP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "UDP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "DNS": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        }
+      },
+      "y1_overall_recall": {
+        "Thresh-PPS": {
+          "k": 12,
+          "n": 24,
+          "rate": 0.5,
+          "wilson95": [
+            0.314274,
+            0.685726
+          ]
+        },
+        "DT": {
+          "k": 12,
+          "n": 24,
+          "rate": 0.5,
+          "wilson95": [
+            0.314274,
+            0.685726
+          ]
+        },
+        "RF": {
+          "k": 13,
+          "n": 24,
+          "rate": 0.541667,
+          "wilson95": [
+            0.350749,
+            0.721087
+          ]
+        },
+        "MLP": {
+          "k": 20,
+          "n": 24,
+          "rate": 0.833333,
+          "wilson95": [
+            0.641469,
+            0.933213
+          ]
+        }
+      },
+      "by_rate_step_pps": {
+        "16": {
+          "n": 6,
+          "mean_in_kernel_pps": 16.8,
+          "models": {
+            "Thresh-PPS": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "DT": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "RF": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "MLP": {
+              "k": 2,
+              "n": 6,
+              "rate": 0.333333,
+              "wilson95": [
+                0.096771,
+                0.700007
+              ]
+            }
+          }
+        },
+        "20": {
+          "n": 6,
+          "mean_in_kernel_pps": 20.2,
+          "models": {
+            "Thresh-PPS": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "DT": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "RF": {
+              "k": 1,
+              "n": 6,
+              "rate": 0.166667,
+              "wilson95": [
+                0.030053,
+                0.563503
+              ]
+            },
+            "MLP": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            }
+          }
+        },
+        "28": {
+          "n": 6,
+          "mean_in_kernel_pps": 28.2,
+          "models": {
+            "Thresh-PPS": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            }
+          }
+        },
+        "48": {
+          "n": 6,
+          "mean_in_kernel_pps": 45.5,
+          "models": {
+            "Thresh-PPS": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            }
+          }
+        }
+      }
+    },
+    "chal_benign_busy": {
+      "target_cls": "ALL_NORMAL",
+      "y0_fpr_by_cls": {
+        "ARP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "ICMP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "TCP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "UDP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "DNS": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        }
+      }
+    },
+    "chal_dns_ramp": {
+      "target_cls": "DNS",
+      "y0_fpr_by_cls": {
+        "ARP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "ICMP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "TCP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "UDP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "DNS": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          }
+        }
+      },
+      "y1_overall_recall": {
+        "Thresh-PPS": {
+          "k": 13,
+          "n": 26,
+          "rate": 0.5,
+          "wilson95": [
+            0.320606,
+            0.679394
+          ]
+        },
+        "DT": {
+          "k": 13,
+          "n": 26,
+          "rate": 0.5,
+          "wilson95": [
+            0.320606,
+            0.679394
+          ]
+        },
+        "RF": {
+          "k": 12,
+          "n": 26,
+          "rate": 0.461538,
+          "wilson95": [
+            0.287559,
+            0.645421
+          ]
+        },
+        "MLP": {
+          "k": 25,
+          "n": 26,
+          "rate": 0.961538,
+          "wilson95": [
+            0.811072,
+            0.993178
+          ]
+        }
+      },
+      "by_rate_step_pps": {
+        "24": {
+          "n": 6,
+          "mean_in_kernel_pps": 30.8,
+          "models": {
+            "Thresh-PPS": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "DT": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "RF": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "MLP": {
+              "k": 5,
+              "n": 6,
+              "rate": 0.833333,
+              "wilson95": [
+                0.436497,
+                0.969947
+              ]
+            }
+          }
+        },
+        "48": {
+          "n": 7,
+          "mean_in_kernel_pps": 51.4,
+          "models": {
+            "Thresh-PPS": {
+              "k": 0,
+              "n": 7,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.35433
+              ]
+            },
+            "DT": {
+              "k": 0,
+              "n": 7,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.35433
+              ]
+            },
+            "RF": {
+              "k": 0,
+              "n": 7,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.35433
+              ]
+            },
+            "MLP": {
+              "k": 7,
+              "n": 7,
+              "rate": 1.0,
+              "wilson95": [
+                0.64567,
+                1.0
+              ]
+            }
+          }
+        },
+        "96": {
+          "n": 6,
+          "mean_in_kernel_pps": 101.3,
+          "models": {
+            "Thresh-PPS": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            }
+          }
+        },
+        "160": {
+          "n": 7,
+          "mean_in_kernel_pps": 149.6,
+          "models": {
+            "Thresh-PPS": {
+              "k": 7,
+              "n": 7,
+              "rate": 1.0,
+              "wilson95": [
+                0.64567,
+                1.0
+              ]
+            },
+            "DT": {
+              "k": 7,
+              "n": 7,
+              "rate": 1.0,
+              "wilson95": [
+                0.64567,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 7,
+              "rate": 0.857143,
+              "wilson95": [
+                0.486872,
+                0.97432
+              ]
+            },
+            "MLP": {
+              "k": 7,
+              "n": 7,
+              "rate": 1.0,
+              "wilson95": [
+                0.64567,
+                1.0
+              ]
+            }
+          }
+        }
+      }
+    },
+    "chal_icmp_ramp": {
+      "target_cls": "ICMP",
+      "y0_fpr_by_cls": {
+        "ARP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "ICMP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          }
+        },
+        "TCP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "UDP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "DNS": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        }
+      },
+      "y1_overall_recall": {
+        "Thresh-PPS": {
+          "k": 18,
+          "n": 24,
+          "rate": 0.75,
+          "wilson95": [
+            0.551006,
+            0.880006
+          ]
+        },
+        "DT": {
+          "k": 18,
+          "n": 24,
+          "rate": 0.75,
+          "wilson95": [
+            0.551006,
+            0.880006
+          ]
+        },
+        "RF": {
+          "k": 18,
+          "n": 24,
+          "rate": 0.75,
+          "wilson95": [
+            0.551006,
+            0.880006
+          ]
+        },
+        "MLP": {
+          "k": 19,
+          "n": 24,
+          "rate": 0.791667,
+          "wilson95": [
+            0.595295,
+            0.907552
+          ]
+        }
+      },
+      "by_rate_step_pps": {
+        "20": {
+          "n": 6,
+          "mean_in_kernel_pps": 20.7,
+          "models": {
+            "Thresh-PPS": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "DT": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "RF": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "MLP": {
+              "k": 1,
+              "n": 6,
+              "rate": 0.166667,
+              "wilson95": [
+                0.030053,
+                0.563503
+              ]
+            }
+          }
+        },
+        "36": {
+          "n": 6,
+          "mean_in_kernel_pps": 36.7,
+          "models": {
+            "Thresh-PPS": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            }
+          }
+        },
+        "60": {
+          "n": 6,
+          "mean_in_kernel_pps": 62.0,
+          "models": {
+            "Thresh-PPS": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            }
+          }
+        },
+        "120": {
+          "n": 6,
+          "mean_in_kernel_pps": 116.0,
+          "models": {
+            "Thresh-PPS": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            }
+          }
+        }
+      }
+    },
+    "chal_syn_ramp": {
+      "target_cls": "TCP",
+      "y0_fpr_by_cls": {
+        "ARP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "ICMP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "TCP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          }
+        },
+        "UDP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "DNS": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        }
+      },
+      "y1_overall_recall": {
+        "Thresh-PPS": {
+          "k": 0,
+          "n": 24,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.137976
+          ]
+        },
+        "DT": {
+          "k": 24,
+          "n": 24,
+          "rate": 1.0,
+          "wilson95": [
+            0.862024,
+            1.0
+          ]
+        },
+        "RF": {
+          "k": 23,
+          "n": 24,
+          "rate": 0.958333,
+          "wilson95": [
+            0.797582,
+            0.992607
+          ]
+        },
+        "MLP": {
+          "k": 7,
+          "n": 24,
+          "rate": 0.291667,
+          "wilson95": [
+            0.149146,
+            0.491677
+          ]
+        }
+      },
+      "by_rate_step_pps": {
+        "40": {
+          "n": 6,
+          "mean_in_kernel_pps": 103.5,
+          "models": {
+            "Thresh-PPS": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 5,
+              "n": 6,
+              "rate": 0.833333,
+              "wilson95": [
+                0.436497,
+                0.969947
+              ]
+            },
+            "MLP": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            }
+          }
+        },
+        "80": {
+          "n": 6,
+          "mean_in_kernel_pps": 151.7,
+          "models": {
+            "Thresh-PPS": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            }
+          }
+        },
+        "140": {
+          "n": 6,
+          "mean_in_kernel_pps": 206.3,
+          "models": {
+            "Thresh-PPS": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 1,
+              "n": 6,
+              "rate": 0.166667,
+              "wilson95": [
+                0.030053,
+                0.563503
+              ]
+            }
+          }
+        },
+        "240": {
+          "n": 6,
+          "mean_in_kernel_pps": 301.2,
+          "models": {
+            "Thresh-PPS": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            }
+          }
+        }
+      }
+    },
+    "chal_udp_ramp": {
+      "target_cls": "UDP",
+      "y0_fpr_by_cls": {
+        "ARP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "ICMP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "TCP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        },
+        "UDP": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 2,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.65762
+            ]
+          }
+        },
+        "DNS": {
+          "Thresh-PPS": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "DT": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "RF": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          },
+          "MLP": {
+            "fp": 0,
+            "n": 39,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.089667
+            ]
+          }
+        }
+      },
+      "y1_overall_recall": {
+        "Thresh-PPS": {
+          "k": 7,
+          "n": 24,
+          "rate": 0.291667,
+          "wilson95": [
+            0.149146,
+            0.491677
+          ]
+        },
+        "DT": {
+          "k": 24,
+          "n": 24,
+          "rate": 1.0,
+          "wilson95": [
+            0.862024,
+            1.0
+          ]
+        },
+        "RF": {
+          "k": 24,
+          "n": 24,
+          "rate": 1.0,
+          "wilson95": [
+            0.862024,
+            1.0
+          ]
+        },
+        "MLP": {
+          "k": 22,
+          "n": 24,
+          "rate": 0.916667,
+          "wilson95": [
+            0.741512,
+            0.976841
+          ]
+        }
+      },
+      "by_rate_step_pps": {
+        "40": {
+          "n": 6,
+          "mean_in_kernel_pps": 70.3,
+          "models": {
+            "Thresh-PPS": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 4,
+              "n": 6,
+              "rate": 0.666667,
+              "wilson95": [
+                0.299993,
+                0.903229
+              ]
+            }
+          }
+        },
+        "80": {
+          "n": 6,
+          "mean_in_kernel_pps": 110.2,
+          "models": {
+            "Thresh-PPS": {
+              "k": 0,
+              "n": 6,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.390334
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            }
+          }
+        },
+        "120": {
+          "n": 6,
+          "mean_in_kernel_pps": 151.7,
+          "models": {
+            "Thresh-PPS": {
+              "k": 1,
+              "n": 6,
+              "rate": 0.166667,
+              "wilson95": [
+                0.030053,
+                0.563503
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            }
+          }
+        },
+        "200": {
+          "n": 6,
+          "mean_in_kernel_pps": 221.7,
+          "models": {
+            "Thresh-PPS": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "DT": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "RF": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            },
+            "MLP": {
+              "k": 6,
+              "n": 6,
+              "rate": 1.0,
+              "wilson95": [
+                0.609666,
+                1.0
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -83,33 +83,52 @@ LP __u32 isqrt64(__u64 v)
 	return (__u32)x;
 }
 
-LP unsigned gcra_burst_p(const struct gcra_p *g) { return g->T_ns ? (unsigned)(g->tau_ns / g->T_ns) + 1 : 0; }
-/* share num/den of a global budget given to one CPU (spec 5.2: per-CPU irisan) */
+LP __u64 gcra_burst_p(const struct gcra_p *g) { return g->T_ns ? g->tau_ns / g->T_ns + 1 : 0; }
+/* Compute one CPU's share (num/den) of an aggregate GCRA budget. */
 LP void slice_calc(struct slice *s, const struct gcra_p *g, unsigned num, unsigned den)
 {
-	if (!g->T_ns || !num || !den) { s->T_ns = 0; s->tau_ns = 0; return; }
-	unsigned burst = gcra_burst_p(g);
-	unsigned b = (unsigned)(((unsigned long long)burst * num) / den);
-	if (b < 1) b = 1;
+	s->unlimited = !g->T_ns;
+	s->T_ns = 0;
+	s->tau_ns = 0;
+	if (!g->T_ns || !num || !den) return;
+	if (num == den) { s->T_ns = g->T_ns; s->tau_ns = g->tau_ns; return; }
+	__u64 b = gcra_burst_p(g) * num / den;
+	if (!b) return;
 	s->T_ns = ((__u64)g->T_ns * den + num - 1) / num;
-	s->tau_ns = (__u64)(b - 1) * s->T_ns;
+	s->tau_ns = (b - 1) * s->T_ns;
+}
+
+LP void l3_mode_limit(struct gcra_p *g, const struct lapis_cfg *c, __u32 mode)
+{
+	if (mode >= M_N || !g->T_ns) return;
+	__u32 scale = c->l3_scale_pm[mode];
+	if (!scale || scale >= 1000) return;
+	__u64 burst = gcra_burst_p(g) * scale / 1000;
+	if (mode == M_ATTACK) burst /= 4;
+	g->T_ns = (g->T_ns * 1000 + scale - 1) / scale;
+	g->tau_ns = (burst ? burst - 1 : 0) * g->T_ns;
+}
+
+LP int cfg_shared_budget(const struct lapis_cfg *c, __u32 cls, __u32 lv)
+{
+	return lv == LV_MGMT || ((c->shared_budget_mask >> (cls * LV_N + lv)) & 1);
 }
 
 /* Per-CPU shares of one global budget. Every CPU keeps a floor of 1/(4n) of the budget so an idle CPU is never
  * starved; the remainder is split by weight. num[] sums to exactly SHARE_ONE and no share exceeds SHARE_ONE. */
 #define SHARE_ONE 65536u
-/* all-ones when i < n, zero otherwise: lets the unrolled loops below run without per-CPU branches */
+/* All-ones when i < n, zero otherwise. */
 LP __u64 share_mask(int i, unsigned n) { return (__u64)(((__s64)i - (__s64)n) >> 63); }
 LP void alloc_shares(const __u64 *cnt, __u64 add, unsigned n, __u32 *num)
 {
 	if (!n || n > LAPIS_MAXCPU) return;
 	__u64 floor_ = SHARE_ONE / (4 * n), cap = SHARE_ONE - (__u64)n * floor_, sum = 0, assigned = 0, total, zero;
-#pragma unroll
+#pragma clang loop unroll(disable)
 	for (int i = 0; i < LAPIS_MAXCPU; i++)
 		sum += ((cnt[i] + add) & 0xFFFFFFFFULL) & share_mask(i, n);
 	zero = sum ? 0 : 1;
 	total = sum + zero * n;
-#pragma unroll
+#pragma clang loop unroll(disable)
 	for (int i = 0; i < LAPIS_MAXCPU; i++) {
 		__u64 m = share_mask(i, n);
 		__u64 wi = (((cnt[i] + add) & 0xFFFFFFFFULL) & m) | (zero & (m & 1));
@@ -145,7 +164,7 @@ LP __u32 hsip24_3w(__u64 key, __u32 w0, __u32 w1, __u32 w2)
 	return v1 ^ v3;
 }
 
-/* RST-cookie (rancangan 6.3): one function for kernel and tests, so the two cannot drift apart. */
+/* Keyed RST-cookie helper shared by kernel and host tests to prevent drift. */
 LP __u32 chal_cookie(__u64 key, __u32 src, __u32 dst, __u16 sport, __u16 dport)
 {
 	return hsip24_3w(key, src, dst, ((__u32)sport << 16) | dport);
@@ -171,13 +190,11 @@ LP __u64 sip24_4w(__u64 k0, __u64 k1, const __u64 w[4])
  LP_SIPROUND(); LP_SIPROUND(); LP_SIPROUND(); LP_SIPROUND();
  return v0 ^ v1 ^ v2 ^ v3;
 }
-LP __u32 challenge_cookie(const struct lapis_cfg *c, const struct pkt *p, __u64 nonce, __u64 now)
+LP __u32 challenge_cookie(const struct lapis_cfg *c, const struct pkt *p, __u64 bucket)
 {
  const __u64 w[4] = { (__u64)p->src | ((__u64)p->dst << 32),
-  (__u64)p->sport | ((__u64)p->dport << 16) | ((__u64)p->seq << 32), nonce, now / L_NS };
- __u32 v = (__u32)sip24_4w(c->secret[0][0], c->secret[0][1], w);
- /* SYN-SENT must reject our ACK; a coincidental valid ACK would not elicit RST. */
- return v == p->seq + 1 ? v ^ 0x80000000U : v;
+  (__u64)p->sport | ((__u64)p->dport << 16), bucket, 0x4c41504953525354ULL };
+ return (__u32)sip24_4w(c->secret[0][0], c->secret[0][1], w);
 }
 #undef LP_SIPROUND
 #undef LP_ROL64

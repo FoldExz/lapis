@@ -1,0 +1,116 @@
+{
+  "benign": {
+    "max_p95_ms": 805.46,
+    "min_sr_pct": 91.3,
+    "per_proto": {
+      "arp": {
+        "p95_ms": 13.97,
+        "requested": 45,
+        "sr_pct": 100.0,
+        "success": 45
+      },
+      "dns": {
+        "p95_ms": 4.92,
+        "requested": 900,
+        "sr_pct": 99.8,
+        "success": 898
+      },
+      "http": {
+        "p95_ms": 11.93,
+        "requested": 450,
+        "sr_pct": 100.0,
+        "success": 450
+      },
+      "https": {
+        "p95_ms": 21.34,
+        "requested": 180,
+        "sr_pct": 100.0,
+        "success": 180
+      },
+      "icmp": {
+        "p95_ms": 6.9,
+        "requested": 90,
+        "sr_pct": 100.0,
+        "success": 90
+      },
+      "ssh": {
+        "p95_ms": 805.46,
+        "requested": 23,
+        "sr_pct": 91.3,
+        "success": 21
+      },
+      "udp": {
+        "p95_ms": 4.74,
+        "requested": 1800,
+        "sr_pct": 99.9,
+        "success": 1798
+      }
+    }
+  },
+  "dns_queries_tx": 613448,
+  "eng_rss_mb": 11.2,
+  "engine": "lapis-prop-rf",
+  "ip_rotations": 520,
+  "lapis": {
+    "block_events": 5117,
+    "cb_ns_p95": 267116,
+    "challenge_tx": 43,
+    "per_class": {
+      "arp": {
+        "attack_windows": 603,
+        "max_mode": 2,
+        "off_pkts": 19510249,
+        "suspect_windows": 4,
+        "would_drop": 19508035
+      },
+      "dns": {
+        "attack_windows": 589,
+        "max_mode": 2,
+        "off_pkts": 592702,
+        "suspect_windows": 16,
+        "would_drop": 583379
+      },
+      "icmp": {
+        "attack_windows": 604,
+        "max_mode": 2,
+        "off_pkts": 25916739,
+        "suspect_windows": 3,
+        "would_drop": 25851109
+      },
+      "tcp": {
+        "attack_windows": 600,
+        "max_mode": 2,
+        "off_pkts": 23002528,
+        "suspect_windows": 7,
+        "would_drop": 22890984
+      },
+      "udp": {
+        "attack_windows": 561,
+        "max_mode": 2,
+        "off_pkts": 28733285,
+        "suspect_windows": 41,
+        "would_drop": 28644660
+      }
+    },
+    "verdict_count": 611,
+    "xdp_drop": 97478201,
+    "xdp_pass": 5394329,
+    "xdp_rx": 102872573,
+    "xdp_tx": 43
+  },
+  "morph_epochs": 83,
+  "n2_cpu_avg": 18.52,
+  "n2_cpu_peak": 55.1,
+  "n2_fwd_pps_avg": 453.8,
+  "n2_rx_drop_tot": 97478201,
+  "n2_rx_pps_avg": 171302.0,
+  "n2_softnet_drop_tot": 0,
+  "n3_cpu_pct": 5.22,
+  "raw_tx_packets": 102280427,
+  "raw_tx_pps": 170463.4,
+  "run_id": "multi5-max-lapis-prop-rf",
+  "seconds": 600.0,
+  "seed": 17066157416767248285,
+  "target_pps": 0,
+  "timestamp": "2026-11-17T07:39:15+00:00"
+}

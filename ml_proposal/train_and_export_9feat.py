@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """
-LAPIS — Pipeline 2 (Proposal / academic_resource): 9-Feature Multiclass Training, C Export & eBPF Certification
-===============================================================================================================
-Implements the complete RFC/literature-grounded 9-feature 6-class multiclass ML pipeline
-corresponding to Proposal Bab 3 & `/home/fxz/lapis/academic_resource`:
+LAPIS — Pipeline 2: 9-Feature Multiclass Training, C Export & eBPF Certification
+Implements the 9-feature 6-class multiclass ML pipeline matching `bpf/amod.h` counters:
 
   Features (9):
     [0] packet_rate, [1] byte_rate, [2] arp_count, [3] syn_count, [4] udp_count,
@@ -11,16 +9,14 @@ corresponding to Proposal Bab 3 & `/home/fxz/lapis/academic_resource`:
   Classes (6):
     0=Normal, 1=ARP Flood, 2=ICMP Flood, 3=SYN Flood, 4=UDP Flood, 5=DNS Amplification
 
-Evaluates and exports across:
-  1. Live Campaign PCAP Dataset (`ml_proposal/data/dataset_campaign_9feat_1s.csv`)
-  2. Academic Resource Dataset (`academic_resource/data/dataset_window_1s.csv` — CIC-DDoS2019 + TRex)
-  3. Combined Multi-Domain Dataset (CIC-DDoS2019 + TRex + Live Campaign PCAPs)
+Trains and evaluates the demo models using the LAPIS campaign dataset
+(`ml_proposal/data/dataset_campaign_9feat_1s.csv`).
 
 Exports:
-  - `/home/fxz/lapis/ml_proposal/models/{dt_final.h, rf_final.h, mlp_final.h}`
-  - Updates `lapis_model_a(const __u64 *f)` in `/home/fxz/lapis/models/models.h`
+  - `ml_proposal/models/{dt_final.h, rf_final.h, mlp_final.h}`
+  - Updates `lapis_model_a(const __u64 *f)` in `models/models.h`
   - Verifies 100.0000% C-vs-Python numerical parity across all 3 exported headers
-  - Compiles & loads `xdp_model_stub.c` with `clang-18 -O2 -target bpf` to certify
+  - Compiles & loads `ml_proposal/xdp_verifier_stub.c` with `clang-18 -O2 -target bpf` to certify
     Linux 6.8 eBPF verifier acceptance and instruction complexity.
 """
 
@@ -59,9 +55,7 @@ CLASS_NAMES = [
 Q14_ONE = 1 << 14  # 16384
 
 
-# ---------------------------------------------------------------------------
 # Integer-Exact Multiclass Evaluators & Q14 Multiclass MLP
-# ---------------------------------------------------------------------------
 def eval_tree_mc_int(tree_model: DecisionTreeClassifier, X: np.ndarray) -> np.ndarray:
     # For integer X, x <= threshold is mathematically identical to x <= floor(threshold)
     return tree_model.predict(X).astype(int)
@@ -78,8 +72,8 @@ def eval_rf_mc_int(rf_model: RandomForestClassifier, X: np.ndarray) -> np.ndarra
 
 class QuantizedMulticlassMLP:
     """
-    9 -> 16 -> 6 Q14 fixed-point MLP matching `academic_resource/pipeline/export.py`
-    and `xdp_model_stub.c`:
+    9 -> H -> 6 (H <= 12) Q14 fixed-point MLP matching `LAPIS+A (bpf/amod.h)`
+    and `ml_proposal/xdp_verifier_stub.c`:
       x_clamped[i] = min(features[i], clip_max[i])
       x_q14[i]     = ((int64)(x_clamped[i] - mean_int[i]) * scale_q14[i]) >> 14
       h[j]         = ReLU( b0_q14[j] + sum_i (x_q14[i] * w0_q14[j][i]) >> 14 )
@@ -256,9 +250,7 @@ class QuantizedMulticlassMLP:
         return np.argmax(scores, axis=1).astype(int)
 
 
-# ---------------------------------------------------------------------------
-# C Header Code Generators (xdp_model_stub.c & models/models.h Compatible)
-# ---------------------------------------------------------------------------
+# C Header Code Generators (ml_proposal/xdp_verifier_stub.c & models/models.h Compatible)
 def render_9feat_dt_header(dt: DecisionTreeClassifier, func_name: str = "predict_ddos", ret_type: str = "int", arg_name: str = "features") -> str:
     t = dt.tree_
     feat = t.feature
@@ -273,8 +265,11 @@ def render_9feat_dt_header(dt: DecisionTreeClassifier, func_name: str = "predict
         if left[node] == right[node]:
             c = int(classes[int(np.argmax(val[node][0]))])
             return [f"{pad}return {c};"]
+        if int(thr[node]) < 0:
+            # Unsigned u64 feature cannot be <= negative threshold: right branch always taken.
+            return emit(int(right[node]), depth)
         f_idx = int(feat[node])
-        t_val = max(0, int(thr[node]))
+        t_val = int(thr[node])
         lines = [f"{pad}if ({arg_name}[{f_idx}] <= {t_val}ULL) {{"]
         lines.extend(emit(int(left[node]), depth + 1))
         lines.append(f"{pad}}} else {{")
@@ -294,7 +289,7 @@ def render_9feat_dt_header(dt: DecisionTreeClassifier, func_name: str = "predict
 
 def render_9feat_rf_header(rf: RandomForestClassifier) -> str:
     parts = [
-        "/* AUTO-GENERATED 9-Feature Random Forest Header (Proposal / academic_resource) */",
+        "/* AUTO-GENERATED 9-Feature Random Forest Header (LAPIS+A, bpf/amod.h) */",
         "#ifndef RF_FINAL_H",
         "#define RF_FINAL_H",
         "#include <linux/types.h>",
@@ -338,7 +333,7 @@ def render_9feat_mlp_header(mlp: QuantizedMulticlassMLP) -> str:
     w0_str = ",\n    ".join(f"{{{r}}}" for r in w0_rows)
     w1_str = ",\n    ".join(f"{{{r}}}" for r in w1_rows)
 
-    return f"""/* AUTO-GENERATED 9-Feature Q14 Fixed-Point MLP Header (Proposal / academic_resource) */
+    return f"""/* AUTO-GENERATED 9-Feature Q14 Fixed-Point MLP Header (LAPIS+A, bpf/amod.h) */
 #ifndef MLP_FINAL_H
 #define MLP_FINAL_H
 #include <linux/types.h>
@@ -411,9 +406,96 @@ static __inline__ __attribute__((always_inline)) int mlp_final_predict(const int
 """
 
 
-# ---------------------------------------------------------------------------
+def export_prop_tree_json(tree_model: DecisionTreeClassifier) -> dict:
+    """Export a 9-feature sklearn DecisionTreeClassifier as an ABI 10 DAG dict."""
+    t = tree_model.tree_
+    feat = t.feature
+    thr = np.floor(t.threshold).astype(np.int64)
+    left = t.children_left
+    right = t.children_right
+    val = t.value
+
+    def build_node(node_id: int):
+        if left[node_id] == right[node_id]:
+            return (255, 0, int(np.argmax(val[node_id][0])), 0, 0)
+        lc = build_node(int(left[node_id]))
+        rc = build_node(int(right[node_id]))
+        if lc == rc:
+            return lc
+        f_idx = int(feat[node_id])
+        t_val = max(0, int(thr[node_id]))
+        return (f_idx, t_val, 0, lc, rc)
+
+    root = build_node(0)
+    nodes = []
+
+    def flatten(node):
+        idx = len(nodes)
+        nodes.append(None)
+        f_idx, t_val, label, lc, rc = node
+        if f_idx != 255:
+            l_idx = flatten(lc)
+            r_idx = flatten(rc)
+        else:
+            l_idx, r_idx = 0, 0
+        nodes[idx] = {
+            "threshold": int(t_val),
+            "feature": int(f_idx),
+            "left": int(l_idx),
+            "right": int(r_idx),
+            "label": int(label),
+        }
+        return idx
+
+    flatten(root)
+    return {"count": len(nodes), "nodes": nodes}
+
+
+def generate_models_prop_json(
+    dt_model: DecisionTreeClassifier,
+    rf_model: RandomForestClassifier,
+    mlp_model: QuantizedMulticlassMLP,
+    out_path: pathlib.Path,
+    sha: str = None,
+) -> None:
+    """Write canonical ABI 10 LAPIS+A model metadata (`models/models_prop.json`)."""
+    hidden_cap = 12
+    h_actual = len(mlp_model.b0_q14)
+    if h_actual > hidden_cap:
+        raise ValueError(f"Proposal MLP hidden size {h_actual} exceeds ABI 10 ML_PROP_HIDDEN={hidden_cap}")
+    bias = [int(mlp_model.b0_q14[h]) if h < h_actual else 0 for h in range(hidden_cap)]
+    weight = [
+        [int(mlp_model.w0_q14[h][i]) for i in range(9)] if h < h_actual else [0] * 9
+        for h in range(hidden_cap)
+    ]
+    output = [
+        [int(mlp_model.w1_q14[c][h]) if h < h_actual else 0 for h in range(hidden_cap)]
+        for c in range(6)
+    ]
+    prop_rf = [export_prop_tree_json(est) for est in rf_model.estimators_]
+    payload = {
+        "schema": "lapis-ml-proposal-v10",
+        "ready": True,
+        "prop_dt": export_prop_tree_json(dt_model),
+        "prop_rf_count": len(prop_rf),
+        "prop_rf": prop_rf,
+        "prop_mlp_ready": 1,
+        "prop_mlp": {
+            "clip": [int(v) for v in mlp_model.clip_max],
+            "mean": [int(v) for v in mlp_model.mean_int],
+            "scale": [int(v) for v in mlp_model.scale_q14],
+            "bias": bias,
+            "weight": weight,
+            "intercept": [int(v) for v in mlp_model.b1_q14],
+            "output": output,
+        },
+    }
+    if sha is not None:
+        payload["sha"] = sha
+    out_path.write_text(json.dumps(payload, indent=2) + "\n")
+
+
 # Metrics, Parity & Linux 6.8 eBPF Verifier Certification
-# ---------------------------------------------------------------------------
 def compute_mc_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
     acc = accuracy_score(y_true, y_pred)
     mp = precision_score(y_true, y_pred, average="macro", zero_division=0)
@@ -476,8 +558,8 @@ int main(void) {{
 
 
 def certify_ebpf_verifier(hdr_path: pathlib.Path, model_tag: str) -> dict:
-    """Compiles academic_resource/xdp_model_stub.c with hdr_path and loads into Linux 6.8 eBPF verifier."""
-    stub = pathlib.Path("/home/fxz/lapis/academic_resource/xdp_model_stub.c")
+    """Compile ml_proposal/xdp_verifier_stub.c with hdr_path and load it into the Linux eBPF verifier."""
+    stub = pathlib.Path(__file__).resolve().parent / "xdp_verifier_stub.c"
     type_macro = {
         "dt": "-DMODEL_TYPE_DT=1",
         "rf": "-DMODEL_TYPE_RF=1",
@@ -581,13 +663,13 @@ def evaluate_dataset_suite(
     X_tr, y_tr, g_tr = X[train_mask], y[train_mask], groups[train_mask]
     X_te, y_te = X[test_mask], y[test_mask]
 
-    dt_cfg = {"max_depth": 9, "min_samples_leaf": 5, "class_weight": "balanced"}
+    dt_cfg = {"max_depth": 8, "min_samples_leaf": 5, "class_weight": "balanced"}
     if dt_params:
         dt_cfg.update(dt_params)
     rf_cfg = {"n_estimators": 5, "max_depth": 8, "min_samples_leaf": 5, "class_weight": "balanced"}
     if rf_params:
         rf_cfg.update(rf_params)
-    mlp_cfg = {"hidden": 16, "alpha": 1e-3, "learning_rate_init": 0.008}
+    mlp_cfg = {"hidden": 12, "alpha": 1e-3, "learning_rate_init": 0.008}
     if mlp_params:
         mlp_cfg.update(mlp_params)
 
@@ -667,7 +749,7 @@ def evaluate_dataset_suite(
 
 
 def update_lapis_model_a_in_models_h(dt_model: DecisionTreeClassifier, models_h_path: pathlib.Path) -> None:
-    """Replaces lapis_model_a(const __u64 *f) in /home/fxz/lapis/models/models.h with the trained 9-feature DT."""
+    """Replaces lapis_model_a(const __u64 *f) in models/models.h with the trained 9-feature DT."""
     if not models_h_path.exists():
         return
     content = models_h_path.read_text()
@@ -681,9 +763,8 @@ def update_lapis_model_a_in_models_h(dt_model: DecisionTreeClassifier, models_h_
 
 
 def main() -> int:
-    root = pathlib.Path("/home/fxz/lapis")
+    root = pathlib.Path(__file__).resolve().parents[1]
     camp_csv = root / "ml_proposal" / "data" / "dataset_campaign_9feat_1s.csv"
-    acad_csv = root / "academic_resource" / "data" / "dataset_window_1s.csv"
     out_models_dir = root / "ml_proposal" / "models"
     out_res_dir = root / "ml_proposal" / "results"
     out_models_dir.mkdir(parents=True, exist_ok=True)
@@ -720,11 +801,11 @@ def main() -> int:
             yc = df_camp["label"].values.astype(int)
             trc = ~holdout_mask
             tec = holdout_mask
-            dt_c = DecisionTreeClassifier(max_depth=9, min_samples_leaf=5, class_weight="balanced", random_state=42)
+            dt_c = DecisionTreeClassifier(max_depth=8, min_samples_leaf=5, class_weight="balanced", random_state=42)
             dt_c.fit(Xc[trc], yc[trc])
             rf_c = RandomForestClassifier(n_estimators=5, max_depth=8, min_samples_leaf=5, class_weight="balanced", random_state=42)
             rf_c.fit(Xc[trc], yc[trc])
-            mlp_c = QuantizedMulticlassMLP.from_sklearn(Xc[trc], yc[trc], hidden=16, seed=42)
+            mlp_c = QuantizedMulticlassMLP.from_sklearn(Xc[trc], yc[trc], hidden=12, seed=42)
             reports["campaign_pcap_cross_holdout"] = {
                 "split": split_desc,
                 "train_windows": int(np.sum(trc)),
@@ -734,31 +815,8 @@ def main() -> int:
                 "MLP": compute_mc_metrics(yc[tec], mlp_c.predict(Xc[tec])),
             }
 
-    # Always export the pure testbed-trained models (never mix per-IP CIC+TRex rows
-    # with window-wide testbed rows into the exported kernel headers).
     export_models = mod_camp
     reports["exported_source"] = "campaign_testbed_only"
-
-    if acad_csv.exists():
-        df_acad = pd.read_csv(acad_csv)
-        print(f"[train_9feat] Loaded Academic Resource Dataset (CIC-DDoS2019 + TRex, per-IP): {len(df_acad)} windows")
-        split_npz = root / "academic_resource" / "data" / "split_locked_temporal.npz"
-        sum_acad, mod_acad = evaluate_dataset_suite(
-            df_acad,
-            "CIC-DDoS2019 + TRex (academic_resource, per-IP)",
-            split_npz_path=split_npz,
-        )
-        reports["academic_resource_dataset"] = sum_acad
-
-        X_camp_eval = np.round(df_camp[FEATURE_COLS].values).astype(np.int64)
-        y_camp_eval = df_camp["label"].values.astype(int)
-        reports["academic_to_campaign_cross_domain"] = {
-            "note": "Trained purely on academic_resource (per-IP CIC+TRex); tested on campaign testbed (window-wide)",
-            "test_windows": int(len(y_camp_eval)),
-            "DT": compute_mc_metrics(y_camp_eval, eval_tree_mc_int(mod_acad["DT"], X_camp_eval)),
-            "RF": compute_mc_metrics(y_camp_eval, eval_rf_mc_int(mod_acad["RF"], X_camp_eval)),
-            "MLP": compute_mc_metrics(y_camp_eval, mod_acad["MLP"].predict(X_camp_eval)),
-        }
 
     # Export C headers (dt_final.h, rf_final.h, mlp_final.h)
     dt_hdr_path = out_models_dir / "dt_final.h"
@@ -766,7 +824,7 @@ def main() -> int:
     mlp_hdr_path = out_models_dir / "mlp_final.h"
 
     dt_code = (
-        "/* AUTO-GENERATED 9-Feature Decision Tree Header (Proposal / academic_resource) */\n"
+        "/* AUTO-GENERATED 9-Feature Decision Tree Header (LAPIS+A, bpf/amod.h) */\n"
         "#ifndef DT_FINAL_H\n#define DT_FINAL_H\n#include <linux/types.h>\n\n"
         + render_9feat_dt_header(export_models["DT"], func_name="predict_ddos", ret_type="int", arg_name="features")
         + "\nstatic __inline__ __attribute__((always_inline)) int dt_final_predict(const int *f, int n)\n"
@@ -777,8 +835,12 @@ def main() -> int:
     rf_hdr_path.write_text(render_9feat_rf_header(export_models["RF"]))
     mlp_hdr_path.write_text(render_9feat_mlp_header(export_models["MLP"]))
 
-    # Also update lapis_model_a in /home/fxz/lapis/models/models.h and sync /home/fxz/lapis/models/models_prop.h
+    # Also update lapis_model_a in models/models.h and sync models/models_prop.json & models/models_prop.h
     update_lapis_model_a_in_models_h(export_models["DT"], root / "models" / "models.h")
+    generate_models_prop_json(
+        export_models["DT"], export_models["RF"], export_models["MLP"],
+        root / "models" / "models_prop.json",
+    )
     sys.path.insert(0, str(root / "ml_proposal"))
     import export_kernel_header  # noqa: E402
     export_kernel_header.main()

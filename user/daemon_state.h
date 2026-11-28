@@ -1,0 +1,119 @@
+#ifndef LAPIS_USER_DAEMON_STATE_H
+#define LAPIS_USER_DAEMON_STATE_H
+
+#include <arpa/inet.h>
+#include <limits.h>
+#include <net/if.h>
+#include <signal.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include <time.h>
+#include <bpf/libbpf.h>
+#include <bpf/bpf.h>
+
+#include "lapis.h"
+#include "lapis_cfg.h"
+#include "lapis_prim.h"
+#include "lapis_control.h"
+
+enum attach_mode { ATTACH_DEFAULT, ATTACH_AUTO, ATTACH_NATIVE, ATTACH_GENERIC };
+enum native_support { NATIVE_UNKNOWN, NATIVE_SUPPORTED, NATIVE_UNSUPPORTED };
+
+#define LAPIS_CTL_MAX_SERVICES LAPIS_MAX_SERVICES
+#define LAPIS_TREE_ID_MAX 32
+#define LAPIS_LABEL_MAX 96
+#define LAPIS_HISTORY_MAX 64
+struct ctl_svc {
+	struct svc_key key;
+	struct svc_ent ent;
+	int used;
+};
+struct rev_meta {
+	__u64 rev;
+	__u64 parent_rev, bundle_gen;
+	__u64 mtime_s;
+	char tree_id[LAPIS_TREE_ID_MAX];
+	char mode[16];
+	char label[LAPIS_LABEL_MAX];
+};
+
+extern volatile sig_atomic_t stop_req;
+extern volatile sig_atomic_t reopen_req;
+
+extern const char *CLSNAME[C_N];
+extern const char *MODENAME[M_N];
+extern FILE *log_file;
+extern char log_path[PATH_MAX];
+extern unsigned long long n_window_events, n_invalid, n_blocks, n_modes;
+extern double last_window_at;
+extern int verdict_fd, why_fd, g_ncpu;
+extern int sk_established_fd;
+extern int sockobs_scope_fd;
+extern __u64 sockobs_netns_cookie;
+void sync_tcp_observer_scope(void);
+extern unsigned long long verdict_errors, prev_act[5];
+extern int ctl_fd, ctl_client, ctl_lock_fd;
+extern struct stat ctl_socket_stat;
+extern double ctl_client_deadline;
+extern uid_t ctl_peer_uid;
+extern pid_t ctl_peer_pid;
+extern int ctl_peer_valid;
+extern char ctl_peer_actor[64];
+void sanitize_actor_name(const char *raw, char *out, size_t out_sz);
+extern char ctl_buf[LAPIS_CTL_MAX_LINE];
+extern size_t ctl_used;
+extern char ctl_socket_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
+extern char config_path[PATH_MAX], audit_path[PATH_MAX], pin_dir[PATH_MAX];
+extern struct lapis_cfg *running_cfg, *candidate_cfg, *rollback_cfg;
+extern __u64 bundle_gen, rollback_gen, candidate_model_gen;
+extern double confirm_deadline, attached_at;
+extern int confirm_pending;
+extern int bundle_fd, tx_fd, meta_fd, ts_fd, svc_fd, local_scope_fd;
+extern struct lapis_policy_maps policy_maps;
+extern int port_blocks_fd, prefix_blocks_fd, multi_blocks_fd, manual_blocks_fd, v6_blocks_fd;
+extern int ingress_blocks_supported;
+extern struct bpf_program *g_in_prog, *g_adm_prog;
+extern int g_require_native, g_force_generic;
+extern unsigned native_rejected_ifindex[2];
+extern int g_xdp_attached, g_native_fallback;
+extern unsigned g_ifs[2], g_attached_flags[2];
+extern int g_link_fds[2];
+extern char g_ifnames[2][IFNAMSIZ];
+extern __u64 revision, candidate_generation;
+extern __u64 running_parent_rev, candidate_base_rev;
+extern __u64 rollback_rev, rollback_parent_rev;
+extern char running_tree_id[LAPIS_TREE_ID_MAX], rollback_tree_id[LAPIS_TREE_ID_MAX];
+extern char running_label[LAPIS_LABEL_MAX], candidate_label[LAPIS_LABEL_MAX], rollback_label[LAPIS_LABEL_MAX];
+extern int trial_is_checkout;
+extern int control_fault;
+extern uid_t webui_uid;
+extern gid_t webui_gid;
+extern char *captured_reply;
+extern FILE *audit_file;
+extern struct ctl_svc running_services[LAPIS_CTL_MAX_SERVICES];
+extern struct ctl_svc candidate_services[LAPIS_CTL_MAX_SERVICES];
+extern struct ctl_svc rollback_services[LAPIS_CTL_MAX_SERVICES];
+
+void on_sig(int s);
+void on_hup(int s);
+__u64 mono_ns(void);
+double mono(void);
+__u64 boot_ns(void);
+void audit(const char *action, const char *result);
+int ensure_parent_dir(const char *path, mode_t mode);
+int fsync_parent_dir(const char *path);
+void ctl_reply(const char *s);
+int parse_model_sel(const char *s);
+int parse_model_value(const char *s);
+int parse_class(const char *s);
+int parse_ip(const char *s, __u32 *out);
+unsigned parse_positive_decimal(const char *text, unsigned max);
+int parse_u32_decimal(const char *text, __u32 min, __u32 max, __u32 *out);
+int parse_u64_decimal(const char *text, __u64 min, __u64 max, __u64 *out);
+int parse_s32_decimal(const char *text, __s32 min, __s32 max, __s32 *out);
+int lapis_appendf(char *out, size_t size, size_t *used, int *truncated, const char *fmt, ...)
+	__attribute__((format(printf, 5, 6)));
+
+#endif /* LAPIS_USER_DAEMON_STATE_H */

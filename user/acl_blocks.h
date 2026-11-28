@@ -1,0 +1,24 @@
+#ifndef LAPIS_USER_ACL_BLOCKS_H
+#define LAPIS_USER_ACL_BLOCKS_H
+
+#include <stddef.h>
+#include "daemon_state.h"
+
+void reap_port_blocks(int fd, __u64 now);
+int parse_acl(char *text, struct acl_rule *rule, unsigned *seconds);
+void format_acl(const struct acl_rule *rule, char *out, size_t size);
+int acl_gateway_conflict(const struct acl_rule *rule, const struct lapis_cfg *cfg);
+void change_port_block(char *args, int add, int legacy);
+void change_acl(char *args, int add, int permanent);
+size_t format_acl_row(const struct acl_rule *rule, char *out, size_t size,
+                      const char *kind, unsigned long long ttl);
+int lapis_append_acl_row(const struct acl_rule *rule, char *out, size_t size,
+                         size_t *used, int *truncated, const char *kind,
+                         unsigned long long ttl);
+void format_port_blocks(int fd, char *out, size_t size, size_t *used,
+                        int *truncated, __u64 now);
+void change_ipv6_block(char *args, int add);
+void format_ipv6_blocks(char *out, size_t size, size_t *used,
+                        int *truncated, __u64 now);
+
+#endif /* LAPIS_USER_ACL_BLOCKS_H */

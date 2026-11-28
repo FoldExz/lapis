@@ -109,28 +109,30 @@ def run_burst(iface, dst_mac, profile, target_pps, seconds, batch=64):
     next_due = float(t_start)
 
     host_before = node1_gen.read_host_metrics()
-    while True:
-        now = time.monotonic_ns()
-        if now >= t_end:
-            break
-        if interval_ns > 0.0:
-            rem = next_due - now
-            if rem > 1_500_000:
-                time.sleep((rem - 1_000_000) / 1e9)
-            while time.monotonic_ns() < next_due:
-                pass
-            next_due += interval_ns
+    try:
+        while True:
+            now = time.monotonic_ns()
+            if now >= t_end:
+                break
+            if interval_ns > 0.0:
+                rem = next_due - now
+                if rem > 1_500_000:
+                    time.sleep((rem - 1_000_000) / 1e9)
+                while time.monotonic_ns() < next_due:
+                    pass
+                next_due += interval_ns
 
-        rc = _LIBC.sendmmsg(fd, banks[bank_idx], batch, 0)
-        bank_idx = (bank_idx + 1) & 3
-        if rc > 0:
-            sent += rc
-        else:
-            errors += 1
+            rc = _LIBC.sendmmsg(fd, banks[bank_idx], batch, 0)
+            bank_idx = (bank_idx + 1) & 3
+            if rc > 0:
+                sent += rc
+            else:
+                errors += 1
+    finally:
+        sock.close()
 
     elapsed_s = max(1e-9, (time.monotonic_ns() - t_start) / 1e9)
     host_after = node1_gen.read_host_metrics()
-    sock.close()
     return {
         "profile": profile,
         "iface": iface,
@@ -146,7 +148,7 @@ def run_burst(iface, dst_mac, profile, target_pps, seconds, batch=64):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--iface", default="ens18")
+    p.add_argument("--iface", default=env.get_env("LAPIS_NODE1_IFACE", "ens21"))
     p.add_argument("--dst-mac", default=env.get_env("LAPIS_NODE2_OUTSIDE_MAC", "bc:24:11:62:80:25"))
     p.add_argument("--profile", choices=("syn", "udp"), default="syn")
     p.add_argument("--pps", type=int, default=100000, help="Target PPS (0 = unthrottled wire max)")
@@ -159,7 +161,8 @@ def main():
         raise SystemExit("Refusing to transmit without --isolated-confirmed")
     res = run_burst(args.iface, args.dst_mac, args.profile, args.pps, args.seconds, batch=args.batch)
     if args.out:
-        Path(args.out).write_text(json.dumps(res, indent=2) + "\n")
+        from labutil import save
+        save(args.out, res)
     print(json.dumps({k: res[k] for k in ("profile", "target_pps", "duration_s", "tx_packets", "send_errors", "achieved_pps")}))
 
 

@@ -1,8 +1,8 @@
-/* Maps. Writer / reader discipline is part of the design (spec 4):
+/* BPF maps and writer/reader ownership:
  *   packet path writes: per-CPU banks, GCRA words (atomic), state tables fed by protocol evidence
  *   timer writes:       epoch, mode, baseline, slices, blocked, cand, scratch
- *   loader writes:      cfg slots + cfg_idx
- * Epoch registration uses a shared short lock; challenge consumption uses its slot lock. */
+ *   loader writes:      frozen generation bundles and ABI metadata
+ * Epoch registration uses a shared short lock. */
 #ifndef LAPIS_MAPS_H
 #define LAPIS_MAPS_H
 #include <linux/types.h>
@@ -14,10 +14,37 @@
 #define MAP(n, t, k, v, m) struct { __uint(type, t); __uint(max_entries, m); __type(key, k); __type(value, v); } n SEC(".maps")
 #define MAPF(n, t, k, v, m, f) struct { __uint(type, t); __uint(max_entries, m); __uint(map_flags, f); __type(key, k); __type(value, v); } n SEC(".maps")
 
-/* configuration, double buffered */
-MAP(cfg,     BPF_MAP_TYPE_ARRAY, __u32, struct lapis_cfg, 2);
-MAP(cfg_idx, BPF_MAP_TYPE_ARRAY, __u32, __u32, 1);
+struct bundle_inner_map {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__uint(map_flags, LAPIS_INNER_FLAGS);
+	__type(key, __u32);
+	__type(value, struct lapis_gen_bundle);
+};
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY_OF_MAPS);
+	__uint(max_entries, LAPIS_BUNDLE_SLOTS);
+	__type(key, __u32);
+	__array(values, struct bundle_inner_map);
+} bundle_outer SEC(".maps");
+MAP(tx_ctrl, BPF_MAP_TYPE_ARRAY, __u32, struct lapis_tx_ctrl, 1);
+MAP(abi_meta, BPF_MAP_TYPE_ARRAY, __u32, struct lapis_abi_meta, 1);
+struct scope_inner_map {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, LAPIS_LOCAL_ADDRS + 1);
+	__uint(map_flags, LAPIS_SCOPE_FLAGS);
+	__uint(key_size, sizeof(struct lapis_scope_key));
+	__uint(value_size, sizeof(struct lapis_local_scope));
+};
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY_OF_MAPS);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__array(values, struct scope_inner_map);
+} local_scope_map SEC(".maps");
 MAP(epoch,   BPF_MAP_TYPE_ARRAY, __u32, struct epoch_s, 1);
+MAP(win_cpu, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct win_cpu_s, 1);
+MAP(tcp_cps_tat, BPF_MAP_TYPE_ARRAY, __u32, __u64, LAPIS_BUNDLE_SLOTS * LAPIS_TCP_CPS_RULES);
 
 /* per-CPU window data (two banks, lazily reset by the owning CPU) */
 MAP(btag,  BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct bank_tag, 1);
@@ -27,32 +54,74 @@ MAP(ss,    BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct ss_bank, 2);
 MAP(why_cnt, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct why_s, 1);
 /* One slot per XDP action (0 aborted, 1 drop, 2 pass, 3 tx, 4 redirect), counted at the single exit of lapis_in. */
 MAP(verdict_cnt, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, __u64, 8);
-/* Packet context is large because ABI 8 carries the canonical DNS question.
+MAPF(sockobs_scope, BPF_MAP_TYPE_ARRAY, __u32, struct lapis_observer_scope, 1, BPF_F_RDONLY_PROG);
+MAP(sk_established, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, __u64, 1);
+MAP(sk_born, BPF_MAP_TYPE_LRU_HASH, struct hs_key, __u64, 1024);
+/* Packet context holds the 132-byte canonical DNS question (RFC 5452).
  * Keep it in per-CPU scratch storage instead of the XDP call stack. XDP runs
  * non-reentrantly per CPU, and the context is consumed before return. */
 MAP(pctx_scratch, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct pctx, 1);
+MAP(egress_scratch, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct pctx, 1);
+union ml_workspace {
+	struct lapis_q14_mlp pc;
+#if LAPIS_ENABLE_PROPOSAL
+	struct lapis_prop_mlp prop;
+#endif
+};
+MAP(ml_scratch, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, union ml_workspace, 1);
 
 /* admission state */
 MAP(verified, BPF_MAP_TYPE_LRU_HASH, struct skey, struct verified_ent, 32768);
 MAP(chal_verified, BPF_MAP_TYPE_LRU_HASH, struct skey, struct verified_ent, 8192);
-MAP(blocked,  BPF_MAP_TYPE_LRU_HASH, struct skey, struct blocked_ent, 65536);
-MAP(unv_bud,  BPF_MAP_TYPE_ARRAY, __u32, __u64, 65536);
-MAP(ver_bud,  BPF_MAP_TYPE_ARRAY, __u32, __u64, 16384);
-MAP(pfx_bud,  BPF_MAP_TYPE_ARRAY, __u32, __u64, 16384);
-MAP(glob_bud, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct slice, C_N * LV_N);
+/* New admissions use the larger table. Keep the ABI 10 map for older pins. */
+MAP(chal_grants, BPF_MAP_TYPE_LRU_HASH, struct skey, struct verified_ent, 65536);
+MAP(chal_src, BPF_MAP_TYPE_ARRAY, __u32, __u64, LAPIS_UNV_BUD);
+#define V6_METER_SIZE 4096U
+/* Separate source and prefix meters for unverified, verified and control traffic. */
+MAP(v6_bud, BPF_MAP_TYPE_ARRAY, __u32, __u64, 6 * V6_METER_SIZE);
+/* Separate inner maps also separate LRU capacity and eviction. */
+#define POLICY_LRU(name, key_type, value_type, capacity) \
+	struct name##_inner { \
+		__uint(type, BPF_MAP_TYPE_LRU_HASH); \
+		__uint(max_entries, capacity); \
+		__uint(key_size, sizeof(key_type)); \
+		__uint(value_size, sizeof(value_type)); \
+	}; \
+	struct { \
+		__uint(type, BPF_MAP_TYPE_ARRAY_OF_MAPS); \
+		__uint(max_entries, LAPIS_BUNDLE_SLOTS); \
+		__type(key, __u32); \
+		__array(values, struct name##_inner); \
+	} name SEC(".maps")
+POLICY_LRU(blocked, struct skey, struct blocked_ent, LAPIS_BLOCK_MAX);
+MAPF(manual_blocks, BPF_MAP_TYPE_HASH, __u32, struct manual_block, LAPIS_BLOCK_MAX, BPF_F_RDONLY_PROG);
+MAPF(v6_blocks, BPF_MAP_TYPE_HASH, struct v6_block_key, __u64, LAPIS_V6_BLOCK_MAX, BPF_F_RDONLY_PROG);
+POLICY_LRU(proof_bud, struct proof_bud_key, __u64, LAPIS_PROOF_BUD_MAX);
+MAP(ingress_blocks, BPF_MAP_TYPE_HASH, struct port_block_key, __u64, LAPIS_PORT_BLOCK_MAX);
+/* One reserved entry stores an upper bound on all rule deadlines. */
+MAP(ingress_prefix, BPF_MAP_TYPE_HASH, struct prefix_block_key, __u64, LAPIS_PREFIX_BLOCK_MAX + 1);
+MAP(ingress_multi, BPF_MAP_TYPE_HASH, struct acl_rule, __u64, LAPIS_ACL_MAX + 1);
+MAPF(block_gate, BPF_MAP_TYPE_ARRAY, __u32, __u64, 1, BPF_F_RDONLY_PROG);
+MAPF(unv_bud, BPF_MAP_TYPE_ARRAY, __u32, __u64, LAPIS_BUNDLE_SLOTS * LAPIS_UNV_BUD, BPF_F_MMAPABLE);
+MAPF(ver_bud, BPF_MAP_TYPE_ARRAY, __u32, __u64, LAPIS_BUNDLE_SLOTS * LAPIS_VER_BUD, BPF_F_MMAPABLE);
+MAPF(pfx_bud, BPF_MAP_TYPE_ARRAY, __u32, __u64, LAPIS_BUNDLE_SLOTS * LAPIS_PFX_BUD, BPF_F_MMAPABLE);
+MAP(glob_bud, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct slice, LAPIS_BUNDLE_SLOTS * C_N * LV_N);
 MAP(svc_policy, BPF_MAP_TYPE_HASH, struct svc_key, struct svc_ent, 256);
 
 /* protocol evidence tables, all bounded LRU */
-MAP(tcp_chal, BPF_MAP_TYPE_ARRAY, __u32, struct chal_ent, CHAL_SLOTS);
+MAP(chal_consumed, BPF_MAP_TYPE_LRU_HASH, struct chal_replay_key, __u8, CHAL_REPLAY_MAX);
 MAP(tcp_hs,    BPF_MAP_TYPE_LRU_HASH, struct hs_key,   struct hs_ent,  65536);
 MAP(tcp_flow,  BPF_MAP_TYPE_LRU_HASH, struct hs_key,   struct flow_ent, 131072);
+MAP(ipv6_tx, BPF_MAP_TYPE_LRU_HASH, struct v6_evidence_key, struct exp_ent, 32768);
 MAP(dns_q,     BPF_MAP_TYPE_LRU_HASH, struct dnsq_key, struct dnsq_ent, 65536);
 MAP(icmp_echo, BPF_MAP_TYPE_LRU_HASH, struct echo_key, struct exp_ent, 16384);
 MAP(udp_assoc, BPF_MAP_TYPE_LRU_HASH, struct u5_key,   struct exp_ent, 65536);
+MAP(udp_server, BPF_MAP_TYPE_LRU_HASH, struct u5_key, struct exp_ent, 65536);
+MAP(udp_quote, BPF_MAP_TYPE_LRU_HASH, struct u5_key,   struct exp_ent, 65536);
 MAP(arp_mac,   BPF_MAP_TYPE_LRU_HASH, __u64,           struct arp_ent, 16384);
 
 /* periodic-path state (timer is the only writer) */
-MAP(mode_map,  BPF_MAP_TYPE_ARRAY, __u32, struct mode_s, C_N);
+MAP(mode_map,  BPF_MAP_TYPE_ARRAY, __u32, struct mode_s, LAPIS_BUNDLE_SLOTS * C_N);
 
 MAP(tstate,    BPF_MAP_TYPE_ARRAY, __u32, struct tstate, 1);
 MAP(hll_cur,   BPF_MAP_TYPE_ARRAY, __u32, struct hll_reg, C_N);
@@ -62,17 +131,19 @@ MAP(timer_ctl, BPF_MAP_TYPE_ARRAY, __u32, struct tctl, 1);
 
 struct events_map { __uint(type, BPF_MAP_TYPE_RINGBUF); __uint(max_entries, 1 << 22); } events SEC(".maps");
 
-/* ---- test hooks --------------------------------------------------------------- */
+/* Test hooks */
 #ifdef LAPIS_TEST
 MAP(test_now, BPF_MAP_TYPE_ARRAY, __u32, __u64, 1);
 MAP(test_if,  BPF_MAP_TYPE_ARRAY, __u32, __u32, 1);
 MAP(test_io,  BPF_MAP_TYPE_ARRAY, __u32, struct test_io, 1);
 static __always_inline __u64 L_NOW(void)
 { __u32 z = 0; __u64 *v = bpf_map_lookup_elem(&test_now, &z); return v ? *v : 0; }
+#define L_BOOT() L_NOW()
 static __always_inline __u32 L_INGRESS(struct xdp_md *ctx)
 { (void)ctx; __u32 z = 0; __u32 *v = bpf_map_lookup_elem(&test_if, &z); return v ? *v : 0; }
 #else
 #define L_NOW() bpf_ktime_get_ns()
+#define L_BOOT() bpf_ktime_get_boot_ns()
 #define L_INGRESS(ctx) ((ctx)->ingress_ifindex)
 #endif
 #endif

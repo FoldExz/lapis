@@ -3,6 +3,9 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include "lapis_load.h"
+
+static char verifier_log[2 * 1024 * 1024];
 
 int main(int argc, char **argv)
 {
@@ -27,12 +30,19 @@ int main(int argc, char **argv)
 	}
 
 	struct bpf_program *program;
-	bpf_object__for_each_program(program, object)
-		bpf_program__set_log_level(program, 2);
+	bpf_object__for_each_program(program, object) {
+		bpf_program__set_log_buf(program, verifier_log, sizeof(verifier_log));
+		/* Libbpf retries a rejected load with logging enabled. */
+		bpf_program__set_log_level(program, 0);
+	}
 
-	int result = bpf_object__load(object);
-	if (result)
+	int result = lapis_configure_tcx(object, 0);
+	if (!result) result = bpf_object__load(object);
+	if (result) {
+		size_t len = strlen(verifier_log);
+		fputs(verifier_log + (len > 8192 ? len - 8192 : 0), stderr);
 		fprintf(stderr, "BPF load failed: %s (%d)\n", strerror(-result), result);
+	}
 	else
 		printf("BPF load PASS: %s\n", argv[2]);
 	bpf_object__close(object);

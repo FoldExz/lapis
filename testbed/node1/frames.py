@@ -1,13 +1,14 @@
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
 """Frame templates and the RFC 1071 checksum for the lab generator (no TRex dependency)."""
+from pathlib import Path as _Path
 import socket
 import struct
+import sys as _sys
 
-GATEWAY_IP = "192.168.10.2"
-VICTIM_IP = "192.168.20.3"
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
+
+GATEWAY_IP = _env.get_env("LAPIS_GATEWAY_IP", "192.168.10.2")
+VICTIM_IP = _env.get_env("LAPIS_PROTECTED_IP", "192.168.20.3")
 
 
 def checksum(data):
@@ -28,10 +29,10 @@ def _ip(proto, total_len, src, ident=0):
 
 
 def make_template(src_mac, dst_mac):
-    """Return template(job, index)->bytes matching what multi_lab.frame_for/syn_frame expect.
+    """Return template(job, index)->bytes matching what attack_profiles.frame_for/syn_frame expect.
 
     dst_mac is the MAC of the LAPIS outside interface. ARP frames are also unicast to it, so
-    "directed replies" (tha = dst_mac, set by multi_lab.frame_for) are internally consistent.
+    "directed replies" (tha = dst_mac, set by attack_profiles.frame_for) are internally consistent.
     """
     src_mac, dst_mac = bytes(src_mac), bytes(dst_mac)
     if len(src_mac) != 6 or len(dst_mac) != 6:

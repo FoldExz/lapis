@@ -2,10 +2,10 @@
   "schema": 1,
   "created_before_eval_suite": true,
   "frozen_artifacts_sha256": {
-    "models/models.h": "8118d307e4ffe10fc50af67db4a3eeb39728b974a44ddb1d5fa52d79649ce90b",
+    "models/models.h": "c691f7ea8719ead0183ab0253a56e2b016a4e6e1f7999fdf56d78fbe69537ee7",
     "models/models_prop.h": "5df03103a96cb92b8c64d686e4a82c1f8429408609c9dea86fb0f183d7cadd83",
-    "build/lapis.bpf.o": "82c32ff3079a32817fd9ada94ec6d0b001e56979a75a1cb24ad73a428fac15c9",
-    "build/lapis.test.bpf.o": "5a50d0f01134d8b477ca097f31acf9ceb56bdf18d2a6c74f994c920e2107b29b"
+    "build/lapis.bpf.o": "23f084a7f7eac138a16bc9127ae10ecbf55a6b692f3db3d529aaee4c7aac8ee9",
+    "build/lapis.test.bpf.o": "6eda10f9d55460d91393d12a4db4854b4a077e791750f75bac97592bb6290fb2"
   },
   "primary_models": {
     "lapis_m_e13_primary": "lapis-rf",

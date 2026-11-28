@@ -16,7 +16,10 @@
 #include <bpf/bpf.h>
 #include "lapis.h"
 #include "lapis_cfg.h"
+#include "lapis_bundle.h"
+#include "lapis_ml_defaults.h"
 #include "lapis_prim.h"
+#include "lapis_load.h"
 
 static volatile sig_atomic_t stop;
 static void on_sig(int s) { (void)s; stop = 1; }
@@ -46,28 +49,16 @@ static void detach_all(const unsigned ifs[2], const unsigned att[2], int fd)
   fprintf(stderr, "detach failed on ifindex %u (program ownership may have changed)\n", ifs[j]);
 }
 
-static int parse_model_sel(const char *s)
-{
-	if (!strcmp(s, "r") || !strcmp(s, "R") || !strcmp(s, "0")) return 0;
-	if (!strcmp(s, "dt") || !strcmp(s, "DT") || !strcmp(s, "1")) return 1;
-	if (!strcmp(s, "rf") || !strcmp(s, "RF") || !strcmp(s, "2")) return 2;
-	if (!strcmp(s, "mlp") || !strcmp(s, "MLP") || !strcmp(s, "3")) return 3;
-	if (!strcmp(s, "prop-dt") || !strcmp(s, "4")) return 4;
-	if (!strcmp(s, "prop-rf") || !strcmp(s, "5")) return 5;
-	if (!strcmp(s, "prop-mlp") || !strcmp(s, "6")) return 6;
-	return -1;
-}
-
 int main(int argc, char **argv)
 {
-	if (argc < 4) { fprintf(stderr, "usage: %s OBJ OUTSIDE_IF INSIDE_IF [--enforce] [--require-native] [--model r|dt|rf|mlp|prop-dt|prop-rf|prop-mlp] [--window-ms MS]\n", argv[0]); return 2; }
+	if (argc < 4) { fprintf(stderr, "usage: %s OBJ OUTSIDE_IF INSIDE_IF [--enforce] [--require-native] [--model " LAPIS_MODEL_NAMES "] [--window-ms MS]\n", argv[0]); return 2; }
 	int enforce = 0, require_native = 0, model_sel = 0; __u64 window_ms = 0;
 	for (int i = 4; i < argc; i++) {
 		if (!strcmp(argv[i], "--enforce")) enforce = 1;
 		else if (!strcmp(argv[i], "--require-native")) require_native = 1;
 		else if (!strcmp(argv[i], "--model") && i + 1 < argc) {
-			model_sel = parse_model_sel(argv[++i]);
-			if (model_sel < 0) { fprintf(stderr, "invalid --model (expected r|dt|rf|mlp|prop-dt|prop-rf|prop-mlp)\n"); return 2; }
+			model_sel = cfg_parse_model_sel(argv[++i]);
+			if (model_sel < 0) { fprintf(stderr, "invalid --model (expected " LAPIS_MODEL_NAMES ")\n"); return 2; }
 		}
 		else if (!strcmp(argv[i], "--window-ms") && i + 1 < argc) {
 			char *end; errno = 0; unsigned long long w = strtoull(argv[++i], &end, 10);
@@ -80,7 +71,13 @@ int main(int argc, char **argv)
 	if (!ifo || !ifi || ifo == ifi) { fprintf(stderr, "unknown or identical interfaces\n"); return 2; }
 	libbpf_set_strict_mode(LIBBPF_STRICT_ALL);
 	struct bpf_object *o = bpf_object__open_file(argv[1], NULL);
-	if (libbpf_get_error(o) || bpf_object__load(o)) { fprintf(stderr, "load failed\n"); return 2; }
+	if (libbpf_get_error(o)) { fprintf(stderr, "open failed\n"); return 2; }
+	if (!lapis_object_profile_matches(o)) {
+		fprintf(stderr, "incompatible BPF object; expected LAPIS profile %s\n", LAPIS_BUILD_PROFILE);
+		bpf_object__close(o);
+		return 2;
+	}
+	if (lapis_configure_tcx(o, 1) || bpf_object__load(o)) { fprintf(stderr, "load failed\n"); bpf_object__close(o); return 2; }
 	struct bpf_program *in_p = bpf_object__find_program_by_name(o, "lapis_in");
 	struct bpf_program *adm = bpf_object__find_program_by_name(o, "lapis_admin");
 	if (!in_p || !adm) { fprintf(stderr, "entry points missing\n"); return 2; }
@@ -95,32 +92,31 @@ int main(int argc, char **argv)
  char cfg_err[160];
  if (cfg_check(&c, cfg_err, sizeof(cfg_err))) { fprintf(stderr, "invalid config: %s\n", cfg_err); return 2; }
  if (cfg_seed_secret(&c)) { perror("getrandom challenge key"); return 2; }
-	int m_cfg = bpf_map__fd(need(o, "cfg")), m_idx = bpf_map__fd(need(o, "cfg_idx"));
-	for (__u32 i = 0; i < 2; i++) if (bpf_map_update_elem(m_cfg, &i, &c, BPF_ANY)) { perror("cfg update"); return 2; }
-	__u32 z = 0, zero_idx = 0;
-	if (bpf_map_update_elem(m_idx, &z, &zero_idx, BPF_ANY)) { perror("cfg index"); return 2; }
-	int m_svc = bpf_map__fd(need(o, "svc_policy"));
+	__u32 z = 0;
 	__u16 udp_ports[16];
 	int n_udp = cfg_default_udp_ports(udp_ports, 16);
 	for (int i = 0; i < n_udp; i++) {
 		struct svc_key sk = { .ip = c.protected_ip, .port = udp_ports[i], .proto = 17 };
-		struct svc_ent sv = { .role = SVC_SERVER };
-		if (bpf_map_update_elem(m_svc, &sk, &sv, BPF_ANY)) { perror("svc_policy update"); return 2; }
+		if (cfg_add_service(&c, &sk, SVC_SERVER)) return 2;
 	}
-
-	/* equal starting shares; the timer rebalances them from the first window on */
-	int m_glob = bpf_map__fd(need(o, "glob_bud"));
-	struct slice *buf = calloc(ncpu, sizeof(*buf));
-	if (!buf) { perror("calloc"); return 2; }
-	for (__u32 k = 0; k < C_N; k++)
-		for (__u32 lv = 0; lv < LV_N; lv++) {
-			const struct gcra_p *g = cfg_slice_param(&c, k, lv);
-			if (!g) continue;
-			for (int i = 0; i < ncpu; i++) slice_calc(&buf[i], g, SHARE_ONE / (unsigned)ncpu, SHARE_ONE);
-			__u32 idx = k * LV_N + lv;
-			if (bpf_map_update_elem(m_glob, &idx, buf, BPF_ANY)) { perror("budget init"); free(buf); return 2; }
-		}
-	free(buf);
+	cfg_prepare_slices(&c);
+	struct lapis_gen_bundle bundle = {
+		.gen_id = 1, .schema_hash = LAPIS_SCHEMA_HASH, .cfg = c, .ml = lapis_default_ml,
+	};
+	struct lapis_policy_maps policy = {
+		.blocks = bpf_map__fd(need(o, "blocked")), .proof = bpf_map__fd(need(o, "proof_bud")),
+		.unverified = bpf_map__fd(need(o, "unv_bud")), .verified = bpf_map__fd(need(o, "ver_bud")),
+		.prefix = bpf_map__fd(need(o, "pfx_bud")),
+		.mode = bpf_map__fd(need(o, "mode_map")), .budgets = bpf_map__fd(need(o, "glob_bud")),
+		.tcp_cps = bpf_map__fd(need(o, "tcp_cps_tat")),
+		.ncpu = (unsigned)ncpu,
+	};
+	if (cfg_check_ml_bank(&bundle.ml) ||
+	    lapis_bundle_bootstrap(bpf_map__fd(need(o, "bundle_outer")),
+	                          bpf_map__fd(need(o, "tx_ctrl")), &policy, &bundle)) {
+		perror("bundle publication");
+		return 2;
+	}
 
 	signal(SIGINT, on_sig); signal(SIGTERM, on_sig);
 	unsigned flags[2] = { XDP_FLAGS_DRV_MODE, XDP_FLAGS_SKB_MODE };

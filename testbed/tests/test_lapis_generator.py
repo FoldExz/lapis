@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
-"""Self-contained regression tests for all 7 generator fixes and LAPIS ABI 8 integration.
+"""Self-contained regression tests for all 7 generator fixes and LAPIS ABI 10 integration.
 
-Uses local `frames.make_template` and `frames.checksum` (zero external /home/fxz dependencies).
+Uses local `frames.make_template` and `frames.checksum` (zero external repo dependencies).
 """
+from pathlib import Path as _Path
+import sys as _sys
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
 from collections import Counter
 import json
 from pathlib import Path
@@ -23,7 +24,7 @@ import capture_wire
 import frames
 import lapis_campaign
 
-import multi_lab as suite
+import attack_profiles as suite
 import node3_service as n3
 import pcap_check
 from verify_arrivals import verify
@@ -202,6 +203,14 @@ def test_lapis_campaign_log_and_dataset():
             else:
                 assert row["label"] == 0
 
+        for row in records:
+            if row.get("ev") == "window" and row["epoch"] == 1:
+                row["sketch_history_invalid"] = 1
+        jsonl_path.write_text("\n".join(json.dumps(r) for r in records) + "\n")
+        res = lapis_campaign.extract_dataset_from_runs(manifest, out_csv, out_json)
+        assert res["samples"] == 10
+        assert {row["epoch"] for row in json.loads(out_json.read_text())["rows"]} == {3, 5}
+
 
 def test_node3_edns0_and_tcp_stats():
     # 7. Verify Node3 DNS responder handles both standard (ar=0) and EDNS0 (ar=1, RFC 6891) queries
@@ -274,9 +283,9 @@ def test_offline_extractors_kernel_parity(template=TPL, checksum=frames.checksum
     assert 8 <= h1.estimate() <= 12
 
 
-def test_round3_audit_regression_fixes():
-    # 10. Regression tests for Round 3 gaps: mixed-protocol BPF filter, DNS probe rate,
-    #     controller Node3 DNS probe wiring, and pulsed-trough zero-packet non-leakage in pcap_to_e13.
+def test_mixed_filter_and_dns_probe_regressions():
+    # Regression checks: mixed-protocol BPF filter, DNS probe rate,
+    # controller Node3 DNS probe wiring, and pulsed-trough zero-packet non-leakage in pcap_to_e13.
     import io
     from unittest import mock
     root = HERE.parents[1]
@@ -378,6 +387,22 @@ def test_round3_audit_regression_fixes():
         assert not zero_pkt_pos, f"zero-packet pulsed trough leaked as y=1: {zero_pkt_pos}"
         assert any(r["y"] == 1 and r["cls"] == 0 and r["off_pkts"] == 150 for r in rows)
 
+        for row in evs:
+            if row.get("epoch") == 2:
+                row["sketch_history_invalid"] = 1
+        (jdir / "lapis-events.jsonl").write_text("\n".join(json.dumps(x) for x in evs) + "\n")
+        rows, _ = e13.extract_campaign_runs([cdir])
+        assert rows and all(r["epoch"] == 3 for r in rows)
+
+        # Kernel windows for protocol 47 have no E13 attack class. Its active
+        # calibrate pass must stay out of the benign-only reconstruction.
+        (jdir / "job.json").write_text(json.dumps(dict(job_spec, arm="ipproto", profile="udp")))
+        (jdir / "calibrate" / "ingress.pcap").write_bytes(b"invalid calibration input")
+        rows, runs = e13.extract_campaign_runs([cdir], include_ctrl_calibrate=True)
+        assert runs[0]["profile"] == "control"
+        assert rows and all(r["source"] == "kernel_ev_window" for r in rows)
+        (jdir / "job.json").write_text(json.dumps(job_spec))
+
         # Round 4: FAIL runs must be rejected by both extractors (no partial/corrupt PCAP ingestion)
         sys.path.insert(0, str(root / "ml_proposal"))
         import pcap_to_9feat as p9
@@ -386,7 +411,7 @@ def test_round3_audit_regression_fixes():
         assert p9.extract_campaign_9feat([cdir]) == []
 
 
-def test_round4_audit_regression_fixes():
+def test_corrupt_capture_and_schedule_isolation():
     import subprocess
     root = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(root / "ml_lapis"))
@@ -484,8 +509,8 @@ def test_round4_audit_regression_fixes():
         assert p_empty.returncode != 0 and sentinel.read_text() == "KEEP\n"
 
 
-def test_round5_benign_dns_and_udpslow_diversity():
-    """Verify Round 5 fixes: 60B ARP, benign/HTTP keep-alive & burst diversity, multi-size C_DNS & C_TCP, udpslow retention."""
+def test_benign_dns_and_udpslow_diversity():
+    """Verify 60B ARP, benign/HTTP keep-alive & burst diversity, multi-size C_DNS & C_TCP, and udpslow retention."""
     import asyncio
     import types
     import unittest.mock as mock
@@ -693,6 +718,17 @@ def test_round5_benign_dns_and_udpslow_diversity():
 
 
 class LapisGeneratorTests(unittest.TestCase):
+    def test_e13_cv_rejects_one_arm_per_label_and_absent_classes(self):
+        from ml_lapis.train_and_export import evaluate_cv_and_holdout
+
+        rows = [{"run_id": f"{cls}-{label}", "cls": cls, "seed": 1001, "y": label,
+                 "arm": f"arm-{label}", "enc": [0] * 13}
+                for cls in range(5) for label in (0, 1)]
+        with self.assertRaisesRegex(ValueError, "independent arms per label"):
+            evaluate_cv_and_holdout(rows, ablate=True)
+        with self.assertRaisesRegex(ValueError, "ARP is absent"):
+            evaluate_cv_and_holdout(rows[2:], ablate=True)
+
     def test_all_seven_fixes_and_abi8_extensions(self):
         test_arp_unique_macs_and_spoof()
         test_tcpack_and_extended_arms()
@@ -701,9 +737,9 @@ class LapisGeneratorTests(unittest.TestCase):
         test_node3_edns0_and_tcp_stats()
         test_rfc_tcp_ip_len_and_burst_checksums()
         test_offline_extractors_kernel_parity()
-        test_round3_audit_regression_fixes()
-        test_round4_audit_regression_fixes()
-        test_round5_benign_dns_and_udpslow_diversity()
+        test_mixed_filter_and_dns_probe_regressions()
+        test_corrupt_capture_and_schedule_isolation()
+        test_benign_dns_and_udpslow_diversity()
 
     def test_probe_late_reply_does_not_desync_or_abort(self):
         """One late/timed-out reply in the UDP buffer must fail only that query, not poison subsequent TXIDs."""
@@ -750,9 +786,9 @@ def main():
     test_node3_edns0_and_tcp_stats()
     test_rfc_tcp_ip_len_and_burst_checksums()
     test_offline_extractors_kernel_parity()
-    test_round3_audit_regression_fixes()
-    test_round4_audit_regression_fixes()
-    test_round5_benign_dns_and_udpslow_diversity()
+    test_mixed_filter_and_dns_probe_regressions()
+    test_corrupt_capture_and_schedule_isolation()
+    test_benign_dns_and_udpslow_diversity()
     print("PASS: All 11 generator/extractor/controller regression & RFC tests succeeded")
 
 

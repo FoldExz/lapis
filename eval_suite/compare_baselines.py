@@ -75,7 +75,11 @@ def run_baseline_job(cfg, job, engine, runs_dir, runner, ips_mode="nfq", queue_n
     if kind == "control":
         result["arrival_proof"] = "not_applicable"
         result["compare"] = "not_applicable"
-        result["stimulus_complete"] = True
+        if cfg.get("with_benign"):
+            sent = all(p.get("node1_exit") == 0 and p.get("client_fetched") for p in (cal, tgt))
+            result["stimulus_complete"] = bool(sent and lc.timing_ok(cal.get("client")) and lc.timing_ok(tgt.get("client")))
+        else:
+            result["stimulus_complete"] = True
     else:
         sent = all(p.get("node1_exit") == 0 and p.get("client_fetched") for p in (cal, tgt))
         result["stimulus_complete"] = bool(sent and lc.timing_ok(cal.get("client")) and lc.timing_ok(tgt.get("client")))
@@ -203,8 +207,8 @@ def main(argv=None, runner=None):
     cfg["resume"] = args.resume
 
     plan = json.loads(args.plan.read_text())
-    if plan.get("abi") != 8:
-        raise SystemExit("plan ABI must be 8")
+    if plan.get("abi") != 10:
+        raise SystemExit("plan ABI must be 10")
     jobs = lc.select_jobs(plan, args.job_id, not bool(args.job_id))
     runner = runner or (lc.DryRunner() if args.dry_run else lc.Runner())
     if not args.dry_run and any(e in ("nftables", "suricata", "snort", "snort3") for e in args.engines):

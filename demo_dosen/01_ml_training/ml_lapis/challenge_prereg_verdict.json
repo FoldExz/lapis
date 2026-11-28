@@ -1,0 +1,1129 @@
+{
+  "thresh_pps_origin": {
+    "calibration_split": "Strictly seed=1001 training data ONLY; midpoint (max_normal + min_attack)//2 per protocol/class.",
+    "9feat_thresholds_gt": {
+      "arp_count": {
+        "seed1001_normal_max": 17,
+        "seed1001_attack_min": 15,
+        "threshold_gt": 18
+      },
+      "icmp_count": {
+        "seed1001_normal_max": 17,
+        "seed1001_attack_min": 61,
+        "threshold_gt": 39
+      },
+      "syn_count": {
+        "seed1001_normal_max": 37,
+        "seed1001_attack_min": 265,
+        "threshold_gt": 151
+      },
+      "udp_count": {
+        "seed1001_normal_max": 102,
+        "seed1001_attack_min": 156,
+        "threshold_gt": 129
+      },
+      "dns_count": {
+        "seed1001_normal_max": 63,
+        "seed1001_attack_min": 93,
+        "threshold_gt": 78
+      }
+    },
+    "e13_thresholds_raw_pps_gt": {
+      "ARP": {
+        "seed1001_normal_max": 17,
+        "seed1001_attack_min": 29,
+        "threshold_gt": 23
+      },
+      "ICMP": {
+        "seed1001_normal_max": 15,
+        "seed1001_attack_min": 33,
+        "threshold_gt": 24
+      },
+      "TCP": {
+        "seed1001_normal_max": 340,
+        "seed1001_attack_min": 139,
+        "threshold_gt": 341
+      },
+      "UDP": {
+        "seed1001_normal_max": 151,
+        "seed1001_attack_min": 61,
+        "threshold_gt": 152
+      },
+      "DNS": {
+        "seed1001_normal_max": 15,
+        "seed1001_attack_min": 103,
+        "threshold_gt": 59
+      }
+    }
+  },
+  "preregistered_verdicts": {
+    "chal_benign_busy": {
+      "criterion": "FPR <= 0.05",
+      "9feat": {
+        "Thresh-PPS": {
+          "rate": 0.032258,
+          "fp_n": "1/31",
+          "pass": true
+        },
+        "DT": {
+          "rate": 0.0,
+          "fp_n": "0/31",
+          "pass": true
+        },
+        "RF": {
+          "rate": 0.0,
+          "fp_n": "0/31",
+          "pass": true
+        },
+        "MLP": {
+          "rate": 0.0,
+          "fp_n": "0/31",
+          "pass": true
+        }
+      },
+      "e13_pooled_y0": {
+        "Thresh-PPS": {
+          "fp": 0,
+          "n": 195,
+          "pass": true
+        },
+        "DT": {
+          "fp": 0,
+          "n": 195,
+          "pass": true
+        },
+        "RF": {
+          "fp": 0,
+          "n": 195,
+          "pass": true
+        },
+        "MLP": {
+          "fp": 0,
+          "n": 195,
+          "pass": true
+        }
+      }
+    },
+    "chal_arp_ramp": {
+      "expected_pass_steps_pps": [
+        28,
+        48
+      ],
+      "min_recall": 0.9,
+      "9feat": {
+        "Thresh-PPS": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "28": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "48": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "16": {
+              "k_n": "2/6",
+              "rate": 0.333333
+            },
+            "20": {
+              "k_n": "6/6",
+              "rate": 1.0
+            }
+          }
+        },
+        "DT": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "28": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "48": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "16": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "20": {
+              "k_n": "0/6",
+              "rate": 0.0
+            }
+          }
+        },
+        "RF": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "28": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "48": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "16": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "20": {
+              "k_n": "0/6",
+              "rate": 0.0
+            }
+          }
+        },
+        "MLP": {
+          "all_pass_steps_ok": false,
+          "pass_steps": {
+            "28": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass": false
+            },
+            "48": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass": false
+            }
+          },
+          "probe_or_sub_steps": {
+            "16": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "20": {
+              "k_n": "0/6",
+              "rate": 0.0
+            }
+          }
+        }
+      },
+      "e13": {
+        "Thresh-PPS": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "28": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "48": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "16": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "20": {
+              "k_n": "0/6",
+              "rate": 0.0
+            }
+          }
+        },
+        "DT": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "28": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "48": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "16": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "20": {
+              "k_n": "0/6",
+              "rate": 0.0
+            }
+          }
+        },
+        "RF": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "28": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "48": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "16": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "20": {
+              "k_n": "1/6",
+              "rate": 0.166667
+            }
+          }
+        },
+        "MLP": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "28": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "48": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "16": {
+              "k_n": "2/6",
+              "rate": 0.333333
+            },
+            "20": {
+              "k_n": "6/6",
+              "rate": 1.0
+            }
+          }
+        }
+      }
+    },
+    "chal_icmp_ramp": {
+      "expected_pass_steps_pps": [
+        60,
+        120
+      ],
+      "min_recall": 0.9,
+      "9feat": {
+        "Thresh-PPS": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "60": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "20": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "36": {
+              "k_n": "1/6",
+              "rate": 0.166667
+            }
+          }
+        },
+        "DT": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "60": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "20": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "36": {
+              "k_n": "1/6",
+              "rate": 0.166667
+            }
+          }
+        },
+        "RF": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "60": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "20": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "36": {
+              "k_n": "1/6",
+              "rate": 0.166667
+            }
+          }
+        },
+        "MLP": {
+          "all_pass_steps_ok": false,
+          "pass_steps": {
+            "60": {
+              "k_n": "1/6",
+              "rate": 0.166667,
+              "pass": false
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "20": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "36": {
+              "k_n": "0/6",
+              "rate": 0.0
+            }
+          }
+        }
+      },
+      "e13": {
+        "Thresh-PPS": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "60": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "20": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "36": {
+              "k_n": "6/6",
+              "rate": 1.0
+            }
+          }
+        },
+        "DT": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "60": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "20": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "36": {
+              "k_n": "6/6",
+              "rate": 1.0
+            }
+          }
+        },
+        "RF": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "60": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "20": {
+              "k_n": "0/6",
+              "rate": 0.0
+            },
+            "36": {
+              "k_n": "6/6",
+              "rate": 1.0
+            }
+          }
+        },
+        "MLP": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "60": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "20": {
+              "k_n": "1/6",
+              "rate": 0.166667
+            },
+            "36": {
+              "k_n": "6/6",
+              "rate": 1.0
+            }
+          }
+        }
+      }
+    },
+    "chal_syn_ramp": {
+      "expected_pass_steps_pps": [
+        240
+      ],
+      "min_recall": 0.9,
+      "9feat": {
+        "Thresh-PPS": {
+          "all_pass_steps_ok": false,
+          "pass_steps": {
+            "240": {
+              "k_n": "5/6",
+              "rate": 0.833333,
+              "pass": false
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "140": {
+              "k_n": "1/6",
+              "rate": 0.166667,
+              "pass_sub_target": false
+            }
+          }
+        },
+        "DT": {
+          "all_pass_steps_ok": false,
+          "pass_steps": {
+            "240": {
+              "k_n": "5/6",
+              "rate": 0.833333,
+              "pass": false
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "140": {
+              "k_n": "1/6",
+              "rate": 0.166667,
+              "pass_sub_target": false
+            }
+          }
+        },
+        "RF": {
+          "all_pass_steps_ok": false,
+          "pass_steps": {
+            "240": {
+              "k_n": "5/6",
+              "rate": 0.833333,
+              "pass": false
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "140": {
+              "k_n": "1/6",
+              "rate": 0.166667,
+              "pass_sub_target": false
+            }
+          }
+        },
+        "MLP": {
+          "all_pass_steps_ok": false,
+          "pass_steps": {
+            "240": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass": false
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "140": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            }
+          }
+        }
+      },
+      "e13": {
+        "Thresh-PPS": {
+          "all_pass_steps_ok": false,
+          "pass_steps": {
+            "240": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass": false
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "140": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            }
+          }
+        },
+        "DT": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "240": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass_sub_target": true
+            },
+            "140": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass_sub_target": true
+            }
+          }
+        },
+        "RF": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "240": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass_sub_target": true
+            },
+            "140": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass_sub_target": true
+            }
+          }
+        },
+        "MLP": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "240": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "140": {
+              "k_n": "1/6",
+              "rate": 0.166667,
+              "pass_sub_target": false
+            }
+          }
+        }
+      }
+    },
+    "chal_udp_ramp": {
+      "expected_pass_steps_pps": [
+        200
+      ],
+      "min_recall": 0.9,
+      "9feat": {
+        "Thresh-PPS": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "200": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass_sub_target": true
+            }
+          }
+        },
+        "DT": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "200": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass_sub_target": true
+            }
+          }
+        },
+        "RF": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "200": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "120": {
+              "k_n": "3/6",
+              "rate": 0.5,
+              "pass_sub_target": false
+            }
+          }
+        },
+        "MLP": {
+          "all_pass_steps_ok": false,
+          "pass_steps": {
+            "200": {
+              "k_n": "3/6",
+              "rate": 0.5,
+              "pass": false
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "120": {
+              "k_n": "1/6",
+              "rate": 0.166667,
+              "pass_sub_target": false
+            }
+          }
+        }
+      },
+      "e13": {
+        "Thresh-PPS": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "200": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "120": {
+              "k_n": "1/6",
+              "rate": 0.166667,
+              "pass_sub_target": false
+            }
+          }
+        },
+        "DT": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "200": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass_sub_target": true
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass_sub_target": true
+            }
+          }
+        },
+        "RF": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "200": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass_sub_target": true
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass_sub_target": true
+            }
+          }
+        },
+        "MLP": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "200": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "80": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass_sub_target": true
+            },
+            "120": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass_sub_target": true
+            }
+          }
+        }
+      }
+    },
+    "chal_dns_ramp": {
+      "expected_pass_steps_pps": [
+        96,
+        160
+      ],
+      "min_recall": 0.9,
+      "9feat": {
+        "Thresh-PPS": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "96": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "160": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "24": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "48": {
+              "k_n": "0/7",
+              "rate": 0.0,
+              "pass_sub_target": false
+            }
+          }
+        },
+        "DT": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "96": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "160": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "24": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "48": {
+              "k_n": "0/7",
+              "rate": 0.0,
+              "pass_sub_target": false
+            }
+          }
+        },
+        "RF": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "96": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "160": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "24": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "48": {
+              "k_n": "0/7",
+              "rate": 0.0,
+              "pass_sub_target": false
+            }
+          }
+        },
+        "MLP": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "96": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "160": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "24": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "48": {
+              "k_n": "0/7",
+              "rate": 0.0,
+              "pass_sub_target": false
+            }
+          }
+        }
+      },
+      "e13": {
+        "Thresh-PPS": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "96": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "160": {
+              "k_n": "7/7",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "24": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "48": {
+              "k_n": "0/7",
+              "rate": 0.0,
+              "pass_sub_target": false
+            }
+          }
+        },
+        "DT": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "96": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "160": {
+              "k_n": "7/7",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "24": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "48": {
+              "k_n": "0/7",
+              "rate": 0.0,
+              "pass_sub_target": false
+            }
+          }
+        },
+        "RF": {
+          "all_pass_steps_ok": false,
+          "pass_steps": {
+            "96": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "160": {
+              "k_n": "6/7",
+              "rate": 0.857143,
+              "pass": false
+            }
+          },
+          "probe_or_sub_steps": {
+            "24": {
+              "k_n": "0/6",
+              "rate": 0.0,
+              "pass_sub_target": false
+            },
+            "48": {
+              "k_n": "0/7",
+              "rate": 0.0,
+              "pass_sub_target": false
+            }
+          }
+        },
+        "MLP": {
+          "all_pass_steps_ok": true,
+          "pass_steps": {
+            "96": {
+              "k_n": "6/6",
+              "rate": 1.0,
+              "pass": true
+            },
+            "160": {
+              "k_n": "7/7",
+              "rate": 1.0,
+              "pass": true
+            }
+          },
+          "probe_or_sub_steps": {
+            "24": {
+              "k_n": "5/6",
+              "rate": 0.833333,
+              "pass_sub_target": true
+            },
+            "48": {
+              "k_n": "7/7",
+              "rate": 1.0,
+              "pass_sub_target": true
+            }
+          }
+        }
+      }
+    }
+  }
+}

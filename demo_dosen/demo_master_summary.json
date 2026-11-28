@@ -1,0 +1,1635 @@
+{
+  "ml_training_and_validation": {
+    "lapis_e13": {
+      "total_rows": 13170,
+      "ablated_production_multiclass": {
+        "DT": {
+          "synchronized_epochs": 1762,
+          "accuracy": 0.999432,
+          "macro_precision": 0.999328,
+          "macro_recall": 0.999569,
+          "macro_f1": 0.999448,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.99934
+        },
+        "RF": {
+          "synchronized_epochs": 1762,
+          "accuracy": 0.998865,
+          "macro_precision": 0.998661,
+          "macro_recall": 0.999139,
+          "macro_f1": 0.998896,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.99868
+        },
+        "MLP": {
+          "synchronized_epochs": 1762,
+          "accuracy": 0.998865,
+          "macro_precision": 0.998895,
+          "macro_recall": 0.998895,
+          "macro_f1": 0.998895,
+          "fpr": 0.004049,
+          "tnr": 0.995951,
+          "adr": 0.99934
+        }
+      },
+      "parity": {
+        "total_rows": 15050,
+        "total_evaluations": 45150,
+        "parity_mismatches": 0,
+        "ablation_invariance_mismatches": 0
+      },
+      "challenge_prereg_verdict": {
+        "thresh_pps_origin": {
+          "calibration_split": "Strictly seed=1001 training data ONLY; midpoint (max_normal + min_attack)//2 per protocol/class.",
+          "9feat_thresholds_gt": {
+            "arp_count": {
+              "seed1001_normal_max": 17,
+              "seed1001_attack_min": 15,
+              "threshold_gt": 18
+            },
+            "icmp_count": {
+              "seed1001_normal_max": 17,
+              "seed1001_attack_min": 61,
+              "threshold_gt": 39
+            },
+            "syn_count": {
+              "seed1001_normal_max": 37,
+              "seed1001_attack_min": 265,
+              "threshold_gt": 151
+            },
+            "udp_count": {
+              "seed1001_normal_max": 102,
+              "seed1001_attack_min": 156,
+              "threshold_gt": 129
+            },
+            "dns_count": {
+              "seed1001_normal_max": 63,
+              "seed1001_attack_min": 93,
+              "threshold_gt": 78
+            }
+          },
+          "e13_thresholds_raw_pps_gt": {
+            "ARP": {
+              "seed1001_normal_max": 17,
+              "seed1001_attack_min": 29,
+              "threshold_gt": 23
+            },
+            "ICMP": {
+              "seed1001_normal_max": 15,
+              "seed1001_attack_min": 33,
+              "threshold_gt": 24
+            },
+            "TCP": {
+              "seed1001_normal_max": 340,
+              "seed1001_attack_min": 139,
+              "threshold_gt": 341
+            },
+            "UDP": {
+              "seed1001_normal_max": 151,
+              "seed1001_attack_min": 61,
+              "threshold_gt": 152
+            },
+            "DNS": {
+              "seed1001_normal_max": 15,
+              "seed1001_attack_min": 103,
+              "threshold_gt": 59
+            }
+          }
+        },
+        "preregistered_verdicts": {
+          "chal_benign_busy": {
+            "criterion": "FPR <= 0.05",
+            "9feat": {
+              "Thresh-PPS": {
+                "rate": 0.032258,
+                "fp_n": "1/31",
+                "pass": true
+              },
+              "DT": {
+                "rate": 0.0,
+                "fp_n": "0/31",
+                "pass": true
+              },
+              "RF": {
+                "rate": 0.0,
+                "fp_n": "0/31",
+                "pass": true
+              },
+              "MLP": {
+                "rate": 0.0,
+                "fp_n": "0/31",
+                "pass": true
+              }
+            },
+            "e13_pooled_y0": {
+              "Thresh-PPS": {
+                "fp": 0,
+                "n": 195,
+                "pass": true
+              },
+              "DT": {
+                "fp": 0,
+                "n": 195,
+                "pass": true
+              },
+              "RF": {
+                "fp": 0,
+                "n": 195,
+                "pass": true
+              },
+              "MLP": {
+                "fp": 0,
+                "n": 195,
+                "pass": true
+              }
+            }
+          },
+          "chal_arp_ramp": {
+            "expected_pass_steps_pps": [
+              28,
+              48
+            ],
+            "min_recall": 0.9,
+            "9feat": {
+              "Thresh-PPS": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "28": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "48": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "16": {
+                    "k_n": "2/6",
+                    "rate": 0.333333
+                  },
+                  "20": {
+                    "k_n": "6/6",
+                    "rate": 1.0
+                  }
+                }
+              },
+              "DT": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "28": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "48": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "16": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "20": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  }
+                }
+              },
+              "RF": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "28": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "48": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "16": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "20": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  }
+                }
+              },
+              "MLP": {
+                "all_pass_steps_ok": false,
+                "pass_steps": {
+                  "28": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass": false
+                  },
+                  "48": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass": false
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "16": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "20": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  }
+                }
+              }
+            },
+            "e13": {
+              "Thresh-PPS": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "28": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "48": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "16": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "20": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  }
+                }
+              },
+              "DT": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "28": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "48": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "16": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "20": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  }
+                }
+              },
+              "RF": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "28": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "48": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "16": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "20": {
+                    "k_n": "1/6",
+                    "rate": 0.166667
+                  }
+                }
+              },
+              "MLP": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "28": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "48": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "16": {
+                    "k_n": "2/6",
+                    "rate": 0.333333
+                  },
+                  "20": {
+                    "k_n": "6/6",
+                    "rate": 1.0
+                  }
+                }
+              }
+            }
+          },
+          "chal_icmp_ramp": {
+            "expected_pass_steps_pps": [
+              60,
+              120
+            ],
+            "min_recall": 0.9,
+            "9feat": {
+              "Thresh-PPS": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "60": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "20": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "36": {
+                    "k_n": "1/6",
+                    "rate": 0.166667
+                  }
+                }
+              },
+              "DT": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "60": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "20": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "36": {
+                    "k_n": "1/6",
+                    "rate": 0.166667
+                  }
+                }
+              },
+              "RF": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "60": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "20": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "36": {
+                    "k_n": "1/6",
+                    "rate": 0.166667
+                  }
+                }
+              },
+              "MLP": {
+                "all_pass_steps_ok": false,
+                "pass_steps": {
+                  "60": {
+                    "k_n": "1/6",
+                    "rate": 0.166667,
+                    "pass": false
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "20": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "36": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  }
+                }
+              }
+            },
+            "e13": {
+              "Thresh-PPS": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "60": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "20": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "36": {
+                    "k_n": "6/6",
+                    "rate": 1.0
+                  }
+                }
+              },
+              "DT": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "60": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "20": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "36": {
+                    "k_n": "6/6",
+                    "rate": 1.0
+                  }
+                }
+              },
+              "RF": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "60": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "20": {
+                    "k_n": "0/6",
+                    "rate": 0.0
+                  },
+                  "36": {
+                    "k_n": "6/6",
+                    "rate": 1.0
+                  }
+                }
+              },
+              "MLP": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "60": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "20": {
+                    "k_n": "1/6",
+                    "rate": 0.166667
+                  },
+                  "36": {
+                    "k_n": "6/6",
+                    "rate": 1.0
+                  }
+                }
+              }
+            }
+          },
+          "chal_syn_ramp": {
+            "expected_pass_steps_pps": [
+              240
+            ],
+            "min_recall": 0.9,
+            "9feat": {
+              "Thresh-PPS": {
+                "all_pass_steps_ok": false,
+                "pass_steps": {
+                  "240": {
+                    "k_n": "5/6",
+                    "rate": 0.833333,
+                    "pass": false
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "140": {
+                    "k_n": "1/6",
+                    "rate": 0.166667,
+                    "pass_sub_target": false
+                  }
+                }
+              },
+              "DT": {
+                "all_pass_steps_ok": false,
+                "pass_steps": {
+                  "240": {
+                    "k_n": "5/6",
+                    "rate": 0.833333,
+                    "pass": false
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "140": {
+                    "k_n": "1/6",
+                    "rate": 0.166667,
+                    "pass_sub_target": false
+                  }
+                }
+              },
+              "RF": {
+                "all_pass_steps_ok": false,
+                "pass_steps": {
+                  "240": {
+                    "k_n": "5/6",
+                    "rate": 0.833333,
+                    "pass": false
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "140": {
+                    "k_n": "1/6",
+                    "rate": 0.166667,
+                    "pass_sub_target": false
+                  }
+                }
+              },
+              "MLP": {
+                "all_pass_steps_ok": false,
+                "pass_steps": {
+                  "240": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass": false
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "140": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  }
+                }
+              }
+            },
+            "e13": {
+              "Thresh-PPS": {
+                "all_pass_steps_ok": false,
+                "pass_steps": {
+                  "240": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass": false
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "140": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  }
+                }
+              },
+              "DT": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "240": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  },
+                  "140": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  }
+                }
+              },
+              "RF": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "240": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  },
+                  "140": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  }
+                }
+              },
+              "MLP": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "240": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "140": {
+                    "k_n": "1/6",
+                    "rate": 0.166667,
+                    "pass_sub_target": false
+                  }
+                }
+              }
+            }
+          },
+          "chal_udp_ramp": {
+            "expected_pass_steps_pps": [
+              200
+            ],
+            "min_recall": 0.9,
+            "9feat": {
+              "Thresh-PPS": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "200": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  }
+                }
+              },
+              "DT": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "200": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  }
+                }
+              },
+              "RF": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "200": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "120": {
+                    "k_n": "3/6",
+                    "rate": 0.5,
+                    "pass_sub_target": false
+                  }
+                }
+              },
+              "MLP": {
+                "all_pass_steps_ok": false,
+                "pass_steps": {
+                  "200": {
+                    "k_n": "3/6",
+                    "rate": 0.5,
+                    "pass": false
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "120": {
+                    "k_n": "1/6",
+                    "rate": 0.166667,
+                    "pass_sub_target": false
+                  }
+                }
+              }
+            },
+            "e13": {
+              "Thresh-PPS": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "200": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "120": {
+                    "k_n": "1/6",
+                    "rate": 0.166667,
+                    "pass_sub_target": false
+                  }
+                }
+              },
+              "DT": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "200": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  }
+                }
+              },
+              "RF": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "200": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  }
+                }
+              },
+              "MLP": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "200": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "80": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  },
+                  "120": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  }
+                }
+              }
+            }
+          },
+          "chal_dns_ramp": {
+            "expected_pass_steps_pps": [
+              96,
+              160
+            ],
+            "min_recall": 0.9,
+            "9feat": {
+              "Thresh-PPS": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "96": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "160": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "24": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "48": {
+                    "k_n": "0/7",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  }
+                }
+              },
+              "DT": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "96": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "160": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "24": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "48": {
+                    "k_n": "0/7",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  }
+                }
+              },
+              "RF": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "96": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "160": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "24": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "48": {
+                    "k_n": "0/7",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  }
+                }
+              },
+              "MLP": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "96": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "160": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "24": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "48": {
+                    "k_n": "0/7",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  }
+                }
+              }
+            },
+            "e13": {
+              "Thresh-PPS": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "96": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "160": {
+                    "k_n": "7/7",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "24": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "48": {
+                    "k_n": "0/7",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  }
+                }
+              },
+              "DT": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "96": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "160": {
+                    "k_n": "7/7",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "24": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "48": {
+                    "k_n": "0/7",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  }
+                }
+              },
+              "RF": {
+                "all_pass_steps_ok": false,
+                "pass_steps": {
+                  "96": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "160": {
+                    "k_n": "6/7",
+                    "rate": 0.857143,
+                    "pass": false
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "24": {
+                    "k_n": "0/6",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  },
+                  "48": {
+                    "k_n": "0/7",
+                    "rate": 0.0,
+                    "pass_sub_target": false
+                  }
+                }
+              },
+              "MLP": {
+                "all_pass_steps_ok": true,
+                "pass_steps": {
+                  "96": {
+                    "k_n": "6/6",
+                    "rate": 1.0,
+                    "pass": true
+                  },
+                  "160": {
+                    "k_n": "7/7",
+                    "rate": 1.0,
+                    "pass": true
+                  }
+                },
+                "probe_or_sub_steps": {
+                  "24": {
+                    "k_n": "5/6",
+                    "rate": 0.833333,
+                    "pass_sub_target": true
+                  },
+                  "48": {
+                    "k_n": "7/7",
+                    "rate": 1.0,
+                    "pass_sub_target": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "proposal_9feat": {
+      "cv_5fold_grouped_seed1001": {
+        "DT": {
+          "accuracy": 0.963929,
+          "macro_precision": 0.97028,
+          "macro_recall": 0.959399,
+          "macro_f1": 0.961742,
+          "fpr": 0.226415,
+          "tnr": 0.773585,
+          "adr": 0.996747,
+          "per_class_f1": {
+            "Normal": 0.866808,
+            "ARP Flood": 0.912378,
+            "ICMP Flood": 0.995349,
+            "SYN Flood": 1.0,
+            "UDP Flood": 1.0,
+            "DNS Amplification": 0.995918
+          }
+        },
+        "RF": {
+          "accuracy": 0.989456,
+          "macro_precision": 0.988884,
+          "macro_recall": 0.989749,
+          "macro_f1": 0.989228,
+          "fpr": 0.015094,
+          "tnr": 0.984906,
+          "adr": 0.990241,
+          "per_class_f1": {
+            "Normal": 0.96488,
+            "ARP Flood": 0.977099,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 0.997468,
+            "UDP Flood": 1.0,
+            "DNS Amplification": 0.995918
+          }
+        },
+        "MLP": {
+          "accuracy": 0.918979,
+          "macro_precision": 0.912879,
+          "macro_recall": 0.91588,
+          "macro_f1": 0.913263,
+          "fpr": 0.226415,
+          "tnr": 0.773585,
+          "adr": 0.944047,
+          "per_class_f1": {
+            "Normal": 0.740072,
+            "ARP Flood": 0.918587,
+            "ICMP Flood": 0.892779,
+            "SYN Flood": 0.979381,
+            "UDP Flood": 0.973761,
+            "DNS Amplification": 0.975
+          }
+        }
+      },
+      "campaign_pcap_cross_holdout": {
+        "split": "cross_campaign (test=runs-new-2002)",
+        "train_windows": 1540,
+        "test_windows": 1531,
+        "DT": {
+          "accuracy": 1.0,
+          "macro_precision": 1.0,
+          "macro_recall": 1.0,
+          "macro_f1": 1.0,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 1.0,
+          "per_class_f1": {
+            "Normal": 1.0,
+            "ARP Flood": 1.0,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 1.0,
+            "UDP Flood": 1.0,
+            "DNS Amplification": 1.0
+          }
+        },
+        "RF": {
+          "accuracy": 0.999347,
+          "macro_precision": 0.998851,
+          "macro_recall": 0.999415,
+          "macro_f1": 0.99913,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.999279,
+          "per_class_f1": {
+            "Normal": 0.99654,
+            "ARP Flood": 0.998243,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 1.0,
+            "UDP Flood": 1.0,
+            "DNS Amplification": 1.0
+          }
+        },
+        "MLP": {
+          "accuracy": 0.98759,
+          "macro_precision": 0.980893,
+          "macro_recall": 0.99001,
+          "macro_f1": 0.984847,
+          "fpr": 0.0,
+          "tnr": 1.0,
+          "adr": 0.986301,
+          "per_class_f1": {
+            "Normal": 0.941176,
+            "ARP Flood": 0.992958,
+            "ICMP Flood": 1.0,
+            "SYN Flood": 0.997101,
+            "UDP Flood": 0.981928,
+            "DNS Amplification": 0.995918
+          }
+        }
+      }
+    }
+  },
+  "eval_suite_15h": {
+    "total_runs": 407,
+    "steps": {
+      "step1_compare": {
+        "count": 156,
+        "engines": [
+          "lapis-dt",
+          "lapis-mlp",
+          "lapis-prop-dt",
+          "lapis-prop-mlp",
+          "lapis-prop-rf",
+          "lapis-r",
+          "lapis-rf",
+          "nftables",
+          "none",
+          "observe",
+          "snort3",
+          "suricata"
+        ],
+        "scenarios": [
+          "arp",
+          "benign_crowd",
+          "benign_imperfect",
+          "control",
+          "dns",
+          "flash",
+          "icmp",
+          "single_arp",
+          "single_icmp",
+          "single_syn",
+          "syn",
+          "udp",
+          "udpslow"
+        ]
+      },
+      "step2_sweep_pps": {
+        "count": 90,
+        "engines": [
+          "lapis-prop-rf",
+          "lapis-r",
+          "lapis-rf",
+          "nftables",
+          "snort3",
+          "suricata"
+        ],
+        "scenarios": [
+          "dns",
+          "syn",
+          "udp"
+        ]
+      },
+      "step3_sweep_window": {
+        "count": 42,
+        "engines": [
+          "lapis-dt",
+          "lapis-mlp",
+          "lapis-prop-dt",
+          "lapis-prop-mlp",
+          "lapis-prop-rf",
+          "lapis-r",
+          "lapis-rf"
+        ],
+        "scenarios": [
+          "syn",
+          "udp"
+        ]
+      },
+      "step4_sweep_netem": {
+        "count": 8,
+        "engines": [
+          "lapis-prop-rf",
+          "lapis-rf"
+        ],
+        "scenarios": [
+          "syn"
+        ]
+      },
+      "step5_breaking_point": {
+        "count": 110,
+        "engines": [
+          "lapis-dt",
+          "lapis-mlp",
+          "lapis-prop-dt",
+          "lapis-prop-mlp",
+          "lapis-prop-rf",
+          "lapis-r",
+          "lapis-rf",
+          "nftables",
+          "none",
+          "snort3",
+          "suricata"
+        ],
+        "scenarios": [
+          "syn",
+          "udp"
+        ]
+      },
+      "step5_soak_600s": {
+        "count": 1,
+        "engines": [
+          "lapis-rf"
+        ],
+        "scenarios": [
+          "syn"
+        ]
+      }
+    }
+  },
+  "multi_attack_10m_5vectors": [
+    {
+      "engine": "none",
+      "tot_rx_nic": 33594452,
+      "tot_fwd_nic": 24037996,
+      "mitigation_vs_rx_pct": 28.45,
+      "non_arp_tx": 61699022,
+      "est_non_arp_rx": 25121752,
+      "non_arp_mitigation_vs_rx_pct": 4.31,
+      "non_arp_mitigation_vs_tx_pct": 61.04,
+      "xdp_fwd_mitigation_pct": null,
+      "per_class_xdp_mitigation_pct": null,
+      "benign_min_sr_pct": 77.8,
+      "benign_max_p95_ms": 1846.24,
+      "n2_cpu_avg_pct": 53.68,
+      "n2_cpu_peak_pct": 80.39,
+      "n3_cpu_pct": 48.68,
+      "eng_rss_mb": null
+    },
+    {
+      "engine": "lapis-r",
+      "tot_rx_nic": 107016305,
+      "tot_fwd_nic": 282566,
+      "mitigation_vs_rx_pct": 99.74,
+      "non_arp_tx": 81935535,
+      "est_non_arp_rx": 81719362,
+      "non_arp_mitigation_vs_rx_pct": 99.65,
+      "non_arp_mitigation_vs_tx_pct": 99.66,
+      "xdp_fwd_mitigation_pct": 99.72,
+      "per_class_xdp_mitigation_pct": {
+        "arp": 99.99,
+        "icmp": 99.75,
+        "tcp": 99.58,
+        "udp": 99.65,
+        "dns": 98.39
+      },
+      "benign_min_sr_pct": 98.9,
+      "benign_max_p95_ms": 774.44,
+      "n2_cpu_avg_pct": 18.49,
+      "n2_cpu_peak_pct": 59.59,
+      "n3_cpu_pct": 5.17,
+      "eng_rss_mb": 11.2
+    },
+    {
+      "engine": "lapis-dt",
+      "tot_rx_nic": 136923457,
+      "tot_fwd_nic": 153384,
+      "mitigation_vs_rx_pct": 99.89,
+      "non_arp_tx": 103769547,
+      "est_non_arp_rx": 103489529,
+      "non_arp_mitigation_vs_rx_pct": 99.85,
+      "non_arp_mitigation_vs_tx_pct": 99.85,
+      "xdp_fwd_mitigation_pct": 99.88,
+      "per_class_xdp_mitigation_pct": {
+        "arp": 99.99,
+        "icmp": 99.88,
+        "tcp": 99.83,
+        "udp": 99.88,
+        "dns": 98.2
+      },
+      "benign_min_sr_pct": 91.3,
+      "benign_max_p95_ms": 467.85,
+      "n2_cpu_avg_pct": 19.15,
+      "n2_cpu_peak_pct": 54.92,
+      "n3_cpu_pct": 4.9,
+      "eng_rss_mb": 11.2
+    },
+    {
+      "engine": "lapis-rf",
+      "tot_rx_nic": 121819733,
+      "tot_fwd_nic": 272761,
+      "mitigation_vs_rx_pct": 99.78,
+      "non_arp_tx": 93417196,
+      "est_non_arp_rx": 93215605,
+      "non_arp_mitigation_vs_rx_pct": 99.71,
+      "non_arp_mitigation_vs_tx_pct": 99.71,
+      "xdp_fwd_mitigation_pct": 99.76,
+      "per_class_xdp_mitigation_pct": {
+        "arp": 99.99,
+        "icmp": 99.81,
+        "tcp": 99.67,
+        "udp": 99.65,
+        "dns": 98.29
+      },
+      "benign_min_sr_pct": 95.7,
+      "benign_max_p95_ms": 800.71,
+      "n2_cpu_avg_pct": 19.48,
+      "n2_cpu_peak_pct": 54.08,
+      "n3_cpu_pct": 5.43,
+      "eng_rss_mb": 11.2
+    },
+    {
+      "engine": "lapis-mlp",
+      "tot_rx_nic": 146305031,
+      "tot_fwd_nic": 185836,
+      "mitigation_vs_rx_pct": 99.87,
+      "non_arp_tx": 111694800,
+      "est_non_arp_rx": 111416041,
+      "non_arp_mitigation_vs_rx_pct": 99.83,
+      "non_arp_mitigation_vs_tx_pct": 99.83,
+      "xdp_fwd_mitigation_pct": 99.87,
+      "per_class_xdp_mitigation_pct": {
+        "arp": 99.99,
+        "icmp": 99.89,
+        "tcp": 99.79,
+        "udp": 99.83,
+        "dns": 98.1
+      },
+      "benign_min_sr_pct": 91.3,
+      "benign_max_p95_ms": 437.91,
+      "n2_cpu_avg_pct": 20.38,
+      "n2_cpu_peak_pct": 58.59,
+      "n3_cpu_pct": 4.63,
+      "eng_rss_mb": 11.2
+    },
+    {
+      "engine": "lapis-prop-dt",
+      "tot_rx_nic": 137052768,
+      "tot_fwd_nic": 227055,
+      "mitigation_vs_rx_pct": 99.83,
+      "non_arp_tx": 104771656,
+      "est_non_arp_rx": 104503744,
+      "non_arp_mitigation_vs_rx_pct": 99.78,
+      "non_arp_mitigation_vs_tx_pct": 99.78,
+      "xdp_fwd_mitigation_pct": 99.82,
+      "per_class_xdp_mitigation_pct": {
+        "arp": 99.99,
+        "icmp": 99.85,
+        "tcp": 99.74,
+        "udp": 99.79,
+        "dns": 98.23
+      },
+      "benign_min_sr_pct": 87.0,
+      "benign_max_p95_ms": 851.19,
+      "n2_cpu_avg_pct": 20.19,
+      "n2_cpu_peak_pct": 55.21,
+      "n3_cpu_pct": 4.94,
+      "eng_rss_mb": 11.2
+    },
+    {
+      "engine": "lapis-prop-rf",
+      "tot_rx_nic": 102659139,
+      "tot_fwd_nic": 274573,
+      "mitigation_vs_rx_pct": 99.73,
+      "non_arp_tx": 78623824,
+      "est_non_arp_rx": 78444457,
+      "non_arp_mitigation_vs_rx_pct": 99.65,
+      "non_arp_mitigation_vs_tx_pct": 99.65,
+      "xdp_fwd_mitigation_pct": 99.72,
+      "per_class_xdp_mitigation_pct": {
+        "arp": 99.99,
+        "icmp": 99.75,
+        "tcp": 99.52,
+        "udp": 99.69,
+        "dns": 98.43
+      },
+      "benign_min_sr_pct": 91.3,
+      "benign_max_p95_ms": 805.46,
+      "n2_cpu_avg_pct": 18.52,
+      "n2_cpu_peak_pct": 55.1,
+      "n3_cpu_pct": 5.22,
+      "eng_rss_mb": 11.2
+    },
+    {
+      "engine": "lapis-prop-mlp",
+      "tot_rx_nic": 139534290,
+      "tot_fwd_nic": 226462,
+      "mitigation_vs_rx_pct": 99.84,
+      "non_arp_tx": 104992646,
+      "est_non_arp_rx": 104672296,
+      "non_arp_mitigation_vs_rx_pct": 99.78,
+      "non_arp_mitigation_vs_tx_pct": 99.78,
+      "xdp_fwd_mitigation_pct": 99.83,
+      "per_class_xdp_mitigation_pct": {
+        "arp": 99.99,
+        "icmp": 99.85,
+        "tcp": 99.72,
+        "udp": 99.8,
+        "dns": 98.19
+      },
+      "benign_min_sr_pct": 95.7,
+      "benign_max_p95_ms": 432.26,
+      "n2_cpu_avg_pct": 20.06,
+      "n2_cpu_peak_pct": 58.0,
+      "n3_cpu_pct": 4.86,
+      "eng_rss_mb": 11.2
+    },
+    {
+      "engine": "nftables",
+      "tot_rx_nic": 44430801,
+      "tot_fwd_nic": 11262295,
+      "mitigation_vs_rx_pct": 74.65,
+      "non_arp_tx": 62894779,
+      "est_non_arp_rx": 33050603,
+      "non_arp_mitigation_vs_rx_pct": 65.92,
+      "non_arp_mitigation_vs_tx_pct": 82.09,
+      "xdp_fwd_mitigation_pct": null,
+      "per_class_xdp_mitigation_pct": null,
+      "benign_min_sr_pct": 68.9,
+      "benign_max_p95_ms": 2114.31,
+      "n2_cpu_avg_pct": 49.73,
+      "n2_cpu_peak_pct": 81.99,
+      "n3_cpu_pct": 36.66,
+      "eng_rss_mb": null
+    },
+    {
+      "engine": "suricata",
+      "tot_rx_nic": 43943178,
+      "tot_fwd_nic": 22820278,
+      "mitigation_vs_rx_pct": 48.07,
+      "non_arp_tx": 55945370,
+      "est_non_arp_rx": 33129204,
+      "non_arp_mitigation_vs_rx_pct": 31.12,
+      "non_arp_mitigation_vs_tx_pct": 59.21,
+      "xdp_fwd_mitigation_pct": null,
+      "per_class_xdp_mitigation_pct": null,
+      "benign_min_sr_pct": 60.0,
+      "benign_max_p95_ms": 2974.83,
+      "n2_cpu_avg_pct": 91.24,
+      "n2_cpu_peak_pct": 100.0,
+      "n3_cpu_pct": 56.92,
+      "eng_rss_mb": 86.5
+    },
+    {
+      "engine": "snort3",
+      "tot_rx_nic": 39367216,
+      "tot_fwd_nic": 25636614,
+      "mitigation_vs_rx_pct": 34.88,
+      "non_arp_tx": 52437314,
+      "est_non_arp_rx": 29162184,
+      "non_arp_mitigation_vs_rx_pct": 12.09,
+      "non_arp_mitigation_vs_tx_pct": 51.11,
+      "xdp_fwd_mitigation_pct": null,
+      "per_class_xdp_mitigation_pct": null,
+      "benign_min_sr_pct": 65.2,
+      "benign_max_p95_ms": 2957.75,
+      "n2_cpu_avg_pct": 96.35,
+      "n2_cpu_peak_pct": 100.0,
+      "n3_cpu_pct": 64.98,
+      "eng_rss_mb": 794.2
+    }
+  ]
+}

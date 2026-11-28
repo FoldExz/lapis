@@ -1,6 +1,9 @@
-# LAPIS ABI 8 — Pipeline 1 (`ml_lapis/`): PCAP & Telemetry $\rightarrow$ E13 Dataset $\rightarrow$ In-Kernel Models (`models/models.h`)
+# Model E13 LAPIS
 
-Pipeline resmi **LAPIS ABI 8 (`LAPIS-M`)** yang mengubah rekaman `.pcap` (`ingress.pcap` + `egress.pcap`) dan telemetri kernel (`lapis-events.jsonl`) menjadi dataset **Evidence Vector E13 (`enc[0..12]`, `u16` $\in [0, 32767]$)** per kelas protokol (`C_ARP=0`, `C_ICMP=1`, `C_TCP=2`, `C_UDP=3`, `C_DNS=4`), melatih 3 keluarga model (`DT`, `RF`, `Quantized Q14 MLP`), mengekspor kode C bebas-*floating-point* ke `/home/fxz/lapis/models/models.h`, serta memverifikasi paritas numerik C-vs-Python 100% dan kompilasi eBPF Linux 6.8.
+Pipeline ini mengekstrak fitur E13 dari PCAP dan telemetri kernel. Model DT,
+RF, dan MLP Q14 dilatih per kelas ARP, ICMP, TCP, UDP, dan DNS. Ekspor ke
+`models/models.h` menghasilkan model C berbasis integer. Uji paritas
+membandingkan prediksi C dan Python sebelum uji verifier Linux 6.8.
 
 ---
 
@@ -9,7 +12,7 @@ Pipeline resmi **LAPIS ABI 8 (`LAPIS-M`)** yang mengubah rekaman `.pcap` (`ingre
 1. **Dekomposisi Per-Kelas Protokol (`C_ARP..C_DNS`) & Bukti Pra-Aksi (*Pre-Action Invariance*)**:
    - **RFC 826 & Dynamic ARP Inspection (DAI)**: Pelacakan pasangan MAC–IP dan *rate* permintaan/balasan ARP (`C_ARP = 0`).
    - **RFC 792 & RFC 1122**: Validasi pasangan transaksi *ICMP Echo Request/Reply* dan *rate* tipe pesan ICMP (`C_ICMP = 1`).
-   - **RFC 9293 §3.5 & RFC 4987**: Pelacakan *passive 3-way handshake* TCP dan mitigasi *SYN flood* (`C_TCP = 2`). Sesuai kontrak `G2` (`docs/E-KONTRAK.md`), fitur `enc[F_VS]` pada `C_TCP` dikunci `0` karena rasio keberhasilan SYN bergantung pada intervensi *challenge* (`XDP_TX`).
+   - **RFC 9293 §3.5 & RFC 4987**: Pelacakan *passive 3-way handshake* TCP dan mitigasi *SYN flood* (`C_TCP = 2`). Sesuai kontrak pra-aksi ([spesifikasi E13](../docs/ARSITEKTUR-DUAL-MODE-DAN-ADAPTIVE-ML.md#10-kontrak-vektor-bukti-e13-abi-10)), fitur `enc[F_VS]` pada `C_TCP` dikunci `0` karena rasio keberhasilan SYN bergantung pada intervensi *challenge* (`XDP_TX`).
    - **RFC 4787**: Pelacakan asosiasi 5-*tuple* UDP yang diinisiasi dari dalam (*inside-out*) dan pemisahan *reflection ports* (`C_UDP = 3`).
    - **RFC 1035 & RFC 5452**: Pencocokan ID transaksi + *canonical question* 132-byte (`struct dnsq_key`) secara atomik untuk mendeteksi respons amplifikasi DNS tanpa *query* (`C_DNS = 4`).
 2. **Struktur Data *Streaming Sketch* In-Kernel**:
@@ -28,20 +31,20 @@ Pipeline resmi **LAPIS ABI 8 (`LAPIS-M`)** yang mengubah rekaman `.pcap` (`ingre
 ## 2. Daftar Berkas di `ml_lapis/`
 
 - `pcap_to_e13.py`:
-  - Mengekstrak dataset E13 (`dataset_e13_full.csv` dan `dataset_e13_ablated.csv`) dari direktori kampanye (`runs-20261113-100937`, `runs-20261113-063550`) dengan memvalidasi kedatangan paket serangan aktual pada `lapis/ingress.pcap` serta merekonstruksi jendela kalibrasi dari `calibrate/ingress.pcap` + `calibrate/egress.pcap`.
-  - Mendukung mode **rekonstruksi PCAP murni (`--from-pcap ingress.pcap [--egress-pcap egress.pcap]`)** yang mensimulasikan *state machine* S0–S3 + `bpf_timer` LAPIS ABI 8 secara *offline* langsung dari file `.pcap`.
+  - Mengekstrak dataset E13 (`dataset_e13_full.csv` dan `dataset_e13_ablated.csv`) dari direktori kampanye (`runs-new-1001`, `runs-new-2002`, `runs-supp-1001`, `runs-supp-2002`) dengan memvalidasi kedatangan paket serangan aktual pada `lapis/ingress.pcap` serta merekonstruksi jendela kalibrasi dari `calibrate/ingress.pcap` + `calibrate/egress.pcap`.
+  - Mendukung mode **rekonstruksi PCAP murni (`--from-pcap ingress.pcap [--egress-pcap egress.pcap]`)** yang mensimulasikan *state machine* S0–S3 + `bpf_timer` LAPIS ABI 10 secara *offline* langsung dari file `.pcap`.
 - `train_and_export.py`:
-  - Melatih 15 model biner (5 kelas $\times$ 3 keluarga: `sel=1 DT`, `sel=2 RF`, `sel=3 Quantized MLP`), mengevaluasi *5-fold StratifiedGroupKFold*, *Cross-Campaign Holdout*, serta derivasi multikelas 6-kelas tingkat jendela (`docs/Rancangan-Sistem-LAPIS.md` §7.8).
-  - Mengekspor `/home/fxz/lapis/models/models.h` (`LAPIS_MODELS_READY 1`, `lapis_predict(cls, sel, x)`).
+  - Melatih 15 model biner (5 kelas $\times$ 3 keluarga: `sel=1 DT`, `sel=2 RF`, `sel=3 Quantized MLP`), mengevaluasi *5-fold StratifiedGroupKFold*, *Cross-Campaign Holdout*, serta derivasi multikelas 6-kelas tingkat jendela.
+  - Mengekspor `models/models.h` (`LAPIS_MODELS_READY 1`, `lapis_predict(cls, sel, x)`).
 - `verify_parity_and_kernel.py`:
-  - Mengompilasi *harness* C terhadap `/home/fxz/lapis/models/models.h` dan menguji seluruh baris dataset E13 (71.787 evaluasi) untuk memastikan **0 selisih prediksi (100% paritas C-vs-Python)** dan **100% invariansi ablasi generator**.
+  - Membandingkan prediksi C dengan Python pada vektor E13 dan memeriksa invariansi terhadap fitur generator yang diablasi.
 
 ---
 
-## 3. Cara Menjalankan Pipeline 1
+## Menjalankan pipeline
 
 ```bash
-# Jalankan seluruh Pipeline 1 (Ekstraksi E13 -> Training -> Export models/models.h -> Verifikasi Paritas C)
+# Ekstrak E13, latih model, ekspor header C, dan uji paritas
 make ml-lapis
 
 # Atau jalankan per tahap:
@@ -51,8 +54,8 @@ python3 ml_lapis/verify_parity_and_kernel.py
 
 # Rekonstruksi E13 murni dari file PCAP tunggal/berpasangan:
 python3 ml_lapis/pcap_to_e13.py \
-  --from-pcap runs-20261113-100937/lapis-1001-syn-r1/lapis/ingress.pcap \
-  --egress-pcap runs-20261113-100937/lapis-1001-syn-r1/lapis/egress.pcap \
+  --from-pcap runs-new-1001/lapis-1001-syn-r1/lapis/ingress.pcap \
+  --egress-pcap runs-new-1001/lapis-1001-syn-r1/lapis/egress.pcap \
   --pcap-cls 2
 
 # Kompilasi eBPF & jalankan seluruh pengujian kernel dengan model terpasang:
@@ -60,7 +63,7 @@ make all
 sudo ./build/loader --load-only build/lapis.bpf.o
 sudo ./build/kern_test build/lapis.test.bpf.o
 
-# Menjalankan daemon LAPIS dengan pilihan model (r | dt | rf | mlp):
-sudo ./build/lapis_run build/lapis.bpf.o ens19 ens20 run.jsonl --enforce --require-native --model rf
+# Menjalankan daemon LAPIS dengan pilihan model (r | dt | rf | mlp | prop-dt | prop-rf | prop-mlp):
+sudo ./build/lapis_run build/lapis.bpf.o ens18 ens20 run.jsonl --enforce --require-native --model rf
 ```
 

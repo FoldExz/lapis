@@ -1,8 +1,9 @@
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
 """Offline tests for lapis_controller. A fake runner stands in for ssh/scp/tcpdump/lapis_run; nothing touches a NIC."""
+from pathlib import Path as _Path
+import sys as _sys
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
 import json
 import subprocess
 import sys
@@ -68,7 +69,7 @@ class FakeRunner(lc.Runner):
                 return bad() if self.flags.get("compare_fail") else ok()
         return ok()
 
-    def popen(self, argv, stderr_path=None):
+    def popen(self, argv, stderr_path=None, cwd=None):
         argv = [str(a) for a in argv]
         self.calls.append(" ".join(argv))
         if argv[0] == "sudo":
@@ -218,7 +219,7 @@ class ControllerTests(unittest.TestCase):
 
     def test_run_requires_isolation_confirmation(self):
         plan = self.tmp / "p.json"
-        plan.write_text(json.dumps(dict(abi=8, jobs=[job()])))
+        plan.write_text(json.dumps(dict(abi=10, jobs=[job()])))
         argv = ["run", "--node1", "n1", "--node3", "n3", "--node1-iface", "ens18", "--outside", "ens18",
                 "--inside", "ens20", "--dst-mac", CFG["dst_mac"], "--remote-dir", CFG["remote_dir"],
                 "--lapis-obj", CFG["lapis_obj"], "--lapis-run", CFG["lapis_run"], "--plan", str(plan),
@@ -286,7 +287,7 @@ class ControllerTests(unittest.TestCase):
 
     def test_fail_fast_stops_campaign_after_lapis_failure(self):
         plan = self.tmp / "plan-ff.json"
-        plan.write_text(json.dumps(dict(abi=8, jobs=[job("j1", "syn"), job("j2", "udp")])))
+        plan.write_text(json.dumps(dict(abi=10, jobs=[job("j1", "syn"), job("j2", "udp")])))
         runs_dir = self.tmp / "runs-ff"
         runner = FakeRunner(lapis_rc=2, bad_log=False)
         argv = ["run", "--node1", "n1", "--node3", "n3", "--node1-iface", "ens21", "--outside", "ens18",
@@ -324,6 +325,14 @@ class ControllerTests(unittest.TestCase):
         low_cls4 = json.loads(json.dumps(good))
         low_cls4["lapis_class_totals"]["dns"]["off_pkts"] = 93
         self.assertIn("cls4(dns)", lc.fail_fast_reason(cfg, j, low_cls4))
+
+    def test_validate_cfg_rejects_leading_dash_option_injection(self):
+        bad_host = dict(CFG, node1="-oProxyCommand=id")
+        with self.assertRaises(ValueError):
+            lc.validate_cfg(bad_host)
+        bad_iface = dict(CFG, outside="-ens18")
+        with self.assertRaises(ValueError):
+            lc.validate_cfg(bad_iface)
 
 
 if __name__ == "__main__":

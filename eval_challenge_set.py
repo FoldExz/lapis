@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-LAPIS ABI 8 — Frozen-Model Challenge Set Evaluator (seed=3003)
+LAPIS ABI 10 — Frozen-Model Challenge Set Evaluator (seed=3003)
 
 Strict scientific safeguards:
   1. Verifies frozen hashes of models/models.h, models/models_prop.h, and
@@ -27,7 +27,7 @@ import tempfile
 from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 
-ROOT = pathlib.Path("/home/fxz/lapis")
+ROOT = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT / "ml_lapis"), str(ROOT / "ml_proposal")]
 
 import pcap_to_e13 as e13  # noqa: E402

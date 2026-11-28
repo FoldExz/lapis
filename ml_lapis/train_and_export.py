@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-LAPIS ABI 8 — Pipeline 1: E13 Model Training, Grouped CV, Ablation & C Header Export
-=====================================================================================
+LAPIS ABI 10 — Pipeline 1: E13 Model Training, Grouped CV, Ablation & C Header Export
 Trains per-class (`C_ARP=0..C_DNS=4`) binary classifiers across 3 model families:
   - sel = 1: Decision Tree (DT, max_depth <= 6)
   - sel = 2: Random Forest (RF, 5 trees, max_depth <= 5)
@@ -20,8 +19,8 @@ Grounded in:
       (zero floating-point instructions, bounded stack, zero loop unroll explosion).
 
 Outputs:
-  - `/home/fxz/lapis/models/models.h`: Production C/eBPF header (`LAPIS_MODELS_READY 1`)
-  - `/home/fxz/lapis/ml_lapis/results/metrics_e13.json`: Full & ablated CV + holdout metrics
+  - `models/models.h`: Production C/eBPF header (`LAPIS_MODELS_READY 1`)
+  - `ml_lapis/results/metrics_e13.json`: Full & ablated CV + holdout metrics
 """
 
 from __future__ import annotations
@@ -83,9 +82,7 @@ def load_e13_csv(csv_path: pathlib.Path, source_filter: str = "all") -> List[dic
     return rows
 
 
-# ---------------------------------------------------------------------------
 # Q14 Fixed-Point MLP Quantizer & Integer-Exact Forward Pass
-# ---------------------------------------------------------------------------
 class QuantizedMLP:
     """
     2-layer MLP (13 -> H -> 1) quantized to Q14 fixed-point integers so that Python
@@ -254,9 +251,7 @@ class QuantizedMLP:
         return (self.decision_scores(X) > 0).astype(int)
 
 
-# ---------------------------------------------------------------------------
 # Integer-Exact Decision Tree & Random Forest Evaluators (Matching C Export)
-# ---------------------------------------------------------------------------
 def eval_sklearn_tree_int(tree_model: DecisionTreeClassifier, X: np.ndarray) -> np.ndarray:
     """Evaluates a sklearn DecisionTreeClassifier using exact floor(threshold) integer comparisons."""
     t = tree_model.tree_
@@ -291,9 +286,7 @@ def eval_sklearn_rf_int(rf_model: RandomForestClassifier, X: np.ndarray) -> np.n
     return (votes >= maj).astype(int)
 
 
-# ---------------------------------------------------------------------------
 # Training & Grouped Cross-Validation Suite
-# ---------------------------------------------------------------------------
 def compute_binary_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
     tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
     acc = accuracy_score(y_true, y_pred)
@@ -316,6 +309,16 @@ def compute_binary_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
     }
 
 
+def train_decision_tree(X_sub, y, feat_map, seed=42, params=None):
+    config = {"max_depth": 5, "min_samples_leaf": 5, "class_weight": {0: 1, 1: 2}}
+    if params:
+        config.update(params)
+    tree = DecisionTreeClassifier(**config, random_state=seed)
+    tree.fit(X_sub, y)
+    tree._feat_map = feat_map
+    return tree
+
+
 def train_models_for_class(
     X: np.ndarray,
     y: np.ndarray,
@@ -330,12 +333,7 @@ def train_models_for_class(
     feat_map = [i for i in range(13) if i not in zero_set]
     X_sub = X[:, feat_map]
 
-    dt_cfg = {"max_depth": 5, "min_samples_leaf": 5, "class_weight": {0: 1, 1: 2}}
-    if dt_params:
-        dt_cfg.update(dt_params)
-    dt = DecisionTreeClassifier(**dt_cfg, random_state=seed)
-    dt.fit(X_sub, y)
-    dt._feat_map = feat_map
+    dt = train_decision_tree(X_sub, y, feat_map, seed, dt_params)
 
     rf_cfg = {"n_estimators": 5, "max_depth": 5, "min_samples_leaf": 4, "class_weight": {0: 1, 1: 2}}
     if rf_params:
@@ -361,6 +359,18 @@ def train_models_for_class(
     return dt, rf, mlp
 
 
+def campaign_seeds(rows):
+    seeds = sorted({row.get("seed", 0) for row in rows})
+    if not seeds:
+        raise ValueError("empty E13 dataset")
+    train, holdout = seeds[0], seeds[-1] if len(seeds) > 1 else None
+    training_runs = {row["run_id"] for row in rows if row.get("seed", 0) == train}
+    holdout_runs = {row["run_id"] for row in rows if row.get("seed", 0) == holdout}
+    if training_runs & holdout_runs:
+        raise ValueError("a run appears in both the training and holdout campaigns")
+    return train, holdout
+
+
 def evaluate_cv_and_holdout(
     rows: List[dict],
     ablate: bool,
@@ -378,9 +388,12 @@ def evaluate_cv_and_holdout(
     cv_summary = {}
     final_models = {}
     zero_set = set(zero_feats) if zero_feats is not None else ({9, 10} if ablate else set())
+    train_seed, holdout_seed = campaign_seeds(rows)
 
     for k in range(C_N):
         k_rows = [r for r in rows if r["cls"] == k]
+        if not k_rows:
+            raise ValueError(f"class {CLS_NAMES[k]} is absent from training campaign {train_seed}")
         X = np.array([r["enc"] for r in k_rows], dtype=np.int64)
         y = np.array([r["y"] for r in k_rows], dtype=int)
         groups = np.array([r["arm"] for r in k_rows])
@@ -389,19 +402,19 @@ def evaluate_cv_and_holdout(
         for zi in zero_set:
             X[:, zi] = 0
 
-        uniq_seeds = sorted(set(seeds.tolist()))
-        if len(uniq_seeds) >= 2:
-            tr_mask = seeds == uniq_seeds[0]
-            te_mask = seeds == uniq_seeds[-1]
-        else:
-            tr_mask = np.ones(len(y), dtype=bool)
-            te_mask = np.zeros(len(y), dtype=bool)
+        tr_mask = seeds == train_seed
+        te_mask = seeds == holdout_seed if holdout_seed is not None else np.zeros(len(y), dtype=bool)
+        if not np.any(tr_mask):
+            raise ValueError(f"class {CLS_NAMES[k]} is absent from training campaign {train_seed}")
 
         X_tr, y_tr, g_tr = X[tr_mask], y[tr_mask], groups[tr_mask]
 
         # 1. Grouped CV strictly within train split (grouped by arm)
         n_pos_groups = len(set(g_tr[y_tr == 1].tolist()))
-        n_splits = max(2, min(5, n_pos_groups))
+        n_neg_groups = len(set(g_tr[y_tr == 0].tolist()))
+        if n_pos_groups < 2 or n_neg_groups < 2:
+            raise ValueError(f"class {CLS_NAMES[k]} requires at least 2 independent arms per label")
+        n_splits = min(5, n_pos_groups, n_neg_groups)
         sgkf = StratifiedGroupKFold(n_splits=n_splits)
         oof_preds = {"DT": np.zeros_like(y_tr), "RF": np.zeros_like(y_tr), "MLP": np.zeros_like(y_tr)}
         for train_idx, val_idx in sgkf.split(X_tr, y_tr, g_tr):
@@ -449,7 +462,7 @@ def evaluate_cv_and_holdout(
 
 def evaluate_multiclass_window_derivation(rows: List[dict], final_models: dict, ablate: bool) -> dict:
     """
-    Evaluates the 6-class window-level multiclass derivation (Rancangan §7.8):
+    Evaluates the 6-class window-level multiclass derivation:
       0 = Normal, 1 = ARP, 2 = ICMP, 3 = TCP/SYN, 4 = UDP, 5 = DNS
     Across all synchronized 5-class kernel windows.
     """
@@ -461,6 +474,8 @@ def evaluate_multiclass_window_derivation(rows: List[dict], final_models: dict, 
         by_win.setdefault(key, {})[r["cls"]] = r
 
     sync_windows = [w for w in by_win.values() if len(w) == C_N]
+    if not sync_windows:
+        return {}
     results = {}
 
     for m_name in ("DT", "RF", "MLP"):
@@ -524,9 +539,7 @@ def evaluate_multiclass_window_derivation(rows: List[dict], final_models: dict, 
     return results
 
 
-# ---------------------------------------------------------------------------
-# C Code Generator for /home/fxz/lapis/models/models.h
-# ---------------------------------------------------------------------------
+# C Code Generator for models/models.h
 def render_sklearn_tree_c(tree_model: DecisionTreeClassifier, func_name: str, indent: str = "\t") -> str:
     t = tree_model.tree_
     feat_map = getattr(tree_model, "_feat_map", list(range(13)))
@@ -541,8 +554,11 @@ def render_sklearn_tree_c(tree_model: DecisionTreeClassifier, func_name: str, in
         if left[node] == right[node]:
             pred = int(np.argmax(val[node][0]))
             return [f"{pad}return {pred};"]
+        if int(thr[node]) < 0:
+            # Unsigned u16 feature cannot be <= negative threshold: right branch always taken.
+            return emit_node(int(right[node]), depth)
         f_idx = feat_map[int(feat[node])]
-        t_val = max(0, min(65535, int(thr[node])))
+        t_val = min(65535, int(thr[node]))
         lines = [f"{pad}if (x->f[{f_idx}] <= {t_val}U) {{"]
         lines.extend(emit_node(int(left[node]), depth + 1))
         lines.append(f"{pad}}} else {{")
@@ -618,7 +634,7 @@ def generate_models_h(final_models: dict, out_path: pathlib.Path, model_a_body: 
     sections = []
     for k in range(C_N):
         cls_tag = CLS_NAMES[k]
-        sections.append(f"/* ---------------- Class {k}: C_{cls_tag} ---------------- */")
+        sections.append(f"/* Class {k}: C_{cls_tag} */")
         sections.append(render_sklearn_tree_c(final_models[k]["DT"], f"lapis_dt_c{k}"))
         sections.append(render_rf_c(final_models[k]["RF"], k))
         sections.append(render_mlp_c(final_models[k]["MLP"], k))
@@ -644,7 +660,7 @@ def generate_models_h(final_models: dict, out_path: pathlib.Path, model_a_body: 
         )
 
     header = f"""/* AUTO-GENERATED BY ml_lapis/train_and_export.py -- DO NOT EDIT MANUALLY.
- * LAPIS ABI 8 In-Kernel Model Header (E13 Per-Class DT/RF/MLP + 9-Feature Model-A).
+ * LAPIS ABI 10 In-Kernel Model Header (E13 Per-Class DT/RF/MLP + 9-Feature Model-A).
  *
  * Contract (include/lapis.h & bpf/timer.h):
  *   - Input x->f[0..12]: u16 in 0..32767 (enc[F_VS]==0 for C_TCP; enc[F_DROP]==0 always).
@@ -694,7 +710,7 @@ static __inline__ __attribute__((always_inline)) int lapis_predict(__u32 cls, __
 	}}
 }}
 
-/* LAPIS+A (spec 8.7): 9-feature single-head multiclass model (0=normal, 1=ARP, 2=ICMP, 3=SYN, 4=UDP, 5=DNS). */
+/* LAPIS+A: 9-feature single-head multiclass model (0=normal, 1=ARP, 2=ICMP, 3=SYN, 4=UDP, 5=DNS). */
 #define LAPIS_A_READY 1
 {model_a_body}
 #endif
@@ -703,41 +719,142 @@ static __inline__ __attribute__((always_inline)) int lapis_predict(__u32 cls, __
     return sha
 
 
+def export_tree_json(tree_model: DecisionTreeClassifier) -> dict:
+    t = tree_model.tree_
+    feat_map = getattr(tree_model, "_feat_map", list(range(13)))
+    feat = t.feature
+    thr = np.floor(t.threshold).astype(np.int64)
+    left = t.children_left
+    right = t.children_right
+    val = t.value
+
+    def build_node(node_id: int):
+        if left[node_id] == right[node_id]:
+            return (255, 0, int(np.argmax(val[node_id][0])), 0, 0)
+        lc = build_node(int(left[node_id]))
+        rc = build_node(int(right[node_id]))
+        if lc == rc:
+            return lc
+        f_idx = int(feat_map[int(feat[node_id])])
+        t_val = max(0, int(thr[node_id]))
+        return (f_idx, t_val, 0, lc, rc)
+
+    root = build_node(0)
+    nodes = []
+
+    def flatten(node):
+        idx = len(nodes)
+        nodes.append(None)
+        f_idx, t_val, label, lc, rc = node
+        if f_idx != 255:
+            l_idx = flatten(lc)
+            r_idx = flatten(rc)
+        else:
+            l_idx, r_idx = 0, 0
+        nodes[idx] = {
+            "threshold": int(t_val),
+            "feature": int(f_idx),
+            "left": int(l_idx),
+            "right": int(r_idx),
+            "label": int(label),
+        }
+        return idx
+
+    flatten(root)
+    return {"count": len(nodes), "nodes": nodes}
+
+
+def generate_models_json(final_models: dict, out_path: pathlib.Path, sha: str) -> None:
+    per_class = []
+    for k in range(C_N):
+        dt_dict = export_tree_json(final_models[k]["DT"])
+        rf_model = final_models[k]["RF"]
+        feat_map = getattr(rf_model, "_feat_map", list(range(13)))
+        rf_list = []
+        for est in rf_model.estimators_:
+            est._feat_map = feat_map
+            rf_list.append(export_tree_json(est))
+        mlp: QuantizedMLP = final_models[k]["MLP"]
+        hidden = len(mlp.w2_q14)
+        active_feats = [
+            i for i in range(13)
+            if mlp.scale_q14[i] != 0
+            and any(mlp.w2_q14[h] != 0 and mlp.w1_q14[h][i] != 0 for h in range(hidden))
+        ]
+        scale = [int(mlp.scale_q14[i]) if i in active_feats else 0 for i in range(13)]
+        bias = [0] * 16
+        output = [0] * 16
+        weight = [[0] * 13 for _ in range(16)]
+        for h in range(min(hidden, 16)):
+            if mlp.w2_q14[h] == 0:
+                continue
+            bias[h] = int(mlp.b1_q14[h])
+            output[h] = int(mlp.w2_q14[h])
+            for i in active_feats:
+                weight[h][i] = int(mlp.w1_q14[h][i])
+        intercept = int(mlp.b2_q14) if active_feats else (1 if mlp.b2_q14 > 0 else 0)
+        per_class.append({
+            "class": CLS_NAMES[k].lower(),
+            "dt": dt_dict,
+            "rf_count": len(rf_list),
+            "rf": rf_list,
+            "mlp_ready": 1,
+            "mlp": {
+                "scale": scale,
+                "bias": bias,
+                "output": output,
+                "intercept": intercept,
+                "weight": weight,
+            },
+        })
+    out_path.write_text(json.dumps({
+        "schema": "lapis-ml-e13-v10",
+        "sha": sha,
+        "ready": True,
+        "per_class": per_class,
+    }, indent=2) + "\n")
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="LAPIS ABI 8 E13 Trainer & C Exporter")
+    repo_root = pathlib.Path(__file__).resolve().parents[1]
+    ap = argparse.ArgumentParser(description="LAPIS ABI 10 E13 Trainer & C Exporter")
     ap.add_argument(
         "--csv",
-        default="/home/fxz/lapis/ml_lapis/data/dataset_e13_full.csv",
+        default=str(repo_root / "ml_lapis/data/dataset_e13_full.csv"),
         help="Path to dataset_e13_full.csv",
     )
     ap.add_argument(
         "--out-header",
-        default="/home/fxz/lapis/models/models.h",
+        default=str(repo_root / "models/models.h"),
         help="Output C header path",
     )
     ap.add_argument(
         "--out-metrics",
-        default="/home/fxz/lapis/ml_lapis/results/metrics_e13.json",
+        default=str(repo_root / "ml_lapis/results/metrics_e13.json"),
         help="Output JSON metrics report",
     )
     args = ap.parse_args()
 
     rows = load_e13_csv(pathlib.Path(args.csv), source_filter="all")
+    train_seed, holdout_seed = campaign_seeds(rows)
+    holdout_rows = [row for row in rows if row["seed"] == holdout_seed]
     print(f"[train_and_export] Loaded {len(rows)} E13 rows from {args.csv}")
 
     print("[train_and_export] Evaluating Full E13 (13 features) vs Ablated E13 (F_SZMODE=0, F_BURST=0)...")
     cv_full, models_full = evaluate_cv_and_holdout(rows, ablate=False)
-    mc_full = evaluate_multiclass_window_derivation(rows, models_full, ablate=False)
+    mc_full = evaluate_multiclass_window_derivation(holdout_rows, models_full, ablate=False)
 
     cv_abl, models_abl = evaluate_cv_and_holdout(rows, ablate=True)
-    mc_abl = evaluate_multiclass_window_derivation(rows, models_abl, ablate=True)
+    mc_abl = evaluate_multiclass_window_derivation(holdout_rows, models_abl, ablate=True)
 
-    # Export the ablated (generator-invariant) models to /home/fxz/lapis/models/models.h
+    # Export the ablated (generator-invariant) models to models/models.h
     # so that even when the kernel passes live F_SZMODE and F_BURST at runtime,
     # the deployed models never depend on traffic-generator artifacts!
     out_hdr = pathlib.Path(args.out_header)
     sha = generate_models_h(models_abl, out_hdr)
-    print(f"[train_and_export] Exported C header -> {out_hdr} (SHA={sha})")
+    out_json = out_hdr.with_suffix(".json")
+    generate_models_json(models_abl, out_json, sha)
+    print(f"[train_and_export] Exported C header -> {out_hdr} and canonical JSON -> {out_json} (SHA={sha})")
 
     # Save exact model predictions on all rows for C-vs-Python parity verification
     parity_vec_path = pathlib.Path(args.out_metrics).parent / "parity_vectors_e13.json"
@@ -761,6 +878,9 @@ def main() -> int:
     report = {
         "sha": sha,
         "total_rows": len(rows),
+        "dataset_sha256": hashlib.sha256(pathlib.Path(args.csv).read_bytes()).hexdigest(),
+        "train_seed": train_seed,
+        "multiclass_holdout_seed": holdout_seed,
         "ablated_e13_production": {
             "per_class": cv_abl,
             "multiclass_window_derivation": mc_abl,
@@ -780,15 +900,17 @@ def main() -> int:
         print(f"Class C_{cls_name:<4} (N={info['samples']}, Atk={info['attack_samples']}):")
         for m in ("DT", "RF", "MLP"):
             c = info["grouped_5fold_cv"][m]
-            h = info["cross_campaign_holdout_1001_to_2002"].get(m, {})
+            h = info["cross_campaign_holdout_1001_to_2002"].get(m)
+            holdout_result = (f"F1={h['f1']:.4f} | FPR={h['fpr']:.4f}" if h else "unavailable")
             print(
                 f"  [{m:<3}] CV  F1={c['f1']:.4f} | ADR(Rec)={c['recall_adr']:.4f} | Prec={c['precision']:.4f} | FPR={c['fpr']:.4f} "
-                f"|| Holdout(1001->2002) F1={h.get('f1', 0):.4f} | FPR={h.get('fpr', 0):.4f}"
+                f"|| Holdout {holdout_result}"
             )
 
-    print("\n=== 6-Class Synchronized Window Derivation (Rancangan §7.8) ===")
-    for m in ("DT", "RF", "MLP"):
-        w = mc_abl[m]
+    print("\n=== 6-Class Synchronized Holdout Windows ===")
+    if not mc_abl:
+        print("No complete holdout windows available.")
+    for m, w in mc_abl.items():
         wf = mc_full[m]
         print(
             f"  [{m:<3}] Ablated: Acc={w['accuracy']:.4f} | Macro-F1={w['macro_f1']:.4f} | ADR={w['adr']:.4f} | FPR={w['fpr']:.4f} "

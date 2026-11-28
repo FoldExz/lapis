@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "testbed" / "node2"))
 sys.path.insert(0, str(ROOT / "testbed" / "common"))
 
-from eval_suite import baselines, compare_baselines, summarize_enforce, sweep_runner  # noqa: E402
+from eval_suite import baselines, breaking_point, compare_baselines, multi_attack_bench, summarize_enforce, sweep_runner  # noqa: E402
 import labutil  # noqa: E402
 import lapis_campaign  # noqa: E402
 import lapis_controller as lc  # noqa: E402
@@ -32,7 +32,7 @@ class RecordingRunner(lc.Runner):
             return subprocess.CompletedProcess(argv, 1, "", "injected error")
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    def popen(self, argv, stderr_path=None):
+    def popen(self, argv, stderr_path=None, cwd=None):
         self.calls.append(" ".join(map(str, argv)))
         p = mock.Mock()
         p.poll.return_value = None
@@ -92,7 +92,7 @@ class EvalSuiteTests(unittest.TestCase):
     def test_compare_baselines_dry_run_and_tools_check(self):
         plan = self.tmp / "plan.json"
         jobs = lapis_campaign.build_lapis_jobs(seed=7, enforce=True, include_extended=False)[:1]
-        plan.write_text(json.dumps({"abi": 8, "jobs": jobs}))
+        plan.write_text(json.dumps({"abi": 10, "jobs": jobs}))
         lines = []
         dry = lc.DryRunner(out=lines.append)
         rc = compare_baselines.main(
@@ -108,7 +108,7 @@ class EvalSuiteTests(unittest.TestCase):
     def test_sweep_runner_dry_run_window_and_netem(self):
         plan = self.tmp / "plan.json"
         jobs = lapis_campaign.build_lapis_jobs(seed=7, enforce=True, include_extended=False)[:1]
-        plan.write_text(json.dumps({"abi": 8, "jobs": jobs}))
+        plan.write_text(json.dumps({"abi": 10, "jobs": jobs}))
         jid = jobs[0]["id"]
         lines = []
         dry = lc.DryRunner(out=lines.append)
@@ -139,13 +139,21 @@ class EvalSuiteTests(unittest.TestCase):
             "offered": 10000, "post_xdp_ingress": 1000, "forwarded": 950,
             "xdp_removed_ratio": 0.9, "forwarded_ratio": 0.095,
         }))
+        kernel = {"abi": 10, "enforce": 1, "valid": 1}
         events = [
-            {"ev": "start", "abi": 8, "enforce": True, "native": [1, 1]},
-            {"ev": "win", "epoch": 0, "cls": 4, "mode": 1, "ts": 1_200_000_000, "cb_ns": 20000},
-            {"ev": "win", "epoch": 1, "cls": 4, "mode": 2, "ts": 1_850_000_000, "cb_ns": 25000},
-            {"ev": "block", "cls": 4, "ts": 1_855_000_000},
-            {"ev": "verdict", "tot": [1000, 9000, 0, 0, 0]},
-            {"ev": "stop"},
+            {"ev": "start", "abi": 10, "enforce": 1, "xdp": ["native", "native"],
+             "counter_scope": "attachment_all_ingress"},
+            dict(kernel, ev="window", epoch=0, cls=4, start_ns=500_000_000,
+                 end_ns=900_000_000, off_unver=200, cb_ns=20000),
+            dict(kernel, ev="block", cls=4, end_ns=950_000_000),
+            dict(kernel, ev="window", epoch=1, cls=3, start_ns=1_200_000_000,
+                 end_ns=1_700_000_000, off_unver=200, cb_ns=25000),
+            dict(kernel, ev="mode", cls=3, mode=2, end_ns=2_000_000_000),
+            dict(kernel, ev="block", cls=3, end_ns=2_005_000_000),
+            {"ev": "verdict", "epoch": 0, "rx": 10000, "pass": 1000, "drop": 9000,
+             "tx": 0, "aborted": 0, "redirect": 0, "challenge_tx": 0, "challenge_ok": 0},
+            {"ev": "health", "state": "OK", "event_drops": 0, "state_update_failures": 0},
+            {"ev": "stop", "active_tail_excluded": True, "runtime_error": 0, "verdict_read_errors": 0},
         ]
         (run_dir / "lapis-events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n")
         (run_dir / "calibrate-benign.json").write_text(json.dumps({
@@ -166,13 +174,28 @@ class EvalSuiteTests(unittest.TestCase):
         summary = summarize_enforce.summarize_runs_tree(self.tmp / "runs")
         self.assertEqual(summary["count"], 1)
         row = summary["runs"][0]
-        # First attack/block is epoch 1 (mode=2) at 1.85e9, tx_t0 + offset = 1.05e9 -> 800.0 ms
+        self.assertTrue(row["lapis_events"]["evidence_valid"])
+        self.assertEqual(row["lapis_events"]["ttm_basis"], "target_class_activity_window")
         self.assertAlmostEqual(row["lapis_events"]["ttm_ms"], 800.0)
         self.assertAlmostEqual(row["benign_impact"]["min_target_success_rate"], 0.99)
         self.assertAlmostEqual(row["benign_impact"]["mean_p95_delta_ms"], 2.5)
         md = summarize_enforce.render_markdown_table(summary)
         self.assertIn("90.50%", md)
         self.assertIn("800.0", md)
+        self.assertIn("TTM est.", md)
+
+        log = run_dir / "lapis-events.jsonl"
+        without_activity = [e for e in events if not (e["ev"] == "window" and e["cls"] == 3)]
+        log.write_text("\n".join(json.dumps(e) for e in without_activity) + "\n")
+        self.assertIsNone(summarize_enforce.summarize_run_dir(run_dir)["lapis_events"]["ttm_ms"])
+
+        for event in events:
+            if "enforce" in event:
+                event["enforce"] = 0
+        log.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+        observe = summarize_enforce.summarize_run_dir(run_dir)["lapis_events"]
+        self.assertTrue(observe["evidence_valid"])
+        self.assertIsNone(observe["ttm_ms"])
 
     def test_all_engines_include_dt_and_proposal(self):
         for eng in ("none", "observe",
@@ -184,7 +207,7 @@ class EvalSuiteTests(unittest.TestCase):
     def test_snort2_dry_run_command(self):
         plan = self.tmp / "plan.json"
         jobs = lapis_campaign.build_lapis_jobs(seed=7, enforce=True, include_extended=False)[:1]
-        plan.write_text(json.dumps({"abi": 8, "jobs": jobs}))
+        plan.write_text(json.dumps({"abi": 10, "jobs": jobs}))
         lines = []
         dry = lc.DryRunner(out=lines.append)
         rc = compare_baselines.main(
@@ -282,6 +305,76 @@ class EvalSuiteTests(unittest.TestCase):
         ])
         self.assertTrue(args_swp.prune_pcaps)
         self.assertTrue(args_swp.resume)
+
+    def test_multi_attack_repeats_p99_and_node3_delta(self):
+        bpath = self.tmp / "benign.json"
+        bpath.write_text(json.dumps({
+            "protocols": {
+                "http": {"during": {"requested": 100, "outcomes": {"success": 100}, "p95_success_ms": 10.0, "p99_success_ms": 19.5}},
+                "dns": {"during": {"requested": 200, "outcomes": {"success": 198, "timeout": 2}, "p95_success_ms": 4.2, "p99_success_ms": 9.1}},
+            }
+        }))
+        ben = breaking_point._summarize_benign(bpath)
+        self.assertEqual(ben["min_sr_pct"], 99.0)
+        self.assertEqual(ben["max_p95_ms"], 10.0)
+        self.assertEqual(ben["max_p99_ms"], 19.5)
+        self.assertEqual(ben["per_proto"]["dns"]["p99_ms"], 9.1)
+
+        n3_before = {
+            "services": {"http": {"192.168.10.100": {"connections": 10, "served": 10}}, "dns": {"192.168.10.100": {"received": 50, "replied": 50}}},
+            "kernel_udp_drops": {"53": 0, "9000": 2},
+            "kernel_tcp_stats": {"PassiveOpens": 100, "SyncookiesSent": 0},
+        }
+        n3_after = {
+            "services": {"http": {"192.168.10.100": {"connections": 110, "served": 110}}, "dns": {"192.168.10.100": {"received": 250, "replied": 248}}},
+            "kernel_udp_drops": {"53": 1, "9000": 2},
+            "kernel_tcp_stats": {"PassiveOpens": 205, "SyncookiesSent": 3},
+        }
+        delta = multi_attack_bench._summarize_node3_delta(n3_before, n3_after)
+        self.assertEqual(delta["service_events_total"], 300)
+        self.assertEqual(delta["kernel_udp_drops"]["53"], 1)
+        self.assertEqual(delta["kernel_tcp_stats"]["PassiveOpens"], 105)
+
+        args = multi_attack_bench.build_parser().parse_args(["--pps", "50000", "--repeats", "3", "--seed-base", "6001"])
+        self.assertEqual((args.pps, args.repeats, args.seed_base), (50000, 3, 6001))
+        rows = [
+            {"run_id": "r1", "engine": "lapis-r", "target_pps": 50000, "raw_tx_pps": 50000.0, "n2_rx_pps_avg": 50000.0,
+             "n2_fwd_pps_avg": 400.0, "n2_cpu_avg": 10.0, "benign": {"min_sr_pct": 99.5, "max_p99_ms": 15.0}},
+            {"run_id": "r2", "engine": "lapis-r", "target_pps": 50000, "raw_tx_pps": 50100.0, "n2_rx_pps_avg": 50100.0,
+             "n2_fwd_pps_avg": 420.0, "n2_cpu_avg": 11.0, "benign": {"min_sr_pct": 100.0, "max_p99_ms": 17.0}},
+        ]
+        agg = multi_attack_bench.aggregate_repeats(rows)
+        self.assertEqual(len(agg), 1)
+        self.assertEqual(agg[0]["repeats"], 2)
+        self.assertEqual(agg[0]["benign_max_p99_ms"]["mean"], 16.0)
+        md = multi_attack_bench.render_agg_markdown(agg)
+        self.assertIn("lapis-r", md)
+        self.assertIn("16.0", md)
+
+    def test_xdpfw_config_empty_benign_and_zero_timestamp_ttm_fixes(self):
+        files = baselines.write_baseline_configs("xdpfw", self.tmp / "xdpfw", "ens18", "ens20")
+        cfg_txt = Path(files["config"]).read_text()
+        self.assertIn("update_time = 10;", cfg_txt)
+        self.assertIn('protocol = "tcp",', cfg_txt)
+
+        nft = baselines.render_nftables_ruleset("ens18", "ens20", "192.168.20.3")
+        self.assertIn("udp sport != 53 udp dport != 53", nft)
+
+        b_empty = self.tmp / "b_empty.json"
+        b_empty.write_text(json.dumps({"protocols": {"http": {"during": {"requested": 0, "outcomes": {}}}}}))
+        empty_sum = breaking_point._summarize_benign(b_empty)
+        self.assertIsNone(empty_sum["min_sr_pct"])
+
+        log = self.tmp / "events.jsonl"
+        log.write_text("\n".join([
+            json.dumps({"ev": "start", "abi": 8, "enforce": True, "native": [1, 1]}),
+            json.dumps({"ev": "window", "cls": 3, "valid": 1, "mode": 0, "start_ns": 10_000_000_000, "end_ns": 11_000_000_000, "off_unver": 200}),
+            json.dumps({"ev": "window", "cls": 3, "valid": 0, "mode": 2, "start_ns": 11_000_000_000, "end_ns": 12_000_000_000, "off_unver": 500}),
+            json.dumps({"ev": "block", "cls": 3, "end_ns": 0, "ts": 11_500_000_000}),
+        ]) + "\n")
+        ev = summarize_enforce.analyze_lapis_events(log, profile="udp")
+        self.assertFalse(ev["evidence_valid"])
+        self.assertIsNone(ev["ttm_ms"])
 
 
 if __name__ == "__main__":

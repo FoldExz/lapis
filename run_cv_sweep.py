@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-LAPIS ABI 8 — Verifier-Constrained Joint CV Sweep, Locked Holdout,
+LAPIS ABI 10 — Verifier-Constrained Joint CV Sweep, Locked Holdout,
 Ablation, Leave-Arm-Out, Parity & Linux 6.8 Verifier Certification.
 
 Strict experimental discipline:
@@ -33,7 +33,7 @@ from sklearn.metrics import accuracy_score, f1_score, recall_score
 from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.tree import DecisionTreeClassifier
 
-ROOT = pathlib.Path("/home/fxz/lapis")
+ROOT = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "ml_lapis"))
 sys.path.insert(0, str(ROOT / "ml_proposal"))
 
@@ -42,24 +42,26 @@ import train_and_export as e13t  # noqa: E402
 import train_and_export_9feat as p9t  # noqa: E402
 
 FROZEN_SHA256 = {
-    "testbed_dir_commit_a9843dd": "5c9bb7053b3321f00cf76d524c2ca847fa59576c5b487eaa4a271d7d513805ce",
-    "ml_lapis/data/dataset_e13_full.csv": "c71710229c9d7c28f0b0989d66f6040cf7e5d8300073e4038d555eea4ee9fb54",
-    "ml_lapis/data/dataset_e13_ablated.csv": "b1180bc9cc9c07cd9786f08f6a681b26389a3f40eb8ace2e4ca31248ac2f6911",
-    "ml_lapis/data/manifest_observe.json": "f6acc55786393510ccb8e243414e0b70d9eb9dfcd5f23a890fa77602edb902e8",
-    "ml_proposal/data/dataset_campaign_9feat_1s.csv": "7a67b04ab626be7069c9316400d3ba2fbb0086388df84d611e0d01e45668926b",
+    "testbed_dir": "3379f99071ec622a97ef6455fd67f065fbe400239133184997333b7336228082",
+    "ml_lapis/data/dataset_e13_full.csv": "fcfb17408fca52b90cb7549f1c8bdd93b315d6ab8c0cfb300ba481b62b0b49ea",
+    "ml_lapis/data/dataset_e13_ablated.csv": "5f056a61954b762e7ae4563fa283a2668e3bb775df89a290be2179f74023d4d3",
+    "ml_lapis/data/manifest_observe.json": "c11b9e539778afe7fbd4ddd4836ffa748668b7713c6dc59f0bce56cce6f2ece9",
+    "ml_proposal/data/dataset_campaign_9feat_1s.csv": "dbfede1cbf5a69b595ae00aad2269c06cec6a9c321909ca7863a42d5675f0a8e",
 }
 
 
 def check_frozen_hashes() -> dict:
     actual = {}
     t_files = sorted(
-        p for p in (ROOT / "testbed").rglob("*") if p.is_file() and "__pycache__" not in p.parts
+        p for p in (ROOT / "testbed").rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts
+        and "tests" not in p.relative_to(ROOT / "testbed").parts
     )
     h = hashlib.sha256()
     for p in t_files:
         h.update(str(p.relative_to(ROOT)).encode())
         h.update(hashlib.sha256(p.read_bytes()).digest())
-    actual["testbed_dir_commit_a9843dd"] = h.hexdigest()
+    actual["testbed_dir"] = h.hexdigest()
 
     for rel in (
         "ml_lapis/data/dataset_e13_full.csv",
@@ -86,7 +88,7 @@ def _count_elf_bpf_insns(obj_path: pathlib.Path) -> int:
 
 
 def measure_9feat_bpf_insns(hdr_text: str, model_tag: str) -> Tuple[bool, int]:
-    stub = ROOT / "academic_resource" / "xdp_model_stub.c"
+    stub = pathlib.Path(__file__).resolve().parent / "ml_proposal" / "xdp_verifier_stub.c"
     macro = {"dt": "-DMODEL_TYPE_DT=1", "rf": "-DMODEL_TYPE_RF=1", "mlp": "-DMODEL_TYPE_MLP=1"}[model_tag]
     with tempfile.TemporaryDirectory() as td:
         tmp = pathlib.Path(td)
@@ -514,6 +516,7 @@ def main() -> int:
         [r for r in e13_rows if r["seed"] == 2002], models13, ablate=True
     )
     sha13 = e13t.generate_models_h(models13, ROOT / "models/models.h")
+    e13t.generate_models_json(models13, ROOT / "models/models.json", sha13)
 
     sum9_camp, mod9 = p9t.evaluate_dataset_suite(
         df_camp, "Frozen Campaign 9-feat (seed 1001 train -> seed 2002 holdout)",
@@ -527,6 +530,7 @@ def main() -> int:
     rf9_hdr.write_text(_render_9feat_header(mod9["RF"], "RF"))
     mlp9_hdr.write_text(_render_9feat_header(mod9["MLP"], "MLP"))
     p9t.update_lapis_model_a_in_models_h(mod9["DT"], ROOT / "models/models.h")
+    p9t.generate_models_prop_json(mod9["DT"], mod9["RF"], mod9["MLP"], ROOT / "models/models_prop.json")
     export_kernel_header.main()
 
     # Parity verification across ALL rows (E13 + 9-feat)

@@ -1,0 +1,14 @@
+{
+  "timestamp": "2026-11-23T10:15:32.581310+00:00",
+  "duration_s": 601.3083788249642,
+  "raw_tx_packets": 129445332,
+  "raw_achieved_pps": 215742.2,
+  "dns_queries": 537003,
+  "morph_epochs": 79,
+  "ip_rotations": 536,
+  "n2_cpu_avg": 14.62,
+  "n2_cpu_peak": 44.44,
+  "benign_sr_agg": 100.0,
+  "benign_sr_min": 100.0,
+  "protocols_sr": {}
+}

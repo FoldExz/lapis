@@ -1,0 +1,9 @@
+{
+  "arm": "control",
+  "benign_pattern": "burst",
+  "benign_scale": 1,
+  "benign_sources": 8,
+  "id": "multi5-max-lapis-prop-mlp",
+  "phase_seconds": 90,
+  "profile": "control"
+}

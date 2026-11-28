@@ -1,0 +1,70 @@
+{
+  "benign": {
+    "max_p95_ms": 2974.83,
+    "min_sr_pct": 60.0,
+    "per_proto": {
+      "arp": {
+        "p95_ms": 82.4,
+        "requested": 45,
+        "sr_pct": 91.1,
+        "success": 41
+      },
+      "dns": {
+        "p95_ms": 218.04,
+        "requested": 900,
+        "sr_pct": 86.8,
+        "success": 781
+      },
+      "http": {
+        "p95_ms": 1750.48,
+        "requested": 450,
+        "sr_pct": 60.0,
+        "success": 270
+      },
+      "https": {
+        "p95_ms": 1965.92,
+        "requested": 180,
+        "sr_pct": 68.3,
+        "success": 123
+      },
+      "icmp": {
+        "p95_ms": 220.8,
+        "requested": 90,
+        "sr_pct": 86.7,
+        "success": 78
+      },
+      "ssh": {
+        "p95_ms": 2974.83,
+        "requested": 23,
+        "sr_pct": 65.2,
+        "success": 15
+      },
+      "udp": {
+        "p95_ms": 227.87,
+        "requested": 1800,
+        "sr_pct": 80.3,
+        "success": 1445
+      }
+    }
+  },
+  "dns_queries_tx": 460682,
+  "eng_rss_mb": 86.5,
+  "engine": "suricata",
+  "ip_rotations": 531,
+  "lapis": null,
+  "morph_epochs": 81,
+  "n2_cpu_avg": 91.24,
+  "n2_cpu_peak": 100.0,
+  "n2_fwd_pps_avg": 38324.0,
+  "n2_rx_drop_tot": 0,
+  "n2_rx_pps_avg": 73774.2,
+  "n2_softnet_drop_tot": 0,
+  "n3_cpu_pct": 56.92,
+  "raw_tx_packets": 73746273,
+  "raw_tx_pps": 122910.4,
+  "run_id": "multi5-max-suricata",
+  "seconds": 600.0,
+  "seed": 13888073540855068344,
+  "target_pps": 0,
+  "timestamp": "2026-11-17T08:09:55+00:00"
+}

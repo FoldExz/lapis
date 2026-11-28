@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "created_before_eval_suite": true,
+  "frozen_artifacts_sha256": {
+    "models/models.h": "8118d307e4ffe10fc50af67db4a3eeb39728b974a44ddb1d5fa52d79649ce90b",
+    "models/models_prop.h": "5df03103a96cb92b8c64d686e4a82c1f8429408609c9dea86fb0f183d7cadd83",
+    "build/lapis.bpf.o": "82c32ff3079a32817fd9ada94ec6d0b001e56979a75a1cb24ad73a428fac15c9",
+    "build/lapis.test.bpf.o": "5a50d0f01134d8b477ca097f31acf9ceb56bdf18d2a6c74f994c920e2107b29b"
+  },
+  "primary_models": {
+    "lapis_m_e13_primary": "lapis-rf",
+    "proposal_9feat_primary": "lapis-prop-rf",
+    "rationale": "Selected purely from seed=1001 CV and leave-arm-out generalization: RF was the only model family with 0% FPR on unseen benign_crowd/flash and 100% recall on unseen single_* E13 floods.",
+    "secondary_models_for_completeness": ["lapis-r", "lapis-dt", "lapis-mlp", "lapis-prop-dt", "lapis-prop-mlp"],
+    "external_baselines": ["none", "observe", "nftables", "suricata", "snort3"]
+  },
+  "seeds": {
+    "eval_suite_main_seed": 4004,
+    "smoke_seed": 9999,
+    "note": "Disjoint from train(1001), holdout(2002), and challenge(3003)."
+  },
+  "primary_metrics_and_criteria": {
+    "collateral_benign_control": {
+      "metric": "Benign 7-protocol Min Success Rate and XDP false drops on control/flash/benign_crowd/benign_imperfect",
+      "criterion": "For primary RF models (lapis-rf, lapis-prop-rf): Benign Min SR >= 99.0% and 0 attack transitions on control arms."
+    },
+    "attack_mitigation_effectiveness": {
+      "metric": "Mitigation Ratio (1 - forwarded/offered) via compare.json + Time-to-Mitigation (TTM ms)",
+      "criterion": "On volumetric floods (udp, syn, icmp, dns, arp): Mitigation Ratio >= 0.90 (and superior to inline Suricata/Snort3 under high-rate CPU saturation), while preserving Benign Min SR >= 95%."
+    },
+    "breaking_point_efficiency": {
+      "metric": "Node2 CPU%, Softnet drop, rx_dropped, cb_ns P95, and concurrent Benign Min SR across 64k..wire-max pps",
+      "criterion": "LAPIS RF maintains zero softnet/NIC saturation below inline NFQ IPS (Suricata/Snort3) with cb_ns P95 < 500 us."
+    },
+    "parameter_and_wan_sensitivity": {
+      "metric": "Mitigation Ratio and Benign Min SR across window_ms in [500, 1000, 2000] and tc netem profiles",
+      "criterion": "Verify stability without retuning; any sensitivity degradation is documented in Bab 4/5."
+    }
+  },
+  "smoke_test_plan": {
+    "seed": 9999,
+    "scenarios": ["control", "syn", "dns"],
+    "engines": ["lapis-rf", "lapis-prop-rf", "nftables", "suricata"],
+    "expected_duration_min": 10
+  }
+}

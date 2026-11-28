@@ -1,7 +1,3 @@
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
 """Record the wire with tcpdump for one run, then check it against the schedule.
 
 start() begins a capture on an interface and returns a handle; stop_with_stats() ends it with SIGINT so tcpdump
@@ -14,6 +10,11 @@ Measurement and kernel grounding:
   buffered file writes (avoiding -U per-packet write syscalls unless explicitly requested) reduce disk I/O
   stalls during bursts, while the kernel-drop statistic must be collected and must equal zero for a PASS.
 """
+from pathlib import Path as _Path
+import sys as _sys
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
 import os
 import re
 import select
@@ -22,8 +23,12 @@ import subprocess
 import time
 
 
-def bpf_filter_for(profile, target_ip='192.168.20.3', gateway_ip='192.168.10.2', include_benign=False):
+def bpf_filter_for(profile, target_ip=None, gateway_ip=None, include_benign=False):
     """Return an appropriate libpcap BPF filter string for the given workload profile."""
+    if target_ip is None:
+        target_ip = _env.get_env('LAPIS_PROTECTED_IP', '192.168.20.3')
+    if gateway_ip is None:
+        gateway_ip = _env.get_env('LAPIS_GATEWAY_IP', '192.168.10.2')
     if include_benign:
         return f'host {target_ip} or (arp and host {gateway_ip})'
     if profile == 'arp':

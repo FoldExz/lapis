@@ -1,4 +1,4 @@
-/* LAPIS+A (spec 8.7): the Proposal's window-wide, 9-feature, 6-class single-head model (DT / RF / Q14 MLP).
+/* LAPIS+A: window-wide, 9-feature, 6-class single-head model (DT / RF / Q14 MLP).
  *
  * LAPIS-M (models.h) keeps one binary model per traffic class on 13 evidence features. The proposal instead looks at
  * the WHOLE window once and names one class: 0 normal, 1 ARP, 2 ICMP, 3 SYN, 4 UDP, 5 DNS-amplification.
@@ -13,15 +13,6 @@
  * Selectors (lapis_cfg.model_sel): 4 = DT, 5 = RF, 6 = MLP. */
 #ifndef LAPIS_AMOD_H
 #define LAPIS_AMOD_H
-#include "models_prop.h"
-
-struct a_feat { __u64 f[9]; };
-
-/* One global function per model keeps each verifier walk separate. */
-__noinline int a_run_dt(struct a_feat *x)  { return x ? prop_dt_predict(x->f) : -1; }
-__noinline int a_run_rf(struct a_feat *x)  { return x ? prop_rf_predict(x->f) : -1; }
-__noinline int a_run_mlp(struct a_feat *x) { return x ? prop_mlp_predict(x->f) : -1; }
-
 struct hll_union { struct hll_reg *r[C_N]; __u64 S; };
 
 static long hll_union_cb(__u32 j, void *vctx)
@@ -57,13 +48,27 @@ __noinline int ph_a_uniq(struct tstate *ts)
 	return 0;
 }
 
-__noinline int ph_a(struct tstate *ts, struct lapis_cfg *c, __u64 now)
+static __always_inline __u64 ph_a_rate(__u64 val, __u64 dt)
+{
+	if (val <= (~0ULL / L_NS))
+		return val * L_NS / dt;
+	__u64 dt_scaled = dt >> 16;
+	return (val >> 16) * L_NS / (dt_scaled ? dt_scaled : 1);
+}
+
+static __noinline int ph_a(struct tstate *ts, const struct lapis_gen_bundle *b, __u64 now)
 {
 	(void)now;
-	if (!ts || !c) return -1;
+	if (!ts || !b) return -1;
+	const struct lapis_cfg *c = &b->cfg;
 	ts->a_pred = -1;
-	__u32 sel = c->model_sel[0] & 7;
-	if (sel < 4 || !LAPIS_PROP_READY || !ts->valid) return 0;       /* an invalid window never produces a verdict */
+	__u32 sel = 0;
+#pragma unroll
+	for (int k = 0; k < C_N; k++) {
+		__u32 s = c->model_sel[k] & 7;
+		if (s >= 4) { sel = s; break; }
+	}
+	if (sel < 4 || !ts->valid) return 0;       /* an invalid window never produces a verdict */
 
 	__u64 dt = ts->dt_ns ? ts->dt_ns : c->window_ns;
 	__u64 pk = 0, by = 0;
@@ -73,20 +78,20 @@ __noinline int ph_a(struct tstate *ts, struct lapis_cfg *c, __u64 now)
 	__u64 udp_all = ts->c[C_UDP].off_pkts + ts->c[C_DNS].off_pkts;
 	__u64 udp = udp_all > dns ? udp_all - dns : 0;
 
-	struct a_feat x;
-	x.f[0] = pk * L_NS / dt;
-	x.f[1] = by * L_NS / dt;
-	x.f[2] = ts->c[C_ARP].off_pkts * L_NS / dt;
-	x.f[3] = ts->a_syn * L_NS / dt;
-	x.f[4] = udp * L_NS / dt;
-	x.f[5] = ts->c[C_ICMP].off_pkts * L_NS / dt;
-	x.f[6] = dns * L_NS / dt;
+	struct lapis_prop_features x;
+	x.f[0] = ph_a_rate(pk, dt);
+	x.f[1] = ph_a_rate(by, dt);
+	x.f[2] = ph_a_rate(ts->c[C_ARP].off_pkts, dt);
+	x.f[3] = ph_a_rate(ts->a_syn, dt);
+	x.f[4] = ph_a_rate(udp, dt);
+	x.f[5] = ph_a_rate(ts->c[C_ICMP].off_pkts, dt);
+	x.f[6] = ph_a_rate(dns, dt);
 	x.f[7] = pk ? by / pk : 0;
 	x.f[8] = ts->a_unique;
 
 #pragma unroll
 	for (int i = 0; i < 9; i++) ts->a_f[i] = x.f[i];
-	int p = sel == 4 ? a_run_dt(&x) : sel == 5 ? a_run_rf(&x) : a_run_mlp(&x);
+	int p = lapis_ml_prop_predict(&b->ml, sel, &x);
 	ts->a_pred = (p >= 0 && p <= 5) ? p : -1;
 	return 0;
 }

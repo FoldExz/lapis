@@ -1,4 +1,4 @@
-/* AUTO-GENERATED 9-Feature Q14 Fixed-Point MLP Header (Proposal / academic_resource) */
+/* AUTO-GENERATED 9-Feature Q14 Fixed-Point MLP Header (LAPIS+A, bpf/amod.h) */
 #ifndef MLP_FINAL_H
 #define MLP_FINAL_H
 #include <linux/types.h>

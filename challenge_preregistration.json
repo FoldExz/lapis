@@ -3,9 +3,9 @@
   "created_before_recording": true,
   "challenge_seed": 3003,
   "frozen_artifacts_sha256": {
-    "models/models.h": "8118d307e4ffe10fc50af67db4a3eeb39728b974a44ddb1d5fa52d79649ce90b",
+    "models/models.h": "c691f7ea8719ead0183ab0253a56e2b016a4e6e1f7999fdf56d78fbe69537ee7",
     "models/models_prop.h": "5df03103a96cb92b8c64d686e4a82c1f8429408609c9dea86fb0f183d7cadd83",
-    "ml_lapis/results/cv_sweep_and_eval.json": "91e8722a0cb77cf86157844b501e85c9b64747990547502180e21d793d48d458",
+    "ml_lapis/results/cv_sweep_and_eval.json": "4980ae3872b6a5034c5347bf86e3161ad1875c8d88ab837fa1fb9cc1afd15f7b",
     "ml_lapis/results/holdout_per_arm_and_thresh_baseline.json": "6f256fa5ab1fae508b6a6b11c55ea2d8336b9c41043931710de6f642d0878157"
   },
   "rules": {

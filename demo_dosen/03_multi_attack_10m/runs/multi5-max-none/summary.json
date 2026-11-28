@@ -1,0 +1,70 @@
+{
+  "benign": {
+    "max_p95_ms": 1846.24,
+    "min_sr_pct": 77.8,
+    "per_proto": {
+      "arp": {
+        "p95_ms": 52.95,
+        "requested": 45,
+        "sr_pct": 77.8,
+        "success": 35
+      },
+      "dns": {
+        "p95_ms": 46.7,
+        "requested": 900,
+        "sr_pct": 83.6,
+        "success": 752
+      },
+      "http": {
+        "p95_ms": 1154.95,
+        "requested": 450,
+        "sr_pct": 92.2,
+        "success": 415
+      },
+      "https": {
+        "p95_ms": 1683.17,
+        "requested": 180,
+        "sr_pct": 97.2,
+        "success": 175
+      },
+      "icmp": {
+        "p95_ms": 49.93,
+        "requested": 90,
+        "sr_pct": 82.2,
+        "success": 74
+      },
+      "ssh": {
+        "p95_ms": 1846.24,
+        "requested": 23,
+        "sr_pct": 91.3,
+        "success": 21
+      },
+      "udp": {
+        "p95_ms": 60.57,
+        "requested": 1800,
+        "sr_pct": 82.2,
+        "success": 1480
+      }
+    }
+  },
+  "dns_queries_tx": 514505,
+  "eng_rss_mb": null,
+  "engine": "none",
+  "ip_rotations": 532,
+  "lapis": null,
+  "morph_epochs": 81,
+  "n2_cpu_avg": 53.68,
+  "n2_cpu_peak": 80.39,
+  "n2_fwd_pps_avg": 40127.7,
+  "n2_rx_drop_tot": 0,
+  "n2_rx_pps_avg": 56081.1,
+  "n2_softnet_drop_tot": 0,
+  "n3_cpu_pct": 48.68,
+  "raw_tx_packets": 81993467,
+  "raw_tx_pps": 136635.4,
+  "run_id": "multi5-max-none",
+  "seconds": 600.0,
+  "seed": 6786347652489449019,
+  "target_pps": 0,
+  "timestamp": "2026-11-17T06:37:42+00:00"
+}

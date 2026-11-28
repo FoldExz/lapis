@@ -1,0 +1,14 @@
+{
+  "comms": [
+    "snort3"
+  ],
+  "cpu_ticks": 44306,
+  "hwm_kb": 813216,
+  "pids": [
+    840478
+  ],
+  "root_pid": 840477,
+  "rss_kb": 813216,
+  "stime_ticks": 34426,
+  "utime_ticks": 9880
+}

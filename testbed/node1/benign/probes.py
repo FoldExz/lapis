@@ -14,6 +14,7 @@ import struct
 import time
 import zlib
 
+import env as _env
 from .defaults import KINDS, RATES, SOURCES
 from .policy import inflight_limit
 
@@ -129,7 +130,7 @@ async def _http_get(reader, writer, path, expected_len, keep_alive=False):
 
 
 async def operation(kind, source, number, cfg, tls):
-    server = cfg.get('server', '192.168.20.3')
+    server = cfg.get('server') or _env.get_env('LAPIS_PROTECTED_IP', '192.168.20.3')
     ports = cfg.get('ports', {})
     vary = bool(cfg.get('vary_sizes', True))
     imperfect = cfg.get('imperfect') or {}
@@ -196,11 +197,12 @@ async def operation(kind, source, number, cfg, tls):
                     raise ValueError('DNS resource record differs')
             return len(reply)
     if kind == 'ssh':
+        ssh_user = cfg.get('ssh_user') or _env.get_env('LAPIS_BENIGN_SSH_USER', 'fxz')
         remote = "python3 -c 'import sys;sys.stdout.buffer.write(b\"B\"*32)'"
         out = await subprocess_checked(['ssh', '-i', cfg['ssh_key'], '-b', source,
                 '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
                 '-o', 'UserKnownHostsFile='+cfg['known_hosts'],
-                '-o', 'ConnectTimeout=2', f'fxz@{server}', remote])
+                '-o', 'ConnectTimeout=2', f'{ssh_user}@{server}', remote])
         if out != b'B'*32:
             raise ValueError('SSH output differs')
         return len(out)
@@ -208,17 +210,19 @@ async def operation(kind, source, number, cfg, tls):
         icmp_len = rng.choice(cfg.get('icmp_sizes', ICMP_SIZES)) if vary else cfg['icmp_bytes']
         await subprocess_checked(['ping', '-n', '-I', source, '-c', '1', '-W', '2', '-s', str(icmp_len), server])
     elif kind == 'arp':
+        iface = cfg.get('iface') or _env.get_env('LAPIS_NODE1_BENIGN_IFACE', 'ens21')
+        gateway = cfg.get('gateway') or _env.get_env('LAPIS_GATEWAY_IP', '192.168.10.2')
         crowd_sources = cfg.get('crowd_arp_sources') or ()
         if cfg.get('arping') or int(cfg.get('arp_wire_bytes', 60)) < 60:
-            await subprocess_checked([cfg.get('arping', 'arping'), '-I', cfg.get('iface', 'ens21'),
-                                      '-s', source, '-c', '1', '-w', '2', cfg.get('gateway', '192.168.10.2')])
+            await subprocess_checked([cfg.get('arping', 'arping'), '-I', iface,
+                                      '-s', source, '-c', '1', '-w', '2', gateway])
         elif source in crowd_sources:
             await asyncio.to_thread(
-                arp_probe_60b, cfg.get('iface', 'ens21'), source, cfg.get('gateway', '192.168.10.2'),
+                arp_probe_60b, iface, source, gateway,
                 smac_override=_crowd_mac_for_ip(source),
             )
         else:
-            await asyncio.to_thread(arp_probe_60b, cfg.get('iface', 'ens21'), source, cfg.get('gateway', '192.168.10.2'))
+            await asyncio.to_thread(arp_probe_60b, iface, source, gateway)
     else:
         raise ValueError('Unknown protocol')
     return 0
@@ -226,8 +230,9 @@ async def operation(kind, source, number, cfg, tls):
 
 async def schedule(kind, stream_index, cfg, shared_start, abort, ready, output):
     tls = ssl.create_default_context(cafile=cfg['cafile']) if kind == 'https' else None
-    async with asyncio.timeout(3):
-        await operation(kind, cfg.get('sources', SOURCES)[0], 0, cfg, tls)
+    if not cfg.get('skip_preflight'):
+        async with asyncio.timeout(3):
+            await operation(kind, cfg.get('sources', SOURCES)[0], 0, cfg, tls)
     ready.put((kind, 'READY'))
     while not shared_start.value and not abort.is_set():
         await asyncio.sleep(.005)
@@ -392,6 +397,7 @@ def report(rows, phases):
             latency = sorted(r['latency_ns']/1e6 for r in selected if r['outcome'] == 'success')
             result[kind][label] = dict(requested=len(selected), outcomes=dict(counts),
                 p95_success_ms=latency[max(0, math.ceil(.95*len(latency))-1)] if latency else None,
+                p99_success_ms=latency[math.ceil(.99 * len(latency)) - 1] if latency else None,
                 success_bytes=sum(r['response_bytes'] for r in selected if r['outcome'] == 'success'),
                 service_effect_usable=bool(selected) and not counts['generator_miss'])
     return result

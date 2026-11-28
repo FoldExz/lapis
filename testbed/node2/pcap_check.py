@@ -1,7 +1,3 @@
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
 """Verify a recorded pcap against the scheduled workload, with no third-party dependencies.
 
 Counts frames per source address (or sender IP for ARP) and compares them with a job record.
@@ -9,6 +5,11 @@ Both modes require explicit capture-drop and XDP-drop counters; unknown is never
 Observe requires exact per-source delivery and zero XDP drops. Enforce allows attack-source loss only
 when a workload-scoped XDP counter reconciles it; benign sources must still match exactly.
 """
+from pathlib import Path as _Path
+import sys as _sys
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
 import argparse
 import collections
 import json
@@ -17,8 +18,7 @@ import socket
 import struct
 import sys
 
-MAGIC_LE, MAGIC_BE = 0xa1b2c3d4, 0xd4c3b2a1
-MAGIC_NS_LE, MAGIC_NS_BE = 0xa1b23c4d, 0x4d3cb2a1
+from pcap_reader import l3_offset, read_pcap_frames
 
 
 def wire_evidence_passes(client, expected_mode):
@@ -46,56 +46,8 @@ def wire_evidence_passes(client, expected_mode):
 
 
 def read_pcap(path):
-    with open(path, 'rb') as f:
-        head = f.read(24)
-        if len(head) < 24:
-            raise ValueError('pcap too short')
-        magic = struct.unpack('<I', head[:4])[0]
-        if magic in (MAGIC_LE, MAGIC_NS_LE):
-            endian = '<'
-        elif magic in (MAGIC_BE, MAGIC_NS_BE):
-            endian = '>'
-        else:
-            raise ValueError('not a classic pcap file')
-        linktype = struct.unpack(endian + 'I', head[20:24])[0]
-        snaplen = struct.unpack(endian + 'I', head[16:20])[0]
-        if linktype != 1:
-            raise ValueError(f'unsupported link type {linktype} (expected Ethernet)')
-        if snaplen == 0:
-            raise ValueError('invalid pcap snaplen 0')
-        while True:
-            rec = f.read(16)
-            if not rec:
-                break
-            if len(rec) < 16:
-                raise ValueError('truncated record header')
-            _, _, caplen, origlen = struct.unpack(endian + 'IIII', rec)
-            if caplen > snaplen or caplen > origlen:
-                raise ValueError(f'invalid pcap lengths: caplen={caplen}, origlen={origlen}, snaplen={snaplen}')
-            if caplen != origlen:
-                raise ValueError('snaplen-truncated packet: complete wire evidence is required')
-            data = f.read(caplen)
-            if len(data) < caplen:
-                raise ValueError('truncated packet data')
-            yield data, origlen
-
-
-def l3_offset(data):
-    """Return (EtherType, L3 offset), accepting up to two 802.1Q/QinQ tags."""
-    if len(data) < 14:
-        return None, None
-    ethertype = struct.unpack_from('!H', data, 12)[0]
-    offset = 14
-    tags = 0
-    while ethertype in (0x8100, 0x88A8, 0x9100):
-        if len(data) < offset + 4:
-            return None, None
-        ethertype = struct.unpack_from('!H', data, offset + 2)[0]
-        offset += 4
-        tags += 1
-        if tags > 2:
-            raise ValueError('more than two VLAN tags are not supported')
-    return ethertype, offset
+    for _, wire_length, data in read_pcap_frames(path):
+        yield data, wire_length
 
 
 def ipv4_fields(data):
@@ -240,7 +192,8 @@ def main():
     p.add_argument('--xdp-dropped', type=int, required=True)
     p.add_argument('--capture-drops', type=int, required=True)
     a = p.parse_args()
-    payload = json.load(open(a.expected))
+    with open(a.expected) as f:
+        payload = json.load(f)
     expected = payload['expected_per_source']
     benign_expected = payload.get('benign_expected', {})
     seen = collections.Counter()

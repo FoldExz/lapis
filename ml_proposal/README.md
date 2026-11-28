@@ -1,6 +1,6 @@
-# LAPIS — Pipeline 2 (`ml_proposal/`): Raw PCAP $\rightarrow$ 9-Feature Multiclass Dataset $\rightarrow$ C Headers & eBPF Verifier Certification
+# Model Proposal untuk demo LAPIS
 
-Pipeline **9-Fitur Multikelas (6-Kelas)** sesuai rancangan **Proposal Bab 3 / `academic_resource`** dan modul **`LAPIS+A` (`bpf/amod.h`, `lapis_model_a`)**. Pipeline ini membaca langsung file `.pcap` mentah (baik dari 288 PCAP kampanye *testbed* maupun PCAP CIC-DDoS2019 / TRex), mengekstraksi jendela kontinu 1 detik dengan 9 fitur trafik + estimator kardinalitas HyperLogLog ($m=256, b=8$), melatih 3 keluarga model multikelas (`DT`, `RF`, `Quantized Q14 MLP`), mengekspor header C (`dt_final.h`, `rf_final.h`, `mlp_final.h` serta `lapis_model_a` di `models/models.h`), dan mensertifikasi ketiganya pada **Linux 6.8 eBPF Verifier** (`xdp_model_stub.c` + `bpftool prog load`).
+Pipeline **9-Fitur Multikelas (6-Kelas)** menyediakan model deteksi 6-kelas berbasis jendela 1 detik (`LAPIS+A`, `bpf/amod.h`) untuk profil build `demo`. Pipeline memakai PCAP yang dikumpulkan dari kampanye testbed LAPIS, melatih DT, RF, dan MLP Q14, lalu mengekspor model C dan memeriksa objek pada verifier Linux 6.8. Data dan hasil pembanding CIC-DDoS2019/TRex disimpan sebagai arsip eksperimen terdahulu.
 
 ---
 
@@ -29,23 +29,24 @@ Pipeline **9-Fitur Multikelas (6-Kelas)** sesuai rancangan **Proposal Bab 3 / `a
 
 ---
 
-## 2. Perbaikan & Peningkatan dari `academic_resource` Lama
+## 2. Desain Ekspor C Verifier-Safe
 
-Berdasarkan audit pada `/home/fxz/lapis/academic_resource/docs/catatan_evaluasi_arsitektur_ebpf.md`:
-1. **Eliminasi Bug `emlearn` (`int16_t` Overflow & Float Threshold Truncation)**:
+Pipeline ekspor menggantikan konversi lama berbasis `emlearn`:
+
+1. **Eliminasi Overflow `int16_t` & Truncation Threshold**:
    - Pohon keputusan (`DT` dan `RF`) diekspor langsung dari AST `sklearn.tree_` menggunakan tipe `__u64` dan batas `int(np.floor(threshold))`, menghasilkan **100.0000% paritas numerik C-vs-Python** untuk seluruh rentang trafik (termasuk `byte_rate > 32767`).
 2. **Kuantisasi *Fixed-Point* Q14 (`>> 14`) dengan *Clamping* Aman**:
-   - MLP (`9 -> 16 -> 6`) dikuantisasi ke `int64_t`/`int32_t` dalam domain *fixed-point* Q14 dengan batas *clip* persentil 99,9% (`MLP_CLIP_MAX[9]`) sehingga bebas dari *integer overflow* pada `byte_rate` tinggi dan bebas instruksi *floating-point* SSE/AVX.
-3. **Integrasi Ganda (`xdp_model_stub.c` & `models/models.h`)**:
-   - Menghasilkan `ml_proposal/models/{dt_final.h, rf_final.h, mlp_final.h}` untuk arsitektur *single-head* XDP (`academic_resource/xdp_model_stub.c`) **sekaligus** memperbarui fungsi `lapis_model_a(const __u64 *f)` di `/home/fxz/lapis/models/models.h`.
+   - MLP (`9 -> 12 -> 6`) dikuantisasi ke `int64_t`/`int32_t` dalam domain *fixed-point* Q14 dengan batas *clip* persentil 99,9% (`MLP_CLIP_MAX[9]`) sehingga bebas dari *integer overflow* pada `byte_rate` tinggi dan bebas instruksi *floating-point* SSE/AVX.
+3. **Verifikasi Mandiri & Integrasi `models/`**:
+   - Menghasilkan `ml_proposal/models/{dt_final.h, rf_final.h, mlp_final.h}` untuk pemeriksaan verifier Linux lewat `ml_proposal/xdp_verifier_stub.c` serta menyatukannya via `ml_proposal/export_kernel_header.py` ke `models/models_prop.h` dan `models/models.h` (`lapis_model_a`).
 
 ---
 
-## 3. Cara Menjalankan Pipeline 2
+## Menjalankan pipeline demo
 
 ```bash
 # Jalankan seluruh Pipeline 2 (PCAP -> 9-Feat CSV -> Training -> C Headers -> Paritas & eBPF Verifier)
-make ml-proposal
+make PROFILE=demo ml-proposal
 
 # Atau jalankan per tahap:
 python3 ml_proposal/pcap_to_9feat.py
@@ -53,7 +54,7 @@ python3 ml_proposal/train_and_export_9feat.py
 
 # Ekstraksi 9-fitur dari satu file PCAP mandiri:
 python3 ml_proposal/pcap_to_9feat.py \
-  --from-pcap runs-20261113-100937/lapis-1001-dns-r1/lapis/ingress.pcap \
+  --from-pcap runs-new-1001/lapis-1001-dns-r1/lapis/ingress.pcap \
   --pcap-label 5 \
   --out-csv ml_proposal/data/sample_dns_9feat.csv
 ```

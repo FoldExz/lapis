@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
-"""Self-contained five-class schedule and frame builder for LAPIS ABI 8.
+"""Self-contained five-class schedule and frame builder for LAPIS ABI 10.
 
-Pure module with zero dependencies on Cisco TRex or legacy Engine A (/home/fxz/...).
-Legacy Engine A / TRex runners are archived under `generator/legacy_engine_a/`.
+Pure module with zero dependencies on Cisco TRex or legacy external harnesses.
 
 Standards & Architecture Grounding:
 - RFC 826 / RFC 5227 & Cisco DAI: Per-source deterministic MAC derivation for ARP churn and L2/SHA mismatch (arpspoof).
@@ -15,6 +10,11 @@ Standards & Architecture Grounding:
 - RFC 2784: `ipproto` (IPv4 protocol 47/GRE) tests ABI 7/8 `F_DROP_UNSUP` / `W_DROP_PROTO`.
 - RFC 5452: DNS query-response resilience across 1 or 4 isolated reflector namespaces.
 """
+from pathlib import Path as _Path
+import sys as _sys
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
 import random
 import socket
 import struct
@@ -311,4 +311,4 @@ if __name__ == "__main__":
                 for s in range(PHASE)
             ])
     else:
-        print("Usage: python3 multi_lab.py preview  (for live orchestration, use lapis_controller.py)")
+        print("Usage: python3 attack_profiles.py preview  (for live orchestration, use lapis_controller.py)")

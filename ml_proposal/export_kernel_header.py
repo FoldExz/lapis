@@ -10,12 +10,14 @@ The exported functions take the 9-feature vector `const __u64 *f`:
 and return 0=normal 1=ARP 2=ICMP 3=SYN 4=UDP 5=DNS-amp. Selector values (lapis_cfg.model_sel): 4=DT 5=RF 6=MLP.
 """
 import hashlib
+import json
 from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "ml_proposal" / "models"
 OUT = ROOT / "models" / "models_prop.h"
+OUT_JSON = ROOT / "models" / "models_prop.json"
 
 
 def body(name):
@@ -48,6 +50,10 @@ def main():
 #endif
 """
     OUT.write_text(out)
+    if OUT_JSON.exists():
+        meta = json.loads(OUT_JSON.read_text())
+        meta["sha"] = sha
+        OUT_JSON.write_text(json.dumps(meta, indent=2) + "\n")
     print(f"wrote {OUT} ({len(out.splitlines())} lines, sha {sha})")
 
 

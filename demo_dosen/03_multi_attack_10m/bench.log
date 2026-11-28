@@ -1,0 +1,13 @@
+== Multi-Attack 10m x 11-Engine Benchmark started 2026-11-17T06:27:31Z (PID=798584) ==
+{"run_id": "multi5-max-none", "raw_tx_pps": 136635.4, "dns_q": 514505, "rx_pps": 56081.1, "fwd_pps": 40127.7, "n2_cpu": 53.68, "benign_sr": 77.8, "cls_modes": null}
+{"run_id": "multi5-max-lapis-r", "raw_tx_pps": 177837.7, "dns_q": 596786, "rx_pps": 178640.3, "fwd_pps": 466.7, "n2_cpu": 18.49, "benign_sr": 98.9, "cls_modes": {"arp": 2, "icmp": 2, "tcp": 2, "udp": 2, "dns": 2}}
+{"run_id": "multi5-max-lapis-dt", "raw_tx_pps": 227937.8, "dns_q": 531182, "rx_pps": 228190.8, "fwd_pps": 252.1, "n2_cpu": 19.15, "benign_sr": 91.3, "cls_modes": {"arp": 2, "icmp": 2, "tcp": 2, "udp": 2, "dns": 2}}
+{"run_id": "multi5-max-lapis-rf", "raw_tx_pps": 202534.0, "dns_q": 562304, "rx_pps": 203185.3, "fwd_pps": 450.5, "n2_cpu": 19.48, "benign_sr": 95.7, "cls_modes": {"arp": 2, "icmp": 2, "tcp": 2, "udp": 2, "dns": 2}}
+{"run_id": "multi5-max-lapis-mlp", "raw_tx_pps": 243610.6, "dns_q": 504709, "rx_pps": 244243.3, "fwd_pps": 307.6, "n2_cpu": 20.38, "benign_sr": 91.3, "cls_modes": {"arp": 2, "icmp": 2, "tcp": 2, "udp": 2, "dns": 2}}
+{"run_id": "multi5-max-lapis-prop-dt", "raw_tx_pps": 228114.7, "dns_q": 535321, "rx_pps": 228447.6, "fwd_pps": 374.3, "n2_cpu": 20.19, "benign_sr": 87.0, "cls_modes": {"arp": 2, "icmp": 2, "tcp": 2, "udp": 2, "dns": 2}}
+{"run_id": "multi5-max-lapis-prop-rf", "raw_tx_pps": 170463.4, "dns_q": 613448, "rx_pps": 171302.0, "fwd_pps": 453.8, "n2_cpu": 18.52, "benign_sr": 91.3, "cls_modes": {"arp": 2, "icmp": 2, "tcp": 2, "udp": 2, "dns": 2}}
+{"run_id": "multi5-max-lapis-prop-mlp", "raw_tx_pps": 232381.3, "dns_q": 531753, "rx_pps": 232766.2, "fwd_pps": 373.9, "n2_cpu": 20.06, "benign_sr": 95.7, "cls_modes": {"arp": 2, "icmp": 2, "tcp": 2, "udp": 2, "dns": 2}}
+{"run_id": "multi5-max-nftables", "raw_tx_pps": 140015.5, "dns_q": 541762, "rx_pps": 74181.1, "fwd_pps": 18807.4, "n2_cpu": 49.73, "benign_sr": 68.9, "cls_modes": null}
+{"run_id": "multi5-max-suricata", "raw_tx_pps": 122910.4, "dns_q": 460682, "rx_pps": 73774.2, "fwd_pps": 38324.0, "n2_cpu": 91.24, "benign_sr": 60.0, "cls_modes": null}
+{"run_id": "multi5-max-snort3", "raw_tx_pps": 117236.9, "dns_q": 445113, "rx_pps": 66009.6, "fwd_pps": 42985.7, "n2_cpu": 96.35, "benign_sr": 65.2, "cls_modes": null}
+== Multi-Attack 10m x 11-Engine Benchmark finished 2026-11-17T08:20:09Z ==

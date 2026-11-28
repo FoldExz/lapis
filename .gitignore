@@ -1,24 +1,39 @@
-# Captures, logs, and runtime artifacts
+# Captures, logs, backups, and runtime artifacts
 runs-*/
 eval_results/
 eval_results_v2/
 campaign-*.log
 campaign.pid
+validation/
+tmp/
 *.pcap
 *.pcapng
 *.jsonl
 *.tmp
+*.bak
+*.tar.gz
+*.zip
 
 # Build artifacts
 build/
-build_acad/
+build-production/
+build-*/
 *.o
 *.bpf.o
 *.pyc
 __pycache__/
 .pytest_cache/
 
+# Upstream comparison repositories under tools/
+tools/NN-eBPF/
+tools/tempesta-xfw/
+tools/xdp-tools/
+tools/ebpf_firewall/
+tools/xdp-firewall/
+
 # Large generated CSV datasets (>5 MB; reproducible from PCAPs/scripts)
-academic_resource/data/*.csv
 ml_lapis/data/*.csv
 ml_proposal/data/*.csv
+
+# Local WebUI administrator credential record
+.webui-admin.json

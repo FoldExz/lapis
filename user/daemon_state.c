@@ -1,0 +1,294 @@
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include "ctl_server.h"
+#include "daemon_state.h"
+#include "telemetry.h"
+#include "lapis_bundle.h"
+
+volatile sig_atomic_t stop_req;
+volatile sig_atomic_t reopen_req;
+void on_sig(int s) { (void)s; stop_req = 1; }
+void on_hup(int s) { (void)s; reopen_req = 1; }
+__u64 mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (__u64)t.tv_sec * L_NS + (__u64)t.tv_nsec; }
+__u64 boot_ns(void) { struct timespec t; clock_gettime(CLOCK_BOOTTIME, &t); return (__u64)t.tv_sec * L_NS + (__u64)t.tv_nsec; }
+double mono(void) { return (double)mono_ns() / 1e9; }
+
+const char *CLSNAME[C_N] = { "arp", "icmp", "tcp", "udp", "dns" };
+const char *MODENAME[M_N] = { "NORMAL", "SUSPECT", "ATTACK" };
+FILE *log_file;
+char log_path[PATH_MAX];
+unsigned long long n_window_events, n_invalid, n_blocks, n_modes;
+double last_window_at;
+int verdict_fd = -1, why_fd = -1, g_ncpu;
+int sk_established_fd = -1;
+int sockobs_scope_fd = -1;
+__u64 sockobs_netns_cookie;
+unsigned long long verdict_errors, prev_act[5];
+int ctl_fd = -1, ctl_client = -1;
+int ctl_lock_fd = -1;
+struct stat ctl_socket_stat;
+double ctl_client_deadline;
+uid_t ctl_peer_uid;
+pid_t ctl_peer_pid;
+int ctl_peer_valid;
+char ctl_peer_actor[64];
+char ctl_buf[LAPIS_CTL_MAX_LINE];
+size_t ctl_used;
+char ctl_socket_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
+char config_path[PATH_MAX], audit_path[PATH_MAX];
+char pin_dir[PATH_MAX];
+struct lapis_cfg *running_cfg;
+struct lapis_cfg *candidate_cfg;
+struct lapis_cfg *rollback_cfg;
+__u64 bundle_gen, rollback_gen, candidate_model_gen;
+double confirm_deadline, attached_at;
+int confirm_pending;
+int bundle_fd = -1, tx_fd = -1, meta_fd = -1;
+int ts_fd = -1;
+int local_scope_fd = -1;
+int svc_fd = -1;
+struct lapis_policy_maps policy_maps = {
+	.blocks = -1, .proof = -1, .unverified = -1, .verified = -1, .prefix = -1,
+	.mode = -1, .budgets = -1, .tcp_cps = -1,
+};
+int port_blocks_fd = -1;
+int manual_blocks_fd = -1;
+int v6_blocks_fd = -1;
+int prefix_blocks_fd = -1;
+int multi_blocks_fd = -1;
+int ingress_blocks_supported;
+struct bpf_program *g_in_prog, *g_adm_prog;
+int g_require_native;
+int g_force_generic;
+
+unsigned native_rejected_ifindex[2];
+int g_xdp_attached;
+int g_native_fallback;
+unsigned g_ifs[2], g_attached_flags[2];
+int g_link_fds[2] = { -1, -1 };
+char g_ifnames[2][IFNAMSIZ];
+__u64 revision = 1, candidate_generation;
+__u64 running_parent_rev, candidate_base_rev = 1;
+__u64 rollback_rev = 1, rollback_parent_rev;
+char running_tree_id[LAPIS_TREE_ID_MAX] = "1", rollback_tree_id[LAPIS_TREE_ID_MAX] = "1";
+char running_label[LAPIS_LABEL_MAX], candidate_label[LAPIS_LABEL_MAX], rollback_label[LAPIS_LABEL_MAX];
+int trial_is_checkout;
+int control_fault;
+uid_t webui_uid;
+gid_t webui_gid;
+char *captured_reply;
+FILE *audit_file;
+
+struct ctl_svc running_services[LAPIS_CTL_MAX_SERVICES];
+struct ctl_svc candidate_services[LAPIS_CTL_MAX_SERVICES];
+struct ctl_svc rollback_services[LAPIS_CTL_MAX_SERVICES];
+
+void sync_tcp_observer_scope(void)
+{
+	if (sockobs_scope_fd < 0 || !sockobs_netns_cookie || !running_cfg) return;
+	__u32 zero = 0;
+	struct lapis_observer_scope scope = {
+		.netns_cookie = sockobs_netns_cookie,
+		.local_ip = running_cfg->protected_ip,
+		.ifindex = running_cfg->topology == TOPOLOGY_HOST ? running_cfg->outside_if : 0,
+	};
+	(void)bpf_map_update_elem(sockobs_scope_fd, &zero, &scope, BPF_ANY);
+}
+
+void sanitize_actor_name(const char *raw, char *out, size_t out_sz)
+{
+	if (!out || !out_sz) return;
+	out[0] = '\0';
+	if (!raw) return;
+	size_t j = 0;
+	for (size_t i = 0; raw[i] && j + 1 < out_sz; i++) {
+		unsigned char ch = (unsigned char)raw[i];
+		if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+		    (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.' || ch == '@')
+			out[j++] = (char)ch;
+	}
+	out[j] = '\0';
+}
+
+/* Record control-plane and lifecycle events with the actual actor UID/PID from SO_PEERCRED
+ * when handling a client command, or the daemon's own UID/PID for internal events (NIST SP 800-92).
+ * When an authenticated WebUI/proxy operator identity is attached, include "actor" in the audit record. */
+void audit(const char *action, const char *result)
+{
+	if (!telemetry_begin_record(audit_file)) return;
+	unsigned long uid = ctl_peer_valid ? (unsigned long)ctl_peer_uid : (unsigned long)getuid();
+	long pid = ctl_peer_valid ? (long)ctl_peer_pid : (long)getpid();
+	if (ctl_peer_valid && ctl_peer_actor[0])
+		fprintf(audit_file, "{\"t\":%.3f,\"action\":\"%s\",\"result\":\"%s\",\"uid\":%lu,\"pid\":%ld,\"actor\":\"%s\"}\n",
+		        mono(), action, result, uid, pid, ctl_peer_actor);
+	else
+		fprintf(audit_file, "{\"t\":%.3f,\"action\":\"%s\",\"result\":\"%s\",\"uid\":%lu,\"pid\":%ld}\n",
+		        mono(), action, result, uid, pid);
+	telemetry_flush(audit_file);
+}
+
+/* Ensure the immediate parent directory of a runtime file (socket/config/audit) exists.
+ * Allows default paths under /run/lapis to work seamlessly even when started outside systemd. */
+int ensure_parent_dir(const char *path, mode_t mode)
+{
+	const char *slash = strrchr(path, '/');
+	if (!slash || slash == path) return 0;
+	char dir[PATH_MAX];
+	size_t len = (size_t)(slash - path);
+	if (len >= sizeof(dir)) return -1;
+	memcpy(dir, path, len);
+	dir[len] = '\0';
+	if (mkdir(dir, mode) && errno != EEXIST) return -1;
+	return 0;
+}
+
+/* Flush parent directory metadata after rename(2) so atomic config replacement is durable
+ * across sudden power loss (Linux rename(2)/fsync(2); Pillai et al., OSDI 2014). */
+int fsync_parent_dir(const char *path)
+{
+	const char *slash = strrchr(path, '/');
+	char dir[PATH_MAX];
+	if (!slash) {
+		snprintf(dir, sizeof(dir), ".");
+	} else if (slash == path) {
+		snprintf(dir, sizeof(dir), "/");
+	} else {
+		size_t len = (size_t)(slash - path);
+		if (len >= sizeof(dir)) return -1;
+		memcpy(dir, path, len);
+		dir[len] = '\0';
+	}
+	int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (dfd < 0) return -1;
+	int rc = fsync(dfd);
+	int saved = errno;
+	if (close(dfd) && !rc) { rc = -1; saved = errno; }
+	if (rc) errno = saved;
+	return rc;
+}
+
+void ctl_reply(const char *s)
+{
+	if (captured_reply) {
+		snprintf(captured_reply, LAPIS_CTL_MAX_LINE, "%s", s);
+		return;
+	}
+	if (ctl_client < 0) return;
+	size_t len = strlen(s), off = 0;
+	__u64 deadline = mono_ns() + 200000000ULL;
+	while (off < len) {
+		ssize_t n = send(ctl_client, s + off, len - off, MSG_NOSIGNAL | MSG_DONTWAIT);
+		if (n > 0) {
+			off += (size_t)n;
+			continue;
+		}
+		int error = errno;
+		__u64 now = mono_ns();
+		if (!n || now >= deadline) break;
+		if (error == EINTR) continue;
+		if (error != EAGAIN && error != EWOULDBLOCK) break;
+		struct pollfd pfd = { .fd = ctl_client, .events = POLLOUT };
+		int wait_ms = (int)((deadline - now + 999999) / 1000000);
+		int ready = poll(&pfd, 1, wait_ms);
+		if (ready > 0 && (pfd.revents & POLLOUT)) continue;
+		if (ready < 0 && errno == EINTR) continue;
+		break;
+	}
+	if (off < len) ctl_close_client();
+}
+
+int parse_model_value(const char *s)
+{
+	return parse_model_sel(s);
+}
+
+int parse_class(const char *s)
+{
+	if (!strcmp(s,"arp")||!strcmp(s,"0")) return C_ARP;
+	if (!strcmp(s,"icmp")||!strcmp(s,"1")) return C_ICMP;
+	if (!strcmp(s,"tcp")||!strcmp(s,"2")) return C_TCP;
+	if (!strcmp(s,"udp")||!strcmp(s,"3")) return C_UDP;
+	if (!strcmp(s,"dns")||!strcmp(s,"4")) return C_DNS;
+	return -1;
+}
+
+int parse_ip(const char *s, __u32 *out)
+{
+	struct in_addr a;
+	if (inet_pton(AF_INET,s,&a)!=1) return -1;
+	*out=a.s_addr;
+	return 0;
+}
+
+unsigned parse_positive_decimal(const char *text, unsigned max)
+{
+	if (!text || !*text || text[strspn(text, "0123456789")]) return 0;
+	errno = 0;
+	unsigned long n = strtoul(text, NULL, 10);
+	return !errno && n <= max ? (unsigned)n : 0;
+}
+
+int parse_u64_decimal(const char *text, __u64 min, __u64 max, __u64 *out)
+{
+	if (!text || !*text || text[strspn(text, "0123456789")]) return -1;
+	errno = 0;
+	unsigned long long v = strtoull(text, NULL, 10);
+	if (errno || v < min || v > max) return -1;
+	if (out) *out = (__u64)v;
+	return 0;
+}
+
+int parse_u32_decimal(const char *text, __u32 min, __u32 max, __u32 *out)
+{
+	__u64 v = 0;
+	if (parse_u64_decimal(text, min, max, &v)) return -1;
+	if (out) *out = (__u32)v;
+	return 0;
+}
+
+int parse_s32_decimal(const char *text, __s32 min, __s32 max, __s32 *out)
+{
+	if (!text || !*text) return -1;
+	const char *digits = text[0] == '-' ? text + 1 : text;
+	if (!*digits || digits[strspn(digits, "0123456789")]) return -1;
+	errno = 0;
+	long long v = strtoll(text, NULL, 10);
+	if (errno || v < min || v > max) return -1;
+	if (out) *out = (__s32)v;
+	return 0;
+}
+
+int lapis_appendf(char *out, size_t size, size_t *used, int *truncated, const char *fmt, ...)
+{
+	if (!out || !size || !used) return -1;
+	if (*used >= size) {
+		*used = size - 1;
+		out[*used] = '\0';
+		if (truncated) *truncated = 1;
+		return -1;
+	}
+	size_t avail = size - *used;
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf(out + *used, avail, fmt, ap);
+	va_end(ap);
+	if (n < 0 || (size_t)n >= avail) {
+		out[*used] = '\0';
+		if (truncated) *truncated = 1;
+		return -1;
+	}
+	*used += (size_t)n;
+	return 0;
+}
+
+int parse_model_sel(const char *s)
+{
+	return cfg_parse_model_sel(s);
+}

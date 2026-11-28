@@ -23,9 +23,9 @@ import attack_profiles as suite
 from labutil import read_proc_tree_stats, save, summarize_host_delta
 
 HERE = Path(__file__).resolve().parent
-HOST_RE = re.compile(r"[A-Za-z0-9_.@-]{1,64}")
+HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}")
 PATH_RE = re.compile(r"/[A-Za-z0-9_./+-]{1,200}")
-IFACE_RE = re.compile(r"[A-Za-z0-9_.-]{1,15}")
+IFACE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
 MAC_RE = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 DNS_FAMILY = set((*suite.DNS_ARMS, *suite.CHALLENGE_DNS_ARMS))
 
@@ -36,10 +36,10 @@ class Runner:
     def run(self, argv, timeout=120):
         return subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout)
 
-    def popen(self, argv, stderr_path=None):
+    def popen(self, argv, stderr_path=None, cwd=None):
         err = open(stderr_path, "wb") if stderr_path else subprocess.DEVNULL
         try:
-            return subprocess.Popen(list(argv), stdout=subprocess.DEVNULL, stderr=err)
+            return subprocess.Popen(list(argv), stdout=subprocess.DEVNULL, stderr=err, cwd=cwd)
         finally:
             if stderr_path:
                 err.close()
@@ -48,13 +48,13 @@ class Runner:
                 "-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/lapis-ssh-%C", "-o", "ControlPersist=60")
 
     def ssh(self, host, argv, timeout=120):
-        return self.run(["ssh", *self.SSH_OPTS, host, shlex.join(argv)], timeout)
+        return self.run(["ssh", *self.SSH_OPTS, "--", host, shlex.join(argv)], timeout)
 
     def put(self, host, local, remote):
-        return self.run(["scp", "-q", *self.SSH_OPTS, str(local), f"{host}:{remote}"])
+        return self.run(["scp", "-q", *self.SSH_OPTS, "--", str(local), f"{host}:{remote}"])
 
     def get(self, host, remote, local):
-        return self.run(["scp", "-q", *self.SSH_OPTS, f"{host}:{remote}", str(local)])
+        return self.run(["scp", "-q", *self.SSH_OPTS, "--", f"{host}:{remote}", str(local)])
 
     def sleep(self, seconds):
         time.sleep(seconds)
@@ -71,7 +71,7 @@ class DryRunner(Runner):
     def run(self, argv, timeout=120):
         return self._show(argv)
 
-    def popen(self, argv, stderr_path=None):
+    def popen(self, argv, stderr_path=None, cwd=None):
         self._show(argv)
         return None
 
@@ -290,7 +290,7 @@ def run_pass(cfg, job, phase, run_dir, runner, plan_remote):
     if not isinstance(runner, DryRunner):
         d.parent.mkdir(parents=True, exist_ok=True)
     out = dict(phase=phase, node3_before=node3_sample(cfg, runner, d.parent / f"{phase}-node3-before.json"))
-    lapis_proc = log = None
+    lapis_proc = log = rec = benign_thread = dns_probe_thread = None
     try:
         if phase == "lapis":
             log = Path(run_dir) / "lapis-events.jsonl"
@@ -366,17 +366,37 @@ def run_pass(cfg, job, phase, run_dir, runner, plan_remote):
             out["recorder_exit"] = rec.wait(timeout=seconds + 30)
         out["node3_after"] = node3_sample(cfg, runner, d.parent / f"{phase}-node3-after.json")
     finally:
+        for th in (benign_thread, dns_probe_thread):
+            if th is not None and th.is_alive():
+                th.join(timeout=5)
+        if rec is not None and rec.poll() is None:
+            rec.terminate()
+            try:
+                rec.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                rec.kill()
         if lapis_proc is not None:
             pid = getattr(lapis_proc, "pid", None)
             if not isinstance(runner, DryRunner) and isinstance(pid, int) and pid > 0:
                 pstats = read_proc_tree_stats(pid)
                 if pstats:
                     save(d.parent / "lapis-proc.json", pstats)
-            lapis_proc.terminate()
+            if lapis_proc.poll() is None:
+                try:
+                    lapis_proc.terminate()
+                except PermissionError:
+                    if isinstance(pid, int) and pid > 0:
+                        runner.run(["sudo", "-n", "pkill", "-TERM", "-P", str(pid)], timeout=10)
+                        runner.run(["sudo", "-n", "kill", "-TERM", str(pid)], timeout=10)
             try:
                 out["lapis_exit"] = lapis_proc.wait(timeout=20)
             except subprocess.TimeoutExpired:
-                lapis_proc.kill()
+                try:
+                    lapis_proc.kill()
+                except PermissionError:
+                    if isinstance(pid, int) and pid > 0:
+                        runner.run(["sudo", "-n", "pkill", "-KILL", "-P", str(pid)], timeout=10)
+                        runner.run(["sudo", "-n", "kill", "-KILL", str(pid)], timeout=10)
                 out["lapis_exit"] = "killed"
     out["log"] = str(log) if log else None
     if not isinstance(runner, DryRunner):
@@ -645,8 +665,8 @@ def main(argv=None, runner=None):
     if not args.plan or not args.runs_dir:
         raise SystemExit("--plan and --runs-dir are required for `run`")
     plan = json.loads(args.plan.read_text())
-    if plan.get("abi") != 8:
-        raise SystemExit("plan ABI must be 8")
+    if plan.get("abi") != 10:
+        raise SystemExit("plan ABI must be 10")
     if cfg["model"] is None and plan.get("model"):
         cfg["model"] = plan["model"]
     if cfg["window_ms"] is None and plan.get("window_ms") is not None:

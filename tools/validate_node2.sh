@@ -11,7 +11,7 @@ clang-18 --version
 make clean
 make all
 make test-host
-make audit-host
+make protocol-host
 make test-testbed
 make stress-host
 sudo build/loader --load-only build/lapis.bpf.o

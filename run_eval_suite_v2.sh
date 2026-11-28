@@ -2,16 +2,17 @@
 # Fresh, reproducible eval_suite runner (seed=4004) against frozen CV-selected models.
 # Keeps all results strictly isolated in eval_results_v2/ (never mixes with old eval_results/).
 set -euo pipefail
-cd /home/fxz/lapis
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$REPO_ROOT"
 
-OUT_ROOT="/home/fxz/lapis/eval_results_v2"
+OUT_ROOT="${REPO_ROOT}/eval_results_v2"
 mkdir -p "$OUT_ROOT"
 PLAN="${OUT_ROOT}/plan-enforce-4004.json"
 
 echo "[0/5] Verifying frozen artifacts & passwordless sudo..."
 python3 - <<'PY'
 import hashlib, json, pathlib, subprocess, sys
-root = pathlib.Path("/home/fxz/lapis")
+root = pathlib.Path.cwd()
 prereg = json.loads((root / "eval_suite_preregistration.json").read_text())
 for rel, exp in prereg["frozen_artifacts_sha256"].items():
     got = hashlib.sha256((root / rel).read_bytes()).hexdigest()

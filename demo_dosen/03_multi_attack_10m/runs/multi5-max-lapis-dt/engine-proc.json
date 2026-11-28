@@ -1,0 +1,14 @@
+{
+  "comms": [
+    "lapis_run"
+  ],
+  "cpu_ticks": 51,
+  "hwm_kb": 11456,
+  "pids": [
+    806747
+  ],
+  "root_pid": 806746,
+  "rss_kb": 11456,
+  "stime_ticks": 45,
+  "utime_ticks": 6
+}

@@ -1,8 +1,9 @@
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
 """Offline tests for node1_gen, node2_recorder and node3_service. No LAPIS, no NIC, no TRex."""
+from pathlib import Path as _Path
+import sys as _sys
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
 import asyncio
 from collections import Counter
 import json
@@ -17,7 +18,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import frames
 import lapis_campaign
-import multi_lab as suite
+import attack_profiles as suite
 import node1_gen as n1
 import node2_recorder as n2
 import node3_service as n3

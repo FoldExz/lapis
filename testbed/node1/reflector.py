@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
 """Controlled authoritative DNS reflection inside node1 namespaces only.
 
 No public resolver, Internet target or recursive lookup is supported. Routes
@@ -12,23 +8,28 @@ tokened ownership and atomic journaling.
 import argparse
 from collections import Counter
 import hashlib
-import json
 import os
 from pathlib import Path
 import random
 import signal
 import socket
 import struct
-import sys
+import sys as _sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from labutil import ROOT, run, save, stamp
-from frames import checksum
+_sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
+_sys.path.insert(0, str(Path(__file__).resolve().parent))
+import env as _env  # noqa: E402
+from labutil import ROOT, run, save, stamp  # noqa: E402
+from frames import checksum  # noqa: E402
 
-VICTIM = '192.168.20.3'
+sys = _sys
+VICTIM = _env.get_env('LAPIS_PROTECTED_IP', '192.168.20.3')
 ZONE = b'\x03amp\x03lab\x04test\0'
-REFLECTORS = ('198.18.0.2', '198.18.0.6', '198.18.0.10', '198.18.0.14')
+REFLECTORS = tuple(_env.get_env_list(
+    'LAPIS_REFLECTOR_IPS',
+    ('198.18.0.2', '198.18.0.6', '198.18.0.10', '198.18.0.14'),
+))
 PROBE_SPECS = (
     ('web', 1),
     ('sz128', 16),
@@ -113,9 +114,9 @@ def answer(data):
 
 
 def serve(index):
-    if not 0 <= index < 4:
+    if not 0 <= index < len(REFLECTORS):
         raise ValueError('Four fixed namespaces only')
-    address = f'198.18.0.{index * 4 + 2}'
+    address = REFLECTORS[index]
     path = ROOT / 'reflector-state' / f'server-{index}.json'
     stats = {'boot': stamp(), 'pid': os.getpid(), 'address': address, 'batches': {}, 'rx': 0, 'tx': 0,
              'send_errors': 0, 'qtypes': [1, 16],
@@ -175,10 +176,15 @@ def setup():
 
 def routes(node):
     # Explicit separate invocation on node2/node3; does not alter default route.
+    ref_cidr = f"{REFLECTORS[0].rsplit('.', 1)[0]}.0/24"
     if node == 'node2':
-        argv = ['ip', 'route', 'add', '198.18.0.0/24', 'via', '192.168.10.100', 'dev', 'ens18']
+        argv = ['ip', 'route', 'add', ref_cidr,
+                'via', _env.get_env('LAPIS_NODE1_OUTBOUND_IP', '192.168.10.100'),
+                'dev', _env.get_env('LAPIS_NODE2_OUTSIDE_IF', 'ens18')]
     else:
-        argv = ['ip', 'route', 'add', '198.18.0.0/24', 'via', '192.168.20.2', 'dev', 'ens18']
+        argv = ['ip', 'route', 'add', ref_cidr,
+                'via', _env.get_env('LAPIS_NODE2_INSIDE_IP', '192.168.20.2'),
+                'dev', _env.get_env('LAPIS_NODE3_IFACE', 'ens18')]
     run(argv)
 
 
@@ -241,7 +247,7 @@ def stimulus(run_id, pps=800, seconds=30, sources=4, *, indices=None, qtype=16):
             s.bind((f'ddr{i}h', 0))
             s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 << 20)
             smacs[i] = bytes.fromhex(Path(f'/sys/class/net/ddr{i}h/address').read_text().strip().replace(':', ''))
-            macs[i] = bytes.fromhex(run(['ip', 'netns', 'exec', f'ddos-ref-{i}', 'cat', f'/sys/class/net/ddr{i}n/address']).stdout.strip().replace(':', ''))
+            macs[i] = bytes.fromhex(run(['ip', 'netns', 'exec', f'lapis-ref-{i}', 'cat', f'/sys/class/net/ddr{i}n/address']).stdout.strip().replace(':', ''))
         lead_ns = 100_000_000
         w0 = time.time_ns()
         m0 = time.monotonic_ns()
@@ -261,7 +267,7 @@ def stimulus(run_id, pps=800, seconds=30, sources=4, *, indices=None, qtype=16):
             query = (struct.pack('!6H', n % 65536, 0x100, 1, 0, 0, 1) + qname_pkt
                      + struct.pack('!HH', qtype, 1) + b'\0' + struct.pack('!HHIH', 41, 1232, 0, 0))
             src = socket.inet_aton(VICTIM)
-            dst = socket.inet_aton(f'198.18.0.{4 * i + 2}')
+            dst = socket.inet_aton(REFLECTORS[i])
             udp = struct.pack('!4H', 50000 + i, 53, 8 + len(query), 0) + query
             value = checksum(src + dst + struct.pack('!BBH', 0, 17, len(udp)) + udp) or 65535
             udp = udp[:6] + struct.pack('!H', value) + udp[8:]

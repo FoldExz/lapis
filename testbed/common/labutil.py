@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -21,15 +22,20 @@ def run(argv, check=True, timeout=30):
 
 
 def save(path, record):
-    """Atomic JSON write: temp file, fsync, rename, fsync directory."""
+    """Atomic JSON write: unique temp file, fsync, rename, fsync directory."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with tmp.open("w") as f:
-        json.dump(record, f, indent=2, sort_keys=True)
-        f.write("\n")
-        f.flush()
-        os.fsync(f.fileno())
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
+                                     delete=False, encoding="utf-8") as f:
+        tmp = Path(f.name)
+        try:
+            json.dump(record, f, indent=2, sort_keys=True)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
     os.replace(tmp, path)
     fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -44,6 +50,12 @@ def stamp():
     except OSError:
         boot_id = "unknown"
     return {"boot_id": boot_id, "wall_ns": time.time_ns(), "mono_ns": time.monotonic_ns()}
+
+
+def monotonic_clock_id():
+    boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    time_namespace = os.stat("/proc/self/ns/time").st_ino
+    return f"{boot_id}/{time_namespace}"
 
 
 def sha256_file(path):
@@ -233,3 +245,81 @@ def summarize_host_delta(before, after):
     if isinstance(la, dict) and "load1" in la:
         out["load1_after"] = la["load1"]
     return out or None
+
+
+TCP_MIB_FIELDS = (
+    "ActiveOpens", "PassiveOpens", "AttemptFails", "EstabResets", "CurrEstab",
+    "InSegs", "OutSegs", "RetransSegs", "InErrs", "OutRsts",
+    "ListenOverflows", "ListenDrops", "SyncookiesSent", "SyncookiesRecv", "SyncookiesFailed",
+)
+HOST_TCP_MIB_FIELDS = (
+    "PassiveOpens", "AttemptFails", "ListenOverflows", "ListenDrops", "SyncookiesSent", "SyncookiesFailed",
+)
+
+
+def _parse_softnet_rows(path="/proc/net/softnet_stat"):
+    out = []
+    for idx, line in enumerate(Path(path).read_text().splitlines()):
+        cols = line.split()
+        if len(cols) >= 3:
+            out.append({
+                "cpu": idx,
+                "processed": int(cols[0], 16),
+                "dropped": int(cols[1], 16),
+                "time_squeeze": int(cols[2], 16),
+            })
+    return out
+
+
+def read_proc_softnet_per_cpu(path="/proc/net/softnet_stat"):
+    """Read per-CPU packet processed, dropped, and time_squeeze counters from /proc/net/softnet_stat."""
+    try:
+        return _parse_softnet_rows(path)
+    except (OSError, ValueError):
+        return []
+
+
+def read_proc_softnet(path="/proc/net/softnet_stat"):
+    """Read aggregate processed, dropped, and time_squeeze counters from /proc/net/softnet_stat."""
+    p = Path(path)
+    if not p.is_file():
+        return None
+    try:
+        rows = _parse_softnet_rows(p)
+    except (OSError, ValueError):
+        return None
+    return {
+        "processed": sum(r["processed"] for r in rows),
+        "dropped": sum(r["dropped"] for r in rows),
+        "time_squeeze": sum(r["time_squeeze"] for r in rows),
+    }
+
+
+def read_proc_udp_drops(ports, *, default=None, path="/proc/net/udp"):
+    """Sum the kernel receive-queue 'drops' column from /proc/net/udp for bound local port(s)."""
+    want = {int(ports)} if isinstance(ports, int) else {int(p) for p in ports}
+    total = 0
+    try:
+        for line in Path(path).read_text().splitlines()[1:]:
+            cols = line.split()
+            if len(cols) >= 4 and int(cols[1].rsplit(":", 1)[1], 16) in want:
+                total += int(cols[-1])
+    except (OSError, ValueError, IndexError):
+        return default
+    return total
+
+
+def read_proc_tcp_mib(wanted=TCP_MIB_FIELDS, snmp_path="/proc/net/snmp", netstat_path="/proc/net/netstat"):
+    """Read TCP MIB counters from /proc/net/snmp and /proc/net/netstat (RFC 4987 / RFC 9411)."""
+    want = set(wanted)
+    out = {}
+    for proc_file, prefix in ((snmp_path, "Tcp:"), (netstat_path, "TcpExt:")):
+        try:
+            lines = [ln.split() for ln in Path(proc_file).read_text().splitlines() if ln.startswith(prefix)]
+            if len(lines) >= 2 and len(lines[0]) == len(lines[1]):
+                for key, val in zip(lines[0][1:], lines[1][1:]):
+                    if key in want:
+                        out[key] = int(val)
+        except (OSError, ValueError):
+            pass
+    return out

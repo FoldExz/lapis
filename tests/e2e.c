@@ -91,7 +91,7 @@ static __u64 why_sum(int fd, unsigned cls, unsigned why, int n)
 
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 
-static void phase(const char *title, int enforce, int pin_cpu, int ncpu)
+static void phase(const char *title, int enforce, int pin_cpu)
 {
 	printf("[%s]\n", title);
 	veth_up();
@@ -99,15 +99,15 @@ static void phase(const char *title, int enforce, int pin_cpu, int ncpu)
 	unsigned ifa = if_nametoindex(A_IF), ifb = if_nametoindex(B_IF);
 	cfg_defaults(&e->cfg, ifa, ifb, e->ncpu);
  if (e->ncpu > LAPIS_MAXCPU) { fprintf(stderr,"too many possible CPUs\n"); exit(2); }
- ncpu=e->ncpu; /* map lookup writes ALL possible CPU values, even in unpinned runs */
+	int ncpu = e->ncpu; /* A per-CPU lookup writes all possible CPU values. */
  e->cfg.allow_net[1]=ip4("203.0.113.0"); e->cfg.allow_mask[1]=ip4("255.255.255.0");
  if(cfg_seed_secret(&e->cfg)) { perror("test key seed"); exit(2); }
  saw_hll=saw_hh=0;
  struct ring_buffer *rb=ring_buffer__new(mapfd(e->o,"events"),event_check,NULL,NULL);
  if(!rb) { fprintf(stderr,"ring buffer failed\n"); exit(2); }
 	if (!enforce) e->cfg.flags &= ~F_ENFORCE;
+	cfg_prepare_slices(&e->cfg);
 	env_cfg_write(e);
-	env_slices(e);
 	if (bpf_xdp_attach(ifa, e->pfd, XDP_FLAGS_SKB_MODE, NULL)) { perror("xdp attach"); exit(2); }
 
 	struct frame ctl; memset(&ctl, 0, sizeof(ctl)); ctl.b[14] = 1; ctl.n = 64;   /* cmd 1: start timer */
@@ -117,8 +117,17 @@ static void phase(const char *title, int enforce, int pin_cpu, int ncpu)
 	if (raw_socket((int)ifa, &cap) || raw_socket((int)ifb, &tx)) { fprintf(stderr, "raw socket failed\n"); exit(2); }
 	struct sockaddr_ll dst = { .sll_family = AF_PACKET, .sll_ifindex = (int)ifb, .sll_halen = 6 };
 	double t_start = now_s();
-	int sampled = 0; struct slice *sl = calloc(ncpu, sizeof(*sl)); __u64 T[LAPIS_MAXCPU] = { 0 };
-	if (pin_cpu >= 0) { cpu_set_t one; CPU_ZERO(&one); CPU_SET(pin_cpu, &one); if (sched_setaffinity(0, sizeof(one), &one)) { perror("pin"); exit(2); } }
+	int sampled = 0;
+	struct slice *sl = calloc((size_t)ncpu, sizeof(*sl));
+	if (!sl) { perror("slice sample"); exit(2); }
+	cpu_set_t original_affinity;
+	if (pin_cpu >= 0) {
+		cpu_set_t one;
+		CPU_ZERO(&one);
+		CPU_SET(pin_cpu, &one);
+		if (sched_getaffinity(0, sizeof(original_affinity), &original_affinity) ||
+		    sched_setaffinity(0, sizeof(one), &one)) { perror("pin"); exit(2); }
+	}
 	static unsigned char seen[65536];
 	unsigned delivered = 0, sent = 0;
 	memset(seen, 0, sizeof(seen));
@@ -129,13 +138,15 @@ static void phase(const char *title, int enforce, int pin_cpu, int ncpu)
 		drain(cap, seen, &delivered);
 		ring_buffer__poll(rb, 0);
 		if (!sampled && pin_cpu >= 0 && now_s() - t_start > 3.0) {
-			__u32 idx = C_UDP * LV_N + LV_L3;
-			bpf_map_lookup_elem(mapfd(e->o, "glob_bud"), &idx, sl);
-			for (int c = 0; c < ncpu; c++) T[c] = sl[c].T_ns;
+			__u32 idx = (e->slot * C_N + C_UDP) * LV_N + LV_L3;
+			if (bpf_map_lookup_elem(e->m_glob, &idx, sl)) { perror("slice lookup"); exit(2); }
 			sampled = 1;
 		}
 	}
-	if (pin_cpu >= 0) { cpu_set_t all; CPU_ZERO(&all); for (int c = 0; c < ncpu; c++) CPU_SET(c, &all); sched_setaffinity(0, sizeof(all), &all); }
+	if (pin_cpu >= 0 && sched_setaffinity(0, sizeof(original_affinity), &original_affinity)) {
+		perror("restore affinity");
+		exit(2);
+	}
 	if (sleep(1)) {}
 	drain(cap, seen, &delivered);
 
@@ -174,8 +185,16 @@ static void phase(const char *title, int enforce, int pin_cpu, int ncpu)
 	double drift = (double)ts.windows - elapsed;
 	if (pin_cpu >= 0) {
 		CHECK(sampled, "per-CPU run: sample taken while traffic was still flowing");
-		CHECK(T[0] && T[1] && T[0] >= 2 * T[1],
-		      "per-CPU run: rebalance gives the loaded CPU%d the bigger share (T0=%llu T1=%llu)", pin_cpu, T[0], T[1]);
+		if (cfg_shared_budget(&e->cfg, C_UDP, LV_L3)) {
+			int only_cpu_zero = sl[0].T_ns && sl[0].gen_id == e->gen;
+			for (int cpu = 1; cpu < ncpu; cpu++)
+				if (sl[cpu].T_ns || sl[cpu].gen_id) only_cpu_zero = 0;
+			CHECK(only_cpu_zero, "shared L3 budget resides on CPU 0 of active slot %u", e->slot);
+		} else {
+			__u64 loaded = sl[pin_cpu].T_ns, idle = sl[pin_cpu == 0 ? 1 : 0].T_ns;
+			CHECK(loaded && idle >= 2 * loaded,
+			      "per-CPU run: CPU%d gets the bigger share (T_loaded=%llu T_idle=%llu)", pin_cpu, loaded, idle);
+		}
 	}
 	ring_buffer__poll(rb, 0);
 	CHECK(saw_hll && saw_hh,"production callbacks emit HLL and heavy-hitter evidence (hll=%d hh=%d)",saw_hll,saw_hh);
@@ -193,11 +212,16 @@ int main(int argc, char **argv)
 {
 	OBJ_E2E = argc > 1 ? argv[1] : "build/lapis.bpf.o";
 	if (geteuid() != 0) { fprintf(stderr, "needs root\n"); return 2; }
-	phase("observe mode: benign-only pass-through", 0, -1, 1);
-	phase("enforce mode: unsolicited UDP drops", 1, -1, 1);
-	int ncpu = (int)libbpf_num_possible_cpus();
-	if (ncpu >= 2) phase("per-CPU: all benign traffic sent from CPU 1", 0, 1, ncpu);
-	else printf("[per-CPU] SKIP: needs 2+ possible CPUs (this host has %d)\n", ncpu);
+	int ncpu = libbpf_num_possible_cpus();
+	if (ncpu <= 0 || ncpu > LAPIS_MAXCPU) { fprintf(stderr, "unsupported possible CPU count: %d\n", ncpu); return 2; }
+	phase("observe mode: benign-only pass-through", 0, -1);
+	phase("enforce mode: unsolicited UDP drops", 1, -1);
+	cpu_set_t allowed;
+	if (sched_getaffinity(0, sizeof(allowed), &allowed)) { perror("get affinity"); return 2; }
+	int pin_cpu = 0;
+	while (pin_cpu < ncpu && !CPU_ISSET(pin_cpu, &allowed)) pin_cpu++;
+	if (ncpu >= 2 && pin_cpu < ncpu) phase("per-CPU: all benign traffic sent from one CPU", 0, pin_cpu);
+	else printf("[per-CPU] SKIP: needs 2+ possible CPUs and one accessible CPU\n");
 	printf("\n%d checks passed, %d failed\n", g_pass, g_fail);
 	return g_fail ? 1 : 0;
 }

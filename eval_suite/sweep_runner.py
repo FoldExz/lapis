@@ -93,8 +93,8 @@ def _record_step(rows, res, runs_dir, runner):
 
 def _pick_jobs(plan_path, job_ids):
     plan = json.loads(Path(plan_path).read_text())
-    if plan.get("abi") != 8:
-        raise SystemExit("plan ABI must be 8")
+    if plan.get("abi") != 10:
+        raise SystemExit("plan ABI must be 10")
     if isinstance(job_ids, str):
         flat = [job_ids] if job_ids else []
     else:

@@ -1,0 +1,29 @@
+#ifndef LAPIS_USER_TELEMETRY_H
+#define LAPIS_USER_TELEMETRY_H
+#define LAPIS_LOG_ARCHIVES 4
+
+#include <stddef.h>
+#include "daemon_state.h"
+
+void reopen_logs(void);
+int start_async_logs(void);
+int stop_async_logs(unsigned timeout_ms);
+void telemetry_flush(FILE *stream);
+int telemetry_begin_record(FILE *stream);
+void maintain_logs(void);
+const char *logging_problem(void);
+void format_storage_json(char *out, size_t size);
+int open_event_log(const char *path, int standby, int replace);
+int open_audit_log(void);
+int read_verdict_totals(__u64 totals[5]);
+void reset_telemetry_health(void);
+void reset_shadow_scaler(void);
+void shadow_scaler_observe(const struct lapis_event *e);
+void format_shadow_scaler(char *out, size_t size, int as_json);
+int promote_shadow_scaler(struct lapis_cfg *cand, int cls_filter, char *why, size_t n);
+const char *telemetry_problem(const struct tstate *ts);
+void emit_verdict(unsigned long long epoch);
+int on_event(void *ctx, void *data, size_t len);
+void health(struct bpf_map *tsmap, int enforce, int degraded_only, double window_s);
+
+#endif /* LAPIS_USER_TELEMETRY_H */

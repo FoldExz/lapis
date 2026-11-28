@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-import sys as _sys
-from pathlib import Path as _Path
-_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
-import env as _env  # noqa: F401
 """Compare a pre-XDP Ethernet capture with a variable lab stimulus schedule.
 
 Standards Grounding:
@@ -13,6 +9,11 @@ Standards Grounding:
 - RFC 9293: Validates TCP flags (SYN, SYN+FIN, ACK) and source-port allocations.
 - RFC 5452: Validates DNS reflection transaction IDs, ports, and query tokens.
 """
+from pathlib import Path as _Path
+import sys as _sys
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
 import argparse
 from collections import Counter
 import json
@@ -21,55 +22,19 @@ import socket
 import struct
 import sys
 
+from pcap_reader import l3_offset, read_pcap_frames
+
 
 NS = 10**9
 DNS_ZONE = b"\x03amp\x03lab\x04test\0"
 DNS_QUESTION_END_OFFSET = 57 + len(DNS_ZONE)  # relative to L3 start when IHL=20 (8B UDP + 12B DNS + 17B label + zone)
-MAGIC = {bytes.fromhex("d4c3b2a1"): ("<", 1000), bytes.fromhex("a1b2c3d4"): (">", 1000),
-         bytes.fromhex("4d3cb2a1"): ("<", 1), bytes.fromhex("a1b23c4d"): (">", 1)}
-
-
-def l3_offset(frame):
-    """Return (ethertype, l3_off), accepting up to two 802.1Q/QinQ VLAN tags."""
-    if len(frame) < 14:
-        return None, None
-    ethertype = struct.unpack_from("!H", frame, 12)[0]
-    off = 14
-    tags = 0
-    while ethertype in (0x8100, 0x88A8, 0x9100):
-        if len(frame) < off + 4:
-            return None, None
-        ethertype = struct.unpack_from("!H", frame, off + 2)[0]
-        off += 4
-        tags += 1
-        if tags > 2:
-            raise ValueError("More than two VLAN tags are not supported")
-    return ethertype, off
 
 
 def frames(path):
-    with path.open("rb") as stream:
-        header = stream.read(24)
-        if len(header) != 24 or header[:4] not in MAGIC:
-            raise ValueError("Expected classic PCAP")
-        endian, scale = MAGIC[header[:4]]
-        snaplen = struct.unpack_from(endian + "I", header, 16)[0]
-        if struct.unpack_from(endian + "I", header, 20)[0] != 1:
-            raise ValueError("Expected Ethernet link type")
-        if snaplen == 0:
-            raise ValueError("Invalid PCAP snaplen 0")
-        while record := stream.read(16):
-            if len(record) != 16:
-                raise ValueError("Truncated PCAP record")
-            sec, frac, captured, wire = struct.unpack(endian + "IIII", record)
-            if not 14 <= captured <= wire <= 65535 or captured > snaplen or frac * scale >= NS:
-                raise ValueError("Invalid PCAP lengths or timestamp")
-            if captured != wire:
-                raise ValueError("Snaplen-truncated PCAP frame: complete wire evidence is required")
-            data = stream.read(captured)
-            if len(data) != captured:
-                raise ValueError("Truncated PCAP frame")
-            yield sec * NS + frac * scale, wire, data
+    for ts_ns, wire, data in read_pcap_frames(path):
+        if not 14 <= len(data) <= wire <= 65535:
+            raise ValueError("Invalid PCAP lengths or timestamp")
+        yield ts_ns, wire, data
 
 
 def fields(frame, profile, allow_frag=False, expected_ip_proto=None):
@@ -78,7 +43,8 @@ def fields(frame, profile, allow_frag=False, expected_ip_proto=None):
     if ethertype is None:
         return None
     if profile == "arp":
-        if ethertype != 0x0806 or len(frame) < l3 + 28 or frame[l3 + 24:l3 + 28] != b"\xc0\xa8\x0a\x02":
+        gateway_bytes = socket.inet_aton(_env.get_env("LAPIS_GATEWAY_IP", "192.168.10.2"))
+        if ethertype != 0x0806 or len(frame) < l3 + 28 or frame[l3 + 24:l3 + 28] != gateway_bytes:
             return None
         return socket.inet_ntoa(frame[l3 + 14:l3 + 18]), struct.unpack_from("!H", frame, l3 + 6)[0], None
     protocol = expected_ip_proto if expected_ip_proto is not None else {"icmp": 1, "udp": 17, "syn": 6, "dns-amp": 17}[profile]
@@ -249,8 +215,9 @@ def verify_reflection(capture, reflection, start_ns, capture_drops, grace_ns):
         scheduled = part["scheduled_queries"]
         if not 1 <= scheduled <= 65536:
             raise ValueError("DNS transaction IDs must not wrap within a segment")
+        reflectors = _env.get_env_list("LAPIS_REFLECTOR_IPS", ("198.18.0.2", "198.18.0.6", "198.18.0.10", "198.18.0.14"))
         for position, index in enumerate(indices):
-            identity = (f"198.18.0.{4 * index + 2}", 50000 + index, part["token"].encode("ascii"))
+            identity = (reflectors[index], 50000 + index, part["token"].encode("ascii"))
             expected[segment, identity] = range(position, scheduled, len(indices))
     identities = {key[1] for key in expected}
     off_schedule = 0
