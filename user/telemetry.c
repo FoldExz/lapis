@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/statvfs.h>
@@ -19,21 +20,21 @@ static struct {
 	__u64 write_errors, reopen_errors, rotations, dropped_records;
 	int rotation_failed;
 } log_health[LOG_COUNT];
-static double next_log_maintenance;
+static double next_log_maintenance[LOG_COUNT];
+static pthread_mutex_t log_identity_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct stat log_identity[LOG_COUNT], log_pending_identity[LOG_COUNT];
 static int event_needs_boundary;
 static int rotate_log(const char *path, FILE **stream, __u64 limit);
 static FILE *disk_streams[LOG_COUNT];
+static struct {
+	int dirfd;
+	char name[PATH_MAX];
+} disk_paths[LOG_COUNT];
 static int async_mode;
 static FILE **sink(unsigned id)
 {
 	return async_mode ? &disk_streams[id] : id == LOG_EVENT ? &log_file : &audit_file;
 }
-static int sink_id(FILE *stream)
-{
-	if (async_mode) return stream == disk_streams[LOG_AUDIT] ? LOG_AUDIT : LOG_EVENT;
-	return stream == audit_file ? LOG_AUDIT : LOG_EVENT;
-}
-
 const char *logging_problem(void)
 {
 	if (async_mode) return logger_problem();
@@ -44,12 +45,9 @@ const char *logging_problem(void)
 	return NULL;
 }
 
-static int begin_record(FILE *stream, unsigned reserve)
+static int begin_disk_record(FILE *stream, unsigned id)
 {
 	if (!stream) return 0;
-	int proxy = logger_stream_id(stream);
-	if (proxy >= 0) return logger_begin_reserved((unsigned)proxy, reserve);
-	int id = sink_id(stream);
 	if (ferror(stream) || log_health[id].rotation_failed) {
 		log_health[id].dropped_records++;
 		return 0;
@@ -65,17 +63,21 @@ static int begin_record(FILE *stream, unsigned reserve)
 	return 1;
 }
 
+static int begin_record(FILE *stream, unsigned reserve)
+{
+	if (!stream) return 0;
+	int proxy = logger_stream_id(stream);
+	if (proxy >= 0) return logger_begin_reserved((unsigned)proxy, reserve);
+	return begin_disk_record(stream, stream == audit_file ? LOG_AUDIT : LOG_EVENT);
+}
+
 int telemetry_begin_record(FILE *stream)
 {
 	return begin_record(stream, stream == log_file ? 32 : 0);
 }
 
-void telemetry_flush(FILE *stream)
+static void flush_disk_record(FILE *stream, unsigned id)
 {
-	if (!stream) return;
-	int proxy = logger_stream_id(stream);
-	if (proxy >= 0) { logger_submit((unsigned)proxy); return; }
-	int id = sink_id(stream);
 	if (fflush(stream) || ferror(stream)) {
 		log_health[id].write_errors++;
 		log_health[id].dropped_records++;
@@ -84,11 +86,19 @@ void telemetry_flush(FILE *stream)
 	__u64 limit = id == LOG_EVENT ? EVENT_LOG_BYTES : AUDIT_LOG_BYTES;
 	off_t offset = ftello(stream);
 	if (offset < 0 || (__u64)offset < limit || log_health[id].rotation_failed) return;
-	FILE **current = sink((unsigned)id);
+	FILE **current = sink(id);
 	int rotated = rotate_log(id == LOG_EVENT ? log_path : audit_path, current, limit);
 	log_health[id].rotation_failed = rotated < 0;
 	if (rotated < 0) log_health[id].reopen_errors++;
 	if (rotated > 0) log_health[id].rotations++;
+}
+
+void telemetry_flush(FILE *stream)
+{
+	if (!stream) return;
+	int proxy = logger_stream_id(stream);
+	if (proxy >= 0) { logger_submit((unsigned)proxy); return; }
+	flush_disk_record(stream, stream == audit_file ? LOG_AUDIT : LOG_EVENT);
 }
 
 static struct {
@@ -382,11 +392,11 @@ static void note_valid_window(const struct lapis_event *event)
 		(void)telemetry_problem(&ts);
 }
 
-static FILE *open_log_stream(const char *path, int flags, const char *mode)
+static FILE *open_log_at(int dirfd, const char *path, int flags, const char *mode)
 {
 	/* A rotation can leave a different inode at the path. Check the opened
 	 * inode and never let a FIFO stall the control loop. */
-	int fd = open(path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | (flags & ~O_TRUNC), 0600);
+	int fd = openat(dirfd, path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | (flags & ~O_TRUNC), 0600);
 	if (fd < 0) return NULL;
 	struct stat st;
 	int saved;
@@ -404,6 +414,11 @@ fail:
 	close(fd);
 	errno = saved;
 	return NULL;
+}
+
+static FILE *open_log_stream(const char *path, int flags, const char *mode)
+{
+	return open_log_at(AT_FDCWD, path, flags, mode);
 }
 
 static int log_paths_conflict(FILE *events, FILE *audit)
@@ -427,27 +442,70 @@ static int log_paths_conflict(FILE *events, FILE *audit)
 	return 0;
 }
 
+static int same_inode(const struct stat *a, const struct stat *b)
+{
+	return a->st_ino && a->st_ino == b->st_ino && a->st_dev == b->st_dev;
+}
+
+static int reserve_log_identity(unsigned id, FILE *stream)
+{
+	struct stat info = {};
+	if (stream && fstat(fileno(stream), &info)) return -1;
+	pthread_mutex_lock(&log_identity_lock);
+	int conflict = same_inode(&info, &log_identity[id ^ 1]) ||
+	               same_inode(&info, &log_pending_identity[id ^ 1]);
+	if (!conflict) log_pending_identity[id] = info;
+	pthread_mutex_unlock(&log_identity_lock);
+	if (conflict) { errno = EINVAL; return -1; }
+	return 0;
+}
+
+static void finish_log_identity(unsigned id, int replace)
+{
+	pthread_mutex_lock(&log_identity_lock);
+	if (replace) log_identity[id] = log_pending_identity[id];
+	log_pending_identity[id] = (struct stat){};
+	pthread_mutex_unlock(&log_identity_lock);
+}
+
+static int log_dirfd(unsigned id)
+{
+	return async_mode ? disk_paths[id].dirfd : AT_FDCWD;
+}
+
+static const char *log_leaf(unsigned id, const char *path)
+{
+	return async_mode ? disk_paths[id].name : path;
+}
+
 static int reopen_log(const char *path, FILE **stream)
 {
 	if (!path[0]) return 0;
-	FILE *updated = open_log_stream(path, O_APPEND, "a");
+	unsigned id = stream == sink(LOG_AUDIT) ? LOG_AUDIT : LOG_EVENT;
+	FILE *updated = open_log_at(log_dirfd(id), log_leaf(id, path), O_APPEND, "a");
 	if (!updated) return -1;
-	if (log_paths_conflict(stream == sink(LOG_EVENT) ? updated : *sink(LOG_EVENT),
-	                       stream == sink(LOG_AUDIT) ? updated : *sink(LOG_AUDIT))) {
-		fclose(updated);
+	if (!async_mode && log_paths_conflict(id == LOG_EVENT ? updated : *sink(LOG_EVENT),
+	                                     id == LOG_AUDIT ? updated : *sink(LOG_AUDIT))) {
 		errno = EINVAL;
-		return -1;
+		goto fail;
 	}
+	if (async_mode && reserve_log_identity(id, updated)) goto fail;
 	/* A failed write may have left an incomplete JSONL record. */
 	if (*stream && ferror(*stream) && (fputc('\n', updated) == EOF || fflush(updated))) {
-		int saved = errno;
-		fclose(updated);
-		errno = saved;
-		return -1;
+		if (async_mode) finish_log_identity(id, 0);
+		goto fail;
 	}
 	if (*stream) fclose(*stream);
 	*stream = updated;
+	if (async_mode) finish_log_identity(id, 1);
 	return 0;
+
+fail: {
+	int saved = errno;
+	fclose(updated);
+	errno = saved;
+	return -1;
+}
 }
 
 /* A failed log rotation leaves the previous streams usable. */
@@ -470,10 +528,13 @@ void reopen_logs(void)
 static int rotate_log(const char *path, FILE **stream, __u64 limit)
 {
 	if (!path[0] || !*stream) return 0;
+	unsigned id = stream == sink(LOG_AUDIT) ? LOG_AUDIT : LOG_EVENT;
+	int dirfd = log_dirfd(id);
+	path = log_leaf(id, path);
 	struct stat opened, current;
 	if (fstat(fileno(*stream), &opened)) return -1;
 	if ((__u64)opened.st_size < limit) return 0;
-	if (lstat(path, &current) || !S_ISREG(current.st_mode) || current.st_nlink != 1 ||
+	if (fstatat(dirfd, path, &current, AT_SYMLINK_NOFOLLOW) || !S_ISREG(current.st_mode) || current.st_nlink != 1 ||
 	    current.st_dev != opened.st_dev || current.st_ino != opened.st_ino) {
 		errno = ESTALE;
 		return -1;
@@ -484,8 +545,12 @@ static int rotate_log(const char *path, FILE **stream, __u64 limit)
 			errno = ENAMETOOLONG;
 			return -1;
 		}
-		if (!lstat(next, &current)) {
-			if (!S_ISREG(current.st_mode) || current.st_nlink != 1) {
+		if (!fstatat(dirfd, next, &current, AT_SYMLINK_NOFOLLOW)) {
+			pthread_mutex_lock(&log_identity_lock);
+			int conflict = async_mode && (same_inode(&current, &log_identity[id ^ 1]) ||
+			                              same_inode(&current, &log_pending_identity[id ^ 1]));
+			pthread_mutex_unlock(&log_identity_lock);
+			if (conflict || !S_ISREG(current.st_mode) || current.st_nlink != 1) {
 				errno = EINVAL;
 				return -1;
 			}
@@ -497,17 +562,17 @@ static int rotate_log(const char *path, FILE **stream, __u64 limit)
 			errno = ENAMETOOLONG;
 			return -1;
 		}
-		if (rename(previous, next) && errno != ENOENT) return -1;
+		if (renameat(dirfd, previous, dirfd, next) && errno != ENOENT) return -1;
 	}
 	if (snprintf(next, sizeof(next), "%s.lapis-1", path) >= (int)sizeof(next)) {
 		errno = ENAMETOOLONG;
 		return -1;
 	}
-	if (rename(path, next)) return -1;
+	if (renameat(dirfd, path, dirfd, next)) return -1;
 	if (reopen_log(path, stream)) {
 		int saved = errno;
 		/* Retain the still-open old log even if restoring its name fails. */
-		if (access(path, F_OK) && errno == ENOENT) (void)rename(next, path);
+		if (faccessat(dirfd, path, F_OK, AT_SYMLINK_NOFOLLOW) && errno == ENOENT) (void)renameat(dirfd, next, dirfd, path);
 		errno = saved;
 		return -1;
 	}
@@ -515,51 +580,29 @@ static int rotate_log(const char *path, FILE **stream, __u64 limit)
 	return 1;
 }
 
-void maintain_logs(void)
+static void maintain_sink(unsigned id, int reopen)
 {
-	if (async_mode) return; /* The I/O worker owns regular-file maintenance. */
 	double now = mono();
-	if (now < next_log_maintenance) return;
-	next_log_maintenance = now + 5.0;
-	FILE **streams[] = {&log_file, &audit_file};
-	const char *paths[] = {log_path, audit_path};
-	const __u64 limits[] = {EVENT_LOG_BYTES, AUDIT_LOG_BYTES};
-	for (int id = 0; id < LOG_COUNT; id++) {
-		if (!*streams[id]) continue;
-		if (ferror(*streams[id])) {
-			if (reopen_log(paths[id], streams[id])) {
-				log_health[id].reopen_errors++;
-				continue;
-			}
-		}
-		int rotated = rotate_log(paths[id], streams[id], limits[id]);
-		log_health[id].rotation_failed = rotated < 0;
-		if (rotated < 0) log_health[id].reopen_errors++;
-		if (rotated > 0) log_health[id].rotations++;
+	if (!reopen && now < next_log_maintenance[id]) return;
+	next_log_maintenance[id] = now + 5.0;
+	FILE **stream = sink(id);
+	if (!*stream) return;
+	const char *path = id == LOG_EVENT ? log_path : audit_path;
+	__u64 limit = id == LOG_EVENT ? EVENT_LOG_BYTES : AUDIT_LOG_BYTES;
+	if ((reopen || ferror(*stream)) && reopen_log(path, stream)) {
+		log_health[id].reopen_errors++;
+		return;
 	}
+	int rotated = rotate_log(path, stream, limit);
+	log_health[id].rotation_failed = rotated < 0;
+	if (rotated < 0) log_health[id].reopen_errors++;
+	if (rotated > 0) log_health[id].rotations++;
 }
 
-static void disk_maintenance(int reopen)
+void maintain_logs(void)
 {
-	double now = mono();
-	if (!reopen && now < next_log_maintenance) return;
-	next_log_maintenance = now + 5.0;
-	const char *paths[] = {log_path, audit_path};
-	const __u64 limits[] = {EVENT_LOG_BYTES, AUDIT_LOG_BYTES};
-	for (int id = 0; id < LOG_COUNT; id++) {
-		FILE **stream = sink((unsigned)id);
-		if (!*stream) continue;
-		if (reopen || ferror(*stream)) {
-			if (reopen_log(paths[id], stream)) {
-				log_health[id].reopen_errors++;
-				continue;
-			}
-		}
-		int rotated = rotate_log(paths[id], stream, limits[id]);
-		log_health[id].rotation_failed = rotated < 0;
-		if (rotated < 0) log_health[id].reopen_errors++;
-		if (rotated > 0) log_health[id].rotations++;
-	}
+	if (async_mode) return;
+	for (unsigned id = 0; id < LOG_COUNT; id++) maintain_sink(id, 0);
 }
 
 static void sample_storage(struct logger_storage *sample, int fd, int id)
@@ -598,8 +641,9 @@ static int append_storage_sample(char *out, size_t size, size_t *used, const cha
 	int persistence_error = id < 0 ? config_persistence_errno() : 0;
 	if (persistence_error) state = 3;
 	if (!sample->known && state < 1) state = 1;
-	if (view && view->age_ms >= 2000 && state < 1) state = 1;
-	if (view && id >= 0 && (view->lag_ms >= 2000 || !view->alive) && state < 2) state = 2;
+	unsigned sample_id = id < 0 ? LOG_COUNT : (unsigned)id;
+	if (view && view->age_ms[sample_id] >= 2000 && state < 1) state = 1;
+	if (view && id >= 0 && (view->lag_ms[id] >= 2000 || !view->alive[id]) && state < 2) state = 2;
 	unsigned capacity = id == LOG_EVENT ? LOGGER_EVENT_RECORDS : LOGGER_AUDIT_RECORDS;
 	if (view && id >= 0 && view->queued[id] >= capacity) state = 3;
 	lapis_appendf(out, size, used, NULL, "\"%s\":{\"state\":\"%s\"", name, states[state]);
@@ -620,17 +664,22 @@ static int append_storage_sample(char *out, size_t size, size_t *used, const cha
 		              (unsigned long long)sample->rotations,
 		              (unsigned long long)sample->dropped_records);
 	if (view) {
-		lapis_appendf(out, size, used, NULL, ",\"sample_age_ms\":%llu", (unsigned long long)view->age_ms);
+		lapis_appendf(out, size, used, NULL, ",\"sample_age_ms\":%llu", (unsigned long long)view->age_ms[sample_id]);
 		if (id >= 0) lapis_appendf(out, size, used, NULL,
 		                         ",\"queued_records\":%llu,\"queue_capacity\":%u,\"worker_lag_ms\":%llu",
-		                         (unsigned long long)view->queued[id], capacity, (unsigned long long)view->lag_ms);
+		                         (unsigned long long)view->queued[id], capacity, (unsigned long long)view->lag_ms[id]);
 	}
 	lapis_appendf(out, size, used, NULL, "}");
 	return (int)state;
 }
 
-static void disk_sample(struct logger_storage samples[3])
+static void disk_sample(unsigned id, struct logger_storage *sample)
 {
+	if (id < LOG_COUNT) {
+		FILE *stream = *sink(id);
+		sample_storage(sample, stream ? fileno(stream) : -1, (int)id);
+		return;
+	}
 	char config_dir[PATH_MAX];
 	snprintf(config_dir, sizeof(config_dir), "%s", config_path);
 	char *slash = strrchr(config_dir, '/');
@@ -638,9 +687,7 @@ static void disk_sample(struct logger_storage samples[3])
 	else if (slash) *slash = '\0';
 	else strcpy(config_dir, ".");
 	int cfg_fd = config_path[0] ? open(config_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) : -1;
-	sample_storage(&samples[0], *sink(0) ? fileno(*sink(0)) : -1, 0);
-	sample_storage(&samples[1], *sink(1) ? fileno(*sink(1)) : -1, 1);
-	sample_storage(&samples[2], cfg_fd, -1);
+	sample_storage(sample, cfg_fd, -1);
 	if (cfg_fd >= 0) close(cfg_fd);
 }
 
@@ -649,7 +696,7 @@ void format_storage_json(char *out, size_t size)
 	struct logger_view view;
 	struct logger_storage samples[3];
 	if (async_mode) { logger_snapshot(&view); memcpy(samples, view.storage, sizeof(samples)); }
-	else disk_sample(samples);
+	else for (unsigned id = 0; id < 3; id++) disk_sample(id, &samples[id]);
 	char fields[3072];
 	size_t used = 0;
 	fields[0] = '\0';
@@ -668,40 +715,70 @@ void format_storage_json(char *out, size_t size)
 static int disk_record(unsigned id, const char *data, size_t len)
 {
 	FILE *stream = *sink(id);
-	if (!telemetry_begin_record(stream)) return -1;
+	if (!begin_disk_record(stream, id)) return -1;
 	__u64 dropped_before = log_health[id].dropped_records;
 	if (fwrite(data, 1, len, stream) != len) {
 		log_health[id].write_errors++;
 		log_health[id].dropped_records++;
 		return -1;
 	}
-	telemetry_flush(stream);
+	flush_disk_record(stream, id);
 	/* flush may rotate and close stream. Compare worker-owned loss counters
 	 * instead of inspecting the possibly replaced FILE after the call. */
 	return log_health[id].dropped_records != dropped_before ? -1 : 0;
 }
 
-static int disk_close(void)
+static int disk_close(unsigned id)
 {
-	int failed = 0;
-	for (unsigned id = 0; id < LOG_COUNT; id++) {
-		if (*sink(id) && fclose(*sink(id))) failed = 1;
-		*sink(id) = NULL;
-	}
+	FILE **stream = sink(id);
+	int failed = *stream && fclose(*stream);
+	*stream = NULL;
+	if (disk_paths[id].dirfd >= 0) close(disk_paths[id].dirfd);
 	return failed;
+}
+
+static int open_disk_dir(unsigned id, const char *path)
+{
+	if (!path[0]) return 0;
+	char parent[PATH_MAX];
+	snprintf(parent, sizeof(parent), "%s", path);
+	char *slash = strrchr(parent, '/');
+	const char *base = strrchr(path, '/');
+	snprintf(disk_paths[id].name, sizeof(disk_paths[id].name), "%s", base ? base + 1 : path);
+	if (!slash) strcpy(parent, ".");
+	else if (slash == parent) slash[1] = '\0';
+	else *slash = '\0';
+	disk_paths[id].dirfd = open(parent, O_PATH | O_DIRECTORY | O_CLOEXEC);
+	return disk_paths[id].dirfd < 0 ? -1 : 0;
 }
 
 int start_async_logs(void)
 {
 	disk_streams[0] = log_file;
 	disk_streams[1] = audit_file;
+	memset(log_identity, 0, sizeof(log_identity));
+	memset(log_pending_identity, 0, sizeof(log_pending_identity));
+	for (unsigned id = 0; id < LOG_COUNT; id++) disk_paths[id].dirfd = -1;
+	for (unsigned id = 0; id < LOG_COUNT; id++) {
+		if (reserve_log_identity(id, disk_streams[id]) ||
+		    open_disk_dir(id, id == LOG_EVENT ? log_path : audit_path)) goto fail;
+		finish_log_identity(id, 1);
+	}
 	async_mode = 1;
-	const struct logger_ops ops = {.record = disk_record, .maintenance = disk_maintenance,
+	const struct logger_ops ops = {.record = disk_record, .maintenance = maintain_sink,
 	                               .sample = disk_sample, .close = disk_close};
-	if (logger_start(&ops)) { async_mode = 0; return -1; }
+	if (logger_start(&ops)) { async_mode = 0; goto fail; }
 	log_file = logger_stream(0);
 	audit_file = logger_stream(1);
 	return 0;
+
+fail: {
+	int saved = errno;
+	for (unsigned id = 0; id < LOG_COUNT; id++)
+		if (disk_paths[id].dirfd >= 0) close(disk_paths[id].dirfd);
+	errno = saved;
+	return -1;
+}
 }
 
 int stop_async_logs(unsigned timeout_ms)

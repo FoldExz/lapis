@@ -1,5 +1,6 @@
 /* Kernel tests: the real verifier + BPF_PROG_TEST_RUN. Needs root. Usage: kern_test build/lapis.test.bpf.o */
 #include "kt.h"
+#include "lapis_e13.h"
 #include "lapis_ml.h"
 #include "lapis_prim.h"
 #include "lapis_scope.h"
@@ -12,6 +13,7 @@
 #include <linux/pkt_cls.h>
 #include <net/if.h>
 static const char *OBJ;
+static cpu_set_t initial_affinity;
 static const unsigned char MAC_X[6] = { 2, 9, 9, 9, 9, 9 };
 
 static int count_map(int fd, unsigned ksz)
@@ -429,7 +431,7 @@ static void t_tcp(void)
 		if (sb[c].e[i].key == (((__u64)(C_TCP + 1) << 56) | S(100))) vcount += sb[c].e[i].cnt;
 		if (sb[c].e[i].key == (((__u64)(C_TCP + 1) << 56) | S(101))) ucount += sb[c].e[i].cnt;
 	}
-	CHECK(ucount == 300 && vcount == 3, "Space-Saving counts only unverified offered packets, pre-budget: unv=%llu, ver=%llu (the 3 packets before verification)", ucount, vcount);
+	CHECK(ucount == 300 && vcount == 2, "Space-Saving counts only unverified offered packets, pre-budget: unv=%llu, ver=%llu (the SYN and unmatched ACK)", ucount, vcount);
 	/* The initial SYN and mismatched ACK already spent two credits from
 	 * the same L1u bucket before the service grant was created. */
 	unsigned long long l1_before = why(e, C_TCP, W_DROP_L1);
@@ -446,7 +448,7 @@ static void t_tcp(void)
 	vcount = 0;
 	for (int c = 0; c < e->ncpu; c++) for (int i = 0; i < SS_SETS * SS_WAYS; i++)
 		if (sb[c].e[i].key == (((__u64)(C_TCP + 1) << 56) | S(100))) vcount += sb[c].e[i].cnt;
-	CHECK(vcount == 155, "Space-Saving includes the 152 excess SYNs and three initial packets (ver=%llu)", vcount);
+	CHECK(vcount == 154, "Space-Saving includes the 152 excess SYNs and two unverified initial packets (ver=%llu)", vcount);
 	free(sb); env_free(e);
 }
 
@@ -528,6 +530,189 @@ static void t_udp(void)
 	CHECK(run(e, &fr, OUT_IF, T0 + 60) == XDP_PASS_, "non-first fragment passes while UDP/DNS are not under attack");
 	struct mode_s m = { .mode = M_ATTACK }; __u32 u = e->slot * C_N + C_UDP; bpf_map_update_elem(e->m_mode, &u, &m, BPF_ANY);
 	CHECK(run(e, &fr, OUT_IF, T0 + 70) == XDP_DROP_ && why(e, C_UDP, W_DROP_FRAG) == 1, "non-first fragment dropped in ATTACK mode");
+	env_free(e);
+}
+
+static void t_udp_server_admission(void)
+{
+	struct env *e = env_new(OBJ, 0, 0);
+	struct frame request, reply;
+	__u32 src = S(100);
+	f_udp(&request, src, PROT, 40000, 9000, 50, MAC_N1);
+	f_udp(&reply, PROT, src, 9000, 40000, 50, MAC_N3);
+	CHECK(run(e, &request, OUT_IF, T0) == XDP_PASS_, "registered UDP service sees the first request");
+	CHECK(run(e, &reply, IN_IF, T0 + 1) == XDP_PASS_, "first reply is observed");
+	CHECK(run(e, &reply, IN_IF, T0 + 2) == XDP_PASS_, "duplicate reply is observed");
+	CHECK(run(e, &request, OUT_IF, T0 + 3) == XDP_PASS_, "second request passes without a grant");
+	CHECK(!why(e, C_UDP, W_PASS_VERIFIED), "one UDP exchange cannot grant verification");
+	CHECK(run(e, &reply, IN_IF, T0 + 4) == XDP_PASS_, "second reply completes tuple evidence");
+	__u64 renewal = T0 + 90 * L_NS;
+	CHECK(run(e, &request, OUT_IF, renewal) == XDP_PASS_, "active UDP session accepted before renewal");
+	CHECK(run(e, &reply, IN_IF, renewal + 1) == XDP_PASS_, "server reply renews admitted activity");
+	CHECK(run(e, &request, OUT_IF, T0 + 121 * L_NS) == XDP_PASS_, "UDP evidence survives original expiry");
+	CHECK(why(e, C_UDP, W_PASS_VERIFIED) == 2, "renewed UDP packets count as verified");
+	__u64 now = T0 + 121 * L_NS;
+	struct skey key = {.id = src, .cls = C_UDP};
+	struct blocked_ent ban = {.exp_ns = now + L_NS, .created_gen_id = e->gen};
+	int blocks = lapis_slot_open(e->policy.blocks, e->slot);
+	CHECK(blocks >= 0 && !bpf_map_update_elem(blocks, &key, &ban, BPF_ANY), "install generation block");
+	CHECK(run(e, &request, OUT_IF, now + 1) == XDP_DROP_ &&
+	      why(e, C_UDP, W_DROP_BLOCKED) == 1, "active UDP evidence cannot bypass a block");
+
+	struct pc_bank counters = pcb_sum(e, 1);
+	CHECK(counters.off_pkts[C_UDP] == 5 && counters.off_ver[C_UDP] == 2 &&
+	      counters.off_unver[C_UDP] == 3, "post-guard UDP accounting partitions offered traffic");
+	struct svc_key quic = {.ip = PROT, .port = 443, .proto = 17};
+	CHECK(!cfg_add_service(&e->cfg, &quic, SVC_SERVER), "configure UDP/443 as a server");
+	env_cfg_write(e);
+	env_slices(e);
+	int server_map = mapfd(e->o, "udp_server");
+	struct u5_key probe = {.remote = S(102), .local = PROT, .rport = 49000, .lport = 443, .proto = 17};
+	struct exp_ent state;
+	const unsigned char initial[] = {0xc0, 0, 0, 0, 1};
+	f_udp(&request, probe.remote, PROT, probe.rport, probe.lport, 50, MAC_N1);
+	memcpy(request.b + 42, initial, sizeof(initial));
+	CHECK(run(e, &request, OUT_IF, now + 2) == XDP_DROP_ &&
+	      bpf_map_lookup_elem(server_map, &probe, &state) == -ENOENT,
+	      "undersized QUIC Initial cannot seed UDP server evidence");
+
+	f_udp(&request, probe.remote, PROT, probe.rport, probe.lport, 50, MAC_N1);
+	f_udp(&reply, PROT, probe.remote, probe.lport, probe.rport, 50, MAC_N3);
+	struct exp_ent pending = {};
+	CHECK(run(e, &request, OUT_IF, now + 3) == XDP_PASS_ &&
+	      run(e, &reply, IN_IF, now + 4) == XDP_PASS_ &&
+	      run(e, &request, OUT_IF, now + 5) == XDP_PASS_ &&
+	      !bpf_map_lookup_elem(server_map, &probe, &pending) && !(pending.exp_ns & HS_ACTIVE_BIT),
+	      "two admitted requests and one reply leave pending evidence");
+	memcpy(reply.b + 42, initial, sizeof(initial));
+	CHECK(run(e, &reply, IN_IF, now + 6) == XDP_PASS_ &&
+	      !bpf_map_lookup_elem(server_map, &probe, &state) && state.exp_ns == pending.exp_ns,
+	      "undersized QUIC reply cannot promote pending UDP server evidence");
+
+	const __u16 reflection[] = {19, 69, 389, 3702, 5353, 5683};
+	unsigned denied = 0;
+	for (unsigned i = 0; i < sizeof(reflection) / sizeof(reflection[0]); i++) {
+		probe.rport = reflection[i];
+		f_udp(&request, probe.remote, PROT, probe.rport, probe.lport, 50, MAC_N1);
+		f_udp(&reply, PROT, probe.remote, probe.lport, probe.rport, 50, MAC_N3);
+		if (run(e, &reply, IN_IF, now + 7) == XDP_PASS_ &&
+		    run(e, &request, OUT_IF, now + 8) == XDP_DROP_ &&
+		    bpf_map_lookup_elem(server_map, &probe, &state) == -ENOENT)
+			denied++;
+	}
+	CHECK(denied == sizeof(reflection) / sizeof(reflection[0]), "six reflection ports cannot earn UDP server proof");
+	const char *hot[] = {"tcp_flow", "tcp_hs", "chal_grants", "chal_consumed", "udp_server",
+	                    "udp_assoc", "dns_q", "ipv6_tx"};
+	for (unsigned i = 0; i < sizeof(hot) / sizeof(hot[0]); i++) {
+		struct bpf_map_info info = {};
+		__u32 len = sizeof(info);
+		int fd = mapfd(e->o, hot[i]);
+		CHECK(!bpf_obj_get_info_by_fd(fd, &info, &len) && (info.map_flags & BPF_F_NO_COMMON_LRU) &&
+		      info.max_entries % e->ncpu == 0 && info.max_entries / e->ncpu >= 256,
+		      "%s has bounded per-CPU LRU eviction", hot[i]);
+	}
+	if (blocks >= 0) close(blocks);
+	env_free(e);
+}
+
+static int verify_block_rows(int fd, unsigned count)
+{
+	for (unsigned i = 1; fd >= 0 && i <= count; i++) {
+		struct skey key = {.id = i, .cls = C_UDP};
+		struct blocked_ent entry;
+		if (bpf_map_lookup_elem(fd, &key, &entry) ||
+		    entry.exp_ns != T0 + 10 * L_NS || entry.created_gen_id != 1)
+			return 0;
+	}
+	return fd >= 0;
+}
+
+static void t_block_staging_affinity(void)
+{
+	enum { ROWS = 40960 };
+	struct env *e = env_new(OBJ, 0, 0);
+	cpu_set_t affinity;
+	CHECK(!sched_getaffinity(0, sizeof(affinity), &affinity) && CPU_COUNT(&affinity) == 1,
+	      "block staging uses one allowed CPU");
+	int base = lapis_slot_open(e->policy.blocks, 0);
+	struct bpf_map_info info = {};
+	__u32 size = sizeof(info);
+	CHECK(base >= 0 && !bpf_obj_get_info_by_fd(base, &info, &size) &&
+	      !info.map_flags && info.max_entries == LAPIS_BLOCK_MAX, "automatic blocks use the shared LRU");
+	struct blocked_ent entry = {.exp_ns = T0 + 10 * L_NS, .created_gen_id = 1};
+	int rc = 0;
+	for (unsigned i = 1; !rc && i <= ROWS; i++) {
+		struct skey key = {.id = i, .cls = C_UDP};
+		rc = bpf_map_update_elem(base, &key, &entry, BPF_ANY);
+	}
+	CHECK(!rc && verify_block_rows(base, ROWS), "one CPU retains all %d automatic blocks", ROWS);
+	struct lapis_gen_bundle trial;
+	CHECK(!lapis_bundle_read(e->m_bundle, 0, &trial), "read active generation for staging");
+	trial.gen_id = 2;
+	struct lapis_admin_tx req = {.tx_id = 2, .gen_id = 2, .slot = 1, .deadline_boot_ns = T0 + L_NS};
+	CHECK(!lapis_stage_generation(e->m_bundle, &e->policy, 0, req.slot, &trial),
+	      "stage candidate with %d blocks under single-CPU affinity", ROWS);
+	CHECK(!lapis_tx_command(e->admin_fd, ADMIN_ARM_TX, &req), "commit the candidate with inherited blocks");
+	int candidate = lapis_slot_open(e->policy.blocks, req.slot);
+	CHECK(verify_block_rows(candidate, ROWS), "candidate preserves all %d block values", ROWS);
+	CHECK(!lapis_tx_command(e->admin_fd, ADMIN_EXPIRE_TX, &req), "roll back to the confirmed generation");
+	struct lapis_tx_ctrl tx;
+	CHECK(!lapis_tx_read(e->m_tx, &tx) && lapis_active_slot(&tx) == 0 && verify_block_rows(base, ROWS),
+	      "rollback preserves all %d incumbent block values", ROWS);
+
+	LIBBPF_OPTS(bpf_map_create_opts, lru_opts, .map_flags = BPF_F_NO_COMMON_LRU);
+	int legacy = bpf_map_create(BPF_MAP_TYPE_LRU_HASH, "legacy_blocks", sizeof(struct skey),
+	                            sizeof(entry), LAPIS_BLOCK_MAX, &lru_opts);
+	LIBBPF_OPTS(bpf_map_create_opts, outer_opts, .inner_map_fd = legacy);
+	int outer = legacy < 0 ? legacy : bpf_map_create(BPF_MAP_TYPE_ARRAY_OF_MAPS, "legacy_outer",
+	                                               sizeof(__u32), sizeof(__u32), LAPIS_BUNDLE_SLOTS, &outer_opts);
+	__u32 zero = 0;
+	CHECK(outer >= 0 && bpf_map_update_elem(outer, &zero, &base, BPF_ANY) == -EINVAL,
+	      "kernel legacy outer rejects a shared-LRU replacement");
+	const unsigned legacy_rows = LAPIS_BLOCK_MAX / e->ncpu / 2;
+	rc = 0;
+	for (unsigned i = 1; !rc && i <= legacy_rows; i++) {
+		struct skey key = {.id = i, .cls = C_UDP};
+		rc = bpf_map_update_elem(legacy, &key, &entry, BPF_ANY);
+	}
+	CHECK(!rc && !bpf_map_update_elem(outer, &zero, &legacy, BPF_ANY) &&
+	      !lapis_stage_blocks(outer, 0, 1, e->ncpu), "stage with a pinned legacy inner-map template");
+	int copy = lapis_slot_open(outer, 1);
+	CHECK(verify_block_rows(copy, legacy_rows), "legacy fallback preserves the entries that fit its allowed shard");
+	unsigned copied_rows = legacy_rows;
+	for (unsigned cpu = 1; cpu < CPU_SETSIZE; cpu++) {
+		if (!CPU_ISSET(cpu, &initial_affinity)) continue;
+		unsigned shard = (LAPIS_BLOCK_MAX + e->ncpu - 1) / e->ncpu;
+		for (unsigned i = legacy_rows + 1; !rc && i <= shard; i++) {
+			struct skey key = {.id = i, .cls = C_UDP};
+			rc = bpf_map_update_elem(legacy, &key, &entry, BPF_ANY);
+		}
+		cpu_set_t second;
+		CPU_ZERO(&second);
+		CPU_SET(cpu, &second);
+		struct skey key = {.id = shard + 1, .cls = C_UDP};
+		CHECK(!rc && !sched_setaffinity(0, sizeof(second), &second) &&
+		      !bpf_map_update_elem(legacy, &key, &entry, BPF_ANY), "populate a second legacy LRU shard");
+		if (sched_setaffinity(0, sizeof(affinity), &affinity)) { perror("restore affinity"); exit(2); }
+		copied_rows = shard + 1;
+		CHECK(verify_block_rows(legacy, copied_rows), "legacy source contains more than one shard");
+		CHECK(!lapis_stage_blocks(outer, 0, 2, e->ncpu),
+		      "legacy fallback completes when the allowed shard fills");
+		cpu_set_t restored;
+		CHECK(!sched_getaffinity(0, sizeof(restored), &restored) && CPU_EQUAL(&restored, &affinity),
+		      "legacy fallback restores the original affinity");
+		break;
+	}
+	int shared = bpf_map_create(BPF_MAP_TYPE_LRU_HASH, "shared_blocks", sizeof(struct skey),
+	                            sizeof(entry), LAPIS_BLOCK_MAX, NULL);
+	CHECK(shared >= 0 && !lapis_copy_blocks(legacy, shared, 0) && verify_block_rows(shared, copied_rows),
+	      "copy from legacy to shared LRU without affinity changes");
+	if (shared >= 0) close(shared);
+	if (copy >= 0) close(copy);
+	if (outer >= 0) close(outer);
+	if (legacy >= 0) close(legacy);
+	if (candidate >= 0) close(candidate);
+	if (base >= 0) close(base);
 	env_free(e);
 }
 
@@ -629,7 +814,7 @@ static void t_admission(void)
 {
 	struct env *e = env_new(OBJ, 0, 0);
 	struct frame outbound, inbound;
-	struct slice *slices = calloc(e->ncpu, sizeof(*slices));
+	struct slice *slices = alloc_slices(e->ncpu);
 	if (!slices) exit(2);
 	for (unsigned cls = C_ICMP; cls <= C_DNS; cls++) {
 		if (cls == C_UDP) continue;
@@ -826,7 +1011,7 @@ static void rebal_case(struct env *e, int tsfd, const char *name, unsigned long 
 	unsigned num1 = floor_ + (unsigned)(cap * w1 / sum), num0 = 65536 - num1;
 
 	const struct gcra_p *g = &e->cfg.l3[k];
-	struct slice *sl = calloc(e->ncpu, sizeof(*sl));
+	struct slice *sl = alloc_slices(e->ncpu);
 	bpf_map_lookup_elem(e->m_glob, &idx, sl);
 	unsigned long long Tg = g->T_ns, eT[2] = { (Tg * 65536ULL + num0 - 1) / num0, (Tg * 65536ULL + num1 - 1) / num1 };
 	unsigned num[2] = { num0, num1 };
@@ -854,7 +1039,7 @@ static void t_rebal_multi(void)
 	rebal_case(e, tsfd, "skewed 9:1", 9000, 1000);
 	rebal_case(e, tsfd, "all on CPU1", 0, 10000);
 	__u32 idx = (e->slot * C_N + C_UDP) * LV_N + LV_L3;
-	struct slice *slices = calloc(e->ncpu, sizeof(*slices));
+	struct slice *slices = alloc_slices(e->ncpu);
 	CHECK(!bpf_map_lookup_elem(e->m_glob, &idx, slices), "read per-CPU debt before meter scope change");
 	slices[0].tat = T0 + 1;
 	slices[1].tat = T0 + 2;
@@ -886,7 +1071,7 @@ static void t_rebal_multi(void)
 struct cinp { __u64 off, unver, bytes, try_, ok_, drops, new_src, syn; __u32 uniq, top1, top8, szh3; };
 static __u64 cl64(__u64 v, __u64 hi) { return v > hi ? hi : v; }
 
-static void contract_case(struct env *e, int tsfd, const char *name, const struct cinp *n)
+static void contract_case(struct env *e, int tsfd, const char *name, const struct cinp *n, __u32 format)
 {
 	__u32 z = 0; __u64 now = T0;
 	struct tstate *ts = calloc(1, sizeof(*ts));
@@ -916,7 +1101,7 @@ static void contract_case(struct env *e, int tsfd, const char *name, const struc
 		__u64 vs = n->try_ >= 8 ? cl64(n->ok_ * 1000 / n->try_, 1000) : 1000;
 		__u64 top1 = off ? cl64((__u64)n->top1 * 1000 / off, 1000) : 0, top8 = off ? cl64((__u64)n->top8 * 1000 / off, 1000) : 0;
 		__u64 avg = off ? cl64(n->bytes / off, 32767) : 0;
-		__u64 szm = off && !(lapis_default_ml.per_class[k].dt.reserved & ML_E13_ABLATED)
+		__u64 szm = off && !(format & ML_E13_ABLATED)
 			? cl64((__u64)n->szh3 * 1000 / off, 1000) : 0;
 		__u64 syn_ratio = off ? 1000 * n->syn / off : 0;
 		__u64 base = e->cfg.floor_pps[k] ? e->cfg.floor_pps[k] : 1;        /* cold start: ncold < 10, floor stands in */
@@ -931,6 +1116,10 @@ static void contract_case(struct env *e, int tsfd, const char *name, const struc
 				 [F_NEWSRC] = q_log2((__u32)cl64(nsr, 0xFFFFFFFFULL)), [F_UNIQ] = q_log2(n->uniq),
 				 [F_TOP1] = (__u16)top1, [F_TOP8] = (__u16)top8, [F_AVG] = (__u16)avg, [F_SZMODE] = (__u16)szm,
 				 [F_BURST] = 0, [F_BASE] = q_log2(ratio), [F_POOL] = q_log2(pool), [F_DROP] = 0 };
+		if (format == ML_E13_FORMAT5) {
+			memset(xe, 0, sizeof(xe));
+			xe[14] = ML_E13_FORMAT5;
+		}
 		int bad_r = -1, bad_e = -1;
 		for (int i = 0; i < NFEAT && bad_r < 0; i++) if (a->raw[i] != xr[i]) bad_r = i;
 		for (int i = 0; i < 16 && bad_e < 0; i++) if (a->enc.f[i] != xe[i]) bad_e = i;
@@ -938,10 +1127,36 @@ static void contract_case(struct env *e, int tsfd, const char *name, const struc
 		      bad_r < 0 ? 0ULL : (unsigned long long)a->raw[bad_r], bad_r < 0 ? 0ULL : (unsigned long long)xr[bad_r]);
 		CHECK(bad_e < 0, "%s class %d: enc[%d]=%u, contract says %u", name, k, bad_e < 0 ? 0 : bad_e,
 		      bad_e < 0 ? 0U : (unsigned)a->enc.f[bad_e], bad_e < 0 ? 0U : (unsigned)xe[bad_e]);
-		CHECK(a->enc.f[13] == 0 && a->enc.f[14] == 0 && a->enc.f[15] == 0, "%s class %d: enc[13..15] must be 0 (drop_ratio is not a model input)", name, k);
+		CHECK(a->enc.f[F_DROP] == 0 && a->enc.f[15] == 0, "%s class %d: drop and score slots are zero", name, k);
 		if (n->try_ < 8) CHECK(a->raw[F_VS] == 1000, "%s class %d: fewer than 8 attempts must give verif_success 1000, got %llu", name, k, (unsigned long long)a->raw[F_VS]);
 	}
 	free(ts);
+}
+
+static void t_challenge_prefix(void)
+{
+	struct env *e = env_new(OBJ, 0, 0);
+	struct mode_s ms = {.mode = M_ATTACK};
+	__u32 key = C_TCP;
+	CHECK(!bpf_map_update_elem(e->m_mode, &key, &ms, BPF_ANY), "set TCP attack mode for quota test");
+	key = C_TCP * LV_N + LV_CHAL;
+	struct slice *slices = alloc_slices(e->ncpu);
+	if (!slices) exit(2);
+	CHECK(!bpf_map_lookup_elem(e->m_glob, &key, slices) && slices[0].tau_ns >= 8 * slices[0].T_ns,
+	      "read the aggregate challenge meter");
+	slices[0].tat = T0 + slices[0].tau_ns - 8 * slices[0].T_ns;
+	CHECK(!bpf_map_update_elem(e->m_glob, &key, slices, BPF_ANY), "leave nine aggregate challenges");
+	struct frame syn;
+	unsigned answered = 0;
+	for (unsigned i = 10; i < 50; i++) {
+		f_tcp(&syn, ip4("192.168.10.0") | htonl(i), PROT, 40000, 443, 2, i, 0, MAC_N1);
+		answered += run(e, &syn, OUT_IF, T0) == XDP_TX;
+	}
+	CHECK(answered == 8, "a busy prefix consumes only eight challenges, got %u", answered);
+	f_tcp(&syn, ip4("198.18.0.100"), PROT, 40000, 443, 2, 100, 0, MAC_N1);
+	CHECK(run(e, &syn, OUT_IF, T0) == XDP_TX, "the aggregate retains a challenge for a cold prefix");
+	free(slices);
+	env_free(e);
 }
 
 static void t_contract(void)
@@ -954,10 +1169,14 @@ static void t_contract(void)
 	struct cinp zero; memset(&zero, 0, sizeof(zero));
 	struct cinp big = { .off = 1000000, .unver = 900000, .bytes = 1000000ULL * 40000, .try_ = 1000, .ok_ = 2000, .drops = 1000000ULL * 100,
 			    .new_src = 700000, .uniq = 900000, .top1 = 1000000, .top8 = 2000000, .szh3 = 1000000 };
-	contract_case(e, tsfd, "nominal", &nominal);
-	contract_case(e, tsfd, "few attempts", &few);
-	contract_case(e, tsfd, "empty window", &zero);
-	contract_case(e, tsfd, "saturation", &big);
+	contract_case(e, tsfd, "format-5 abstention", &nominal, ML_E13_FORMAT5);
+	struct lapis_ml_bank legacy = lapis_default_ml;
+	for (unsigned k = 0; k < C_N; k++) legacy.per_class[k].dt.reserved = ML_E13_P2 | ML_E13_ABLATED;
+	env_cfg_write_ml(e, &legacy);
+	contract_case(e, tsfd, "legacy nominal", &nominal, ML_E13_P2 | ML_E13_ABLATED);
+	contract_case(e, tsfd, "legacy few attempts", &few, ML_E13_P2 | ML_E13_ABLATED);
+	contract_case(e, tsfd, "legacy empty window", &zero, ML_E13_P2 | ML_E13_ABLATED);
+	contract_case(e, tsfd, "legacy saturation", &big, ML_E13_P2 | ML_E13_ABLATED);
 	env_free(e);
 }
 
@@ -989,7 +1208,7 @@ static void t_challenge(void)
 	struct pkt parsed; lapis_parse_frame(f.b, f.b + f.n, &parsed);
 	__u32 want = challenge_cookie(&e->cfg, &parsed, T0 / CHAL_BUCKET_NS);
 
-	/* A3: 1-byte payload SYN under attack must be challenged and trimmed to 54 bytes. */
+	/* Rewrite the one-byte SYN payload and pad the resulting Ethernet frame. */
 	struct frame pay_syn;
 	f_tcp(&pay_syn, ip4("192.168.10.51"), PROT, 40001, 443, 0x02, 11, 0, MAC_N1);
 	pay_syn.n = 55;
@@ -1004,6 +1223,14 @@ static void t_challenge(void)
 	CHECK(!bpf_prog_test_run_opts(e->pfd, &tp) && tp.retval == XDP_TX &&
 	      tp.data_size_out == 60 && out[14] == 0x45 && rd16(out + 16) == 40,
 	      "1-byte payload SYN challenged and rewritten to 60B (ret=%u len=%u)", tp.retval, tp.data_size_out);
+	unsigned ip_sum = 0, tcp_sum = IPPROTO_TCP + 20;
+	for (int i = 14; i < 34; i += 2) ip_sum += rd16(out + i);
+	for (int i = 26; i < 34; i += 2) tcp_sum += rd16(out + i);
+	for (int i = 34; i < 54; i += 2) tcp_sum += rd16(out + i);
+	while (ip_sum >> 16) ip_sum = (ip_sum & 0xffff) + (ip_sum >> 16);
+	while (tcp_sum >> 16) tcp_sum = (tcp_sum & 0xffff) + (tcp_sum >> 16);
+	CHECK(ip_sum == 0xffff && tcp_sum == 0xffff && !memcmp(out + 54, (unsigned char[6]){}, 6),
+	      "kernel XDP_TX produces valid IPv4/TCP checksums and zero Ethernet padding");
 
 	/* A3: IPv4 options (ihl=24) + 16-byte TFO payload SYN must be challenged, strip options, and verify RST. */
 	struct frame opt_syn;
@@ -1030,7 +1257,7 @@ static void t_challenge(void)
 
 	struct frame good;
 	f_tcp(&good, ip4("192.168.10.50"), PROT, 40000, 443, 0x04, want, 0, MAC_N1);
-	struct slice *slices = calloc(e->ncpu, sizeof(*slices));
+	struct slice *slices = alloc_slices(e->ncpu);
 	if (!slices) exit(2);
 	__u32 key = C_TCP * LV_N + LV_L4;
 	CHECK(!bpf_map_lookup_elem(e->m_glob, &key, slices), "read TCP L4 slice");
@@ -1102,7 +1329,7 @@ static void t_security_regress(void)
  /* 16-way config exercises arithmetic even on a two-CPU test machine. */
  e->cfg.ncpu=16;gcra_set(&e->cfg.l3[C_ARP],1,1);env_cfg_write(e);
  f.b[14]=PH_REBAL;run_prog(e,"t_phase",&f);
- struct slice *sl=calloc(e->ncpu,sizeof(*sl));__u32 ix=(e->slot * C_N+C_ARP)*LV_N+LV_L3;
+ struct slice *sl=alloc_slices(e->ncpu);__u32 ix=(e->slot * C_N+C_ARP)*LV_N+LV_L3;
  bpf_map_lookup_elem(e->m_glob,&ix,sl);
  CHECK(sl[0].T_ns==L_NS && !sl[0].tau_ns && sl[0].gen_id==e->gen,
        "one pps with burst one uses the shared meter at 1s across 16 CPUs");
@@ -1131,9 +1358,8 @@ static int collect_window_evidence(void *context, void *data, size_t size)
 	      "window carries generation and event loss");
 	CHECK(event->sketch_factor == seen->factor && event->sampled_cpus == seen->cpus,
 	      "window carries the per-CPU sketch sampling evidence");
-	CHECK(event->enc[14] == ML_E13_P2 && event->enc[F_DROP] == 0, "window marks encoded evidence");
-	if (seen->factor > 1) CHECK(event->model_sel == (event->cls == C_ICMP ? 1U : 0U),
-	                            "sampled window keeps configured classifier");
+	CHECK(event->enc[14] == ML_E13_FORMAT5 && event->enc[F_DROP] == 0 &&
+	      event->enc[15] == 0 && event->model_sel == 0, "window reports format-5 abstention and LAPIS-R");
 	if (event->cls < C_N) seen->classes |= 1U << event->cls;
 	if (event->cls == C_TCP)
 		CHECK(event->off_ver == seen->tcp_off && event->pass_ver == seen->tcp_pass,
@@ -1161,12 +1387,83 @@ static void t_window_evidence(void)
 	env_free(e);
 }
 
+struct e13_shadow_event {
+	unsigned packets, score_plus_one, seen;
+};
+
+static int collect_e13_shadow(void *context, void *data, size_t size)
+{
+	struct e13_shadow_event *seen = context;
+	const struct lapis_event *event = data;
+	if (size != sizeof(*event) || event->type != EV_WINDOW || event->cls != C_ICMP) return 0;
+	CHECK(event->valid && event->off_pkts == seen->packets && event->model_sel == 0,
+	      "format-5 window keeps LAPIS-R selection");
+	CHECK(event->enc[14] == ML_E13_FORMAT5 && event->enc[15] == seen->score_plus_one,
+	      "format-5 shadow metadata for %u packets (received %u)", seen->packets, event->enc[15]);
+	CHECK(event->enc[F_DROP] == 0, "format-5 live F_DROP remains zero");
+	for (unsigned f = 0; f < ML_INPUTS; f++)
+		if (ML_E13_MASKED & (1U << f)) CHECK(event->enc[f] == 0, "format-5 live masked slot %u", f);
+	if (seen->score_plus_one)
+		CHECK(event->enc[F_UNVR] == 0 && event->enc[F_VS] == 16384 &&
+		      event->enc[F_TOP1] == 8192 && event->enc[F_TOP8] == 16384 &&
+		      event->enc[F_AVG] == 62 && event->enc[F_BASE] == 14240 &&
+		      event->enc[F_POOL] == 0,
+		      "format-5 live slots U=%u V=%u S1=%u S8=%u avg=%u base=%u pool=%u",
+		      event->enc[F_UNVR], event->enc[F_VS], event->enc[F_TOP1], event->enc[F_TOP8],
+		      event->enc[F_AVG], event->enc[F_BASE], event->enc[F_POOL]);
+	seen->seen++;
+	return 0;
+}
+
+static void t_e13_shadow_window(void)
+{
+	struct env *e = env_new(OBJ, 0, 0);
+	struct lapis_ml_bank ml = lapis_default_ml;
+	/* Use an extreme score so the test detects a leak into mode selection. */
+	memset(ml.per_class[C_ICMP].mlp.output, 0, sizeof(ml.per_class[C_ICMP].mlp.output));
+	ml.per_class[C_ICMP].mlp.intercept = 32000;
+	e->cfg.model_sel[C_ICMP] = 3;
+	e->cfg.l3_rate[C_ICMP] = 256;
+	gcra_set(&e->cfg.l3[C_ICMP], 256, 400);
+	env_cfg_write_ml(e, &ml);
+	env_epoch(e, 1, T0);
+	__u32 mk = e->slot * C_N + C_ICMP;
+	struct mode_s normal = {0};
+	CHECK(!bpf_map_update_elem(e->m_mode, &mk, &normal, BPF_ANY), "reset mode before shadow replay");
+	struct e13_shadow_event seen = {};
+	struct ring_buffer *reader = ring_buffer__new(e->m_events, collect_e13_shadow, &seen, NULL);
+	if (!reader) exit(2);
+	drive_phase(e, PH_ROTATE, T0 + L_NS);
+	for (unsigned w = 1; w <= 33; w++) {
+		seen.packets = w < 32 ? 1 : w == 32 ? 127 : 128;
+		seen.score_plus_one = w == 33 ? 1001 : 0;
+		seen.seen = 0;
+		for (unsigned i = 0; i < seen.packets; i++) {
+			struct frame f;
+			f_icmp(&f, (i % 2) ? S(101) : S(100), PROT, 8, 0, 1, MAC_N1);
+			run(e, &f, OUT_IF, T0 + w * L_NS + i);
+		}
+		__u64 end = T0 + (w + 1) * L_NS;
+		drive_phase(e, PH_ROTATE, end);
+		drive_phase(e, PH_SUM, end + e->cfg.settle_ns);
+		drive_phase(e, PH_DECIDE, end + e->cfg.settle_ns);
+		CHECK(ring_buffer__consume(reader) >= C_N && seen.seen == 1,
+		      "one ICMP shadow event for epoch %u", w);
+	}
+	struct mode_s mode;
+	CHECK(!bpf_map_lookup_elem(e->m_mode, &mk, &mode) && mode.mode == M_NORMAL,
+	      "shadow score 1000 leaves LAPIS-R in normal mode");
+	ring_buffer__free(reader);
+	env_free(e);
+}
+
 static void t_overload(void)
 {
 	struct env *e = env_new(OBJ, F_ENFORCE, 0);
 	e->cfg.cpu_overload_pps = 100;
 	e->cfg.sketch_factor = 4;
 	e->cfg.model_sel[C_ICMP] = 1;
+	if (!LAPIS_ENABLE_PROPOSAL) e->cfg.flags &= ~F_ENFORCE;
 	env_cfg_write(e);
 	env_slices(e);
 	env_epoch(e, 1, T0);
@@ -1296,7 +1593,7 @@ static void t_management(void)
 	f_tcp(&f, PROT, S(100), 22, 40000, 0x12, 7000, 5001, MAC_N3);
 	CHECK(run(e, &f, IN_IF, T0 + 1) == XDP_PASS_, "observe outbound SYN-ACK");
 	__u32 key = (e->slot * C_N + C_TCP) * LV_N + LV_L4;
-	struct slice *slices = calloc(e->ncpu, sizeof(*slices));
+	struct slice *slices = alloc_slices(e->ncpu);
 	if (!slices) exit(2);
 	CHECK(!bpf_map_lookup_elem(e->m_glob, &key, slices), "read ordinary TCP budget");
 	for (int cpu = 0; cpu < e->ncpu; cpu++) slices[cpu].tat = T0 + slices[cpu].tau_ns + 5 * L_NS;
@@ -1474,7 +1771,7 @@ static void t_dns_query_matching_and_expiry(void)
 
 static void t_models(void)
 {
-	struct env *e = env_new(OBJ, 0, 0);
+	struct env *e = env_new(OBJ, 0, LAPIS_ENABLE_PROPOSAL ? 0 : F_ENFORCE);
 	int tsfd = mapfd(e->o, "tstate");
 	__u32 z = 0;
 	for (__u32 sel = 1; sel <= 3; sel++) {
@@ -1495,9 +1792,8 @@ static void t_models(void)
 		bpf_map_lookup_elem(tsfd, &z, ts);
 		for (int k = 0; k < C_N; k++) {
 			__u32 mk = e->slot * C_N + k; struct mode_s ms = {0}; bpf_map_lookup_elem(e->m_mode, &mk, &ms);
-			int score = lapis_ml_predict(&lapis_default_ml, k, sel, &ts->c[k].enc);
-			CHECK(score >= 0 && ms.mode == (score >= 450 ? M_SUSPECT : M_NORMAL),
-			      "sel=%u class=%d below-floor mode follows score (score %d, mode %u)", sel, k, score, ms.mode);
+			CHECK(ms.mode == M_NORMAL && ts->c[k].enc.f[14] == ML_E13_FORMAT5 &&
+			      ts->c[k].enc.f[15] == 0, "sel=%u class=%d format-5 abstains on legacy counters", sel, k);
 		}
 		/* 2. High-rate attack window across all 5 classes -> M_SUSPECT then M_ATTACK */
 		for (int w = 0; w < 2; w++) {
@@ -1517,6 +1813,96 @@ static void t_models(void)
 		}
 		free(ts);
 	}
+	env_free(e);
+}
+
+static void t_ml_safety_gate(void)
+{
+	struct env *e = env_new(OBJ, 0, LAPIS_ENABLE_PROPOSAL ? 0 : F_ENFORCE);
+	int tsfd = mapfd(e->o, "tstate");
+	__u32 z = 0;
+	struct lapis_ml_bank adv_ml = {0};
+	for (unsigned k = 0; k < C_N; k++) {
+		struct lapis_ml_class *mc = &adv_ml.per_class[k];
+		mc->dt.count = 1;
+		mc->dt.reserved = ML_E13_P2;
+		mc->dt.nodes[0] = (struct lapis_ml_node){.feature = ML_LEAF, .label = 1};
+		mc->rf_count = 1;
+		mc->rf[0].count = 1;
+		mc->rf[0].nodes[0] = (struct lapis_ml_node){.feature = ML_LEAF, .label = 1};
+		mc->mlp_ready = 1;
+		mc->mlp.intercept = 32000;
+	}
+	CHECK(!cfg_check_ml_bank(&adv_ml), "adversarial max-score bank passes cfg_check_ml_bank");
+	struct tstate *ts = calloc(1, sizeof(*ts));
+	for (__u32 sel = 1; sel <= 3; sel++) {
+		for (int k = 0; k < C_N; k++) e->cfg.model_sel[k] = (__u8)sel;
+		e->cfg.l3_rate[C_TCP] = 50000;
+		e->cfg.l3_rate[C_UDP] = 5000;
+		e->cfg.l3_rate[C_DNS] = 100;
+		env_cfg_write_ml(e, &adv_ml);
+		struct mode_s init_tcp = {.baseline_pps = 1000000, .ncold = 20};
+		struct mode_s init_udp = {.baseline_pps = 10000, .ncold = 20};
+		struct mode_s init_dns = {.baseline_pps = 200, .ncold = 20};
+		struct mode_s init_zero = {0};
+		bpf_map_update_elem(e->m_mode, &(__u32){e->slot * C_N + C_TCP}, &init_tcp, BPF_ANY);
+		bpf_map_update_elem(e->m_mode, &(__u32){e->slot * C_N + C_UDP}, &init_udp, BPF_ANY);
+		bpf_map_update_elem(e->m_mode, &(__u32){e->slot * C_N + C_DNS}, &init_dns, BPF_ANY);
+		bpf_map_update_elem(e->m_mode, &(__u32){e->slot * C_N + C_ICMP}, &init_zero, BPF_ANY);
+		bpf_map_update_elem(e->m_mode, &(__u32){e->slot * C_N + C_ARP}, &init_zero, BPF_ANY);
+
+		for (__u32 w = 1; w <= 10; w++) {
+			bpf_map_lookup_elem(tsfd, &z, ts);
+			ts->valid = 1; ts->dt_ns = L_NS; ts->ep_old = w;
+			for (int k = 0; k < C_N; k++) memset(&ts->c[k], 0, sizeof(ts->c[k]));
+			/* 10G TCP (98% verified) */
+			ts->c[C_TCP].off_pkts = 1000000; ts->c[C_TCP].off_bytes = 1000000ULL * 1400;
+			ts->c[C_TCP].off_unver = 20000; ts->c[C_TCP].off_ver = 980000;
+			ts->c[C_TCP].try_ = 20000; ts->c[C_TCP].ok_ = 19600;
+			/* QUIC / UDP (90% verified) */
+			ts->c[C_UDP].off_pkts = 10000; ts->c[C_UDP].off_bytes = 10000ULL * 1200;
+			ts->c[C_UDP].off_unver = 1000; ts->c[C_UDP].off_ver = 9000;
+			ts->c[C_UDP].try_ = 10000; ts->c[C_UDP].ok_ = 9000;
+			/* Busy DNS (99.5% match) */
+			ts->c[C_DNS].off_pkts = 200; ts->c[C_DNS].off_bytes = 200ULL * 300;
+			ts->c[C_DNS].off_unver = 1; ts->c[C_DNS].off_ver = 199;
+			ts->c[C_DNS].try_ = 200; ts->c[C_DNS].ok_ = 199;
+			/* Below-floor ICMP */
+			ts->c[C_ICMP].off_pkts = 10; ts->c[C_ICMP].off_bytes = 640;
+			ts->c[C_ICMP].off_unver = 10; ts->c[C_ICMP].try_ = 10; ts->c[C_ICMP].ok_ = 0;
+			bpf_map_update_elem(tsfd, &z, ts, BPF_ANY);
+			drive_phase(e, PH_DECIDE, T0 + w * L_NS);
+
+			struct mode_s ms = {0};
+			bpf_map_lookup_elem(e->m_mode, &(__u32){e->slot * C_N + C_TCP}, &ms);
+			CHECK(ms.mode == M_NORMAL, "kernel sel=%u w=%u 10G TCP stays M_NORMAL (got %u)", sel, w, ms.mode);
+			bpf_map_lookup_elem(e->m_mode, &(__u32){e->slot * C_N + C_UDP}, &ms);
+			CHECK(ms.mode <= M_SUSPECT, "kernel sel=%u w=%u QUIC stays <= M_SUSPECT (got %u)", sel, w, ms.mode);
+			bpf_map_lookup_elem(e->m_mode, &(__u32){e->slot * C_N + C_DNS}, &ms);
+			CHECK(ms.mode == M_NORMAL, "kernel sel=%u w=%u DNS stays M_NORMAL (got %u)", sel, w, ms.mode);
+			bpf_map_lookup_elem(e->m_mode, &(__u32){e->slot * C_N + C_ICMP}, &ms);
+			CHECK(ms.mode <= M_SUSPECT, "kernel sel=%u w=%u below-floor stays <= M_SUSPECT (got %u)", sel, w, ms.mode);
+		}
+
+		/* Low-rate SYN botnet on 10G TCP escalates to M_ATTACK in 2 windows */
+		e->cfg.l3_rate[C_TCP] = 100000;
+		env_cfg_write_ml(e, &adv_ml);
+		bpf_map_update_elem(e->m_mode, &(__u32){e->slot * C_N + C_TCP}, &init_tcp, BPF_ANY);
+		for (__u32 w = 11; w <= 12; w++) {
+			bpf_map_lookup_elem(tsfd, &z, ts);
+			ts->valid = 1; ts->dt_ns = L_NS; ts->ep_old = w;
+			for (int k = 0; k < C_N; k++) memset(&ts->c[k], 0, sizeof(ts->c[k]));
+			ts->c[C_TCP].off_pkts = 1050000; ts->c[C_TCP].off_bytes = 1050000ULL * 1000;
+			ts->c[C_TCP].off_unver = 70000; ts->c[C_TCP].off_ver = 980000;
+			ts->c[C_TCP].try_ = 70000; ts->c[C_TCP].ok_ = 19600;
+			bpf_map_update_elem(tsfd, &z, ts, BPF_ANY);
+			drive_phase(e, PH_DECIDE, T0 + w * L_NS);
+		}
+		struct mode_s ms = {0};
+		bpf_map_lookup_elem(e->m_mode, &(__u32){e->slot * C_N + C_TCP}, &ms);
+		CHECK(ms.mode == M_ATTACK, "kernel sel=%u SYN botnet escalates to M_ATTACK (got %u)", sel, ms.mode);
+	}
+	free(ts);
 	env_free(e);
 }
 
@@ -1783,6 +2169,36 @@ static void t_manual_block(void)
 	env_free(e);
 }
 
+static void t_gateway_change(void)
+{
+	struct env *e = env_new(OBJ, 0, 0);
+	__u32 gateway = S(121);
+	struct manual_block rule = {.expires[C_TCP - C_ICMP] = T0 + 3 * L_NS};
+	struct port_block_key ingress = {.src = gateway, .dst = PROT, .dport = 443, .proto = 6};
+	__u64 expires = T0 + 3 * L_NS;
+	CHECK(!bpf_map_update_elem(mapfd(e->o, "manual_blocks"), &gateway, &rule, BPF_ANY) &&
+	      !bpf_map_update_elem(mapfd(e->o, "ingress_blocks"), &ingress, &expires, BPF_ANY),
+	      "seed existing blocks for the proposed gateway");
+	struct skey key = {.id = gateway, .cls = C_TCP};
+	struct blocked_ent ban = {.exp_ns = expires, .created_gen_id = e->gen};
+	int blocks = lapis_slot_open(e->policy.blocks, e->slot);
+	CHECK(blocks >= 0 && !bpf_map_update_elem(blocks, &key, &ban, BPF_ANY), "seed an automatic block too");
+	struct lapis_gen_bundle trial = {};
+	CHECK(!lapis_bundle_read(e->m_bundle, e->slot, &trial), "read confirmed configuration");
+	trial.cfg.gateway_ip = gateway;
+	trial.gen_id++;
+	struct lapis_admin_tx req = {.tx_id = trial.gen_id, .gen_id = trial.gen_id, .slot = 1,
+	                             .deadline_boot_ns = T0 + L_NS};
+	CHECK(!lapis_stage_generation(e->m_bundle, &e->policy, e->slot, req.slot, &trial) &&
+	      !lapis_tx_command(e->admin_fd, ADMIN_ARM_TX, &req), "publish the new gateway in the trial");
+	struct frame f;
+	f_tcp(&f, gateway, PROT, 40000, 443, 2, 42, 0, MAC_N1);
+	CHECK(run(e, &f, OUT_IF, T0) == XDP_PASS_, "trial gateway is exempt from stale block entries");
+	CHECK(run(e, &f, OUT_IF, req.deadline_boot_ns) == XDP_DROP_, "rollback restores the previous gateway exemption");
+	if (blocks >= 0) close(blocks);
+	env_free(e);
+}
+
 static void t_policy_debt(void)
 {
 	struct env *e = env_new(OBJ, 0, 0);
@@ -1794,12 +2210,12 @@ static void t_policy_debt(void)
 	__u64 arp_mac_id = 0;
 	for (unsigned i = 0; i < 6; i++) arp_mac_id = (arp_mac_id << 8) | MAC_N1[i];
 	const __u32 prefix = src & htonl(0xffffff00U);
-	__u32 arp_budget = mix64(arp_mac_id ^ ((__u64)(C_ARP + 1) << 56) ^ e->cfg.seed) >> 50;
+	__u32 arp_budget = mix64(arp_mac_id ^ ((__u64)(C_ARP + 1) << 56) ^ e->cfg.seed) >> LAPIS_VER_BUD_SHIFT;
 	__u64 class_salt = ((__u64)(C_UDP + 1) << 56) ^ e->cfg.seed;
 	__u32 source_key = mix64(src ^ class_salt) >> 48;
 	__u32 prefix_key = mix64(prefix ^ class_salt) >> 50;
 	__u64 tcp_salt = ((__u64)(C_TCP + 1) << 56) ^ e->cfg.seed;
-	__u32 verified_key = mix64(src ^ tcp_salt) >> 50;
+	__u32 verified_key = mix64(src ^ tcp_salt) >> LAPIS_VER_BUD_SHIFT;
 	struct {
 		int fd;
 		__u32 key, size;
@@ -1811,34 +2227,45 @@ static void t_policy_debt(void)
 	};
 	const __u64 seed_tat = T0, trial_tat = T0 + 5 * L_NS;
 	const __u64 proof_expiry = T0 + 10 * L_NS;
-	struct proof_bud_key proof_key = {.source = lapis_tcp_grant_key(src, PROT, 80), .reserved = proof_expiry};
-	struct proof_bud_key arp_key = {.source = {.cls = C_ARP}, .reserved = proof_expiry};
-	for (unsigned i = 0; i < 6; i++) arp_key.source.id = (arp_key.source.id << 8) | MAC_N1[i];
+	struct skey grant_key = lapis_tcp_grant_key(src, PROT, 80);
 	struct verified_ent proof = {.exp_ns = proof_expiry};
 	struct arp_ent arp = {.grant = proof_expiry, .known_until = proof_expiry};
 	struct hs_key flow_key = {.cip = src, .sip = PROT, .cport = 40002, .sport = 443};
 	struct flow_ent flow = {.exp_ns = proof_expiry | FLOW_PASSIVE_BIT};
+	CHECK(!bpf_map_update_elem(e->m_verified, &grant_key, &proof, BPF_ANY),
+	      "seed a verified grant");
+	CHECK(!bpf_map_update_elem(e->m_arp, &arp_mac_id, &arp, BPF_ANY) &&
+	      !bpf_map_update_elem(e->m_flow, &flow_key, &flow, BPF_ANY),
+	      "seed ARP proof and a separate established flow");
+	lapis_meter seed_meter = {}, trial_meter = {}, actual_meter = {};
+	*lapis_meter_tat(&seed_meter) = seed_tat;
+	*lapis_meter_tat(&trial_meter) = trial_tat;
+#if LAPIS_COMPAT_PROOF_MAP
+	struct proof_bud_key proof_key = {.source = grant_key, .reserved = proof_expiry};
+	struct proof_bud_key arp_key = {.source = {.cls = C_ARP, .id = arp_mac_id}, .reserved = proof_expiry};
 	int base_proof = lapis_slot_open(e->policy.proof, 0);
-	CHECK(base_proof >= 0 && !bpf_map_update_elem(base_proof, &proof_key, &seed_tat, BPF_ANY) &&
-	      !bpf_map_update_elem(e->m_verified, &proof_key.source, &proof, BPF_ANY), "seed a verified grant and debt");
-	CHECK(!bpf_map_update_elem(base_proof, &arp_key, &seed_tat, BPF_ANY) &&
-	      !bpf_map_update_elem(e->m_arp, &arp_key.source.id, &arp, BPF_ANY) &&
-	      !bpf_map_update_elem(e->m_flow, &flow_key, &flow, BPF_ANY), "seed ARP proof and a separate established flow");
+	CHECK(base_proof >= 0 && !bpf_map_update_elem(base_proof, &proof_key, &seed_tat, BPF_ANY),
+	      "seed legacy proof debt");
+	CHECK(!bpf_map_update_elem(base_proof, &arp_key, &seed_tat, BPF_ANY), "seed legacy ARP debt");
+#endif
 	for (unsigned i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++)
-		CHECK(!bpf_map_update_elem(arrays[i].fd, &arrays[i].key, &seed_tat, BPF_ANY), "seed budget array %u", i);
+		CHECK(!bpf_map_update_elem(arrays[i].fd, &arrays[i].key, &seed_meter, BPF_ANY), "seed budget array %u", i);
 	CHECK(!lapis_stage_generation(e->m_bundle, &e->policy, 0, slot, &trial),
 	      "stage candidate with inherited debt");
+#if LAPIS_COMPAT_PROOF_MAP
 	int candidate_proof = lapis_slot_open(e->policy.proof, slot);
 	__u64 actual = 0;
-	CHECK(candidate_proof >= 0 && !bpf_map_lookup_elem(candidate_proof, &proof_key, &actual) &&
-	      actual == seed_tat, "candidate inherits exact proof debt");
+	CHECK(candidate_proof >= 0 && bpf_map_lookup_elem(candidate_proof, &proof_key, &actual) == -ENOENT &&
+	      bpf_map_lookup_elem(candidate_proof, &arp_key, &actual) == -ENOENT,
+	      "ABI 10 proof slot exists without obsolete copied debt");
 	CHECK(!bpf_map_update_elem(candidate_proof, &proof_key, &trial_tat, BPF_ANY), "charge only candidate proof");
 	CHECK(!bpf_map_update_elem(candidate_proof, &arp_key, &trial_tat, BPF_ANY), "charge candidate ARP proof");
+#endif
 	for (unsigned i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++) {
 		__u32 key = arrays[i].key + slot * arrays[i].size;
-		CHECK(!bpf_map_lookup_elem(arrays[i].fd, &key, &actual) &&
-		      actual == seed_tat, "candidate inherits budget array %u", i);
-		CHECK(!bpf_map_update_elem(arrays[i].fd, &key, &trial_tat, BPF_ANY), "charge candidate array %u", i);
+		CHECK(!bpf_map_lookup_elem(arrays[i].fd, &key, &actual_meter) &&
+		      *lapis_meter_tat(&actual_meter) == seed_tat, "candidate inherits budget array %u", i);
+		CHECK(!bpf_map_update_elem(arrays[i].fd, &key, &trial_meter, BPF_ANY), "charge candidate array %u", i);
 	}
 	struct lapis_admin_tx req = {.tx_id = 2, .gen_id = 2, .slot = slot, .deadline_boot_ns = T0 + L_NS};
 	CHECK(!lapis_tx_command(e->admin_fd, ADMIN_ARM_TX, &req), "arm candidate policy");
@@ -1850,7 +2277,7 @@ static void t_policy_debt(void)
 	CHECK(run(e, &udp, OUT_IF, req.deadline_boot_ns - 2) == XDP_DROP_ &&
 	      why(e, C_UDP, W_DROP_L1) == 1, "candidate packet pays candidate source debt");
 	__u32 trial_source_key = source_key + slot * LAPIS_UNV_BUD;
-	CHECK(!bpf_map_update_elem(e->policy.unverified, &trial_source_key, &seed_tat, BPF_ANY) &&
+	CHECK(!bpf_map_update_elem(e->policy.unverified, &trial_source_key, &seed_meter, BPF_ANY) &&
 	      run(e, &udp, OUT_IF, req.deadline_boot_ns - 2) == XDP_DROP_ &&
 	      why(e, C_UDP, W_DROP_L2) == 1, "candidate packet pays candidate prefix debt");
 	CHECK(run(e, &tcp, OUT_IF, req.deadline_boot_ns - 1) == XDP_DROP_ &&
@@ -1860,18 +2287,22 @@ static void t_policy_debt(void)
 	CHECK(run(e, &request, OUT_IF, req.deadline_boot_ns - 1) == XDP_DROP_ &&
 	      why(e, C_ARP, W_DROP_L1) == 1, "candidate ARP pays candidate proof debt");
 	for (unsigned i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++)
-		CHECK(!bpf_map_lookup_elem(arrays[i].fd, &arrays[i].key, &actual) &&
-		      actual == seed_tat, "healthy budget %u is intact", i);
+		CHECK(!bpf_map_lookup_elem(arrays[i].fd, &arrays[i].key, &actual_meter) &&
+		      *lapis_meter_tat(&actual_meter) == seed_tat, "healthy budget %u is intact", i);
+#if LAPIS_COMPAT_PROOF_MAP
 	CHECK(!bpf_map_lookup_elem(base_proof, &proof_key, &actual) && actual == seed_tat,
 	      "healthy proof debt is intact");
 	CHECK(!bpf_map_lookup_elem(base_proof, &arp_key, &actual) && actual == seed_tat,
 	      "healthy ARP debt is intact");
+#endif
 	CHECK(run(e, &udp, OUT_IF, req.deadline_boot_ns) == XDP_PASS_ &&
 	      run(e, &tcp, OUT_IF, req.deadline_boot_ns) == XDP_PASS_, "fallback admits traffic under its own balances");
 	CHECK(run(e, &established, OUT_IF, req.deadline_boot_ns) == XDP_PASS_ &&
 	      run(e, &request, OUT_IF, req.deadline_boot_ns) == XDP_PASS_, "fallback resumes established flow and ARP budgets");
+#if LAPIS_COMPAT_PROOF_MAP
 	close(candidate_proof);
 	close(base_proof);
+#endif
 	env_free(e);
 }
 
@@ -1887,6 +2318,56 @@ static int kernel_prediction(struct env *e, struct test_io *io, __u32 sel)
 		exit(2);
 	}
 	return io->code;
+}
+
+static void read_parity_feat(FILE *f, struct feat *enc, unsigned slots)
+{
+	for (unsigned j = 0; j < slots; j++) {
+		unsigned value;
+		if (fscanf(f, "%u", &value) != 1 || value > 65535) exit(2);
+		enc->f[j] = value;
+	}
+}
+
+static void t_format5_vectors(struct env *e, FILE *f)
+{
+	unsigned scores = 0, encodings = 0;
+	char kind;
+	while (fscanf(f, " %c", &kind) == 1) {
+		struct test_io io = {};
+		if (kind == 'S') {
+			if (fscanf(f, "%u", &io.ml_class) != 1) exit(2);
+			read_parity_feat(f, &io.ml_input, 16);
+			for (__u32 sel = 1; sel <= 3; sel++) {
+				int expected;
+				if (fscanf(f, "%d", &expected) != 1) exit(2);
+				kernel_prediction(e, &io, sel);
+				CHECK((__s32)io.verdict == expected, "BPF score vector %u selector %u", scores, sel);
+			}
+			scores++;
+		} else if (kind == 'E') {
+			struct lapis_e13_observation obs = {};
+			struct feat expected = {};
+			int status;
+			if (fscanf(f, "%llu %llu %llu %u %u %u %u %u %u %u %d",
+			           &obs.bytes_clipped, &obs.duration_ns, &obs.baseline_q14, &obs.offered,
+			           &obs.unverified, &obs.structural, &obs.top1, &obs.top8, &obs.l3_rate,
+			           &obs.coverage, &status) != 11) exit(2);
+			read_parity_feat(f, &expected, 16);
+			struct frame frame = {.n = sizeof(obs)};
+			memcpy(frame.b, &obs, sizeof(obs));
+			CHECK(run_prog(e, "t_e13_encode", &frame) == XDP_PASS_ &&
+			      !bpf_map_lookup_elem(e->m_io, &(__u32){0}, &io) &&
+			      io.code == status && !memcmp(&io.ml_input, &expected, sizeof(expected)),
+			      "BPF encoder vector %u", encodings);
+			encodings++;
+		} else {
+			exit(2);
+		}
+	}
+	CHECK(feof(f) && scores && encodings, "read complete format-5 dataset");
+	printf("E13 BPF parity: %u score comparisons, %u encoder vectors\n", scores * 3, encodings);
+	fflush(stdout);
 }
 
 static void t_bundle_parity(const char *vectors)
@@ -1905,15 +2386,19 @@ static void t_bundle_parity(const char *vectors)
 	if (vectors) {
 		FILE *f = fopen(vectors, "r");
 		if (!f) { perror(vectors); exit(2); }
+		int first = fgetc(f);
+		if (first != EOF) ungetc(first, f);
+		if (first == 'S' || first == 'E') {
+			t_format5_vectors(e, f);
+			fclose(f);
+			env_free(e);
+			return;
+		}
 		unsigned count = 0, cls;
 		while (fscanf(f, "%u", &cls) == 1) {
 			struct test_io io = {.ml_class = cls};
 			int expected[3];
-			for (unsigned j = 0; j < ML_INPUTS; j++) {
-				unsigned value;
-				if (fscanf(f, "%u", &value) != 1 || value > 32767) exit(2);
-				io.ml_input.f[j] = value;
-			}
+			read_parity_feat(f, &io.ml_input, ML_INPUTS);
 			if (fscanf(f, "%d %d %d", &expected[0], &expected[1], &expected[2]) != 3) exit(2);
 			for (__u32 sel = 1; sel <= 3; sel++)
 				CHECK(kernel_prediction(e, &io, sel) == expected[sel - 1],
@@ -1929,10 +2414,21 @@ static void t_bundle_parity(const char *vectors)
 int main(int argc, char **argv)
 {
 	OBJ = argc > 1 ? argv[1] : "build/lapis.test.bpf.o";
+	if (sched_getaffinity(0, sizeof(initial_affinity), &initial_affinity)) { perror("sched_getaffinity"); return 2; }
 	cpu_set_t one; CPU_ZERO(&one); CPU_SET(0, &one);
 	if (sched_setaffinity(0, sizeof(one), &one)) { perror("sched_setaffinity"); return 2; }
 	puts("Running LAPIS kernel checks");
 	fflush(stdout);
+	if (argc == 4 && !strcmp(argv[2], "--e13-parity-only")) {
+		t_bundle_parity(argv[3]);
+		printf("%d checks passed, %d failed\n", g_pass, g_fail);
+		return g_fail ? 1 : 0;
+	}
+	if (argc > 2 && !strcmp(argv[2], "--e13-shadow-only")) {
+		t_e13_shadow_window();
+		printf("%d checks passed, %d failed\n", g_pass, g_fail);
+		return g_fail ? 1 : 0;
+	}
 	if (argc > 2 && !strcmp(argv[2], "--bundle-integrity-only")) {
 		t_generation();
 		t_bundle_integrity();
@@ -1945,13 +2441,15 @@ int main(int argc, char **argv)
 		return g_fail ? 1 : 0;
 	}
 	t_timer_rearm();
-	t_generation(); t_bundle_integrity(); t_manual_block(); t_policy_debt(); t_admission(); t_bundle_parity(argc > 2 ? argv[2] : NULL);
-	t_parser(); t_s1(); t_budget(); t_tcp(); t_dns(); t_udp(); t_icmp(); t_arp(); t_block(); t_acl_ports(); t_banks(); t_space_saving_class_isolation(); t_rebal_multi(); t_challenge(); t_contract(); t_security_regress(); t_window_sync(); t_watchdog(); t_flow(); t_dns_query_matching_and_expiry(); t_models();
+	t_generation(); t_bundle_integrity(); t_block_staging_affinity(); t_manual_block(); t_gateway_change(); t_policy_debt(); t_admission();
+	t_bundle_parity(argc > 2 ? argv[2] : NULL);
+	t_parser(); t_s1(); t_budget(); t_tcp(); t_dns(); t_udp(); t_udp_server_admission(); t_icmp(); t_arp(); t_block(); t_acl_ports(); t_banks(); t_space_saving_class_isolation(); t_rebal_multi(); t_challenge(); t_challenge_prefix(); t_contract(); t_security_regress(); t_window_sync(); t_watchdog(); t_flow(); t_dns_query_matching_and_expiry(); t_models(); t_ml_safety_gate();
 #if LAPIS_ENABLE_PROPOSAL
 	t_prop_models();
 #endif
 	t_host_hooks();
 	t_window_evidence();
+	t_e13_shadow_window();
 	t_overload(); t_management(); t_tcp_cps(); t_udp_fragment_admission();
 	printf("%d checks passed, %d failed\n", g_pass, g_fail);
 	return g_fail ? 1 : 0;

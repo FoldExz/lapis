@@ -16,6 +16,7 @@ import time
 import traceback
 import urllib.parse
 from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path
 
 from .daemon_client import (
@@ -57,6 +58,9 @@ from .templates import ASSET_VERSION, STATIC_ASSETS, _APP_HTML, _APP_SHELL_HTML,
 LOGIN_WINDOW = 60
 LOGIN_ATTEMPTS = 10
 LOGIN_PEERS = 256
+SESSION_ROLE_CAP = 64
+DUMMY_SALT = secrets.token_hex(16)
+DUMMY_DIGEST = secrets.token_hex(64)
 MAX_JSON_DEPTH = 32
 
 
@@ -93,8 +97,9 @@ class LapisHandler(http.server.BaseHTTPRequestHandler):
     TAILSCALE_ROLES: dict = {}
     login_attempts = OrderedDict()
     login_lock = threading.Lock()
-    # Each scrypt call uses about 32 MiB. The systemd service has a 64 MiB limit.
-    login_worker = threading.BoundedSemaphore(1)
+    login_inflight = set()
+    # Three scrypt workers use about 96 MiB in the 192 MiB service.
+    login_worker = threading.BoundedSemaphore(3)
     SOCK_PATH: str = LAPIS_SOCK_DEFAULT
     SECURE_COOKIE: bool = False
     GRAFANA_URL: str = ""
@@ -232,7 +237,7 @@ class LapisHandler(http.server.BaseHTTPRequestHandler):
             return float(entry)
         return 0.0
 
-    def _new_session(self, user: str = "", role: str = "operator") -> str:
+    def _new_session(self, user: str = "", role: str = "operator") -> str | None:
         session = secrets.token_urlsafe(32)
         now = time.monotonic()
         norm_role = "observer" if role == "observer" else "operator"
@@ -240,9 +245,12 @@ class LapisHandler(http.server.BaseHTTPRequestHandler):
             for key, entry in list(self.sessions.items()):
                 if self._session_expiry(entry) <= now:
                     del self.sessions[key]
-            self.sessions.pop(self._session_cookie(), None)
-            if len(self.sessions) >= 128:
-                self.sessions.pop(next(iter(self.sessions)))
+            current = self._session_cookie()
+            entry = self.sessions.get(current)
+            if entry and (entry["user"], entry["role"]) == (user, norm_role):
+                del self.sessions[current]
+            if sum(entry["role"] == norm_role for entry in self.sessions.values()) >= SESSION_ROLE_CAP:
+                return None
             self.sessions[session] = {"exp": now + SESSION_SECONDS, "user": user, "role": norm_role}
         return session
 
@@ -310,13 +318,9 @@ class LapisHandler(http.server.BaseHTTPRequestHandler):
 
     def _login_peer(self) -> tuple[str, str]:
         address = ipaddress.ip_address(self.client_address[0])
-        if self.TRUST_TAILSCALE_SERVE and address.is_loopback:
-            identities = self.headers.get_all("Tailscale-User-Login", [])
-            if len(identities) == 1:
-                identity = identities[0].strip()
-                if re.fullmatch(r"[!-~]{1,254}", identity) and "," not in identity:
-                    return "tailscale", identity.lower()
-        return "ip", str(address)
+        login, _ = self._tailscale_identity()
+        peer = str(getattr(address, "ipv4_mapped", None) or address)
+        return (peer, login) if login else ("ip", peer)
 
     def _reserve_login_attempt(self, peer: tuple[str, str]) -> bool:
         now = time.monotonic()
@@ -343,65 +347,59 @@ class LapisHandler(http.server.BaseHTTPRequestHandler):
             if self._observer_token_matches(tok):
                 return True, (ts_user or "observer"), "observer"
             return False, "", ""
-        auth_file = getattr(self, "AUTH_FILE", None)
-        if auth_file:
-            try:
-                with open(auth_file, encoding="utf-8") as stream:
-                    admin = _read_admin(stream)
-            except (OSError, ValueError):
-                return False, "", ""
         username, password = body.get("username"), body.get("password")
         if not isinstance(username, str) or not isinstance(password, str):
             return False, "", ""
         try:
             if len(password.encode("utf-8")) > 1024:
                 return False, "", ""
-            candidates = [admin]
-            if isinstance(admin.get("users"), list):
-                candidates.extend(u for u in admin["users"] if isinstance(u, dict))
-            for account in candidates:
-                acc_user = account.get("username")
-                acc_salt = account.get("salt")
-                acc_hash = account.get("hash")
-                if not (isinstance(acc_user, str) and isinstance(acc_salt, str) and isinstance(acc_hash, str)):
-                    continue
-                digest = password_hash(password, acc_salt)
-                if (hmac.compare_digest(username.encode(), acc_user.encode()) and
-                        hmac.compare_digest(digest, acc_hash)):
-                    acc_role = "observer" if account.get("role") == "observer" else "operator"
-                    if ts_user and ts_role == "observer":
-                        acc_role = "observer"
-                    return True, (ts_user or acc_user), acc_role
-            return False, "", ""
-        except UnicodeError:
+            auth_file = getattr(self, "AUTH_FILE", None)
+            if auth_file:
+                info = os.stat(auth_file)
+                accounts = _cached_accounts(auth_file, info.st_dev, info.st_ino, info.st_ctime_ns)
+            else:
+                accounts = _index_accounts(admin)
+            account = accounts.get(username)
+            digest = password_hash(password, account["salt"] if account else DUMMY_SALT)
+            matched = hmac.compare_digest(digest, account["hash"] if account else DUMMY_DIGEST)
+            if not matched or account is None:
+                return False, "", ""
+            role = "observer" if "observer" in (account.get("role"), ts_role) else "operator"
+            return True, ts_user or username, role
+        except (OSError, ValueError):
             return False, "", ""
 
     def _handle_login(self, body: dict):
-        if not self.login_worker.acquire(blocking=False):
+        peer = self._login_peer()
+        if not self._reserve_login_attempt(peer):
+            self._send_json({"ok": False, "error": "Too many login attempts. Try again in a minute."},
+                            429, [("Retry-After", str(LOGIN_WINDOW))])
+            return
+        with self.login_lock:
+            reserved = peer not in self.login_inflight and self.login_worker.acquire(blocking=False)
+            if reserved:
+                self.login_inflight.add(peer)
+        if not reserved:
             self._send_json({"ok": False, "error": "Login is busy. Try again shortly."},
                             503, [("Retry-After", "1")])
             return
-        login_user = ""
-        login_role = "operator"
         try:
-            allowed = self._reserve_login_attempt(self._login_peer())
-            if allowed:
-                valid, login_user, login_role = self._verify_login(body)
-            else:
-                valid = False
+            valid, login_user, login_role = self._verify_login(body)
         finally:
-            self.login_worker.release()
-        if not allowed:
-            self._send_json({"ok": False, "error": "Too many login attempts. Try again in a minute."},
-                            429, [("Retry-After", str(LOGIN_WINDOW))])
-        elif not valid:
+            with self.login_lock:
+                self.login_inflight.remove(peer)
+                self.login_worker.release()
+        if not valid:
             message = "Invalid username or password" if self.ADMIN else "Invalid access token"
             self._send_json({"ok": False, "error": message}, 401)
-        else:
-            session = self._new_session(user=login_user, role=login_role)
-            self._send_json({"ok": True, "role": login_role, "user": login_user}, extra_headers=[
-                ("Set-Cookie", f"{COOKIE_NAME}={session}; Max-Age={SESSION_SECONDS}; {self._cookie_attrs()}")
-            ])
+            return
+        session = self._new_session(user=login_user, role=login_role)
+        if session is None:
+            self._send_json({"ok": False, "error": "Session quota reached. Close an existing session."}, 429)
+            return
+        self._send_json({"ok": True, "role": login_role, "user": login_user}, extra_headers=[
+            ("Set-Cookie", f"{COOKIE_NAME}={session}; Max-Age={SESSION_SECONDS}; {self._cookie_attrs()}")
+        ])
 
     def _lapis(self, actor: str = "") -> LapisSocket:
         return LapisSocket(self.SOCK_PATH, actor=actor)
@@ -790,7 +788,12 @@ class LapisHandler(http.server.BaseHTTPRequestHandler):
             elif path == "/api/attach":
                 self._post_attach(lapis, body)
             elif path == "/api/detach":
-                self._send_json(lapis.ok("DETACH", include_actor=True))
+                reply = lapis.ok("DETACH", include_actor=True)
+                if reply["data"] == "root privileges required":
+                    reply["error"] = "Detach XDP requires root. Run lapisctl DETACH from a root shell."
+                    self._send_json(reply, 403)
+                else:
+                    self._send_json(reply)
             elif path == "/api/block":
                 self._post_block(lapis, body)
             elif path == "/api/block-preview":
@@ -866,8 +869,9 @@ class LapisHandler(http.server.BaseHTTPRequestHandler):
 
     def _post_set(self, lapis: LapisSocket, body: dict):
         cmd = str(body.get("cmd", "")).strip()
-        if not cmd:
-            self._send_json({"ok": False, "error": "cmd required"}, 400)
+        generation = body.get("generation")
+        if not cmd or not self._valid_generation(generation):
+            self._send_json({"ok": False, "error": "Provide a command and the current draft generation."}, 400)
             return
         if any(ch in cmd for ch in "\r\n\0|"):
             self._send_json({"ok": False, "error": "Invalid character in command"}, 400)
@@ -875,7 +879,10 @@ class LapisHandler(http.server.BaseHTTPRequestHandler):
         if not re.fullmatch(r"(SET|GET) [ -~]+", cmd) or len(cmd.encode("utf-8")) >= CONTROL_LINE_BYTES:
             self._send_json({"ok": False, "error": "Only bounded SET/GET commands allowed via /api/set"}, 400)
             return
-        self._send_json(lapis.ok(cmd, include_actor=cmd.startswith("SET ")))
+        if cmd.startswith("SET "):
+            self._post_stage(lapis, {"generation": generation, "commands": [cmd]})
+        else:
+            self._send_json(lapis.ok(cmd))
 
     def _post_attach(self, lapis: LapisSocket, body: dict):
         out = str(body.get("out", "")).strip()
@@ -1099,6 +1106,19 @@ def _read_admin(stream):
     return admin
 
 
+def _index_accounts(admin):
+    accounts = {}
+    for entry in [admin, *admin.get("users", [])]:
+        accounts.setdefault(entry["username"], entry)
+    return accounts
+
+
+@lru_cache(maxsize=4)
+def _cached_accounts(path, device, inode, changed_ns):
+    with open(path, encoding="utf-8") as stream:
+        return _index_accounts(_read_admin(stream))
+
+
 def main():
     parser = argparse.ArgumentParser(description="LAPIS WebUI")
     parser.add_argument("--bind", default=BIND_DEFAULT, help="Loopback or Tailscale IPv4 address (default: %(default)s)")
@@ -1108,7 +1128,7 @@ def main():
     parser.add_argument("--token-file", help=argparse.SUPPRESS)
     parser.add_argument("--secure-cookie", action="store_true", help="Require HTTPS at the local reverse proxy")
     parser.add_argument("--trust-tailscale-serve", action="store_true",
-                        help="Use Tailscale Serve identity for login throttling on a loopback HTTPS backend")
+                        help="Use Tailscale Serve identity and roles on a trusted loopback HTTPS backend")
     parser.add_argument("--grafana-url", default=os.environ.get("LAPIS_GRAFANA_URL", ""),
                         help="Optional external Grafana dashboard URL for History (also LAPIS_GRAFANA_URL)")
     parser.add_argument("--telemetry-log", default=os.environ.get("LAPIS_TELEMETRY_LOG", ""),

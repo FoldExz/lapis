@@ -1,0 +1,39 @@
+[Unit]
+Description=LAPIS Prometheus exporter
+After=lapisd.service
+
+[Service]
+Type=simple
+# The daemon's event log is owned by root with mode 0600.
+User=root
+Group=root
+Environment="LAPIS_EXPORTER_ARGS="
+EnvironmentFile=-/etc/lapis/lapis-exporter.env
+ExecStart=/usr/bin/python3 /usr/local/share/lapis/lapis_exporter.py --jsonl /var/log/lapis/lapis.jsonl --state-file /var/lib/lapis-exporter/tail.json $LAPIS_EXPORTER_ARGS
+StateDirectory=lapis-exporter
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=5
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+InaccessiblePaths=-/etc/lapis -/var/lib/lapis -/run/lapis -/sys/fs/bpf/lapis
+InaccessiblePaths=-/var/log/lapis/lapisd.audit -/var/log/lapis/lapisd.audit.lapis-1 -/var/log/lapis/lapisd.audit.lapis-2 -/var/log/lapis/lapisd.audit.lapis-3 -/var/log/lapis/lapisd.audit.lapis-4
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+LockPersonality=yes
+TasksMax=24
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

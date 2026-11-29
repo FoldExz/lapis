@@ -14,6 +14,7 @@
 #define LAPIS_TIMER_H
 #include "pktpath.h"
 #include "ln_tab.h"
+#include "lapis_e13.h"
 static __always_inline int run_pc_q14(const struct lapis_q14_mlp *m, const struct feat *enc, __u32 format);
 #if LAPIS_ENABLE_PROPOSAL
 struct lapis_prop_features;
@@ -79,6 +80,7 @@ static long win_scan_cb(__u32 cpu, void *vctx)
 		sc->busy = 1;
 		return 1;
 	}
+	L_BARRIER(w->active[b]);
 	if (!sc->check_gen) return 0;
 	struct bank_tag *tg = bpf_map_lookup_percpu_elem(&btag, &z, cpu);
 	if (!tg || L_READ_ONCE(tg->ep[b]) != sc->ep) return 0;
@@ -109,10 +111,21 @@ static __noinline int ph_rotate(struct tstate *ts, const struct lapis_cfg *c, __
 	ts->ws_old = cur_ws;
 	ts->we_old = now;
 	ts->dt_ns = now > cur_ws ? now - cur_ws : 0;
-	__sync_fetch_and_add(&e->seq, 1);
+	struct e13_timer_state *shadow = bpf_map_lookup_elem(&e13_timer, &z);
+	__u64 *loss = bpf_map_lookup_elem(&e13_loss, &z);
+	if (shadow && loss) {
+		__u64 count = L_READ_ONCE(*loss);
+		shadow->retired_loss = count;
+		shadow->window_complete = shadow->started && shadow->tracked_epoch == cur_ep &&
+		                          shadow->start_loss == count;
+		shadow->start_loss = count;
+		shadow->tracked_epoch = cur_ep + 1;
+		shadow->started = 1;
+	}
+	L_RMW_ADD(e->seq, 1);
 	L_WRITE_ONCE(e->ws_ns, now);
-	__sync_fetch_and_add(&e->epoch, 1);
-	__sync_fetch_and_add(&e->seq, 1);
+	L_RMW_ADD(e->epoch, 1);
+	L_RMW_ADD(e->seq, 1);
 
 	return 0;
 }
@@ -356,11 +369,13 @@ static long prepare_bank_cb(__u32 cpu, void *opaque)
 	__u32 zero = 0, bank = ctx->bank & 1;
 	struct win_cpu_s *win = bpf_map_lookup_percpu_elem(&win_cpu, &zero, cpu);
 	struct bank_tag *tag = bpf_map_lookup_percpu_elem(&btag, &zero, cpu);
-	if (!win || !tag || L_READ_ONCE(win->active[bank])) return 0;
+	/* CPUs without traffic in this window can lazily initialize the bank. */
+	if (!win || !tag || L_READ_ONCE(tag->ep[bank]) != ctx->ep ||
+	    L_READ_ONCE(win->active[bank])) return 0;
 	bank_zero(bank, cpu);
 	L_WRITE_ONCE(win->bank_gen[bank], 0);
 	L_WRITE_ONCE(win->mixed[bank], 0);
-	L_BARRIER();
+	L_BARRIER(tag->ep[bank]);
 	L_WRITE_ONCE(tag->ep[bank], ctx->ep + 2);
 	return 0;
 }
@@ -400,12 +415,47 @@ __noinline __u32 tclamp(__u64 v, __u32 hi) { return v > hi ? hi : (__u32)v; }
 static __always_inline __s32 rx_hi(__s32 t, int relax) { return (relax && t > 0) ? (__s32)((__u32)t / 2) : t; }
 static __always_inline __s32 rx_lo(__s32 t, int relax) { return (relax && t >= 0) ? t + (__s32)((__u32)(1000 - t) / 2) : t; }
 
+#define ML_GATE_CAP_UNVR_PM   150U   /* <= 15% unverified (>= 85% verified, incl. 90% QUIC) -> cap M_SUSPECT */
+#define ML_GATE_SAFE_POOL_PM  600U   /* L3 unverified pool < 60% -> no pool exhaustion */
+#define ML_GATE_SAFE_VS_PM    700U   /* verification success >= 70% */
+#define ML_GATE_DNS_VS_PM     800U   /* DNS RFC 5452 match >= 80% */
+#define ML_GATE_MIN_DWELL       3U   /* minimum epochs in current mode to suppress boundary flapping */
+
+static __always_inline int l4_pressure(const struct cagg *a)
+{
+	/* An isolated drop or a small RSS imbalance is not aggregate pressure. */
+	return a->l4hit >= 2 && a->l4hit * 100 >= a->off_pkts;
+}
+
+static __always_inline int sampled_calm(const struct tstate *ts, const struct cagg *a)
+{
+	return ts->sketch_factor > 1 && a->raw[F_UNVR] <= ML_GATE_CAP_UNVR_PM &&
+	       a->raw[F_POOL] < ML_GATE_SAFE_POOL_PM && !l4_pressure(a);
+}
+
+/* Mode ceiling for legacy E13. These counters include legacy admission
+ * observations and are only used by the controller. */
+__noinline __u32 ml_safety_cap(struct cagg *a, __u32 floor_pps, __u32 l3_rate, __u32 k)
+{
+	if (!a || k >= C_N) return M_NORMAL;
+	__u64 pps = a->raw[F_PPS];
+	__u32 unvr = (__u32)a->raw[F_UNVR];
+	__u32 pool = (__u32)a->raw[F_POOL];
+	__u32 vs = (__u32)a->raw[F_VS];
+	__u32 vs_min = (k == C_DNS) ? ML_GATE_DNS_VS_PM : ML_GATE_SAFE_VS_PM;
+	int no_exhaustion = (!l3_rate || pool < ML_GATE_SAFE_POOL_PM) && !l4_pressure(a);
+	return lapis_e13_cap(pps, floor_pps, unvr, vs, vs_min, no_exhaustion);
+}
+
 static __noinline __u32 rule_level(const struct lapis_cfg *c, struct tstate *ts, __u32 cls, __u32 relax)
 {
 	if (!c || !ts || cls >= C_N) return 0;
 	const struct cagg *a = &ts->c[cls];
 	__u64 pps = a->raw[F_PPS];
 	__u32 ratio = (__u32)a->raw[F_BASE], vs = (__u32)a->raw[F_VS], pool = (__u32)a->raw[F_POOL];
+	/* A sampled, largely verified increase with spare capacity can establish
+	 * a new baseline. The old baseline alone cannot keep that class in ATTACK. */
+	if (sampled_calm(ts, a)) ratio = 0;
 	const struct rule_cfg *r = &c->rule[cls];
 	__u32 fl = relax ? c->floor_pps[cls] / 2 : c->floor_pps[cls];
 	__s32 ar = rx_hi(r->atk_ratio_pm, relax), sr = rx_hi(r->sus_ratio_pm, relax);
@@ -449,7 +499,7 @@ __noinline __u32 f_burst(struct cagg *a)
 }
 
 /* Per-class E13 evidence features: raw counters for telemetry, encoded u16 vector for models. */
-static __noinline int feat_calc(struct tstate *ts, const struct lapis_cfg *c, __u32 k, __u32 ablated)
+static __noinline int feat_calc(struct tstate *ts, const struct lapis_cfg *c, __u32 k, __u32 format)
 {
 	if (!ts || !c || k >= C_N) return -1;
 	struct mode_s *ms = mode_get(ts->policy_slot, k);
@@ -486,9 +536,13 @@ static __noinline int feat_calc(struct tstate *ts, const struct lapis_cfg *c, __
 	e->f[F_BASE] = q_log2(ratio);
 	e->f[F_POOL] = q_log2(pool);
 	a->raw[F_DROP] = off ? tclamp((__u64)a->drops * 1000 / off, 32767) : 0;
-	a->raw[F_SZMODE] = e->f[F_SZMODE] = ablated ? 0 : f_szmode(a);
-	a->raw[F_BURST] = e->f[F_BURST] = ablated ? 0 : f_burst(a);
+	a->raw[F_SZMODE] = e->f[F_SZMODE] = format & ML_E13_ABLATED ? 0 : f_szmode(a);
+	a->raw[F_BURST] = e->f[F_BURST] = format & ML_E13_ABLATED ? 0 : f_burst(a);
 	e->f[F_DROP] = e->f[14] = e->f[15] = 0;
+	if (format == ML_E13_FORMAT5) {
+		*e = (struct feat){};
+		e->f[14] = ML_E13_FORMAT5;
+	}
 	return 0;
 }
 
@@ -502,7 +556,7 @@ static __noinline void emit_window(struct tstate *ts, const struct lapis_cfg *c,
 	ev->epoch = ts->ep_old; ev->start_ns = ts->ws_old; ev->end_ns = ts->we_old;
 	for (int i = 0; i < NFEAT; i++) ev->raw[i] = a->raw[i];
 	for (int i = 0; i < 16; i++) ev->enc[i] = a->enc.f[i];
-	ev->enc[14] = ML_E13_P2; /* telemetry encoding version, outside the model input */
+	ev->enc[14] = a->enc.f[14] ? a->enc.f[14] : ML_E13_P2;
 	ev->off_pkts = a->off_pkts; ev->off_unver = a->off_unver; ev->drops = a->drops;
 	ev->off_ver = a->off_ver; ev->pass_ver = a->pass_ver;
 	ev->hs_ack_matched = a->hs_ack_matched; ev->hs_ack_admitted = k == C_TCP ? a->ok_ : 0;
@@ -542,13 +596,13 @@ static __noinline int mode_step(struct tstate *ts, const struct lapis_cfg *c, __
 		if (stay >= prev) ms->stable = 0;                         /* exit thresholds not yet met */
 		else if (++ms->stable >= 5) { ms->mode = prev - 1; ms->stable = 0; ms->since_epoch = ts->ep_old; }   /* hysteresis exit after 5 calm windows */
 	} else ms->stable = 0;
-	if (pps >= c->floor_pps[k] && ((c->l3_rate[k] && pool >= 950) || a->l4hit)) {
+	if (pps >= c->floor_pps[k] && ((c->l3_rate[k] && pool >= 950) || l4_pressure(a))) {
 		if (ms->mode != M_ATTACK) ms->since_epoch = ts->ep_old;
 		ms->mode = M_ATTACK;
 		ms->stable = 0;
 	}
 	if (prev == M_NORMAL && ms->mode == M_NORMAL && !raw &&
-	    a->raw[F_UNVR] < 600 && ts->sketch_factor <= 1) {
+	    a->raw[F_UNVR] < 600 && (ts->sketch_factor <= 1 || sampled_calm(ts, a))) {
 		if (pps >= ms->baseline_pps) ms->baseline_pps += (pps - ms->baseline_pps) / 8;     /* EWMA alpha 1/8 */
 		else ms->baseline_pps -= (ms->baseline_pps - pps) / 8;
 		if (ms->ncold < 1000) ms->ncold++;
@@ -574,20 +628,19 @@ static __always_inline int predict_class(const struct lapis_ml_bank *ml, __u32 k
 	return score;
 }
 
-static __noinline int decide_class(struct tstate *ts, const struct lapis_gen_bundle *b, __u32 k, __u64 now)
+static __noinline int decide_class_mode(struct tstate *ts, const struct lapis_gen_bundle *b, __u32 k, __u64 now)
 {
 	if (!ts || !b || k >= C_N) return -1;
 	const struct lapis_cfg *c = &b->cfg;
-	__u32 format = b->ml.per_class[k].dt.reserved;
-	if (feat_calc(ts, c, k, format & ML_E13_ABLATED)) return -1;
 	struct mode_s *ms = mode_get(ts->policy_slot, k);
 	if (!ms) return -1;
 	asm volatile("" : "+r"(k));
 	if (k >= C_N) return -1;
 	struct cagg *a = &ts->c[k];
 	__u32 prev = ms->mode, sel = c->model_sel[k], raw, stay;
-	if (sel > LAPIS_MODEL_MAX) sel = 0;
-	if (!ts->valid) sel = 0;
+	if (sel > LAPIS_MODEL_MAX || !ts->valid ||
+	    (!LAPIS_ENABLE_PROPOSAL && (c->flags & F_ENFORCE))) sel = 0;
+	if (b->ml.per_class[k].dt.reserved == ML_E13_FORMAT5 && sel <= 3) sel = 0;
 	int pred = -1;
 #if LAPIS_ENABLE_PROPOSAL
 	if (sel >= 4) {                                        /* proposal: one window-wide verdict, mapped to this class */
@@ -596,9 +649,43 @@ static __noinline int decide_class(struct tstate *ts, const struct lapis_gen_bun
 #endif
 	if (sel) pred = predict_class(&b->ml, k, sel, a);
 	if (pred >= 0) {
-		raw = pred >= 650 ? M_ATTACK : pred >= 450 ? M_SUSPECT : M_NORMAL;
-		stay = pred >= 500 ? M_ATTACK : pred >= 350 ? M_SUSPECT : M_NORMAL;
-		if (ts->sketch_factor > 1 || ts->prev_sampled || ts->prev_hll_invalid) {
+		raw = lapis_e13_level(pred, 0);
+		stay = lapis_e13_level(pred, 1);
+		int sampled = ts->sketch_factor > 1 || ts->prev_sampled || ts->prev_hll_invalid;
+		if (sel <= 3) {
+			__u32 cap = ml_safety_cap(a, c->floor_pps[k], c->l3_rate[k], k);
+			__u32 dwell = (ms->since_epoch && ts->ep_old >= ms->since_epoch)
+				? (ts->ep_old - ms->since_epoch) : ML_GATE_MIN_DWELL;
+			__u32 vs_min = (k == C_DNS) ? ML_GATE_DNS_VS_PM : ML_GATE_SAFE_VS_PM;
+			__u32 corroboration = 0;
+			if (sampled || (raw == M_ATTACK && cap == M_ATTACK) ||
+			    (prev == M_NORMAL && raw == M_SUSPECT && dwell < ML_GATE_MIN_DWELL))
+				corroboration = rule_level(c, ts, k, 0);
+			if (sampled) {
+				/* Sampled source evidence can raise suspicion. Escalation requires
+				 * corroboration from rules that use complete offered counters. */
+				if (raw == M_ATTACK && corroboration < M_ATTACK) raw = M_SUSPECT;
+				if (corroboration > raw) raw = corroboration;
+				stay = rule_level(c, ts, k, 1);
+			} else if (raw == M_ATTACK && cap == M_ATTACK && corroboration < M_SUSPECT) {
+				int pressure = (c->l3_rate[k] && a->raw[F_POOL] >= ML_GATE_SAFE_POOL_PM) ||
+					a->raw[F_VS] < vs_min || l4_pressure(a);
+				if (!pressure) raw = M_SUSPECT;
+			}
+			if (raw > cap) raw = cap;
+			if (stay > cap) stay = cap;
+			if (prev == M_NORMAL && raw == M_SUSPECT && dwell < ML_GATE_MIN_DWELL &&
+			    corroboration < M_SUSPECT) {
+				raw = M_NORMAL;
+			} else if (prev > M_NORMAL && cap >= prev) {
+				if (dwell < ML_GATE_MIN_DWELL && stay < prev) {
+					stay = prev;
+				} else if (!sampled && prev == M_ATTACK && stay < M_ATTACK &&
+				           rule_level(c, ts, k, 1) >= M_ATTACK) {
+					stay = M_ATTACK;
+				}
+			}
+		} else if (sampled) {
 			/* Sampled source evidence can raise suspicion. Escalation requires
 			 * corroboration from rules that use complete offered counters. */
 			__u32 corroboration = rule_level(c, ts, k, 0);
@@ -626,6 +713,125 @@ static __noinline int decide_class(struct tstate *ts, const struct lapis_gen_bun
 		} else ts->ev_drops++;
 	}
 	return 0;
+}
+
+struct e13_merge_ctx {
+	struct e13_counts *merged;
+	__u64 start_ns;
+	__u32 key, epoch;
+};
+
+static long e13_merge_cpu(__u32 cpu, void *opaque)
+{
+	struct e13_merge_ctx *ctx = opaque;
+	struct e13_counts *dst = ctx->merged;
+	const struct e13_counts *src = bpf_map_lookup_percpu_elem(&e13_offered, &ctx->key, cpu);
+	if (!src || !src->offered || src->epoch != ctx->epoch || src->start_ns != ctx->start_ns)
+		return 0;
+	if (src->incomplete) goto incomplete;
+	dst->offered += src->offered;
+	dst->structural += src->structural;
+	dst->bytes_clipped += src->bytes_clipped;
+#pragma clang loop unroll(disable)
+	for (__u32 i = 0; i < E13_SOURCES; i++) {
+		const struct e13_source *s = &src->src[i];
+		if (!s->count) break;
+		if (!e13_source_add(dst, s->id, s->count)) goto incomplete;
+	}
+	return 0;
+incomplete:
+	dst->incomplete = 1;
+	return 1;
+}
+
+static __noinline void e13_top(const struct e13_counts *v, struct lapis_e13_observation *o)
+{
+	/* Insert each exact count into a running descending top eight. */
+	__u32 top[8] = {};
+#pragma clang loop unroll(disable)
+	for (__u32 i = 0; i < E13_SOURCES; i++) {
+		__u32 count = v->src[i].count;
+		if (!count) break;
+#pragma unroll
+		for (__u32 j = 0; j < 8; j++) {
+			__s64 mask = (__s64)top[j] - count;
+#ifdef __bpf__
+			asm volatile("%0 s>>= 63" : "+r"(mask));
+#else
+			mask >>= 63;
+#endif
+			__u32 swap = (top[j] ^ count) & (__u32)mask;
+			top[j] ^= swap;
+			count ^= swap;
+		}
+	}
+	o->top1 = top[0];
+	o->top8 = top[0] + top[1] + top[2] + top[3] + top[4] + top[5] + top[6] + top[7];
+}
+
+static __noinline void e13_shadow(struct tstate *ts, const struct lapis_gen_bundle *b, __u32 k)
+{
+	const __u32 zero = 0;
+	if (!ts || !b || k >= C_N) return;
+	struct e13_timer_state *s = bpf_map_lookup_elem(&e13_timer, &zero);
+	const __u64 *loss = bpf_map_lookup_elem(&e13_loss, &zero);
+	if (!s || !loss) return;
+	struct e13_history *h = &s->history[k];
+	const struct lapis_cfg *c = &b->cfg;
+	if (h->gen != b->gen_id || h->epoch + 1 != ts->ep_old)
+		h->windows = 0;
+	h->epoch = ts->ep_old;
+	h->gen = b->gen_id;
+	struct cagg *a = &ts->c[k];
+	if (!ts->valid || !s->window_complete || s->tracked_epoch != ts->ep_old + 1 ||
+	    s->retired_loss != L_READ_ONCE(*loss) || a->off_pkts > 0xffffffffU || !c->l3_rate[k]) {
+		h->windows = 0;
+		return;
+	}
+
+	struct e13_counts *v = &s->merged;
+	__builtin_memset(v, 0, sizeof(*v));
+	if (a->off_pkts) {
+		struct e13_merge_ctx ctx = {
+			.merged = v, .start_ns = ts->ws_old, .key = (ts->ep_old & 1) * C_N + k,
+			.epoch = ts->ep_old,
+		};
+		bpf_loop(ncpu_of(c), e13_merge_cpu, &ctx, 0);
+	}
+	if (v->incomplete || v->offered != a->off_pkts) {
+		h->windows = 0;
+		return;
+	}
+	const __u64 current_q14 = v->offered << 14;
+	if (h->windows >= 31 && v->offered >= 128 && c->model_sel[k] <= 3) {
+		struct lapis_e13_observation obs = {
+			.offered = v->offered, .structural = v->structural, .bytes_clipped = v->bytes_clipped,
+			.duration_ns = ts->dt_ns, .baseline_q14 = h->baseline_q14,
+			.l3_rate = c->l3_rate[k], .coverage = E13_COMPLETE,
+		};
+		e13_top(v, &obs);
+		int encoded = lapis_e13_encode(&a->enc, &obs);
+		a->enc.f[14] = ML_E13_FORMAT5;
+		if (!encoded) {
+			__u32 sel = c->model_sel[k];
+			int score = lapis_ml_predict(&b->ml, k, sel ? sel : 3, &a->enc);
+			if (score >= 0) a->enc.f[15] = score + 1;
+		}
+	}
+	h->baseline_q14 = h->windows ? (7 * h->baseline_q14 + current_q14) / 8 : current_q14;
+	if (h->windows < 31) h->windows++;
+}
+
+/* Extract features and select a mode in sibling calls so their stack frames
+ * are never live together in the decision callback. */
+static __always_inline int decide_class(struct tstate *ts, const struct lapis_gen_bundle *b,
+                                        __u32 k, __u64 now)
+{
+	if (!ts || !b || k >= C_N) return -1;
+	__u32 format = b->ml.per_class[k].dt.reserved;
+	if (feat_calc(ts, &b->cfg, k, format)) return -1;
+	if (format == ML_E13_FORMAT5) e13_shadow(ts, b, k);
+	return decide_class_mode(ts, b, k, now);
 }
 
 struct decide_ctx {
@@ -690,7 +896,7 @@ static __noinline int block_key(const struct lapis_cfg *c, __u64 id, __u32 cls, 
 		if (is_gateway_mac(c, id)) return 0;
 		struct arp_ent *ae = bpf_map_lookup_elem(&arp_mac, &id);
 		if (ae && now < ae->known_until) return 0;
-	}
+	} else if (c->gateway_ip && id == c->gateway_ip) return 0;
 	struct skey key = { .id = id, .cls = cls };
 	struct tstate *ts = ts_get();
 	if (!ts) return 0;
@@ -733,7 +939,7 @@ static __noinline int block_key(const struct lapis_cfg *c, __u64 id, __u32 cls, 
 			L_WRITE_ONCE(be->last_ns, n.last_ns);
 			L_WRITE_ONCE(be->created_gen_id, n.created_gen_id);
 		}
-		L_BARRIER();
+		L_BARRIER(be->exp_ns);
 		L_WRITE_ONCE(be->exp_ns, n.exp_ns);
 	} else if (bpf_map_update_elem(blocks, &key, &n, BPF_NOEXIST)) {
 		cnt_why(cls, W_FAILOPEN_FULL);
@@ -834,12 +1040,12 @@ static __always_inline void set_slice_limit(struct slice *s, const struct gcra_p
 {
 	struct slice tmp;
 	slice_calc(&tmp, g, share, SHARE_ONE);
-	__sync_fetch_and_add(&s->seq, 1);
+	L_RMW_ADD(s->seq, 1);
 	L_WRITE_ONCE(s->T_ns, tmp.T_ns);
 	L_WRITE_ONCE(s->tau_ns, tmp.tau_ns);
 	L_WRITE_ONCE(s->unlimited, tmp.unlimited);
 	L_WRITE_ONCE(s->gen_id, gen_id);
-	__sync_fetch_and_add(&s->seq, 1); /* Preserve the meter's GCRA timestamp. */
+	L_RMW_ADD(s->seq, 1); /* Preserve the meter's GCRA timestamp. */
 }
 
 static long write_slice(__u32 cpu, void *opaque)

@@ -15,9 +15,9 @@
  * Override with --control-socket, --config, --audit when running outside the service. */
 #define LAPIS_CTL_DEFAULT_SOCKET "/run/lapis/lapisd.sock"
 #if defined(LAPIS_ENABLE_PROPOSAL) && !LAPIS_ENABLE_PROPOSAL
-#define LAPIS_CTL_DEFAULT_CONFIG "/run/lapis/lapisd-production.conf"
+#define LAPIS_CTL_DEFAULT_CONFIG "/run/lapis/lapisd-production" LAPIS_CONFIG_ABI_SUFFIX ".conf"
 #else
-#define LAPIS_CTL_DEFAULT_CONFIG "/run/lapis/lapisd.conf"
+#define LAPIS_CTL_DEFAULT_CONFIG "/run/lapis/lapisd" LAPIS_CONFIG_ABI_SUFFIX ".conf"
 #endif
 #define LAPIS_CTL_DEFAULT_AUDIT  "/run/lapis/lapisd.audit"
 

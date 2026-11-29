@@ -15,7 +15,7 @@ static __always_inline void tx_publish(struct lapis_tx_ctrl *tx)
 {
 	__u32 expired = tx->state == TX_EXPIRED;
 	__u32 slot = expired ? tx->fallback_slot : tx->cur_slot;
-	L_BARRIER();
+	L_BARRIER(tx->route);
 	L_WRITE_ONCE(tx->route, lapis_tx_route(tx->active_gen_id, slot, tx->state, tx->first_attach));
 }
 
@@ -50,8 +50,10 @@ static __always_inline const struct lapis_gen_bundle *bundle_select(__u64 now, s
 	for (__u32 retry = 0; retry < 3; retry++) {
 		state = (route >> 2) & 3;
 		if (!state || state == TX_CONFIRMED) break;
+		L_BARRIER(tx->route);
 		__u64 deadline = L_READ_ONCE(tx->deadline_boot_ns);
 		fallback = state == TX_EXPIRED ? L_READ_ONCE(tx->fallback_gen_id) : 0;
+		L_BARRIER(tx->route);
 		__u64 check = L_READ_ONCE(tx->route);
 		if (route != check) {
 			route = check;
@@ -94,7 +96,10 @@ static __always_inline int admin_tx(__u32 cmd, const struct lapis_admin_tx *req,
 	if (cmd == ADMIN_ARM_TX) {
 		const struct lapis_gen_bundle *b = bundle_lookup(req->slot);
 		__u32 slot = req->slot;
-		if (!b || !bpf_map_lookup_elem(&blocked, &slot) || !bpf_map_lookup_elem(&proof_bud, &slot) ||
+		if (!b || !bpf_map_lookup_elem(&blocked, &slot) ||
+#if LAPIS_COMPAT_PROOF_MAP
+		    !bpf_map_lookup_elem(&proof_bud, &slot) ||
+#endif
 		    !req->tx_id || !req->gen_id || req->gen_id > LAPIS_GEN_MAX ||
 		    b->gen_id != req->gen_id || b->schema_hash != LAPIS_SCHEMA_HASH ||
 		    b->cfg.abi != LAPIS_ABI || req->first_attach > 1 ||

@@ -26,6 +26,12 @@ __attribute__((preserve_access_index))
 #define HS_CANCEL_BIT (1ULL << 61)
 #define HS_TRANSIENT (HS_BUSY_BIT | HS_CANCEL_BIT)
 
+/* UDP timestamps retain their ABI 10 storage. Round down by at most 3 ns
+ * and use the low bits for the alternating ingress/egress observations. */
+enum { UDP_FIRST, UDP_REPLIED, UDP_SECOND, UDP_SEEN };
+#define UDP_PHASE_MASK 3ULL
+#define UDP_DEADLINE_MASK (~(HS_ACTIVE_BIT | UDP_PHASE_MASK))
+
 enum { DIR_FWD = 0, DIR_REV = 1 };
 enum { WINDOW_UNPINNED = 2 };
 enum { SP_NONE = 0, SP_DONE, SP_ICMPERR, SP_ARP, SP_IPV6 };
@@ -107,11 +113,11 @@ static __noinline int slice_ok(const struct pctx *x, const struct lapis_cfg *c, 
 	for (int tries = 0; tries < 3; tries++) {
 		__u32 seq = L_READ_ONCE(s->seq);
 		if (seq & 1) continue;
-		L_BARRIER();
+		L_BARRIER(s->seq);
 		__u32 unlimited = L_READ_ONCE(s->unlimited);
 		__u64 T = L_READ_ONCE(s->T_ns), tau = L_READ_ONCE(s->tau_ns);
 		__u64 gen = L_READ_ONCE(s->gen_id);
-		L_BARRIER();
+		L_BARRIER(s->seq);
 		if (seq != L_READ_ONCE(s->seq)) continue;
 		if (x->gen_id != gen) return 0;
 		if (unlimited) return 1;
@@ -501,7 +507,8 @@ static __always_inline int dynamic_blocks_active(__u64 now)
 
 static __noinline int ingress_blocked(const struct lapis_cfg *c, const struct pkt *p, __u64 now, int dynamic)
 {
-	if (p->is_arp || (!dynamic && !c->acl_count))
+	if (p->is_arp || (!dynamic && !c->acl_count) ||
+	    (c->gateway_ip && (p->src == c->gateway_ip || p->dst == c->gateway_ip)))
 		return 0;
 	struct port_block_key key = { .dst = p->dst, .dport = p->dport, .proto = p->proto };
 	if (p->proto == BLOCK_ICMP_ECHO)
@@ -530,8 +537,8 @@ static __noinline int proof_budget(const struct pctx *x, const struct lapis_cfg 
 	/* The fixed table retains debt when grants expire, rotate, or are evicted.
 	 * SYN and established traffic use the same source slot. */
 	__u32 i = x->policy_slot * LAPIS_VER_BUD +
-	          (idx_src(x->key.id, x->cls, c->seed, 50) & (LAPIS_VER_BUD - 1));
-	__u64 *tat = bpf_map_lookup_elem(&ver_bud, &i);
+	          (idx_src(x->key.id, x->cls, c->seed, LAPIS_VER_BUD_SHIFT) & (LAPIS_VER_BUD - 1));
+	__u64 *tat = lapis_meter_tat(bpf_map_lookup_elem(&ver_bud, &i));
 	if (!tat) return 0;
 	return gres(gcra_cas(tat, x->now, limit->T_ns, limit->tau_ns), 1, x->cls);
 }
@@ -541,13 +548,13 @@ static __always_inline __u64 blocked_expiry(void *map, const struct skey *key, c
 	struct blocked_ent *be = bpf_map_lookup_elem(map, key);
 	if (!be) return 0;
 	__u64 gen = L_READ_ONCE(be->created_gen_id);
+	L_BARRIER(be->exp_ns);
 	__u64 exp = L_READ_ONCE(be->exp_ns);
+	L_BARRIER(be->exp_ns);
 	if (gen != L_READ_ONCE(be->created_gen_id) || (x->rejected_gen && gen == x->rejected_gen))
 		return 0;
 	return exp;
 }
-
-static __noinline int g_udp(struct pctx *x, const struct lapis_cfg *c);
 
 static __noinline int pk_s2(struct pctx *x, const struct lapis_cfg *c)
 {
@@ -556,28 +563,24 @@ static __noinline int pk_s2(struct pctx *x, const struct lapis_cfg *c)
 	__u64 now = x->now;
 	__u32 k = x->cls;
 	if (k >= C_N) return 0;
-	struct pc_bank *pb = pcb_get(x->bank);
 	x->key.cls = k;
 	x->key.id = k == C_ARP ? mac64(p->smac) : (__u64)p->src;
 	int dynamic = !p->is_arp && dynamic_blocks_active(now);
-	if (p->dst != c->gateway_ip && ingress_blocked(c, p, now, dynamic)) {
-		if (pb) pb->off_unver[k]++;
+	if (ingress_blocked(c, p, now, dynamic))
 		return W_DROP_BLOCKED;
-	}
 	/* The fragment budget class does not change an operator's protocol match.
 	 * The parser supplies a UDP source port only in the first fragment. */
 	__u32 manual_class = p->is_frag ? (__u32)classify_ipv4_l4(p, x->dir) : k;
 	if (dynamic && manual_class >= C_ICMP && p->src != c->protected_ip && p->src != c->gateway_ip) {
 		const struct manual_block *manual = bpf_map_lookup_elem(&manual_blocks, &p->src);
-		if (manual && now < manual->expires[manual_class - C_ICMP]) {
-			if (pb) pb->off_unver[k]++;
+		if (manual && now < manual->expires[manual_class - C_ICMP])
 			return W_DROP_BLOCKED;
-		}
 	}
 	if (k == C_ARP && is_gateway_mac(c, x->key.id)) {
 		x->ver = 1;
 		return 0;
 	}
+	if (!p->is_arp && c->gateway_ip && p->src == c->gateway_ip) return 0;
 	__u32 slot = x->policy_slot;
 	void *blocks = bpf_map_lookup_elem(&blocked, &slot);
 	__u64 exp = blocks ? blocked_expiry(blocks, &x->key, x) : 0;
@@ -604,10 +607,6 @@ static __noinline int pk_s2(struct pctx *x, const struct lapis_cfg *c)
 					return 0;
 				}
 			}
-			if (k == C_UDP && !p->is_frag && !g_udp(x, c) && x->udp_server && x->ver)
-				return 0;
-			/* Count before dropping to preserve pre-action off_unver invariance. */
-			if (pb) pb->off_unver[k]++;
 			return W_DROP_BLOCKED;
 		}
 		if (exp && now < exp + (__u64)c->probation_s * L_NS) x->prob = 1;
@@ -637,24 +636,61 @@ static __noinline int pk_s2(struct pctx *x, const struct lapis_cfg *c)
 		struct flow_ent *fe = bpf_map_lookup_elem(&tcp_flow, &fk);
 		if (fe && flow_live(L_READ_ONCE(fe->exp_ns), now)) { x->ver = 1; x->ver_ent = 0; x->flow = 1; }
 	}
-	if (!x->ver) {
-		if (pb) pb->off_unver[k]++;
-		if (!x->skip_sketch) ss_update(x->bank, k, x->key.id, c->seed);
-	}
 	return 0;
+}
+
+static __always_inline void refresh_expiry(__u64 *current, __u64 expiry)
+{
+#pragma unroll
+	for (unsigned i = 0; i < 3; i++) {
+		__u64 old = L_READ_ONCE(*current);
+		if (old >= expiry || __sync_val_compare_and_swap(current, old, expiry) == old) return;
+	}
+}
+
+static __always_inline long store_expiry(void *map, const void *key, __u64 refresh_at, __u64 deadline)
+{
+	struct exp_ent *entry = bpf_map_lookup_elem(map, key);
+	if (!entry) {
+		struct exp_ent value = {.exp_ns = deadline};
+		long rc = bpf_map_update_elem(map, key, &value, BPF_NOEXIST);
+		if (rc != -EEXIST) return rc;
+		entry = bpf_map_lookup_elem(map, key);
+		if (!entry) return -ENOENT;
+	}
+	if (L_READ_ONCE(entry->exp_ns) <= refresh_at) refresh_expiry(&entry->exp_ns, deadline);
+	return 0;
+}
+
+/* The grant's deadline is its only field used by admission. A concurrent
+ * proof can replace an expired deadline once without renewing a live grant. */
+static __always_inline int store_grant(void *map, const struct skey *key, __u64 now,
+                                      const struct verified_ent *value)
+{
+	struct verified_ent *entry = bpf_map_lookup_elem(map, key);
+	if (!entry) {
+		long rc = bpf_map_update_elem(map, key, value, BPF_NOEXIST);
+		if (rc != -EEXIST) return rc ? -1 : 1;
+		entry = bpf_map_lookup_elem(map, key);
+		if (!entry) return -1;
+	}
+	__u64 old = L_READ_ONCE(entry->exp_ns);
+	return old <= now && __sync_val_compare_and_swap(&entry->exp_ns, old, value->exp_ns) == old;
 }
 
 /* S3 guards */
 static __always_inline void mark_mac_known(const __u8 *mac, __u64 until)
 {
 	__u64 m = mac64(mac);
-	struct arp_ent *a = bpf_map_lookup_elem(&arp_mac, &m);
-	if (a) {
-		if (a->known_until < until) a->known_until = until;
-		return;
+	struct arp_ent *entry = bpf_map_lookup_elem(&arp_mac, &m);
+	if (!entry) {
+		struct arp_ent value = {.grant = until, .known_until = until};
+		long rc = bpf_map_update_elem(&arp_mac, &m, &value, BPF_NOEXIST);
+		if (!rc) return;
+		if (rc == -EEXIST) entry = bpf_map_lookup_elem(&arp_mac, &m);
+		if (!entry) { cnt_why(C_ARP, W_FAILOPEN_FULL); return; }
 	}
-	struct arp_ent n = { .grant = until, .known_until = until };
-	if (bpf_map_update_elem(&arp_mac, &m, &n, BPF_ANY)) cnt_why(C_ARP, W_FAILOPEN_FULL);
+	refresh_expiry(&entry->known_until, until);
 }
 
 /* TCP: passive handshake tracker. A source becomes VERIFIED only by observing the server's
@@ -830,16 +866,11 @@ static __noinline int admit_tcp(struct pctx *x, const struct lapis_cfg *c)
 	struct skey vk = lapis_tcp_grant_key(p->src, p->dst, p->dport);
 	/* A new tuple still needs a flow even if this source/service already has
 	 * a grant. Do not reset that grant's deadline or its charged L1 budget. */
-	struct verified_ent *existing = bpf_map_lookup_elem(&verified, &vk);
-	if (!existing || x->now >= L_READ_ONCE(existing->exp_ns)) {
-		struct verified_ent ve = {};
-		ve.exp_ns = x->now + (__u64)c->ttl_ver_s * L_NS;
-		__builtin_memcpy(ve.mac, p->smac, 6);
-		if (bpf_map_update_elem(&verified, &vk, &ve, BPF_ANY))
-			cnt_why(C_TCP, W_FAILOPEN_FULL);
-		else
-			mark_mac_known(p->smac, ve.exp_ns);
-	}
+	struct verified_ent ve = {.exp_ns = x->now + (__u64)c->ttl_ver_s * L_NS};
+	__builtin_memcpy(ve.mac, p->smac, 6);
+	int grant = store_grant(&verified, &vk, x->now, &ve);
+	if (grant < 0) cnt_why(C_TCP, W_FAILOPEN_FULL);
+	else if (grant) mark_mac_known(p->smac, ve.exp_ns);
 	/* Leave the claimed timestamp at zero. Deletion could erase a SYN-ACK
 	 * that refreshed the tuple after this packet won the CAS. */
 	bpf_map_delete_elem(&chal_grants, &vk);
@@ -856,7 +887,28 @@ static __always_inline __u16 csum_fold32(__u32 s)
 	return (__u16)~s;
 }
 
-static __always_inline int tcp_challenge(struct xdp_md *ctx, struct pctx *x, const struct lapis_cfg *c)
+/* Separate source and /24 meters in the existing challenge table. Keep
+ * their debt independent of normal admission so spoofed data cannot
+ * preempt all return-path probes from a source or prefix. */
+static __noinline int challenge_classified_ok(const struct pctx *x, const struct lapis_cfg *c)
+{
+	const __u32 half = LAPIS_UNV_BUD / 2;
+	__u32 idx = idx_src(x->key.id, C_TCP, c->seed, 48) & (half - 1);
+	__u64 *tat = lapis_meter_tat(bpf_map_lookup_elem(&chal_src, &idx));
+	if (!tat || !gres(gcra_cas(tat, x->now, L_NS / 4, L_NS / 4), 0, C_TCP)) return 0;
+	__u32 prefix = x->p.src & bpf_htonl(0xFFFFFF00U);
+	idx = half + (idx_src(prefix, C_TCP, c->seed, 48) & (half - 1));
+	tat = lapis_meter_tat(bpf_map_lookup_elem(&chal_src, &idx));
+	/* At most 16 challenges/s per /24, and at most 1/16 of the
+	 * configured aggregate rate when it is lower than 256/s. */
+	__u64 interval = c->chal.T_ns * 16;
+	if (interval < L_NS / 16) interval = L_NS / 16;
+	__u64 burst = 7 * interval;
+	if (c->chal.T_ns && burst > c->chal.tau_ns) burst = c->chal.tau_ns;
+	return tat && gres(gcra_cas(tat, x->now, interval, burst), 0, C_TCP);
+}
+
+static __noinline int tcp_challenge(struct xdp_md *ctx, struct pctx *x, const struct lapis_cfg *c)
 {
 	if ((c->flags & (F_ENFORCE | F_CHALLENGE)) != (F_ENFORCE | F_CHALLENGE) ||
 	    !(c->secret[0][0] | c->secret[0][1])) return 0;
@@ -865,10 +917,7 @@ static __always_inline int tcp_challenge(struct xdp_md *ctx, struct pctx *x, con
 	__u32 l3 = x->p.l3_off;
 	if ((l3 != 14 && l3 != 18 && l3 != 22) || x->p.ihl < 20 || x->p.ihl > 60 ||
 	    x->p.is_frag || x->p.ip_pl < x->p.tcp_hlen) return 0;
-	__u32 idx = idx_src(x->key.id, C_TCP, c->seed, 48) & (LAPIS_UNV_BUD - 1);
-	__u64 *tat = bpf_map_lookup_elem(&chal_src, &idx);
-	/* Limit each source to four challenges per second with a burst of two. */
-	if (!tat || !gres(gcra_cas(tat, x->now, L_NS / 4, L_NS / 4), 0, C_TCP)) return 0;
+	if (!challenge_classified_ok(x, c)) return 0;
 	if (!slice_ok(x, c, LV_CHAL, C_TCP)) return 0;
 
 	__u32 ack = challenge_cookie(c, &x->p, x->now / CHAL_BUCKET_NS);
@@ -882,10 +931,11 @@ static __always_inline int tcp_challenge(struct xdp_md *ctx, struct pctx *x, con
 	if (delta && bpf_xdp_adjust_tail(ctx, delta)) return 0;
 	__u8 *eth = (void *)(long)ctx->data, *end = (void *)(long)ctx->data_end;
 	__u8 *ip = eth + l3;
-	if (eth + 14 > end || ip + 40 > end) return 0;
-#pragma unroll
-	for (unsigned i = 0; i < 6; i++)
-		if (l3 + 40 + i < frame_len && ip + 41 + i <= end) ip[40 + i] = 0;
+	if (eth + 14 > end || ip + 40 > end) return XDP_DROP;
+	if (l3 == 14) {
+		if (ip + 46 > end) return XDP_DROP;
+		__builtin_memset(ip + 40, 0, 6);
+	}
 	__u8 *tcp = ip + 20;
 	__u8 mac[6];
 	__builtin_memcpy(mac, eth, 6);
@@ -947,14 +997,12 @@ static __noinline void tcp_rst_admit(struct pctx *x, const struct lapis_cfg *c)
 		return;
 	}
 	struct skey key = lapis_tcp_grant_key(x->p.src, x->p.dst, x->p.dport);
-	struct verified_ent *current = bpf_map_lookup_elem(&chal_grants, &key);
-	if (current && x->now < L_READ_ONCE(current->exp_ns)) return;
 	__u32 ttl = c->ttl_ver_s < 30 ? c->ttl_ver_s : 30;
 	struct verified_ent grant = {.exp_ns = x->now + (__u64)ttl * L_NS};
 	__builtin_memcpy(grant.mac, x->p.smac, 6);
-	if (bpf_map_update_elem(&chal_grants, &key, &grant, BPF_ANY))
-		cnt_why(C_TCP, W_FAILOPEN_FULL);
-	cnt_why(C_TCP, W_CHALLENGE_OK);
+	int stored = store_grant(&chal_grants, &key, x->now, &grant);
+	if (stored < 0) cnt_why(C_TCP, W_FAILOPEN_FULL);
+	if (stored) cnt_why(C_TCP, W_CHALLENGE_OK);
 }
 
 /* DNS reflection guard: a response must pair with a query the protected host sent.
@@ -1029,7 +1077,23 @@ static __always_inline __u32 lookup_service(const struct lapis_cfg *c, const str
 #endif
 	if (!c->service_count) return 0;
 	__u32 role = service_role(c, exact);
-	return role || exact == wildcard ? role : service_role(c, wildcard);
+	if (role || exact == wildcard || c->services[0].key > 0xffffffULL) return role;
+	return service_role(c, wildcard);
+}
+
+static __noinline int reflection_port(const struct lapis_cfg *c, __u16 port)
+{
+	/* For 16-bit ports, the unsigned subtraction sets the high bit only
+	 * on equality. Combining matches avoids verifier paths for each port. */
+	const __u16 common[] = {19, 69, 123, 161, 389, 1900, 3702, 5353, 5683, 11211};
+	__u32 matches = 0;
+#pragma unroll
+	for (unsigned i = 0; i < sizeof(common) / sizeof(common[0]); i++)
+		matches |= (__u32)(port ^ common[i]) - 1;
+#pragma unroll
+	for (int i = 0; i < NREFL; i++)
+		matches |= (__u32)(port ^ c->refl_port[i]) - 1;
+	return port && (matches >> 31);
 }
 
 /* UDP: allow-list, client mode (association), reflection ports, fragments. */
@@ -1060,17 +1124,15 @@ static __noinline int g_udp(struct pctx *x, const struct lapis_cfg *c)
 	} else if ((role & SVC_CLIENT) && !(role & SVC_SERVER)) {
 		client = 1;
 	}
-#pragma unroll
-	for (int i = 0; i < NREFL; i++)
-		if (c->refl_port[i] && p->sport == c->refl_port[i]) client = 1;   /* known reflection port */
+	if (reflection_port(c, p->sport)) client = 1;
 	if (!client) {
-		if (!p->is_frag && (role & SVC_SERVER)) {
+		if (!p->is_frag && (role & SVC_SERVER) && !reflection_port(c, p->dport)) {
 			struct u5_key key = {.remote = p->src, .local = p->dst,
 			                     .rport = p->sport, .lport = p->dport, .proto = 17};
 			struct exp_ent *e = bpf_map_lookup_elem(&udp_server, &key);
 			__u64 state = e ? L_READ_ONCE(e->exp_ns) : 0;
 			x->udp_server = 1;
-			if ((state & HS_ACTIVE_BIT) && x->now < (state & ~HS_ACTIVE_BIT))
+			if ((state & HS_ACTIVE_BIT) && x->now < (state & UDP_DEADLINE_MASK))
 				x->ver = 1;
 		}
 		return 0;
@@ -1170,7 +1232,7 @@ static __noinline int unverified_source_ok(const struct pctx *x, const struct la
 	if (!g.T_ns) return 1;
 	if (x->prob) g.T_ns *= 2;
 	__u32 i = x->policy_slot * LAPIS_UNV_BUD + (idx_src(x->key.id, k, c->seed, 48) & (LAPIS_UNV_BUD - 1));
-	__u64 *t = bpf_map_lookup_elem(&unv_bud, &i);
+	__u64 *t = lapis_meter_tat(bpf_map_lookup_elem(&unv_bud, &i));
 	return !t || gres(gcra_cas(t, x->now, g.T_ns, g.tau_ns), 0, k);
 }
 
@@ -1195,7 +1257,7 @@ static __noinline int unverified_budget(struct pctx *x, const struct lapis_cfg *
 		}
 		__u32 prefix = x->p.src & bpf_htonl(0xFFFFFF00U);
 		__u32 j = x->policy_slot * LAPIS_PFX_BUD + (idx_src(prefix, k, c->seed, 50) & (LAPIS_PFX_BUD - 1));
-		__u64 *q = bpf_map_lookup_elem(&pfx_bud, &j);
+		__u64 *q = lapis_meter_tat(bpf_map_lookup_elem(&pfx_bud, &j));
 		if (q && !gres(gcra_cas(q, x->now, g2.T_ns, g2.tau_ns), 0, k)) return W_DROP_L2;
 	}
 	return slice_ok(x, c, LV_L3, k) ? 0 : W_DROP_L3;
@@ -1305,18 +1367,27 @@ static __noinline int pk_admit(struct pctx *x, const struct lapis_cfg *c)
 		claimed = x->special == SP_ARP && x->ver;
 		break;
 	}
-	if (x->udp_server && !x->ver) {
+	if (x->udp_server) {
 		const struct pkt *p = &x->p;
 		struct u5_key key = {.remote = p->src, .local = p->dst,
 		                     .rport = p->sport, .lport = p->dport, .proto = 17};
 		struct exp_ent *e = bpf_map_lookup_elem(&udp_server, &key);
-		struct exp_ent pending = {.exp_ns = x->now + TTL_STATE_NS};
+		__u64 first = (x->now + TTL_STATE_NS) & UDP_DEADLINE_MASK;
 		if (!e) {
+			struct exp_ent pending = {.exp_ns = first};
 			bpf_map_update_elem(&udp_server, &key, &pending, BPF_NOEXIST);
 		} else {
 			__u64 state = L_READ_ONCE(e->exp_ns);
-			if (x->now >= (state & ~HS_ACTIVE_BIT))
-				__sync_val_compare_and_swap(&e->exp_ns, state, pending.exp_ns);
+			__u64 deadline = state & UDP_DEADLINE_MASK, next = state;
+			if (x->now >= deadline)
+				next = first;
+			else if (state & HS_ACTIVE_BIT) {
+				if (deadline - x->now <= ASSOC_TTL_NS / 2)
+					next = deadline | HS_ACTIVE_BIT | UDP_SEEN;
+			} else if ((state & UDP_PHASE_MASK) == UDP_REPLIED) {
+				next = first | UDP_SECOND;
+			}
+			if (next != state) __sync_val_compare_and_swap(&e->exp_ns, state, next);
 		}
 	}
 	if (x->proof != PROOF_NONE && !claimed) {
@@ -1395,15 +1466,6 @@ static __noinline void reset_tcp(const struct hs_key *key)
 	revoke_tcp_flow(key);
 }
 
-static __always_inline void refresh_expiry(__u64 *current, __u64 expiry)
-{
-#pragma unroll
-	for (unsigned i = 0; i < 3; i++) {
-		__u64 old = L_READ_ONCE(*current);
-		if (old >= expiry || __sync_val_compare_and_swap(current, old, expiry) == old) return;
-	}
-}
-
 /* Packets from the protected host never face budgets. They only feed protocol evidence. */
 static __noinline int pk_reverse(struct pctx *x, const struct lapis_cfg *c)
 {
@@ -1460,11 +1522,8 @@ static __noinline int pk_reverse(struct pctx *x, const struct lapis_cfg *c)
 		                     .lport = p->sport, .proto = 17};
 		/* A router may quote exactly eight UDP bytes. Independent tuple
 		 * evidence leaves DNS and UDP admission grants unchanged. */
-		struct exp_ent *quoted = bpf_map_lookup_elem(&udp_quote, &key);
-		if (!quoted || quoted->exp_ns < now + TTL_STATE_NS) {
-			struct exp_ent value = {.exp_ns = now + 2 * TTL_STATE_NS};
-			if (bpf_map_update_elem(&udp_quote, &key, &value, BPF_ANY)) cnt_why(C_UDP, W_FAILOPEN_FULL);
-		}
+		if (store_expiry(&udp_quote, &key, now + TTL_STATE_NS, now + 2 * TTL_STATE_NS))
+			cnt_why(C_UDP, W_FAILOPEN_FULL);
 		if (p->dport == 53) {
 			if (p->dns_ok && !p->qr && p->qcomplete) {
 				struct dnsq_ent v = {.qfp = p->qfp, .exp_ns = now + TTL_STATE_NS};
@@ -1482,16 +1541,22 @@ static __noinline int pk_reverse(struct pctx *x, const struct lapis_cfg *c)
 		struct svc_key sk = {};
 		sk.ip = p->src; sk.port = p->sport; sk.proto = 17;
 		if (lookup_service(c, &sk) & SVC_SERVER) {
+			if (p->quic_undersized || reflection_port(c, p->sport) ||
+			    reflection_port(c, p->dport)) return 0;
 			struct exp_ent *e = bpf_map_lookup_elem(&udp_server, &key);
-			__u64 pending = e ? L_READ_ONCE(e->exp_ns) : 0;
-			if (pending > now && !(pending & HS_ACTIVE_BIT))
-				__sync_val_compare_and_swap(&e->exp_ns, pending, (now + ASSOC_TTL_NS) | HS_ACTIVE_BIT);
-		} else {
-			struct exp_ent *e = bpf_map_lookup_elem(&udp_assoc, &key);
-			if (!e || e->exp_ns < now + ASSOC_TTL_NS / 2) {
-				struct exp_ent v = { .exp_ns = now + ASSOC_TTL_NS };
-				if (bpf_map_update_elem(&udp_assoc, &key, &v, BPF_ANY)) cnt_why(C_UDP, W_FAILOPEN_FULL);
+			__u64 state = e ? L_READ_ONCE(e->exp_ns) : 0;
+			if (now < (state & UDP_DEADLINE_MASK)) {
+				__u64 phase = state & UDP_PHASE_MASK;
+				__u64 next = state;
+				if (!(state & HS_ACTIVE_BIT) && phase == UDP_FIRST) {
+					next = ((now + TTL_STATE_NS) & UDP_DEADLINE_MASK) | UDP_REPLIED;
+				} else if ((state & HS_ACTIVE_BIT) ? phase == UDP_SEEN : phase == UDP_SECOND) {
+					next = ((now + ASSOC_TTL_NS) & UDP_DEADLINE_MASK) | HS_ACTIVE_BIT;
+				}
+				if (next != state) __sync_val_compare_and_swap(&e->exp_ns, state, next);
 			}
+		} else if (store_expiry(&udp_assoc, &key, now + ASSOC_TTL_NS / 2, now + ASSOC_TTL_NS)) {
+			cnt_why(C_UDP, W_FAILOPEN_FULL);
 		}
 	} else if (p->proto == 1 && p->icmptype == 8 && !p->icmpcode) {
 		struct echo_key k = {};
@@ -1546,7 +1611,6 @@ static __always_inline int lapis_forward_guard(struct xdp_md *ctx, struct pctx *
 			if (!sk) return W_DROP_GUARD;
 			bpf_sk_release(sk);
 		}
-		if (x->udp_server && x->ver) return 0;
 		int why = g_udp(x, c);
 		if (!why && x->p.first_frag && x->p.proto == 17 && x->p.sport == 53 &&
 		    !slice_ok(x, c, LV_DNSU, C_DNS)) return W_DROP_DNS_UNM;
@@ -1565,28 +1629,35 @@ static __noinline void window_enter(struct epoch_s *e, struct pctx *x)
 	__u32 z = 0;
 	x->bank = WINDOW_UNPINNED;
 	struct win_cpu_s *w = bpf_map_lookup_elem(&win_cpu, &z);
-	if (!w) return;
+	if (!w) goto unpinned;
 #pragma clang loop unroll(disable)
 	for (int tries = 0; tries < 8; tries++) {
 		__u32 s1 = L_READ_ONCE(e->seq);
-		if (s1 & 1) continue;
-		L_BARRIER();
+		if (s1 & 1) {
+#if !defined(__BPF__) && (defined(__x86_64__) || defined(__i386__))
+			__builtin_ia32_pause();
+#endif
+			continue;
+		}
+		L_BARRIER(e->seq);
 		__u32 ep = L_READ_ONCE(e->epoch);
 		__u64 ws = L_READ_ONCE(e->ws_ns);
-		L_BARRIER();
+		L_BARRIER(e->seq);
 		__u32 s2 = L_READ_ONCE(e->seq);
 		if (s1 != s2) continue;
 		__u32 bank = ep & 1;
-		__sync_fetch_and_add(&w->active[bank], 1);
+		L_RMW_ADD(w->active[bank], 1);
 		if (L_READ_ONCE(e->seq) == s1 && L_READ_ONCE(e->epoch) == ep) {
 			x->ep = ep;
 			x->ws = ws;
 			x->bank = bank;
 			return;
 		}
-		__sync_fetch_and_add(&w->active[bank], (__u32)-1);
+		L_RMW_ADD(w->active[bank], (__u32)-1);
 	}
+unpinned:
 	/* Keep enforcing policy. Bank accounting requires a validated pin. */
+	cnt_why(C_N, W_FAILOPEN_CAS);
 }
 static __always_inline void window_leave(struct epoch_s *e, __u32 bank)
 {
@@ -1594,22 +1665,96 @@ static __always_inline void window_leave(struct epoch_s *e, __u32 bank)
 	if (bank >= WINDOW_UNPINNED) return;
 	__u32 z = 0;
 	struct win_cpu_s *w = bpf_map_lookup_elem(&win_cpu, &z);
-	if (w) __sync_fetch_and_add(&w->active[bank & 1], (__u32)-1);
+	if (w) L_RMW_ADD(w->active[bank & 1], (__u32)-1);
+}
+
+/* Finalize the offered partition while the packet still pins its bank.
+ * Early policy rejects have no accepted proof and need no HH sample. */
+static __noinline void pk_offered_proof(struct pctx *x, const struct lapis_cfg *c, int sketch)
+{
+	__u32 k = x->cls;
+	struct pc_bank *pb = pcb_get(x->bank);
+	if (!pb || k >= C_N) return;
+	if (x->ver) {
+		pb->off_ver[k]++;
+	} else {
+		pb->off_unver[k]++;
+		if (sketch && !x->skip_sketch) ss_update(x->bank, k, x->key.id, c->seed);
+	}
 }
 
 /* Every forward exit returns to the caller, which releases its bank pin. */
+/* Returns false when exact concentration can no longer be recovered. */
+static __always_inline int e13_source_add(struct e13_counts *v, __u64 id, __u64 count)
+{
+#pragma clang loop unroll(disable)
+	for (__u32 i = 0; i < E13_SOURCES; i++) {
+		struct e13_source *s = &v->src[i];
+		if (!s->count || s->id == id) {
+			s->id = id;
+			s->count += count;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static __noinline void e13_note_loss(void)
+{
+	const __u32 zero = 0;
+	__u64 *loss = bpf_map_lookup_elem(&e13_loss, &zero);
+	if (loss) L_RMW_ADD(*loss, 1);
+}
+
+static __noinline void e13_observe(const struct pctx *x)
+{
+	__u32 k = x->cls, bank = x->bank;
+	if (bank >= 2 || k >= C_N) return;
+	const __u32 key = bank * C_N + k;
+	struct e13_counts *v = bpf_map_lookup_elem(&e13_offered, &key);
+	if (!v) return;
+	if (!v->offered || v->epoch != x->ep || v->start_ns != x->ws) {
+		__builtin_memset(v, 0, sizeof(*v));
+		v->epoch = x->ep;
+		v->start_ns = x->ws;
+	}
+	v->offered++;
+	if (v->incomplete) return;
+
+	/* The parser checked the visible structure before any policy stage.
+	 * Only openers with no prerequisite state are covered here. */
+	const struct pkt *p = &x->p;
+	int icmp = k == C_ICMP && p->icmptype == 8;
+	if (p->is_frag || !(icmp ||
+	    (k == C_TCP && p->sport && p->dport && (p->tcpflags & 0x3f) == 0x02) ||
+	    (k == C_ARP && p->arpop == 1 && !p->src))) {
+		v->incomplete = 1;
+		return;
+	}
+	v->structural += !icmp || !p->icmpcode;
+	v->bytes_clipped += p->len <= 16384 ? p->len : 16384;
+	v->incomplete = !e13_source_add(v, k == C_ARP ? mac64(p->sha) : p->src, 1);
+}
+
 static __always_inline int forward_registered(struct xdp_md *ctx, struct pctx *x,
-                                              const struct lapis_cfg *c)
+                                              const struct lapis_cfg *c, int format5)
 {
 	lazy_reset(x->bank, x->ep, x->gen_id);
 	pk_offered(x, c);                                   /* pre-action; includes model-A counters */
+	if (format5) {
+		if (x->bank < 2 && bpf_get_smp_processor_id() < c->ncpu) e13_observe(x);
+		else e13_note_loss();
+	}
 	int w = pk_s1(x, c);
-	if (w) return verdict_drop(x, c, w);
-	w = pk_s2(x, c);
-	if (w) return verdict_drop(x, c, w);
+	if (!w) w = pk_s2(x, c);
+	if (w) {
+		pk_offered_proof(x, c, 0);
+		return verdict_drop(x, c, w);
+	}
 	w = lapis_forward_guard(ctx, x, c);
+	if (!w && c->mgmt.limit.T_ns && x->cls == C_TCP) classify_management(x, c);
+	pk_offered_proof(x, c, 1);
 	if (w) return verdict_drop(x, c, w);
-	if (c->mgmt.limit.T_ns && x->cls == C_TCP) classify_management(x, c);
 	int rst_proof = 0;
 	if (x->cls == C_TCP && x->p.proto == 6 && !x->p.is_frag) {
 		if (x->p.tcpflags == 0x04) {
@@ -1623,11 +1768,6 @@ static __always_inline int forward_registered(struct xdp_md *ctx, struct pctx *x
 			int t = tcp_challenge(ctx, x, c);
 			if (t) return t;
 		}
-	}
-	__u32 k = x->cls;
-	if (x->ver && k < C_N) {
-		struct pc_bank *pb = pcb_get(x->bank);
-		if (pb) pb->off_ver[k]++;
 	}
 	w = pk_budget(x, c);
 	if (w) return verdict_drop(x, c, w);
@@ -1656,6 +1796,7 @@ static __always_inline int lapis_process(struct xdp_md *ctx, const struct lapis_
 	x->gen_id = b->gen_id;
 	int r = lapis_parse_xdp(ctx, &x->p);
 	__u32 ing = L_INGRESS(ctx);
+	int format5 = b->ml.per_class[0].dt.reserved == ML_E13_FORMAT5;
 	if (r == 0) {
 		if (c->flags & F_IPV6_GUARD_L4) {
 			if (ing == c->outside_if) {
@@ -1669,6 +1810,7 @@ static __always_inline int lapis_process(struct xdp_md *ctx, const struct lapis_
 		return pass_unmetered(x, c);
 	}
 	if (r < 0) {                                         /* scope is unknowable for a malformed frame */
+		if (format5 && ing == c->outside_if) e13_note_loss();
 		x->cls = C_N;
 		cnt_why(C_N, W_DROP_MALFORMED);
 		return (ing == c->outside_if && (c->flags & F_ENFORCE)) ? XDP_DROP : pass_unmetered(x, c);
@@ -1678,7 +1820,7 @@ static __always_inline int lapis_process(struct xdp_md *ctx, const struct lapis_
 		/* Match the on-wire IP destination before Linux routes the packet.
 		 * Extra destinations get explicit blocks only, without model state. */
 		__u64 now = L_NOW();
-		if (ing == c->outside_if && x->p.dst != c->gateway_ip &&
+		if (ing == c->outside_if &&
 		    ingress_blocked(c, &x->p, now, dynamic_blocks_active(now))) {
 			int cls = classify(&x->p, DIR_FWD);
 			cnt_why(cls < 0 ? C_N : (__u32)cls, W_DROP_BLOCKED);
@@ -1701,6 +1843,9 @@ static __always_inline int lapis_process(struct xdp_md *ctx, const struct lapis_
 		return pass_unmetered(x, c);
 	}
 	x->cls = cls;
+	/* The admission class for fragments is UDP. Their original protocol
+	 * can belong to another Format-5 cohort, so invalidate the snapshot. */
+	if (format5 && x->dir == DIR_FWD && x->p.is_frag) e13_note_loss();
 	struct epoch_s *e = bpf_map_lookup_elem(&epoch, &z);
 	if (!e) return pass_unmetered(x, c);
 	x->now = L_NOW();
@@ -1719,7 +1864,7 @@ static __always_inline int lapis_process(struct xdp_md *ctx, const struct lapis_
 	window_enter(e, x);
 	x->stale = x->ep >= 2 && x->now > x->ws &&
 	           x->now - x->ws > (__u64)STALE_WINDOWS * c->window_ns;
-	int verdict = forward_registered(ctx, x, c);
+	int verdict = forward_registered(ctx, x, c, format5);
 	window_leave(e, x->bank);
  return verdict;
 }

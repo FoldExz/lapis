@@ -2,6 +2,7 @@
 #ifndef LAPIS_BUNDLE_H
 #define LAPIS_BUNDLE_H
 #include <errno.h>
+#include <sched.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -91,51 +92,123 @@ struct lapis_policy_maps {
 	unsigned ncpu;
 };
 
-/* Linux's hash batch cursor advances by bucket even while the incumbent
- * is serving traffic. A copy failure leaves the new map unpublished. */
-static inline int lapis_seed_lru(int outer, __u32 from, __u32 to, unsigned max,
-                                unsigned key_size, unsigned value_size)
+/* A shared target needs no affinity changes. For a legacy sharded target,
+ * spread inserts over the allowed CPUs first, then let its LRU handle any
+ * overflow. A restricted cpuset cannot populate the remaining shards. */
+static inline int lapis_copy_blocks(int source, int target, unsigned shard)
 {
-	int fd = bpf_map_create(BPF_MAP_TYPE_LRU_HASH, "lapis_policy", key_size, value_size, max, NULL);
-	if (fd < 0) return fd;
-	int rc = 0;
-	if (from < LAPIS_BUNDLE_SLOTS) {
-		int source = lapis_slot_open(outer, from);
-		if (source < 0) {
-			rc = source;
-		} else {
-			enum { BATCH = 256 };
-			__u64 keys[BATCH][sizeof(struct proof_bud_key) / sizeof(__u64)];
-			__u64 values[BATCH][sizeof(struct blocked_ent) / sizeof(__u64)];
-			__u32 cursor = 0, next = 0;
-			void *in = NULL;
-			for (;;) {
-				__u32 count = BATCH;
-				int lookup = bpf_map_lookup_batch(source, in, &next, keys, values, &count, NULL);
-				if (lookup && lookup != -ENOENT) { rc = lookup; break; }
-				if (count) rc = bpf_map_update_batch(fd, keys, values, &count, NULL);
-				if (rc || lookup == -ENOENT) break;
-				if (in && next <= cursor) { rc = -EIO; break; }
-				cursor = next;
-				in = &cursor;
+	enum { BATCH = 256 };
+	struct skey keys[BATCH];
+	struct blocked_ent values[BATCH];
+	cpu_set_t available;
+	unsigned cpu = 0, used = shard;
+	if (shard && sched_getaffinity(0, sizeof(available), &available)) shard = 0;
+
+	__u32 cursor = 0, next = 0;
+	void *in = NULL;
+	int rc = 0, pinned = 0;
+	for (;;) {
+		__u32 count = BATCH;
+		int lookup = bpf_map_lookup_batch(source, in, &next, keys, values, &count, NULL);
+		if (lookup && lookup != -ENOENT) { rc = lookup; break; }
+		for (__u32 offset = 0; offset < count;) {
+			__u32 n = count - offset;
+			if (shard) {
+				if (used == shard) {
+					while (cpu < CPU_SETSIZE && !CPU_ISSET(cpu, &available)) cpu++;
+					if (cpu < CPU_SETSIZE) {
+						cpu_set_t single;
+						CPU_ZERO(&single);
+						CPU_SET(cpu++, &single);
+						if (!sched_setaffinity(0, sizeof(single), &single)) {
+							pinned = 1;
+							used = 0;
+						}
+					}
+					if (used == shard) {
+						if (pinned && sched_setaffinity(0, sizeof(available), &available)) {
+							rc = -errno; break;
+						}
+						pinned = 0;
+						shard = 0;
+					}
+				}
+				if (shard && n > shard - used) n = shard - used;
 			}
-			close(source);
+			rc = bpf_map_update_batch(target, keys + offset, values + offset, &n, NULL);
+			if (rc) break;
+			if (!n) { rc = -EIO; break; }
+			offset += n;
+			used += n;
+		}
+		if (rc || lookup == -ENOENT) break;
+		if (in && next <= cursor) { rc = -EIO; break; }
+		cursor = next;
+		in = &cursor;
+	}
+	if (pinned && sched_setaffinity(0, sizeof(available), &available) && !rc) rc = -errno;
+	return rc;
+}
+
+static inline int lapis_install_blocks(int outer, __u32 to, int source,
+                                       unsigned max, __u32 flags, unsigned shard, int *mismatch)
+{
+	LIBBPF_OPTS(bpf_map_create_opts, opts, .map_flags = flags);
+	int fd = bpf_map_create(BPF_MAP_TYPE_LRU_HASH, "lapis_policy", sizeof(struct skey),
+	                        sizeof(struct blocked_ent), max, &opts);
+	if (fd < 0) return fd;
+	int rc = source < 0 ? 0 : lapis_copy_blocks(source, fd, shard);
+	if (!rc) {
+		rc = bpf_map_update_elem(outer, &to, &fd, BPF_ANY);
+		if (mismatch) *mismatch = rc == -EINVAL;
+	}
+	int saved = errno;
+	close(fd);
+	errno = saved;
+	return rc;
+}
+
+static inline int lapis_stage_blocks(int outer, __u32 from, __u32 to, unsigned ncpu)
+{
+	int source = -1, mismatch = 0;
+	struct bpf_map_info info = {};
+	if (from < LAPIS_BUNDLE_SLOTS) {
+		source = lapis_slot_open(outer, from);
+		if (source < 0) return source;
+		__u32 len = sizeof(info);
+		int rc = bpf_obj_get_info_by_fd(source, &info, &len);
+		if (rc) { close(source); return rc; }
+	}
+	int rc;
+	/* An installed source already matches the outer map's inner template. */
+	if (source >= 0 && info.map_flags == BPF_F_NO_COMMON_LRU) {
+		rc = lapis_install_blocks(outer, to, source, info.max_entries, info.map_flags,
+		                          info.max_entries / ncpu, NULL);
+	} else {
+		rc = lapis_install_blocks(outer, to, source, LAPIS_BLOCK_MAX, 0, 0, &mismatch);
+		if (mismatch && source < 0) {
+			unsigned max = (LAPIS_BLOCK_MAX + ncpu - 1) / ncpu * ncpu;
+			rc = lapis_install_blocks(outer, to, source, max, BPF_F_NO_COMMON_LRU,
+			                          max / ncpu, NULL);
 		}
 	}
-	if (!rc) rc = bpf_map_update_elem(outer, &to, &fd, BPF_ANY);
-	close(fd);
+	if (source >= 0) {
+		int saved = errno;
+		close(source);
+		errno = saved;
+	}
 	return rc;
 }
 
 static inline int lapis_seed_debt(int fd, __u32 from, __u32 to, size_t count)
 {
-	size_t bytes = LAPIS_BUNDLE_SLOTS * count * sizeof(__u64);
-	__u64 *base = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	size_t bytes = LAPIS_BUNDLE_SLOTS * count * sizeof(lapis_meter);
+	lapis_meter *base = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (base == MAP_FAILED) return -errno;
-	__u64 *source = base + from * count;
-	__u64 *target = base + to * count;
+	lapis_meter *source = base + from * count;
+	lapis_meter *target = base + to * count;
 	for (size_t i = 0; i < count; i++)
-		target[i] = __atomic_load_n(&source[i], __ATOMIC_RELAXED);
+		*lapis_meter_tat(&target[i]) = __atomic_load_n(lapis_meter_tat(&source[i]), __ATOMIC_RELAXED);
 	return munmap(base, bytes);
 }
 
@@ -143,17 +216,26 @@ static inline int lapis_seed_debt(int fd, __u32 from, __u32 to, size_t count)
  * The incumbent keeps receiving traffic during this per-entry snapshot. */
 static inline int lapis_stage_policy(const struct lapis_policy_maps *maps, __u32 from, __u32 to)
 {
-	if (from == to || to >= LAPIS_BUNDLE_SLOTS) return -EINVAL;
+	if (from == to || to >= LAPIS_BUNDLE_SLOTS || !maps->ncpu ||
+	    maps->ncpu > LAPIS_MAXCPU) return -EINVAL;
 	if (from < LAPIS_BUNDLE_SLOTS) {
 		if (lapis_seed_debt(maps->unverified, from, to, LAPIS_UNV_BUD) ||
 		    lapis_seed_debt(maps->verified, from, to, LAPIS_VER_BUD) ||
 		    lapis_seed_debt(maps->prefix, from, to, LAPIS_PFX_BUD)) return -1;
 	}
-	int rc = lapis_seed_lru(maps->blocks, from, to, LAPIS_BLOCK_MAX,
-	                       sizeof(struct skey), sizeof(struct blocked_ent));
+	int rc = lapis_stage_blocks(maps->blocks, from, to, maps->ncpu);
 	if (rc) return rc;
-	return lapis_seed_lru(maps->proof, from, to, LAPIS_PROOF_BUD_MAX,
-	                      sizeof(struct proof_bud_key), sizeof(__u64));
+#if LAPIS_COMPAT_PROOF_MAP
+	/* Keep the ABI 10 compatibility slot but never copy obsolete proof debt. */
+	int proof = bpf_map_create(BPF_MAP_TYPE_LRU_HASH, "lapis_policy", sizeof(struct proof_bud_key),
+	                           sizeof(__u64), LAPIS_PROOF_BUD_MAX, NULL);
+	if (proof < 0) return proof;
+	rc = bpf_map_update_elem(maps->proof, &to, &proof, BPF_ANY);
+	close(proof);
+	return rc;
+#else
+	return 0;
+#endif
 }
 
 /* Publish complete meter values in the private slot before switching the route. */

@@ -22,7 +22,7 @@ from unittest import mock
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ui"))
 import lapis_webui  # noqa: E402
-from lapis_ui import daemon_client, telemetry_log  # noqa: E402
+from lapis_ui import daemon_client, telemetry_log, server as web_server  # noqa: E402
 
 
 MOCK_RESPONSES = {
@@ -443,13 +443,27 @@ class TestLapisWebUI(unittest.TestCase):
         self.assertEqual(len(cfg["classes"]), 5)
         self.assertEqual(
             cfg["flags_parsed"],
-            {"enforce": False, "challenge": True, "udp_default_drop": True, "unsupported_drop": True},
+            {"enforce": False, "challenge": True, "udp_default_drop": True, "unsupported_drop": True,
+             "passive": False, "strict_sockets": False, "host_dnat": False, "ipv6_guard_l4": False,
+             "ipv6_multicast": False},
         )
 
+        self.assertEqual(len(daemon_client._parse_flags_bitmask(0x7f9)), 9)
+        self.assertTrue(all(daemon_client._parse_flags_bitmask(0x7f9).values()))
+
+        seen = len(self.daemon.seen_cmds)
+        status, _, _ = self._req("POST", "/api/set", headers=auth, body={"cmd": "SET mode observe"})
+        self.assertEqual(status, 400)
+        self.assertEqual(len(self.daemon.seen_cmds), seen)
+        with mock.patch.dict(MOCK_RESPONSES, {"STAGE 899 SET mode observe\n": "ERR draft changed\n"}):
+            _, _, raw = self._req("POST", "/api/set", headers=auth,
+                                 body={"cmd": "SET mode observe", "generation": "899"})
+            self.assertEqual(json.loads(raw)["error"], "draft changed")
+
         # Newline injection & non-SET rejected
-        s, _, _ = self._req("POST", "/api/set", headers=auth, body={"cmd": "SET mode observe\nBLOCK 1.2.3.4 tcp 60"})
+        s, _, _ = self._req("POST", "/api/set", headers=auth, body={"cmd": "SET mode observe\nBLOCK 1.2.3.4 tcp 60", "generation": "900"})
         self.assertEqual(s, 400)
-        s, _, _ = self._req("POST", "/api/set", headers=auth, body={"cmd": "BLOCK 1.2.3.4 tcp 60"})
+        s, _, _ = self._req("POST", "/api/set", headers=auth, body={"cmd": "BLOCK 1.2.3.4 tcp 60", "generation": "900"})
         self.assertEqual(s, 400)
 
         # Valid SET commands accepted
@@ -458,7 +472,7 @@ class TestLapisWebUI(unittest.TestCase):
             "SET gcra l1u tcp 500 1000",
             "SET rule tcp atk-ratio 4000",
         ):
-            s, _, b = self._req("POST", "/api/set", headers=auth, body={"cmd": cmd})
+            s, _, b = self._req("POST", "/api/set", headers=auth, body={"cmd": cmd, "generation": "900"})
             self.assertEqual(s, 200)
             self.assertTrue(json.loads(b)["ok"])
 
@@ -802,22 +816,70 @@ class TestLapisWebUI(unittest.TestCase):
         finally:
             self.handler_cls.ADMIN = old_admin
 
-    def test_login_throttle_isolates_trusted_peers_and_bounds_work(self):
+    def test_login_throttle_runs_before_worker_with_proxy_headers(self):
         body = {"token": self.token}
-        proxy_header = {"Tailscale-User-Login": "admin@example.com"}
-        self.handler_cls.login_attempts[("ip", "127.0.0.1")] = [lapis_webui.time.monotonic()] * 10
-        self.assertEqual(self._req("POST", "/api/login", headers=proxy_header, body=body)[0], 429)
-        with mock.patch.object(self.handler_cls, "TRUST_TAILSCALE_SERVE", True):
-            self.assertEqual(self._req("POST", "/api/login", headers=proxy_header, body=body)[0], 200)
-            self.handler_cls.login_attempts[("tailscale", "admin@example.com")] = [lapis_webui.time.monotonic()] * 10
-            forged_ip = {**proxy_header, "X-Forwarded-For": "203.0.113.12"}
-            self.assertEqual(self._req("POST", "/api/login", headers=forged_ip, body=body)[0], 429)
-            other_peer = {"Tailscale-User-Login": "operator@example.com"}
-            with self.handler_cls.login_worker:
-                status, headers, _ = self._req("POST", "/api/login", headers=other_peer, body=body)
-                self.assertEqual((status, headers["Retry-After"]), (503, "1"))
-            self.assertNotIn(("tailscale", "operator@example.com"), self.handler_cls.login_attempts)
-            self.assertEqual(self._req("POST", "/api/login", headers=other_peer, body=body)[0], 200)
+        forged = {"Tailscale-User-Login": "admin@example.com", "X-Forwarded-For": "203.0.113.12"}
+        peer = ("ip", "127.0.0.1")
+        worker = mock.Mock(wraps=threading.BoundedSemaphore(0))
+        with mock.patch.object(self.handler_cls, "login_worker", worker), \
+                mock.patch.object(self.handler_cls, "TRUST_TAILSCALE_SERVE", False):
+            self.handler_cls.login_attempts[peer] = [lapis_webui.time.monotonic()] * 10
+            self.assertEqual(self._req("POST", "/api/login", headers=forged, body=body)[0], 429)
+            worker.acquire.assert_not_called()
+            self.handler_cls.login_attempts.clear()
+            status, headers, _ = self._req("POST", "/api/login", body=body)
+            self.assertEqual((status, headers["Retry-After"]), (503, "1"))
+            worker.acquire.assert_called_once_with(blocking=False)
+            self.assertIn(peer, self.handler_cls.login_attempts)
+
+    def test_trusted_serve_logins_use_separate_throttle_and_inflight_keys(self):
+        body = {"token": self.token}
+        alice = {"Tailscale-User-Login": "Alice@Example.COM"}
+        bob = {"Tailscale-User-Login": "bob@example.com"}
+        key = ("127.0.0.1", "alice@example.com")
+        with mock.patch.object(self.handler_cls, "TRUST_TAILSCALE_SERVE", True), \
+                mock.patch.object(self.handler_cls, "login_inflight", {key}):
+            self.assertEqual(self._req("POST", "/api/login", headers=alice, body=body)[0], 503)
+            self.assertEqual(self._req("POST", "/api/login", headers=bob, body=body)[0], 200)
+            self.handler_cls.login_attempts[key] = [lapis_webui.time.monotonic()] * 10
+            self.assertEqual(self._req("POST", "/api/login", headers=alice, body=body)[0], 429)
+            self.assertEqual(self._req("POST", "/api/login", headers=bob, body=body)[0], 200)
+
+    def test_detach_root_error_points_to_cli(self):
+        with mock.patch.dict(MOCK_RESPONSES, {"DETACH\n": "ERR root privileges required\n"}):
+            status, _, data = self._req("POST", "/api/detach", headers={"X-Lapis-Token": self.token}, body={})
+        self.assertEqual(status, 403)
+        self.assertIn("lapisctl DETACH", json.loads(data)["error"])
+
+    def test_login_uses_one_scrypt_for_known_and_unknown_user(self):
+        credentials = {"username": "operator", "salt": "ab" * 16, "hash": "ab" * 64,
+                       "users": [{"username": "observer", "salt": "cd" * 16, "hash": "cd" * 64}]}
+        path = pathlib.Path(self._tmp.name) / "accounts.json"
+        path.write_text(json.dumps(credentials))
+        with mock.patch.object(self.handler_cls, "ADMIN", credentials), \
+                mock.patch.object(self.handler_cls, "AUTH_FILE", path, create=True), \
+                mock.patch.object(web_server, "password_hash", return_value="ef" * 64) as scrypt:
+            replies = []
+            for username, salt in (("observer", "cd" * 16), ("unknown", web_server.DUMMY_SALT)):
+                scrypt.reset_mock()
+                status, _, raw = self._req("POST", "/api/login", body={"username": username, "password": "wrong"})
+                self.assertEqual(status, 401)
+                replies.append(json.loads(raw))
+                scrypt.assert_called_once_with("wrong", salt)
+            self.assertEqual(replies[0], replies[1])
+
+    def test_session_quota_never_evicts_operator(self):
+        observer_token = "cd" * 16
+        with mock.patch.object(self.handler_cls, "sessions", {}), \
+                mock.patch.object(self.handler_cls, "OBSERVER_TOKEN", observer_token), \
+                mock.patch.object(web_server, "SESSION_ROLE_CAP", 2):
+            status, headers, _ = self._req("POST", "/api/login", body={"token": self.token})
+            self.assertEqual(status, 200)
+            cookie = headers["Set-Cookie"].split(";")[0]
+            for expected in (200, 200, 429):
+                status, _, _ = self._req("POST", "/api/login", body={"token": observer_token})
+                self.assertEqual(status, expected)
+            self.assertEqual(self._req("GET", "/api/config", headers={"Cookie": cookie})[0], 200)
 
     def test_confirmation_probe_is_explicit_and_authenticated(self):
         auth = {"X-Lapis-Token": self.token}
@@ -1055,11 +1117,11 @@ class TestLapisWebUI(unittest.TestCase):
             self.assertEqual(s, 200)
             op_cookie = hdrs["Set-Cookie"].split(";")[0]
             op_headers = {"Cookie": op_cookie, "X-Requested-With": "lapis-webui"}
-            with mock.patch.dict(MOCK_RESPONSES, {"@actor=op_user SET mode observe\n": "OK candidate changed\n"}):
-                s, _, res_raw = self._req("POST", "/api/set", headers=op_headers, body={"cmd": "SET mode observe"})
+            with mock.patch.dict(MOCK_RESPONSES, {"@actor=op_user STAGE 900 SET mode observe\n": "OK generation=901\n"}):
+                s, _, res_raw = self._req("POST", "/api/set", headers=op_headers, body={"cmd": "SET mode observe", "generation": "900"})
                 self.assertEqual(s, 200)
                 self.assertTrue(json.loads(res_raw)["ok"])
-                self.assertIn("@actor=op_user SET mode observe", self.daemon.seen_cmds)
+                self.assertIn("@actor=op_user STAGE 900 SET mode observe", self.daemon.seen_cmds)
 
             # Tailscale-User-Login RBAC separation when TRUST_TAILSCALE_SERVE is active
             with mock.patch.object(self.handler_cls, "TRUST_TAILSCALE_SERVE", True):

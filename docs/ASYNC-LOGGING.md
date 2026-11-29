@@ -2,7 +2,7 @@
 
 ## Masalah dan batas perubahan
 
-Pengujian sebelumnya menahan satu `fflush` selama 20 detik. XDP dan rollback kernel tetap bekerja, tetapi loop kontrol ikut tertahan. Implementasi ini memindahkan I/O log ke satu thread worker. Loop kontrol memformat record ke buffer memori dengan ukuran tetap dan memasukkannya ke antrean.
+Pengujian sebelumnya menahan satu `fflush` selama 20 detik. XDP dan rollback kernel tetap bekerja, tetapi loop kontrol ikut tertahan. Kini worker audit memiliki antrean, wakeup, rotasi, dan sampel filesystem sendiri. Worker event menangani I/O event dan sampel filesystem konfigurasi. Loop kontrol memformat record ke buffer memori dengan ukuran tetap dan memasukkannya ke antrean.
 
 Perubahan ini mencakup event log, audit log, rotasi, reopen, serta pengukuran filesystem untuk API storage. Pembukaan awal log dan I/O startup tetap sinkron. [Persiapan COMMIT](ASYNC-COMMIT.md) serta [finalisasi CONFIRM](ASYNC-CONFIRMATION.md) memakai worker tersendiri. Jaminan responsivitas logger berlaku setelah startup. Gangguan filesystem seluruh sistem memerlukan pengujian tersendiri.
 
@@ -42,7 +42,7 @@ Kehilangan pada konsumen disk juga diingat sampai shutdown, meskipun reopen suda
 
 ## Kesehatan dan WebUI
 
-Worker memublikasikan snapshot filesystem sekitar sekali per detik. Mutex hanya melindungi penyalinan snapshot. Worker tidak menahannya saat melakukan I/O. Loop kontrol memakai trylock dan dapat memakai salinan sebelumnya tanpa menunggu worker.
+Setiap worker memublikasikan snapshot sink miliknya sekitar sekali per detik. Mutex melindungi penyalinan snapshot dan tidak mencakup I/O. Loop kontrol memakai trylock dan dapat memakai salinan sebelumnya. Pemeriksaan kesiapan audit memakai umur sampel, keterlambatan worker, dan kapasitas antrean audit. Stall pada filesystem event atau konfigurasi tidak mengubah kesiapan audit selama filesystem audit tetap responsif.
 
 API storage menambahkan `queued_records`, `queue_capacity`, `worker_lag_ms` dan `sample_age_ms`. Umur snapshot menyertai angka kapasitas agar cache yang lama terlihat. Worker yang tidak membuat kemajuan selama dua detik menghasilkan `logging=degraded`. Antrean penuh menghasilkan storage error. XDP health tetap dinilai secara terpisah.
 
@@ -50,9 +50,9 @@ WebUI memperlihatkan jumlah record yang dibuffer, keterlambatan writer dan umur 
 
 ## Reopen, rotasi dan shutdown
 
-SIGHUP menjadwalkan reopen pada worker. Audit mencatat permintaan sebagai queued. Hasil operasinya terlihat pada counter dan status storage. Worker mempertahankan pemeriksaan regular file, hard link, symlink, benturan namespace arsip dan identitas inode yang sudah ada. Batas ukuran tetap 50 MiB untuk event dan 10 MiB untuk audit, dengan empat arsip masing-masing.
+SIGHUP menjadwalkan reopen pada worker. Audit mencatat permintaan sebagai queued. Hasil operasinya terlihat pada counter dan status storage. Setiap worker membuka dan merotasi log relatif ke direktori yang dibuka saat startup. Pemeriksaan regular file, hard link, dan identitas inode tetap berlaku. Pemindahan nama atau penggantian symlink direktori log perlu restart agar daemon membuka direktori baru. Batas ukuran tetap 50 MiB untuk event dan 10 MiB untuk audit, dengan empat arsip masing-masing.
 
-Saat shutdown, daemon menghentikan produsen paket dan melepaskan attachment sesuai lifecycle yang ada. Worker mendapat waktu dua detik untuk mengosongkan antrean dan menutup stream. Jika worker belum selesai, daemon melanjutkan cleanup lalu memakai `_Exit`, sehingga cleanup stdio pada main thread tidak menunggu lock worker. Waktu berhenti untuk kegagalan kernel yang uninterruptible belum dijamin oleh pengujian ini.
+Saat shutdown, daemon menghentikan produsen paket dan melepaskan attachment sesuai lifecycle yang ada. Kedua worker berbagi deadline dua detik untuk mengosongkan antrean dan menutup stream. Jika salah satu worker belum selesai, daemon melanjutkan cleanup lalu memakai `_Exit`, sehingga cleanup stdio pada main thread tidak menunggu lock worker. Waktu berhenti untuk kegagalan kernel yang uninterruptible belum dijamin oleh pengujian ini.
 
 Deadline trial dan rollback kernel tetap bekerja saat worker tertahan. Penerapan confirmed commit pada LAPIS merupakan pilihan implementasi yang mengikuti tujuan pemulihan konfigurasi pada [RFC 6241 §8.4](https://www.rfc-editor.org/rfc/rfc6241.html#section-8.4).
 

@@ -2,7 +2,7 @@
 
 ## Masalah dan tujuan
 
-COMMIT sebelumnya menulis jurnal model dan konfigurasi sebelum aktivasi pada loop kontrol. Fsync yang lambat menahan status dan perintah operator. Rancangan ini memindahkan penulisan tersebut ke worker. Kebijakan running tetap aktif sampai jurnal selesai dan pemeriksaan aktivasi pada loop kontrol berhasil.
+COMMIT sebelumnya menulis jurnal model dan konfigurasi sebelum aktivasi pada loop kontrol. Fsync yang lambat menahan status dan perintah operator. Worker menulis jurnal dan menyiapkan slot yang belum aktif. Kebijakan running tetap aktif sampai loop kontrol menyelesaikan pemeriksaan dan menjalankan ARM.
 
 Perubahan mencakup COMMIT setelah startup. Pembacaan history untuk memilih revisi, alokasi nomor revisi, validasi awal, ATTACH dan I/O startup masih sinkron. Gangguan filesystem seluruh sistem tetap berada di luar jaminan responsivitas yang diuji.
 
@@ -24,15 +24,15 @@ Satu worker, batas persiapan 60 detik, penolakan mutasi selama persiapan dan tid
 2. Metadata running dipertahankan. Loop menyalin kandidat, service kandidat, konfigurasi running, service running, metadata lama dan baru, model generation serta transaksi kernel ke satu payload tetap.
 3. Setelah thread berhasil dimulai, generation draft dinaikkan untuk mengidentifikasi pekerjaan ini. COMMIT mengembalikan `OK preparing-commit`.
 4. Worker membersihkan jurnal yang tidak diperlukan secara best effort dengan generation yang dilindungi secara eksplisit. Worker menyimpan snapshot running bila belum ada, menyiapkan model/bundle dari salinannya, lalu menyimpan file jurnal model dan konfigurasi.
-5. Worker menerbitkan error atau penyelesaian menggunakan atomik. Loop mengambil hasil dengan `pthread_tryjoin_np`.
-6. Jika dibatalkan, kedaluwarsa atau gagal, loop tidak memublikasikan bundle. Kandidat tetap tersedia untuk diperiksa dan dicoba ulang melalui COMMIT baru.
+5. Worker membaca ulang route kernel. Jika masih cocok, worker menahan FD bundle dan inner block lama, menunggu pembaca yang memakai slot lama, lalu menyiapkan map di slot staging. Loop mengambil hasil dengan `pthread_tryjoin_np`.
+6. Jika dibatalkan, kedaluwarsa atau gagal, loop tidak mengaktifkan slot. Kandidat tetap tersedia untuk diperiksa dan dicoba ulang melalui COMMIT baru.
 7. Untuk pekerjaan yang berhasil, loop memeriksa generation draft/running, kesehatan runtime, kapasitas audit dan transaksi kernel. Transaction ID, state, active/fallback generation, current/fallback/retired slot dan route harus masih cocok dengan snapshot awal.
-8. Loop memublikasikan bundle ke slot staging, merekonsiliasi service, memeriksa attachment, kemudian menjalankan ARM dengan deadline baru. Durasi trial dihitung mulai dari aktivasi tersebut.
+8. Loop merekonsiliasi service, memeriksa attachment, kemudian menjalankan ARM dengan deadline baru. Durasi trial dihitung mulai dari aktivasi tersebut.
 9. Setelah ARM dan TCP probe berhasil, metadata running serta status trial diperbarui. Operator kemudian dapat melakukan CONFIRM atau membiarkan trial rollback.
 
 CONFIRM tetap memakai [worker finalisasi tersendiri](ASYNC-CONFIRMATION.md). Persiapan dan finalisasi konfigurasi tidak berjalan bersamaan karena mutasi baru ditolak selama masing-masing fase pending. Worker logger tetap terpisah.
 
-Worker hanya membaca payload miliknya dan path konfigurasi yang tetap sejak startup. Payload tidak digunakan ulang sebelum join. Audit penerimaan dan hasil akhir menyimpan konteks UID/PID permintaan awal. Permintaan status yang kebetulan mengambil hasil worker tidak menjadi actor commit.
+Worker memakai payload, FD map, dan path konfigurasi yang disalin atau ditetapkan sebelum thread dimulai. Setelah join, loop mengambil FD yang ditahan dan melepaskannya setelah rebalancing atau saat shutdown. Audit penerimaan dan hasil akhir menyimpan konteks UID/PID permintaan awal. Permintaan status yang kebetulan mengambil hasil worker tidak menjadi actor commit.
 
 Tidak ada perubahan pada parser paket atau jumlah lookup dataplane. Pernyataan ini menjelaskan lingkup kode, bukan hasil benchmark throughput.
 

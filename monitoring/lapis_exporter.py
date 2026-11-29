@@ -11,6 +11,7 @@ so no separate node_exporter installation is required during live benchmarks.
 """
 import argparse
 import collections
+from fnmatch import fnmatchcase
 import gzip
 import http.server
 import json
@@ -18,11 +19,14 @@ import math
 import os
 import pathlib
 import re
+import signal
 import socket
 import socketserver
+import ssl
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -69,6 +73,7 @@ SUITE_META = {
     "soak_600s": ("step5_soak_600s", "Step 5+: Uji stabilitas soak 600s (PC-RF, SYN 150k PPS)"),
     "multi_attack_10m": ("step6_multi_attack_10m", "Step 6: Multi-attack 5 vektor acak serentak (600s x 11 engine)"),
 }
+DEFAULT_WATCH_PATTERN = "lapis*.jsonl"
 SUMMARY_FILENAMES = ("comparison_summary.json", "sweep_summary.json", "breaking_summary.json", "multi5_summary.json")
 ACTIONS = ("rx", "pass", "drop", "tx", "aborted", "redirect")
 DELTA_ACTIONS = ("pass", "drop", "tx", "aborted", "redirect")
@@ -342,7 +347,7 @@ def _load_run_compare_detail(suite_dir, r):
         except (OSError, ValueError):
             compare_detail = None
     pcaps = []
-    for p in sorted(run_dir.rglob("*.pcap*")):
+    for p in sorted(_bounded_glob(run_dir, "*.pcap*", 2)):
         if p.is_file():
             try:
                 pcaps.append({
@@ -355,20 +360,26 @@ def _load_run_compare_detail(suite_dir, r):
     return compare_detail, pcaps
 
 
-def _find_summary_files(root):
-    """Find summary JSON files quickly at depth 0-1, falling back to recursive scan."""
-    found = []
-    for summary_name in SUMMARY_FILENAMES:
-        direct = root / summary_name
-        if direct.is_file():
-            found.append(direct)
-        found.extend(p for p in root.glob(f"*/{summary_name}") if p.is_file())
-    if found:
-        return sorted(set(found))
-    for summary_name in SUMMARY_FILENAMES:
-        found.extend(p for p in root.rglob(summary_name) if p.is_file())
-    return sorted(set(found))
+def _bounded_glob(root, pattern, depth):
+    directories = [root]
+    for level in range(depth + 1):
+        children = []
+        for directory in directories:
+            try:
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        if level < depth and entry.is_dir(follow_symlinks=False):
+                            children.append(entry.path)
+                        elif fnmatchcase(entry.name, pattern) and entry.is_file(follow_symlinks=False):
+                            yield pathlib.Path(entry.path)
+            except OSError:
+                continue
+        directories = children
 
+
+def _find_summary_files(root):
+    return sorted(p for name in SUMMARY_FILENAMES
+                  for p in _bounded_glob(root, name, 3) if p.is_file())
 
 def collect_eval_dataset(eval_dir, include_compare_detail=False):
     """Load and normalize all step summaries under eval_dir."""
@@ -467,13 +478,12 @@ def _decode_event(line):
 class LapisMetricsState:
     """Thread-safe container accumulating LAPIS JSONL events into Prometheus series."""
 
-    def __init__(self, ifaces=(), watch_dir=None, eval_dir=None, max_blocks=64):
+    def __init__(self, ifaces=(), watch_dir=None, eval_dir=None):
         self.lock = threading.Lock()
         self.ifaces = tuple(ifaces)
         self.watch_dir = pathlib.Path(watch_dir) if watch_dir else None
         eval_root = eval_dir if eval_dir is not None else watch_dir
         self.eval_dir = pathlib.Path(eval_root) if eval_root else None
-        self.max_blocks = max_blocks
         self._eval_cache_sig = None
         self._eval_cache_rows = []
         self._eval_cache_text = ""
@@ -507,7 +517,6 @@ class LapisMetricsState:
         }
         self.mode_transitions = collections.Counter()
         self.blocks_total = {c: 0 for c in CLASSES}
-        self.recent_blocks = collections.OrderedDict()
 
         self.health_ok = 1
         self.health_state = "INIT"
@@ -551,20 +560,30 @@ class LapisMetricsState:
             for c in CLASSES
         }
 
-    def reset_run_stream(self, source_path):
+    @staticmethod
+    def _checkpoint_counters(raw, keys):
+        if isinstance(raw, dict) and all(type(raw.get(k)) is int and 0 <= raw[k] < 2**64 for k in keys):
+            return {k: raw[k] for k in keys}
+        return None
+
+    def stream_baseline(self):
+        with self.lock:
+            return {"verdict": self._last_raw_verdict, "challenge": self._last_raw_chal}
+
+    def reset_run_stream(self, source_path, baseline=None):
         """Reset per-run gauges/deltas when switching files or looping replay, keeping monotonic counters."""
         with self.lock:
             self.active_source = str(source_path)
             p = pathlib.Path(source_path)
             self.active_run = p.parent.name if p.parent else p.name
-            self._last_raw_verdict = None
-            self._last_raw_chal = None
+            baseline = baseline if isinstance(baseline, dict) else {}
+            self._last_raw_verdict = self._checkpoint_counters(baseline.get("verdict"), ACTIONS)
+            self._last_raw_chal = self._checkpoint_counters(baseline.get("challenge"), ("tx", "ok"))
             self.epoch = 0
             self.enforce = 0
             self.model_id = 0
             self.verdict_delta = {a: 0 for a in DELTA_ACTIONS}
             self.class_state = self._empty_class_state()
-            self.recent_blocks.clear()
             self.health_ok = 1
             self.health_state = "INIT"
             self.health_event_drops = 0
@@ -651,12 +670,6 @@ class LapisMetricsState:
                 if 0 <= cls_idx < len(CLASSES):
                     cname = CLASSES[cls_idx]
                     self.blocks_total[cname] += 1
-                    entity = ev.get("ip") or ev.get("mac") or "unknown"
-                    key = (cname, str(entity))
-                    self.recent_blocks[key] = time.time()
-                    self.recent_blocks.move_to_end(key)
-                    while len(self.recent_blocks) > self.max_blocks:
-                        self.recent_blocks.popitem(last=False)
             elif kind == "health":
                 st = str(ev.get("state", "UNKNOWN"))
                 self.health_state = st
@@ -894,12 +907,6 @@ class LapisMetricsState:
                 [({"class": c}, self.blocks_total[c]) for c in CLASSES],
             )
             emit(
-                "lapis_blocked_entity_info",
-                "gauge",
-                "Recently blocked attacker IP or MAC addresses (value=epoch age order 1)",
-                [({"class": c, "entity": ent}, 1) for (c, ent) in self.recent_blocks],
-            )
-            emit(
                 "lapis_health_ok",
                 "gauge",
                 "LAPIS ringbuffer/controller health status (1=OK,0=DEGRADED)",
@@ -979,12 +986,12 @@ class LapisMetricsState:
         return "\n".join(lines) + "\n"
 
 
-def _find_latest_jsonl(watch_dir, watch_pattern="lapis-events.jsonl"):
+def _find_latest_jsonl(watch_dir, watch_pattern=DEFAULT_WATCH_PATTERN):
     candidates = []
     root = pathlib.Path(watch_dir)
     if not root.is_dir():
         return None
-    for p in root.rglob(watch_pattern):
+    for p in _bounded_glob(root, watch_pattern, 2):
         try:
             if p.is_file():
                 candidates.append((p.stat().st_mtime_ns, p))
@@ -993,18 +1000,70 @@ def _find_latest_jsonl(watch_dir, watch_pattern="lapis-events.jsonl"):
     return max(candidates)[1] if candidates else None
 
 
+def _tail_anchor(fp, offset):
+    size = min(offset, 128)
+    return os.pread(fp.fileno(), size, offset - size).hex() if size else ""
+
+
+def _read_tail_checkpoint(path):
+    try:
+        with path.open(encoding="utf-8") as stream:
+            return json.loads(stream.read(8192))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError) as exc:
+        print(f"[exporter] invalid tail checkpoint {path}: {exc}", file=sys.stderr)
+        return None
+
+
+def _save_tail_checkpoint(path, checkpoint):
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", delete=False) as stream:
+            temp = pathlib.Path(stream.name)
+            json.dump(checkpoint, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temp.replace(path)
+        temp = None
+        return True
+    except OSError as exc:
+        print(f"[exporter] cannot save tail checkpoint {path}: {exc}", file=sys.stderr)
+        return False
+    finally:
+        if temp is not None:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def tail_worker(state, stop_event, jsonl_path=None, watch_dir=None, poll_s=0.25,
-                watch_pattern="lapis-events.jsonl"):
+                watch_pattern=DEFAULT_WATCH_PATTERN, state_file=None):
     """Continuously tail a single JSONL file or automatically follow newest JSONL in watch_dir."""
     explicit = pathlib.Path(jsonl_path) if jsonl_path else None
     target = explicit
     current_path = None
     current_identity = None
     offset = 0
+    anchor = ""
     discarding = False
     fp = None
+    checkpoint_path = pathlib.Path(state_file) if state_file else None
+    saved = _read_tail_checkpoint(checkpoint_path) if checkpoint_path else None
+    next_checkpoint = 0.0
     next_scan = 0.0
     max_record_bytes = 64 * 1024
+
+    def save_cursor():
+        nonlocal saved
+        checkpoint = {"path": str(current_path.absolute()), "identity": list(current_identity),
+                      "offset": offset, "anchor": anchor, "discarding": discarding,
+                      "baseline": state.stream_baseline()}
+        if checkpoint != saved and _save_tail_checkpoint(checkpoint_path, checkpoint):
+            saved = checkpoint
+
     try:
         while not stop_event.is_set():
             if explicit is None and watch_dir and time.monotonic() >= next_scan:
@@ -1014,7 +1073,8 @@ def tail_worker(state, stop_event, jsonl_path=None, watch_dir=None, poll_s=0.25,
             if fp and not reopen:
                 try:
                     info = current_path.stat()
-                    reopen = (info.st_dev, info.st_ino) != current_identity or info.st_size < offset
+                    reopen = ((info.st_dev, info.st_ino) != current_identity or
+                              info.st_size < offset or _tail_anchor(fp, offset) != anchor)
                 except OSError:
                     pass
             if target and reopen:
@@ -1026,8 +1086,26 @@ def tail_worker(state, stop_event, jsonl_path=None, watch_dir=None, poll_s=0.25,
                     if not stat.S_ISREG(info.st_mode):
                         raise OSError("Telemetry source must be a regular file")
                     identity = (info.st_dev, info.st_ino)
+                    if checkpoint_path and target.resolve() == checkpoint_path.resolve():
+                        print("[exporter] tail checkpoint path matches the input file", file=sys.stderr)
+                        checkpoint_path = None
+                        saved = None
                     resume = (fp is None and target == current_path and identity == current_identity
-                              and info.st_size >= offset)
+                              and info.st_size >= offset and _tail_anchor(next_fp, offset) == anchor)
+                    baseline = None
+                    if checkpoint_path and target == current_path:
+                        baseline = state.stream_baseline()
+                    if current_path is None and isinstance(saved, dict):
+                        pos = saved.get("offset")
+                        same_path = saved.get("path") == str(target.absolute())
+                        if same_path:
+                            baseline = saved.get("baseline")
+                        resume = (same_path and saved.get("identity") == list(identity) and
+                                  type(pos) is int and 0 <= pos <= info.st_size and
+                                  saved.get("anchor") == _tail_anchor(next_fp, pos))
+                        if resume:
+                            offset, anchor = pos, saved["anchor"]
+                            discarding = saved.get("discarding") is True
                     if resume:
                         next_fp.seek(offset)
                 except OSError:
@@ -1036,16 +1114,22 @@ def tail_worker(state, stop_event, jsonl_path=None, watch_dir=None, poll_s=0.25,
                 else:
                     if fp:
                         fp.close()
+                    if not resume or current_path is None:
+                        state.reset_run_stream(target, baseline)
                     current_path = target
                     current_identity = identity
                     if not resume:
                         offset = 0
+                        anchor = ""
                         discarding = False
-                        state.reset_run_stream(current_path)
                     fp = next_fp
+            more = False
             if fp:
+                read_failed = False
                 try:
-                    while not stop_event.is_set():
+                    for _ in range(4096):
+                        if stop_event.is_set():
+                            break
                         line = fp.readline(max_record_bytes + 1)
                         if not line:
                             break
@@ -1060,13 +1144,29 @@ def tail_worker(state, stop_event, jsonl_path=None, watch_dir=None, poll_s=0.25,
                             # A writer can append the rest of this record after this poll.
                             fp.seek(offset)
                             break
+                    else:
+                        more = True
                 except OSError as exc:
+                    read_failed = True
                     print(f"[exporter] tail read error on {current_path}: {exc}", file=sys.stderr)
+                try:
+                    anchor = _tail_anchor(fp, offset)
+                except OSError:
+                    anchor = None
+                if anchor is None:
                     fp.close()
                     fp = None
-            stop_event.wait(poll_s)
+                elif checkpoint_path and time.monotonic() >= next_checkpoint:
+                    save_cursor()
+                    next_checkpoint = time.monotonic() + 1.0
+                if fp and read_failed:
+                    fp.close()
+                    fp = None
+            stop_event.wait(0 if more else poll_s)
     finally:
         if fp:
+            if checkpoint_path and anchor is not None:
+                save_cursor()
             fp.close()
 
 
@@ -1180,10 +1280,9 @@ def _poll_remote_node(ssh_target):
         "ssh",
         "-o", "BatchMode=yes",
         "-o", "ConnectTimeout=2",
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "ControlMaster=auto",
-        "-o", "ControlPersist=120",
-        "-o", "ControlPath=/tmp/lapis-mon-ssh-%C",
+        "-o", "StrictHostKeyChecking=yes",
+        "-o", "ControlMaster=no",
+        "-o", "ControlPath=none",
         *key_args,
         "--",
         ssh_target,
@@ -1221,7 +1320,8 @@ class ReusableThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPS
     max_workers = 12
     request_timeout = 15
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, tls_context=None, **kwargs):
+        self._tls_context = tls_context
         self._active_requests = {}
         self._requests_lock = threading.Lock()
         super().__init__(*args, **kwargs)
@@ -1232,16 +1332,25 @@ class ReusableThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPS
                 self.shutdown_request(request)
                 return
             request.settimeout(self.request_timeout)
+            if self._tls_context:
+                request = self._tls_context.wrap_socket(request, server_side=True, do_handshake_on_connect=False)
             self._active_requests[request] = time.monotonic() + self.request_timeout
         try:
             super().process_request(request, client_address)
         except BaseException:
             with self._requests_lock:
                 self._active_requests.pop(request, None)
+            self.shutdown_request(request)
             raise
 
     def process_request_thread(self, request, client_address):
         try:
+            if self._tls_context:
+                try:
+                    request.do_handshake()
+                except OSError:
+                    self.shutdown_request(request)
+                    return
             super().process_request_thread(request, client_address)
         finally:
             with self._requests_lock:
@@ -1264,13 +1373,17 @@ def build_parser():
     p = argparse.ArgumentParser(description="LAPIS Prometheus Exporter (zero-dependency stdlib)")
     p.add_argument("--host", default="127.0.0.1", help="Metrics bind IP (default: loopback)")
     p.add_argument("--port", type=int, default=9108, help="Listen port (default: 9108)")
-    p.add_argument("--watch-dir", help="Directory tree to auto-follow latest lapis-events.jsonl")
-    p.add_argument("--watch-pattern", default="lapis-events.jsonl",
-                   help="Filename glob inside --watch-dir (default: lapis-events.jsonl)")
+    p.add_argument("--tls-cert", help="PEM server certificate chain for mutual TLS")
+    p.add_argument("--tls-key", help="PEM server private key")
+    p.add_argument("--tls-client-ca", help="PEM CA bundle that authorizes scrape clients")
+    p.add_argument("--watch-dir", help="Directory to follow the newest LAPIS JSONL file (up to two levels deep)")
+    p.add_argument("--watch-pattern", default=DEFAULT_WATCH_PATTERN,
+                   help="Filename glob inside --watch-dir (default: %(default)s)")
     p.add_argument("--eval-dir", help="Optional directory tree of completed evaluation summaries")
     p.add_argument("--dump-json", default=None,
                    help="Write consolidated multi-step evaluation JSON to PATH and exit")
     p.add_argument("--jsonl", default=None, help="Explicit live lapis-events.jsonl path to tail")
+    p.add_argument("--state-file", help="Checkpoint the live JSONL offset across exporter restarts")
     p.add_argument("--replay", default=None, help="Recorded lapis-events.jsonl to replay epoch-by-epoch")
     p.add_argument("--speed", type=float, default=1.0, help="Replay speed multiplier (default: 1.0)")
     p.add_argument("--no-loop", action="store_true", help="Do not loop when using --replay")
@@ -1288,8 +1401,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not args.watch_pattern or pathlib.Path(args.watch_pattern).name != args.watch_pattern:
         parser.error("--watch-pattern must be a filename glob")
-    if args.watch_pattern != "lapis-events.jsonl" and (not args.watch_dir or args.jsonl or args.replay):
+    if args.watch_pattern != DEFAULT_WATCH_PATTERN and (not args.watch_dir or args.jsonl or args.replay):
         parser.error("--watch-pattern requires live --watch-dir mode")
+    if args.state_file and (args.replay or args.dump_json or not (args.jsonl or args.watch_dir)):
+        parser.error("--state-file requires live --jsonl or --watch-dir mode")
+    if args.state_file and args.jsonl and pathlib.Path(args.state_file).resolve() == pathlib.Path(args.jsonl).resolve():
+        parser.error("--state-file and --jsonl must refer to different files")
     if args.dump_json:
         if not (args.eval_dir or args.watch_dir):
             parser.error("--dump-json requires --eval-dir or --watch-dir")
@@ -1299,8 +1416,22 @@ def main(argv=None):
         out_path.write_text(json.dumps(dataset, indent=2) + "\n", encoding="utf-8")
         print(f"Wrote {len(rows)} evaluation runs across {len(dataset['steps'])} steps to {out_path}", flush=True)
         return 0
+    tls_context = None
+    tls_args = (args.tls_cert, args.tls_key, args.tls_client_ca)
+    if any(tls_args):
+        if not all(tls_args):
+            parser.error("mutual TLS requires --tls-cert, --tls-key and --tls-client-ca")
+        tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+        tls_context.verify_mode = ssl.CERT_REQUIRED
+        try:
+            tls_context.load_cert_chain(args.tls_cert, args.tls_key, password="")
+            tls_context.load_verify_locations(cafile=args.tls_client_ca)
+        except (OSError, ValueError) as error:
+            parser.error(f"cannot initialize mutual TLS: {error}")
     watch_dir = None if (args.jsonl or args.replay) else args.watch_dir
     state = LapisMetricsState(ifaces=args.ifaces, watch_dir=watch_dir, eval_dir=args.eval_dir)
+    server = ReusableThreadingHTTPServer((args.host, args.port), make_handler(state), tls_context=tls_context)
     stop_event = threading.Event()
     if args.replay:
         worker = threading.Thread(
@@ -1313,7 +1444,8 @@ def main(argv=None):
         worker = threading.Thread(
             target=tail_worker,
             args=(state, stop_event),
-            kwargs={"jsonl_path": args.jsonl, "watch_dir": watch_dir, "watch_pattern": args.watch_pattern},
+            kwargs={"jsonl_path": args.jsonl, "watch_dir": watch_dir,
+                    "watch_pattern": args.watch_pattern, "state_file": args.state_file},
             daemon=True,
         )
     worker.start()
@@ -1328,18 +1460,23 @@ def main(argv=None):
             daemon=True,
         )
         remote_thread.start()
-    server = ReusableThreadingHTTPServer((args.host, args.port), make_handler(state))
-    print(f"LAPIS Prometheus exporter listening on http://{args.host}:{args.port}/metrics", flush=True)
+    scheme = "https" if tls_context else "http"
+    print(f"LAPIS Prometheus exporter listening on {scheme}://{args.host}:{server.server_port}/metrics", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         stop_event.set()
-        server.shutdown()
         server.server_close()
+        worker.join(timeout=2)
     return 0
 
 
+def _terminate(_signum, _frame):
+    raise SystemExit(0)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _terminate)
     sys.exit(main())

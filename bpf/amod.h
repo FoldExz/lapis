@@ -78,20 +78,20 @@ static __noinline int ph_a(struct tstate *ts, const struct lapis_gen_bundle *b, 
 	__u64 udp_all = ts->c[C_UDP].off_pkts + ts->c[C_DNS].off_pkts;
 	__u64 udp = udp_all > dns ? udp_all - dns : 0;
 
-	struct lapis_prop_features x;
-	x.f[0] = ph_a_rate(pk, dt);
-	x.f[1] = ph_a_rate(by, dt);
-	x.f[2] = ph_a_rate(ts->c[C_ARP].off_pkts, dt);
-	x.f[3] = ph_a_rate(ts->a_syn, dt);
-	x.f[4] = ph_a_rate(udp, dt);
-	x.f[5] = ph_a_rate(ts->c[C_ICMP].off_pkts, dt);
-	x.f[6] = ph_a_rate(dns, dt);
-	x.f[7] = pk ? by / pk : 0;
-	x.f[8] = b->ml.prop_dt.reserved & ML_PROP_P2 ? ph_a_rate(ts->a_unique, dt) : ts->a_unique;
+	/* DECIDE owns tstate. Reuse its telemetry vector during inference. */
+	_Static_assert(sizeof(ts->a_f) == sizeof(struct lapis_prop_features), "proposal feature vector size");
+	__u64 *x = ts->a_f;
+	x[0] = ph_a_rate(pk, dt);
+	x[1] = ph_a_rate(by, dt);
+	x[2] = ph_a_rate(ts->c[C_ARP].off_pkts, dt);
+	x[3] = ph_a_rate(ts->a_syn, dt);
+	x[4] = ph_a_rate(udp, dt);
+	x[5] = ph_a_rate(ts->c[C_ICMP].off_pkts, dt);
+	x[6] = ph_a_rate(dns, dt);
+	x[7] = pk ? by / pk : 0;
+	x[8] = b->ml.prop_dt.reserved & ML_PROP_P2 ? ph_a_rate(ts->a_unique, dt) : ts->a_unique;
 
-#pragma unroll
-	for (int i = 0; i < 9; i++) ts->a_f[i] = x.f[i];
-	int p = lapis_ml_prop_predict(&b->ml, sel, &x);
+	int p = lapis_ml_prop_predict(&b->ml, sel, (const struct lapis_prop_features *)x);
 	ts->a_pred = (p >= 0 && p <= 5) ? p : -1;
 	return 0;
 }

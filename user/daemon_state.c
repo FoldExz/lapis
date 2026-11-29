@@ -34,13 +34,10 @@ unsigned long long verdict_errors, prev_act[5];
 int ctl_fd = -1, ctl_client = -1;
 int ctl_lock_fd = -1;
 struct stat ctl_socket_stat;
-double ctl_client_deadline;
 uid_t ctl_peer_uid;
 pid_t ctl_peer_pid;
 int ctl_peer_valid;
 char ctl_peer_actor[64];
-char ctl_buf[LAPIS_CTL_MAX_LINE];
-size_t ctl_used;
 char ctl_socket_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
 char config_path[PATH_MAX], audit_path[PATH_MAX];
 char pin_dir[PATH_MAX];
@@ -182,23 +179,13 @@ void ctl_reply(const char *s)
 	}
 	if (ctl_client < 0) return;
 	size_t len = strlen(s), off = 0;
-	__u64 deadline = mono_ns() + 200000000ULL;
 	while (off < len) {
 		ssize_t n = send(ctl_client, s + off, len - off, MSG_NOSIGNAL | MSG_DONTWAIT);
 		if (n > 0) {
 			off += (size_t)n;
 			continue;
 		}
-		int error = errno;
-		__u64 now = mono_ns();
-		if (!n || now >= deadline) break;
-		if (error == EINTR) continue;
-		if (error != EAGAIN && error != EWOULDBLOCK) break;
-		struct pollfd pfd = { .fd = ctl_client, .events = POLLOUT };
-		int wait_ms = (int)((deadline - now + 999999) / 1000000);
-		int ready = poll(&pfd, 1, wait_ms);
-		if (ready > 0 && (pfd.revents & POLLOUT)) continue;
-		if (ready < 0 && errno == EINTR) continue;
+		if (n < 0 && errno == EINTR) continue;
 		break;
 	}
 	if (off < len) ctl_close_client();

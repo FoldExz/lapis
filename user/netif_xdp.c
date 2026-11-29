@@ -127,6 +127,8 @@ static int is_pinnable_map(const struct bpf_map *map)
 	const char *name = bpf_map__name(map);
 	if (!name) return 0;
 	if (!strcmp(name, "timer_ctl") || !strcmp(name, "pctx_scratch") || !strcmp(name, "egress_scratch") || !strcmp(name, "ml_scratch") ||
+	    !strcmp(name, "rev_pcb") ||
+	    !strcmp(name, "e13_offered") || !strcmp(name, "e13_timer") || !strcmp(name, "e13_loss") ||
 	    !strcmp(name, "chal_grants") || !strcmp(name, "chal_src") || !strcmp(name, "v6_bud") ||
 	    !strcmp(name, "udp_server") || !strcmp(name, "block_gate") ||
 	    !strcmp(name, "events") || !strcmp(name, "sockobs_scope") || !strcmp(name, "sk_established") || !strcmp(name, "sk_born"))
@@ -136,9 +138,19 @@ static int is_pinnable_map(const struct bpf_map *map)
 
 int pinned_map_matches(const struct bpf_map *map, const struct bpf_map_info *info)
 {
-	return info->type == (__u32)bpf_map__type(map) && info->key_size == bpf_map__key_size(map) &&
-	       info->value_size == bpf_map__value_size(map) &&
-	       info->max_entries == bpf_map__max_entries(map) && info->map_flags == bpf_map__map_flags(map);
+	if (info->type != (__u32)bpf_map__type(map) || info->key_size != bpf_map__key_size(map) ||
+	    info->value_size != bpf_map__value_size(map)) return 0;
+	/* For blocked this describes the outer ARRAY_OF_MAPS only. Its old
+	 * and new pins have the same ABI; staging checks the inner template. */
+	__u32 flags = bpf_map__map_flags(map), max = bpf_map__max_entries(map);
+	if (flags & BPF_F_NO_COMMON_LRU) {
+		/* Preserve compatible ABI 10 pins from before per-CPU LRU deployment. */
+		if (info->map_flags == (flags & ~BPF_F_NO_COMMON_LRU)) return info->max_entries == max;
+		int ncpu = libbpf_num_possible_cpus();
+		if (ncpu <= 0 || ncpu > LAPIS_MAXCPU) return 0;
+		max = (max + ncpu - 1) / ncpu * ncpu;
+	}
+	return info->max_entries == max && info->map_flags == flags;
 }
 
 int pinned_meta_matches(const struct lapis_abi_meta *meta)

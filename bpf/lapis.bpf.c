@@ -76,6 +76,9 @@ static __noinline int parse_egress(struct __sk_buff *skb, struct pkt *p)
 			if (len > 20 + DNS_QUESTION_BYTES) len = 20 + DNS_QUESTION_BYTES;
 			if (len >= 20 && total >= ihl + len)
 				(void)lapis_skb_prefix(skb, l4_offset + len);
+		} else if ((rd16(udp) == 443 || rd16(udp + 2) == 443) && total >= ihl + 13 &&
+		           rd16(udp + 4) >= 13 && rd16(udp + 4) < 1208) {
+			if (lapis_skb_prefix(skb, l4_offset + 13)) return -1;
 		}
 	}
 #endif
@@ -133,7 +136,7 @@ static __always_inline int sockops_ipv4_addrs(const struct bpf_sock_ops *ops,
 	if (fam == 2 /* AF_INET */) {
 		*local_ip = L_READ_ONCE(ops->local_ip4);
 		*remote_ip = L_READ_ONCE(ops->remote_ip4);
-		L_BARRIER();
+		L_COMPILER_BARRIER();
 		return 1;
 	}
 	if (fam == 10 /* AF_INET6 */ &&
@@ -143,7 +146,7 @@ static __always_inline int sockops_ipv4_addrs(const struct bpf_sock_ops *ops,
 	    L_READ_ONCE(ops->remote_ip6[2]) == bpf_htonl(0x0000FFFFU)) {
 		*local_ip = L_READ_ONCE(ops->local_ip6[3]);
 		*remote_ip = L_READ_ONCE(ops->remote_ip6[3]);
-		L_BARRIER();
+		L_COMPILER_BARRIER();
 		return 1;
 	}
 	return 0;
@@ -228,10 +231,10 @@ SEC("xdp") int lapis_admin(struct xdp_md *ctx)
 		ts->valid = 0;
 		/* Initialize only an unused instance. A restart must not retimestamp an
 		 * existing bank. The first long window will fail the timing check. */
-		__sync_fetch_and_add(&ep->seq, 1);
+		L_RMW_ADD(ep->seq, 1);
 		if (!ep->ws_ns) L_WRITE_ONCE(ep->ws_ns, now);
 		if (!ep->epoch) L_WRITE_ONCE(ep->epoch, 1);
-		__sync_fetch_and_add(&ep->seq, 1);
+		L_RMW_ADD(ep->seq, 1);
 		long rc = bpf_timer_init(&tc->t, &timer_ctl, 1 /* CLOCK_MONOTONIC */);
 		/* Cancel stops the timer but leaves its initialization in the map. */
 		if (rc && rc != -EBUSY) return timer_failure(d, e, TIMER_INIT, rc);
@@ -286,6 +289,25 @@ SEC("xdp") int t_model(struct xdp_md *ctx)
 	if (!io || !b) return XDP_ABORTED;
 	int score = lapis_ml_predict(&b->ml, io->ml_class, io->ml_selector, &io->ml_input);
 	io->code = score < 0 ? score : score > 500;
+	io->verdict = score;
+	return XDP_PASS;
+}
+
+SEC("xdp") int t_e13_encode(struct xdp_md *ctx)
+{
+	__u32 zero = 0;
+	struct test_io *io = bpf_map_lookup_elem(&test_io, &zero);
+	struct lapis_e13_observation obs;
+	if (!io) return XDP_ABORTED;
+#ifdef __BPF__
+	if (bpf_xdp_load_bytes(ctx, 0, &obs, sizeof(obs))) return XDP_ABORTED;
+#else
+	const unsigned char *data = (void *)(long)ctx->data;
+	const unsigned char *end = (void *)(long)ctx->data_end;
+	if (data + sizeof(obs) > end) return XDP_ABORTED;
+	__builtin_memcpy(&obs, data, sizeof(obs));
+#endif
+	io->code = lapis_e13_encode(&io->ml_input, &obs);
 	return XDP_PASS;
 }
 #endif

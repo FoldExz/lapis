@@ -4,6 +4,7 @@
  * --require-native: fail (and leave nothing attached) unless both interfaces attach in native/driver mode. Use it for the
  * campaign; without it the tool falls back to generic XDP and only warns, which is fine for functional tests.
  * Config is the built-in default (include/lapis_cfg.h). Campaign tuning belongs to the run plan, not this tool. */
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -104,7 +105,7 @@ int main(int argc, char **argv)
 		.gen_id = 1, .schema_hash = LAPIS_SCHEMA_HASH, .cfg = c, .ml = lapis_default_ml,
 	};
 	struct lapis_policy_maps policy = {
-		.blocks = bpf_map__fd(need(o, "blocked")), .proof = bpf_map__fd(need(o, "proof_bud")),
+		.blocks = bpf_map__fd(need(o, "blocked")), .proof = LAPIS_COMPAT_PROOF_MAP ? bpf_map__fd(need(o, "proof_bud")) : -1,
 		.unverified = bpf_map__fd(need(o, "unv_bud")), .verified = bpf_map__fd(need(o, "ver_bud")),
 		.prefix = bpf_map__fd(need(o, "pfx_bud")),
 		.mode = bpf_map__fd(need(o, "mode_map")), .budgets = bpf_map__fd(need(o, "glob_bud")),

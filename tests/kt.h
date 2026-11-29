@@ -37,13 +37,22 @@ struct env {
 	__u64 gen;
 	struct lapis_cfg cfg;
 };
+static struct slice *alloc_slices(unsigned ncpu)
+{
+	void *values = NULL;
+	size_t bytes = ncpu * sizeof(struct slice);
+	if (posix_memalign(&values, _Alignof(struct slice), bytes)) return NULL;
+	memset(values, 0, bytes);
+	return values;
+}
+
 static int mapfd(struct bpf_object *o, const char *n) { struct bpf_map *m = bpf_object__find_map_by_name(o, n); return m ? bpf_map__fd(m) : -1; }
 static int prn(enum libbpf_print_level l, const char *f, va_list a) { if (l == LIBBPF_DEBUG) return 0; return vfprintf(stderr, f, a); }
 
-static void env_cfg_write(struct env *e)
+static void env_cfg_write_ml(struct env *e, const struct lapis_ml_bank *ml)
 {
 	struct lapis_gen_bundle b = {
-		.gen_id = ++e->gen, .schema_hash = LAPIS_SCHEMA_HASH, .cfg = e->cfg, .ml = lapis_default_ml,
+		.gen_id = ++e->gen, .schema_hash = LAPIS_SCHEMA_HASH, .cfg = e->cfg, .ml = *ml,
 	};
 	cfg_prepare_slices(&b.cfg);
 	int rc = lapis_bundle_publish_confirmed(e->m_bundle, e->m_tx, e->admin_fd, &e->policy, &b);
@@ -64,9 +73,13 @@ static void env_cfg_write(struct env *e)
 		bpf_map_update_elem(state_fd, &zero, &ts, BPF_ANY);
 	}
 }
+static void env_cfg_write(struct env *e)
+{
+	env_cfg_write_ml(e, &lapis_default_ml);
+}
 static void env_slices(struct env *e)
 {
-	struct slice *v = calloc(e->ncpu, sizeof(*v));
+	struct slice *v = alloc_slices(e->ncpu);
 	for (int k = 0; k < C_N; k++) {
 		for (int lv = 0; lv < LV_N; lv++) {
 			const struct gcra_p *g = cfg_slice_param(&e->cfg, k, lv);
@@ -103,7 +116,7 @@ static struct env *env_new(const char *obj, unsigned flags_or, unsigned flags_cl
 	e->m_ss = mapfd(e->o, "ss"); e->m_hll = mapfd(e->o, "hll");
 	e->m_verified = mapfd(e->o, "verified"); e->m_svc = mapfd(e->o, "svc_policy");
 	e->policy = (struct lapis_policy_maps){
-		.blocks = mapfd(e->o, "blocked"), .proof = mapfd(e->o, "proof_bud"),
+		.blocks = mapfd(e->o, "blocked"), .proof = LAPIS_COMPAT_PROOF_MAP ? mapfd(e->o, "proof_bud") : -1,
 		.unverified = mapfd(e->o, "unv_bud"), .verified = mapfd(e->o, "ver_bud"),
 		.prefix = mapfd(e->o, "pfx_bud"),
 		.mode = mapfd(e->o, "mode_map"), .budgets = e->m_glob,

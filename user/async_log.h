@@ -14,18 +14,18 @@ struct logger_storage {
 };
 struct logger_view {
     struct logger_storage storage[3];
-    uint64_t queued[2], dropped[2], age_ms, lag_ms;
-    unsigned alive;
+    uint64_t queued[2], dropped[2], age_ms[3], lag_ms[2];
+    unsigned alive[2];
 };
 struct logger_ops {
     /* Return nonzero when this record was lost; recovery cannot undo loss. */
     int (*record)(unsigned, const char *, size_t);
-    void (*maintenance)(int);
-    void (*sample)(struct logger_storage[3]);
-    int (*close)(void);
+    void (*maintenance)(unsigned, int);
+    void (*sample)(unsigned, struct logger_storage *);
+    int (*close)(unsigned);
 };
 /* One producer/control thread owns begin, submit, status and lifecycle calls.
- * Only the internal worker invokes the callbacks and consumes either queue. */
+ * Each worker owns one sink. The event worker also samples config storage. */
 int logger_start(const struct logger_ops *ops);
 int logger_active(void);
 FILE *logger_stream(unsigned id);

@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""
-LAPIS ABI 10 — Pipeline 1: C-vs-Python Numerical Parity & Generator-Invariance Verifier
-Compiles `models/models.h` with `cc -O2 -Wall -Wextra -Werror` and verifies:
-  1. 100.0000% C-vs-Python prediction parity across all E13 dataset rows for all 5 classes
-     (C_ARP..C_DNS) and all 3 model families (sel=1 DT, sel=2 RF, sel=3 Quantized MLP).
-  2. 100.0000% generator-feature invariance: changing x->f[F_SZMODE] or x->f[F_BURST] to
-     arbitrary values (0..32767) produces zero change in C predictions.
-  3. Fallback safety: out-of-range `cls` or `sel=0` returns `-1` (clean LAPIS-R fallback).
-"""
+"""Compare Python and C scores and emit the same vectors for BPF_PROG_TEST_RUN."""
 
 from __future__ import annotations
 import json
@@ -122,7 +114,7 @@ def vector_line(record: dict) -> str:
     return " ".join(map(str, values)) + "\n"
 
 
-def main() -> int:
+def legacy_main() -> int:
     root = pathlib.Path(__file__).resolve().parents[1]
     vec_path = root / "ml_lapis" / "results" / "parity_vectors_e13.json"
     if not vec_path.exists():
@@ -167,6 +159,193 @@ def main() -> int:
         out_report = root / "ml_lapis" / "results" / "parity_report_e13.json"
         out_report.write_text(json.dumps(res, indent=2))
     return 0
+
+FORMAT5_HARNESS_C = r"""
+#include <stdio.h>
+#include "models.h"
+#include "lapis_cfg.h"
+#include "lapis_e13.h"
+
+static int check_header(void)
+{
+    struct lapis_ml_bank bank = lapis_format5_ml;
+    if (cfg_check_ml_bank(&bank)) return 1;
+    if (!cfg_ml_weight_valid(-32768, 1) || !cfg_ml_weight_valid(32767, 1) ||
+        cfg_ml_weight_valid(-32769, 1) || cfg_ml_weight_valid(32768, 1)) return 1;
+    for (unsigned f = 0; f < ML_INPUTS; f++) {
+        if (!(ML_E13_MASKED & (1U << f))) continue;
+        struct lapis_ml_class *m = &bank.per_class[0];
+        m->mlp.scale[f] = 1;
+        if (!cfg_check_ml_bank(&bank)) return 1;
+        m->mlp.scale[f] = 0;
+        m->mlp.weight[ML_HIDDEN - 1][f] = 1;
+        if (!cfg_check_ml_bank(&bank)) return 1;
+        m->mlp.weight[ML_HIDDEN - 1][f] = 0;
+        __u8 feature = m->dt.nodes[0].feature;
+        m->dt.nodes[0].feature = f;
+        if (!cfg_check_ml_bank(&bank)) return 1;
+        m->dt.nodes[0].feature = feature;
+        feature = m->rf[0].nodes[0].feature;
+        m->rf[0].nodes[0].feature = f;
+        if (!cfg_check_ml_bank(&bank)) return 1;
+        m->rf[0].nodes[0].feature = feature;
+    }
+    bank.per_class[1].dt.reserved = ML_E13_P2;
+    if (!cfg_check_ml_bank(&bank)) return 1;
+    struct feat zero = {};
+    return lapis_ml_predict(&lapis_format5_ml, C_N, 1, &zero) != -1 ||
+           lapis_ml_predict(&lapis_format5_ml, 0, 0, &zero) != -1 ||
+           lapis_ml_predict(&lapis_format5_ml, 0, 4, &zero) != -1;
+}
+
+static int scan_feat(struct feat *enc)
+{
+    for (unsigned i = 0; i < 16; i++) {
+        unsigned value;
+        if (scanf("%u", &value) != 1 || value > 65535) return -1;
+        enc->f[i] = value;
+    }
+    return 0;
+}
+
+int main(void)
+{
+    if (check_header()) return 2;
+    char kind;
+    unsigned scores = 0, observations = 0;
+    while (scanf(" %c", &kind) == 1) {
+        struct feat input, actual;
+        if (kind == 'S') {
+            unsigned cls;
+            if (scanf("%u", &cls) != 1 || scan_feat(&input)) return 2;
+            for (unsigned sel = 1; sel <= 3; sel++) {
+                int expected;
+                if (scanf("%d", &expected) != 1) return 2;
+                if (lapis_ml_predict(&lapis_format5_ml, cls, sel, &input) != expected) {
+                    fprintf(stderr, "C score mismatch at row %u selector %u\n", scores, sel);
+                    return 1;
+                }
+            }
+            scores++;
+        } else if (kind == 'E') {
+            struct lapis_e13_observation obs;
+            int status;
+            if (scanf("%llu %llu %llu %u %u %u %u %u %u %u %d",
+                      &obs.bytes_clipped, &obs.duration_ns, &obs.baseline_q14, &obs.offered,
+                      &obs.unverified, &obs.structural, &obs.top1, &obs.top8, &obs.l3_rate,
+                      &obs.coverage, &status) != 11 || scan_feat(&input)) return 2;
+            if (lapis_e13_encode(&actual, &obs) != status || memcmp(&actual, &input, sizeof(actual))) {
+                fprintf(stderr, "C encoder mismatch at observation %u\n", observations);
+                return 1;
+            }
+            observations++;
+        } else {
+            return 2;
+        }
+    }
+    if (!scores || !observations) return 2;
+    printf("{\"score_vectors\": %u, \"score_comparisons\": %u, \"encoder_vectors\": %u, \"mismatches\": 0}\n",
+           scores, scores * 3, observations);
+    return 0;
+}
+"""
+
+
+def format5_vectors(bank, directory, counts):
+    from e13_evaluation import bank_scores
+    from e13_format5 import CLASSES, MASKED_SLOTS, SPLITS, encode, read_split
+
+    def line(kind, fields):
+        return f"{kind} " + " ".join(map(str, fields)) + "\n"
+
+    def scores(cls, enc, mutate):
+        enc = enc + [0, 0, 0]
+        expected = bank_scores(bank[cls], enc)
+        counts["base_score_vectors"] += 1
+        yield line("S", [cls, *enc, *expected])
+        if mutate:
+            trial = enc.copy()
+            for i in sorted(MASKED_SLOTS | {13}):
+                trial[i] = 65535 - i
+                single = enc.copy()
+                single[i] = trial[i]
+                if bank_scores(bank[cls], single) != expected:
+                    raise ValueError(f"score depends on masked/post-action slot {i}")
+                counts["mutation_vectors"] += 1
+                yield line("S", [cls, *single, *expected])
+            if bank_scores(bank[cls], trial) != expected:
+                raise ValueError("joint masked-slot mutation changed score")
+            counts["mutation_vectors"] += 1
+            yield line("S", [cls, *trial, *expected])
+
+    def encoding(obs, expected):
+        if encode(obs) != expected:
+            raise ValueError("fixture violates the Python encoder contract")
+        flags = ("complete_window", "single_epoch", "complete_state", "complete_sources",
+                 "capacity_scope_matches")
+        coverage = sum(1 << i for i, key in enumerate(flags) if obs[key])
+        fields = [obs[key] for key in ("Bc", "D", "H", "P", "U", "V", "S1", "S8", "l3_rate")]
+        counts["encoder_vectors"] += 1
+        return line("E", [*fields, coverage, -1 if expected is None else 0, *(expected or [0] * 13), 0, 0, 0])
+
+    for split in SPLITS:
+        seen = set()
+        for row in read_split(directory, split):
+            cls, enc = row["cls"], row["enc"]
+            if encode(row["observation"]) != enc:
+                raise ValueError(f"{split} vector differs from its offered counters")
+            yield from scores(cls, enc, cls not in seen)
+            seen.add(cls)
+    golden = json.loads((directory / "golden_vectors.json").read_text())
+    for group in ("scale", "worst_case_benign", "boundaries", "pre_action_pairs",
+                  "pulse_timeline", "ambiguous_observations"):
+        for fixture in golden[group]:
+            cls = CLASSES.index(fixture["class"])
+            enc = fixture.get("expected_enc", fixture.get("enc"))
+            for variant in fixture.get("variants", [{}]):
+                yield encoding(fixture["observation"] | variant, enc)
+            if enc is not None:
+                yield from scores(cls, enc, True)
+
+
+def format5_main(root, metadata):
+    from e13_format5 import DATA_DIR, SPLITS, corpus_lock, file_digest
+
+    counts = dict(base_score_vectors=0, mutation_vectors=0, encoder_vectors=0)
+    with corpus_lock(DATA_DIR):
+        manifest = json.loads((DATA_DIR / "manifest.json").read_text())
+        for name in [*(f"{split}.jsonl.gz" for split in SPLITS), "golden_vectors.json"]:
+            if file_digest(DATA_DIR / name) != manifest["files"][name]["sha256"]:
+                raise ValueError(f"fixture digest mismatch: {name}")
+        records = "".join(format5_vectors(metadata["per_class"], DATA_DIR, counts))
+    if sys.argv[1:] == ["--emit-kernel-vectors"]:
+        sys.stdout.write(records)
+        return 0
+    with tempfile.TemporaryDirectory() as tempdir:
+        tmp = pathlib.Path(tempdir)
+        src, executable = tmp / "parity.c", tmp / "parity"
+        src.write_text(FORMAT5_HARNESS_C)
+        subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unknown-pragmas",
+                        f"-I{root / 'include'}", f"-I{root / 'models'}", str(src), "-o", str(executable)],
+                       check=True)
+        proc = subprocess.run([str(executable)], input=records, text=True,
+                              capture_output=True, check=True)
+    result = json.loads(proc.stdout)
+    if (result["score_vectors"] != counts["base_score_vectors"] + counts["mutation_vectors"]
+            or result["encoder_vectors"] != counts["encoder_vectors"]):
+        raise ValueError("C harness did not consume all parity vectors")
+    report = {"bank_sha": metadata["sha"], **counts, "host": result}
+    (root / "ml_lapis/results/parity_report_e13.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(f"Python/C format-5 parity: {json.dumps(report)}")
+    return 0
+
+
+def main():
+    root = pathlib.Path(__file__).resolve().parents[1]
+    metadata = json.loads((root / "models/models.json").read_text())
+    if metadata["per_class"][0]["dt"].get("format") == 5:
+        return format5_main(root, metadata)
+    return legacy_main()
 
 
 if __name__ == "__main__":

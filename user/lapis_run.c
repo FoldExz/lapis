@@ -69,7 +69,7 @@ static void print_usage(const char *prog)
 		"options: [--replace-log | --append-log] [--enforce] [--require-native] [--generic] [--seconds N]\n"
 		"         [--model " LAPIS_MODEL_NAMES "] [--window-ms MS]\n"
 		"         [--control-socket PATH] [--control-user USER] [--config PATH] [--audit PATH] [--pin-dir PATH]\n"
-		"         [--tc-clsact] [--tc-lease PATH] [--confirm-probe IPV4:PORT]\n"
+		"         [--tc-clsact] [--tc-lease PATH] [--confirm-probe IPV4:PORT] [--confirm-probe-allow IPV4[/PREFIX]]\n"
 		"         [--tcp-observer-cgroup PATH (standby or host)]\n",
 		prog, prog, prog, prog, prog);
 }
@@ -99,7 +99,7 @@ static int apply_startup_flags(struct lapis_cfg *cfg, int enforce, __u64 window_
 			changed |= cfg->model_sel[k] != model;
 			cfg->model_sel[k] = (__u8)model;
 		}
-	}
+	} else changed |= cfg_safe_production_models(cfg);
 	return changed;
 }
 
@@ -170,7 +170,7 @@ int main(int argc, char **argv)
 	const char *log_arg = standby ? argv[3] : argv[4];
 	const char *observer_cgroup = NULL;
 	const char *tc_lease = LAPIS_TC_LEASE;
-	const char *probe = NULL;
+	const char *probe = NULL, *probe_allow = NULL;
 	int force_clsact = 0;
 
 	int enforce = 0, require_native = 0, force_generic = 0, replace_log = 0, model_sel = -1; double seconds = 0; __u64 window_ms = 0;
@@ -192,6 +192,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--tc-clsact")) force_clsact = 1;
 		else if (!strcmp(argv[i], "--tc-lease") && i + 1 < argc) tc_lease = argv[++i];
 		else if (!strcmp(argv[i], "--confirm-probe") && i + 1 < argc) probe = argv[++i];
+		else if (!strcmp(argv[i], "--confirm-probe-allow") && i + 1 < argc) probe_allow = argv[++i];
 		else if ((standby || host) && !strcmp(argv[i], "--tcp-observer-cgroup") && i + 1 < argc)
 			observer_cgroup = argv[++i];
 		else if (!strcmp(argv[i], "--model") && i + 1 < argc) {
@@ -229,7 +230,14 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	unsigned ifo = 0, ifi = 0;
-	if (confirm_probe_configure(probe)) { fprintf(stderr, "invalid --confirm-probe (expected IPV4:PORT)\n"); return 2; }
+	if (confirm_probe_configure(probe) || confirm_probe_allow(probe_allow)) {
+		fprintf(stderr, "expected --confirm-probe IPV4:PORT and optional --confirm-probe-allow IPV4[/PREFIX]\n");
+		return 2;
+	}
+	if (confirm_probe_is_loopback()) {
+		fprintf(stderr, "--confirm-probe cannot use a loopback address; specify an IPv4 address on the protected ingress interface\n");
+		return 2;
+	}
 	if (!standby) {
 		ifo = if_nametoindex(out_arg); ifi = in_arg ? if_nametoindex(in_arg) : 0;
 		if (!ifo || (!host && (!ifi || ifo == ifi))) { fprintf(stderr, "unknown or identical interfaces\n"); return 2; }
@@ -313,8 +321,9 @@ int main(int argc, char **argv)
 	struct bpf_map *m_ports = m_ingress ? m_ingress : bpf_object__find_map_by_name(o, "port_blocks");
 	struct bpf_map *m_mode = bpf_object__find_map_by_name(o, "mode_map");
 	if (!in_p || !adm || !m_bundle || !m_tx || !m_meta || !m_glob || !m_ts || !m_ev || !m_svc || !m_blk || !m_mode ||
-	    !m_scope || !m_manual || !m_multi || !m_proof || !m_unv || !m_ver || !m_pfx || !m_tcp_cps ||
-	    bpf_map__value_size(m_tx) != sizeof(struct lapis_tx_ctrl)) {
+	    !m_scope || !m_manual || !m_multi || !!m_proof != LAPIS_COMPAT_PROOF_MAP || !m_unv || !m_ver || !m_pfx || !m_tcp_cps ||
+	    bpf_map__value_size(m_tx) != sizeof(struct lapis_tx_ctrl) ||
+	    bpf_map__value_size(m_glob) != sizeof(struct slice) || bpf_map__value_size(m_ver) != sizeof(lapis_meter)) {
 		fprintf(stderr, "incompatible LAPIS object or configuration map; use the matching build\n"); bpf_object__close(o); return 2;
 	}
 	g_in_prog = in_p; g_adm_prog = adm; g_require_native = require_native; g_force_generic = force_generic;
@@ -337,6 +346,7 @@ int main(int argc, char **argv)
 	if (load_config(&c, &config_present)) { fprintf(stderr, "invalid or unreadable config: %s\n", config_path); bpf_object__close(o); return 2; }
 	char cfg_err[256];
 	(void)apply_startup_topology(&c, standby, host, ifo, ifi);
+	(void)cfg_safe_production_models(&c);
 	if (validate_config(&c, cfg_err, sizeof(cfg_err))) { fprintf(stderr, "invalid config: %s\n", cfg_err); bpf_object__close(o); return 2; }
 	if (config_present && !history_has_snapshot(revision)) {
 		struct rev_meta seed_meta = { .rev = revision, .parent_rev = running_parent_rev, .bundle_gen = bundle_gen };
@@ -355,7 +365,7 @@ int main(int argc, char **argv)
 	ts_fd = bpf_map__fd(m_ts);
 	local_scope_fd = bpf_map__fd(m_scope);
 	policy_maps = (struct lapis_policy_maps){
-		.blocks = bpf_map__fd(m_blk), .proof = bpf_map__fd(m_proof),
+		.blocks = bpf_map__fd(m_blk), .proof = m_proof ? bpf_map__fd(m_proof) : -1,
 		.unverified = bpf_map__fd(m_unv), .verified = bpf_map__fd(m_ver), .prefix = bpf_map__fd(m_pfx),
 		.mode = bpf_map__fd(m_mode), .budgets = bpf_map__fd(m_glob), .ncpu = (unsigned)ncpu,
 		.tcp_cps = bpf_map__fd(m_tcp_cps),
@@ -519,22 +529,16 @@ int main(int argc, char **argv)
 			double rem = confirm_deadline - (double)boot_ns() / L_NS;
 			if (rem < wait_s) wait_s = rem > 0.0 ? rem : 0.0;
 		}
-		if (ctl_client >= 0 && ctl_client_deadline > 0.0) {
-			double rem = ctl_client_deadline - now;
-			if (rem < wait_s) wait_s = rem > 0.0 ? rem : 0.0;
-		}
 		if (seconds > 0) {
 			double rem = (t0 + seconds) - now;
 			if (rem < wait_s) wait_s = rem > 0.0 ? rem : 0.0;
 		}
 		int timeout_ms = (int)(wait_s * 1000.0);
 		if (timeout_ms < 1 && wait_s > 0.0) timeout_ms = 1;
-		struct pollfd pfds[3 + LAPIS_CONFIRM_POLL_MAX];
+		struct pollfd pfds[2 + LAPIS_CONTROL_POLL_MAX + LAPIS_CONFIRM_POLL_MAX];
 		nfds_t nfds = 0;
 		pfds[nfds++] = (struct pollfd){ .fd = rb_fd, .events = POLLIN };
-		if (ctl_client >= 0) pfds[nfds++] = (struct pollfd){ .fd = ctl_client, .events = POLLIN };
-		else if (ctl_fd >= 0) pfds[nfds++] = (struct pollfd){ .fd = ctl_fd, .events = POLLIN };
-		int control_index = nfds == 2 ? 1 : -1;
+		nfds += control_poll_fds(pfds + nfds);
 		int scope_index = -1, scope_monitor = local_scope_poll_fd();
 		if (scope_monitor >= 0) {
 			scope_index = nfds;
@@ -543,7 +547,7 @@ int main(int argc, char **argv)
 		nfds_t probe_index = nfds;
 		nfds_t probe_fds = confirm_probe_poll_fds(pfds + probe_index);
 		nfds += probe_fds;
-		int prc = poll(pfds, nfds, timeout_ms);
+		int prc = poll(pfds, nfds, confirm_probe_timeout_ms(timeout_ms));
 		if (prc < 0) {
 			if (errno == EINTR) continue;
 			runtime_error = 1; break;
@@ -555,9 +559,7 @@ int main(int argc, char **argv)
 		}
 		local_scope_tick(scope_index >= 0 && (pfds[scope_index].revents & (POLLIN | POLLERR)));
 		confirm_probe_poll(pfds + probe_index, probe_fds);
-		control_expire_client();
-		if (control_buffered() || (control_index >= 0 && (pfds[control_index].revents & (POLLIN | POLLHUP | POLLERR))))
-			control_poll();
+		control_poll();
 		if (control_fault) { runtime_error = 1; break; }
 		ctl_peer_valid = 0;
 		sync_pending_commit();
@@ -606,10 +608,10 @@ int main(int argc, char **argv)
 	int log_failed = stop_async_logs(2000);
 	if (log_failed) runtime_error = 1;
 	release_retained_bundles(1);
-	if (pin_lock >= 0) close(pin_lock);
-	/* Keep exclusive ownership until exit_group if a file worker may remain. */
-	if (config_lock >= 0 && !config_failed) close(config_lock);
-	bpf_object__close(o);
+	/* A timed-out worker may still hold the captured map and storage FDs. */
 	if (log_failed || config_failed) _Exit(1);
+	if (pin_lock >= 0) close(pin_lock);
+	if (config_lock >= 0) close(config_lock);
+	bpf_object__close(o);
 	return runtime_error ? 1 : 0;
 }

@@ -5,6 +5,10 @@ Constructs the 13-feature per-class evidence dataset (E13: enc[0..12], u16 in 0.
 for the 5 mutually exclusive protocol classes of LAPIS ABI 10:
   C_ARP = 0, C_ICMP = 1, C_TCP = 2, C_UDP = 3, C_DNS = 4
 
+This utility reconstructs the legacy timer and campaign semantics. Its CSV
+cannot supply format-5 offered structure, contextual mismatch, source or
+frozen baseline observations. See docs/E13-FEATURE-CONTRACT.md.
+
 Standards & Literature Grounding:
   - RFC 826 / Dynamic ARP Inspection (DAI): ARP request/reply & MAC identity tracking
   - RFC 792 / RFC 1122: ICMP Echo Request/Reply state pairing & error message validation
@@ -427,15 +431,13 @@ class OfflineLapisE13Extractor:
             if ts_ns < self.tcp_flow.get(fk, 0):
                 ver = True
 
-        if not ver:
-            self.off_unver[cls] += 1
-            self._ss_update(cls, src_id)
-
-        # S3: Protocol guards (pre-action try_ and ok_, matching bpf/pktpath.h)
+        # S3: Protocol guards (pre-action try_ and ok_, matching bpf/pktpath.h::lapis_forward_guard
+        # before pk_offered_proof so verified packets are not counted in off_unver)
         if cls == C_ARP:
             self.try_[C_ARP] += 1
             if ts_ns < self.arp_known.get(src_id, 0):
                 self.ok_[C_ARP] += 1
+                ver = True
         elif cls == C_TCP and not p["is_frag"]:
             f = p["tcpflags"]
             if (f & 0x12) == 0x02:  # SYN without ACK
@@ -446,6 +448,7 @@ class OfflineLapisE13Extractor:
                 if ts_ns < self.tcp_hs.get(fk, 0):
                     del self.tcp_hs[fk]
                     self.ok_[C_TCP] += 1
+                    ver = True
                     self.verified[(C_TCP, src_id, p["dport"])] = ts_ns + 60 * L_NS
                     self.verified[(C_TCP, src_id, 0)] = ts_ns + 60 * L_NS
                     self.arp_known[mac64(p["smac"])] = ts_ns + 60 * L_NS
@@ -457,6 +460,7 @@ class OfflineLapisE13Extractor:
                 if ts_ns < self.dns_q.get(dk, 0):
                     del self.dns_q[dk]
                     self.ok_[C_DNS] += 1
+                    ver = True
                     self.verified[(C_DNS, src_id, 0)] = ts_ns + 60 * L_NS
                     self.arp_known[mac64(p["smac"])] = ts_ns + 60 * L_NS
         elif cls == C_ICMP and not p["is_frag"]:
@@ -466,6 +470,7 @@ class OfflineLapisE13Extractor:
                 if ts_ns < self.icmp_echo.get(ek, 0):
                     del self.icmp_echo[ek]
                     self.ok_[C_ICMP] += 1
+                    ver = True
                     self.verified[(C_ICMP, src_id, 0)] = ts_ns + 60 * L_NS
         elif cls == C_UDP and not p["is_frag"]:
             client = (p["dport"] not in DEFAULT_SERVER_UDP_PORTS) or (p["sport"] in DEFAULT_REFL_PORTS)
@@ -474,7 +479,12 @@ class OfflineLapisE13Extractor:
                 uk = (p["src"], p["dst"], p["sport"], p["dport"])
                 if ts_ns < self.udp_assoc.get(uk, 0):
                     self.ok_[C_UDP] += 1
+                    ver = True
                     self.verified[(C_UDP, src_id, 0)] = ts_ns + 60 * L_NS
+
+        if not ver:
+            self.off_unver[cls] += 1
+            self._ss_update(cls, src_id)
 
     def finalize_window(self, we_ns: int, epoch: int) -> List[dict]:
         """Executes PH_HLL, PH_HH, and feat_calc for all 5 classes at window end."""
@@ -854,7 +864,12 @@ def extract_campaign_runs(
     return dataset_rows, manifest_runs
 
 
-def write_e13_csv(path: pathlib.Path, rows: List[dict], ablate: bool = False) -> None:
+def write_e13_csv(
+    path: pathlib.Path,
+    rows: List[dict],
+    ablate: bool = False,
+    zero_feats: Optional[set] = None,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     header = (
         ["run_id", "campaign", "job", "arm", "seed", "rep", "epoch", "cls", "cls_name", "y", "source", "off_pkts"]
@@ -866,7 +881,11 @@ def write_e13_csv(path: pathlib.Path, rows: List[dict], ablate: bool = False) ->
         w.writerow(header)
         for r in rows:
             enc = list(r["enc"][:13])
-            if ablate:
+            if zero_feats is not None:
+                for zi in zero_feats:
+                    if 0 <= zi < 13:
+                        enc[zi] = 0
+            elif ablate:
                 enc[F_SZMODE] = 0
                 enc[F_BURST] = 0
             w.writerow(
@@ -880,7 +899,7 @@ def write_e13_csv(path: pathlib.Path, rows: List[dict], ablate: bool = False) ->
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="LAPIS ABI 10 PCAP & Campaign -> E13 Dataset Extractor")
+    ap = argparse.ArgumentParser(description="LAPIS ABI 10 PCAP and campaign extraction (legacy E13 CSV)")
     ap.add_argument(
         "--runs-dir",
         nargs="+",

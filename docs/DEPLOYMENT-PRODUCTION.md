@@ -70,3 +70,15 @@ sudo PROFILE=production bash deploy/lapis-deploy.sh rollback
 sudo PROFILE=production BACKUP_ID=20261127T163000Z bash deploy/lapis-deploy.sh rollback
 ```
 Skrip memulihkan biner, objek BPF, dan unit systemd dari snapshot, menjalankan `systemctl daemon-reload`, me-restart `lapisd.service` dan `lapis-webui.service`, serta memverifikasi `STATUS` dan izin file.
+
+## Exporter Prometheus
+
+`make PROFILE=production install` memasang `lapis-exporter.service`. Unit membaca `/var/log/lapis/lapis.jsonl`, menyimpan checkpoint di `/var/lib/lapis-exporter/tail.json`, dan mendengarkan di `127.0.0.1:9108` secara default. Unit memakai UID root tanpa capability karena daemon membuat log event dengan mode `0600`. Unit membatasi akses ke konfigurasi daemon, socket kontrol, pin BPF, dan log audit di lokasi bawaan.
+
+Untuk scrape jarak jauh, gunakan mutual TLS dan CA klien yang khusus menerbitkan sertifikat untuk scraper. Tambahkan argumen berikut ke `/etc/lapis/lapis-exporter.env`. Ganti alamat contoh dengan alamat manajemen yang tercantum pada sertifikat server.
+
+```ini
+LAPIS_EXPORTER_ARGS="--host 192.0.2.10 --tls-cert /etc/lapis-exporter/tls/server.pem --tls-key /etc/lapis-exporter/tls/server.key --tls-client-ca /etc/lapis-exporter/tls/client-ca.pem"
+```
+
+Pada Prometheus, setel `scheme: https` dan `tls_config` dengan `ca_file` untuk verifikasi server serta `cert_file` dan `key_file` untuk autentikasi scraper. Aktifkan unit dengan `systemctl enable --now lapis-exporter.service`. Gunakan `systemctl restart lapis-exporter.service` setelah mengganti sertifikat. [Konfigurasi TLS Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#tls_config)

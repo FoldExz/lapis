@@ -524,7 +524,7 @@ pages.interfaces = async function(gen, signal){
           <p id="att-mode-hint" class="field-hint hint-gap" role="status"></p>
           <div class="row action-gap">
             <button type="button" class="btn btn-pri" data-action="attach" data-unavailable="${!canAttach}" disabled>Attach XDP</button>
-            <button type="button" class="btn btn-neg" data-action="detach" ${!att ? "disabled" : ""}>Detach</button>
+            ${att ? '<span class="field-hint">Detach XDP from a root shell with <code>lapisctl DETACH</code>.</span>' : ""}
           </div>
           <p class="field-hint hint-gap">${isHost
             ? "Host 1-NIC mode attaches XDP on ingress and TCX/clsact on egress for the selected interface. Keep SSH and WebUI reachable."

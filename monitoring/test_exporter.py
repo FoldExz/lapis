@@ -3,11 +3,15 @@
 import json
 import os
 import pathlib
+import shutil
 import socket
+import ssl
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 from unittest import mock
 
@@ -26,6 +30,41 @@ SAMPLE_LINES = [
 
 
 class LapisExporterTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("openssl"), "openssl is required for test certificates")
+    def test_mutual_tls_rejects_unauthenticated_scrapes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cert = pathlib.Path(directory) / "cert.pem"
+            key = pathlib.Path(directory) / "key.pem"
+            subprocess.run(
+                ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                 "-days", "1", "-subj", "/CN=localhost",
+                 "-addext", "subjectAltName=DNS:localhost",
+                 "-keyout", key, "-out", cert],
+                check=True, capture_output=True,
+            )
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.verify_mode = ssl.CERT_REQUIRED
+            context.load_cert_chain(cert, key)
+            context.load_verify_locations(cafile=cert)
+            state = exp.LapisMetricsState(ifaces=["lo"])
+            with exp.ReusableThreadingHTTPServer(
+                ("127.0.0.1", 0), exp.make_handler(state), tls_context=context
+            ) as server:
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    url = f"https://localhost:{server.server_port}/metrics"
+                    client = ssl.create_default_context(cafile=cert)
+                    with self.assertRaises((OSError, urllib.error.URLError)):
+                        urllib.request.urlopen(url, context=client, timeout=2)
+                    client.load_cert_chain(cert, key)
+                    with urllib.request.urlopen(url, context=client, timeout=2) as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertIn(b"lapis_", response.read())
+                finally:
+                    server.shutdown()
+                    thread.join(timeout=2)
+
     def test_http_worker_limit_and_request_deadline(self):
         handler = exp.make_handler(exp.LapisMetricsState(ifaces=("lo",)))
         with exp.ReusableThreadingHTTPServer(("127.0.0.1", 0), handler,
@@ -64,10 +103,11 @@ class LapisExporterTests(unittest.TestCase):
             older = root / "telemetry-old.jsonl"
             current = root / "telemetry-current.jsonl"
             lab = root / "lapis-events.jsonl"
-            for when, path in enumerate((older, current, lab), start=1):
+            production = root / "lapis.jsonl"
+            for when, path in enumerate((older, current, lab, production), start=1):
                 path.write_text("{}\n")
                 os.utime(path, (when, when))
-            self.assertEqual(exp._find_latest_jsonl(root), lab)
+            self.assertEqual(exp._find_latest_jsonl(root), production)
             self.assertEqual(exp._find_latest_jsonl(root, "telemetry-*.jsonl"), current)
 
     def test_ingest_and_prometheus_format(self):
@@ -79,8 +119,11 @@ class LapisExporterTests(unittest.TestCase):
             text1 = state.render_prometheus()
             self.assertIn('lapis_class_mode{class="udp"} 2', text1)
             self.assertIn('lapis_class_timer_cb_ns{class="udp"} 51234', text1)
-            self.assertIn('lapis_blocked_entity_info{class="udp",entity="192.168.10.192"} 1', text1)
-            self.assertIn('lapis_blocked_entity_info{class="arp",entity="02:24:11:0a:0a:c0"} 1', text1)
+            self.assertIn('lapis_blocks_total{class="udp"} 1', text1)
+            self.assertIn('lapis_blocks_total{class="arp"} 1', text1)
+            self.assertNotIn("lapis_blocked_entity_info", text1)
+            self.assertNotIn("192.168.10.192", text1)
+            self.assertNotIn("02:24:11:0a:0a:c0", text1)
             self.assertIn('lapis_health_ok 1', text1)
             # Simulate a second run resetting raw verdict counters -> totals must remain monotonic
             state.reset_run_stream(pathlib.Path(tmp) / "lapis-1001-syn-r1" / "lapis-events.jsonl")
@@ -151,12 +194,12 @@ class LapisExporterTests(unittest.TestCase):
             for line in SAMPLE_LINES:
                 state.ingest_line(line)
             self.assertEqual(state.model_id, 2)
-            self.assertEqual(len(state.recent_blocks), 2)
+            self.assertEqual(sum(state.blocks_total.values()), 2)
             state.reset_run_stream(pathlib.Path(tmp) / "run2" / "lapis-events.jsonl")
             self.assertEqual(state.model_id, 0)
             self.assertEqual(state.enforce, 0)
             self.assertEqual(state.class_state["udp"]["mode"], 0)
-            self.assertEqual(len(state.recent_blocks), 0)
+            self.assertEqual(sum(state.blocks_total.values()), 2)
             # Monotonic counters remain preserved across stream switch
             self.assertEqual(state.verdict_totals["drop"], 4800)
 
@@ -374,6 +417,38 @@ class LapisExporterTests(unittest.TestCase):
                     exp.tail_worker(state, stop, jsonl_path=path)
             self.assertEqual(state.events_processed, 2)
             self.assertEqual(state.verdict_totals["rx"], 5001)
+
+    def test_tail_checkpoint_resumes_and_rejects_rotated_or_rewritten_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "lapis.jsonl"
+            checkpoint = pathlib.Path(tmp) / "offset.json"
+            first = '{"ev":"verdict","epoch":1,"rx":25}\n'
+            second = '{"ev":"verdict","epoch":2,"rx":30}\n'
+
+            def run_once():
+                state = exp.LapisMetricsState(ifaces=("lo",))
+                stop = mock.Mock(wraps=threading.Event())
+                stop.wait.side_effect = lambda _: stop.set()
+                exp.tail_worker(state, stop, jsonl_path=path, state_file=checkpoint)
+                self.assertEqual(state.active_source, str(path))
+                return state.events_processed, state.verdict_totals["rx"]
+
+            path.write_text(first + second[:20])
+            self.assertEqual(run_once(), (1, 25))
+            self.assertEqual(json.loads(checkpoint.read_text())["offset"], len(first))
+            with path.open("a") as stream:
+                stream.write(second[20:])
+            self.assertEqual(run_once(), (1, 5))
+            self.assertEqual(run_once(), (0, 0))
+
+            # Copytruncate can regrow beyond the old offset before the next poll.
+            rewritten = first.replace("25", "12") + second.replace("30", "19")
+            path.write_text(rewritten + " " * 80)
+            self.assertEqual(run_once(), (2, 19))
+
+            path.rename(path.with_suffix(".old"))
+            path.write_text(first + second)
+            self.assertEqual(run_once(), (2, 11))
 
     def test_poll_remote_node_rejects_flag_injection(self):
         self.assertEqual(exp._poll_remote_node("-oProxyCommand=id"), (None, None))

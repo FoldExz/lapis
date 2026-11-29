@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <errno.h>
 #include <sys/random.h>
 #include <arpa/inet.h>
@@ -92,6 +93,7 @@ static inline void cfg_defaults(struct lapis_cfg *c, __u32 outside_if, __u32 ins
 	unsigned l4[C_N][2]   = { {200,200}, {2000,2000}, {20000,20000}, {50000,50000}, {2000,2000} };
 	unsigned res[C_N]     = { 100, 500, 5000, 10000, 500 };
 	for (int k = 0; k < C_N; k++) {
+		c->model_sel[k] = 0; /* LAPIS-R is the production default. */
 		c->floor_pps[k] = floor_[k];
 		gcra_set(&c->l1v[k], l1v[k][0], l1v[k][1]);
 		gcra_set(&c->l1u[k], l1u[k][0], l1u[k][1]);
@@ -169,30 +171,42 @@ static inline void cfg_prepare_slices(struct lapis_cfg *cfg)
 /* Call before publication/attach; never seed a production key from defaults. */
 static inline int cfg_seed_secret(struct lapis_cfg *c)
 {
- unsigned char *p = (unsigned char *)c->secret[0];
- size_t done = 0;
- while (done < sizeof(c->secret[0])) {
-  ssize_t n = getrandom(p + done, sizeof(c->secret[0]) - done, 0);
-  if (n < 0 && errno == EINTR) continue;
-  if (n <= 0) return -1;
-  done += (size_t)n;
- }
- if (!(c->secret[0][0] | c->secret[0][1])) return -1;
- /* Hash seed for budget slots, space-saving sets and HLL: the default is a public constant, which lets an attacker compute
-  * colliding source addresses offline (tests/slot_collision_poc.c; Crosby & Wallach, USENIX Security 2003). */
- __u32 seed = 0;
- for (int tries = 0; tries < 8 && !seed; tries++) {
-  size_t got = 0;
-  while (got < sizeof(seed)) {
-   ssize_t n = getrandom((unsigned char *)&seed + got, sizeof(seed) - got, 0);
-   if (n < 0 && errno == EINTR) continue;
-   if (n <= 0) return -1;
-   got += (size_t)n;
-  }
- }
- if (!seed) return -1;
- c->seed = seed;
- return 0;
+	unsigned char *p = (unsigned char *)c->secret[0];
+	size_t done = 0;
+	while (done < sizeof(c->secret[0])) {
+		ssize_t n = getrandom(p + done, sizeof(c->secret[0]) - done, 0);
+		if (n < 0 && errno == EINTR) continue;
+		if (n <= 0) return -1;
+		done += (size_t)n;
+	}
+	if (!(c->secret[0][0] | c->secret[0][1])) return -1;
+	/* Hash seed for budget slots, space-saving sets and HLL: the default is a public constant, which lets an attacker compute
+	 * colliding source addresses offline (tests/slot_collision_poc.c; Crosby & Wallach, USENIX Security 2003). */
+	__u32 seed = 0;
+	for (int tries = 0; tries < 8 && !seed; tries++) {
+		size_t got = 0;
+		while (got < sizeof(seed)) {
+			ssize_t n = getrandom((unsigned char *)&seed + got, sizeof(seed) - got, 0);
+			if (n < 0 && errno == EINTR) continue;
+			if (n <= 0) return -1;
+			got += (size_t)n;
+		}
+	}
+	if (!seed) return -1;
+	c->seed = seed;
+	return 0;
+}
+
+static inline int cfg_safe_production_models(struct lapis_cfg *c)
+{
+	int changed = 0;
+	if (!LAPIS_ENABLE_PROPOSAL && (c->flags & F_ENFORCE)) {
+		for (int k = 0; k < C_N; k++) {
+			changed |= c->model_sel[k] != 0;
+			c->model_sel[k] = 0;
+		}
+	}
+	return changed;
 }
 
 /* L4 budget invariant: L3_nominal + reserve_for_verified <= L4 so shared L4 capacity
@@ -200,8 +214,18 @@ static inline int cfg_seed_secret(struct lapis_cfg *c)
 static inline int cfg_check(const struct lapis_cfg *c, char *why, unsigned n)
 {
 	for (int k = 0; k < C_N; k++) {
+#if LAPIS_ABI == 12
+		if (c->model_sel[k] == V3_MODEL_SEL) {
+			snprintf(why, n, "class %d: v3 observer and inference are offline only", k);
+			return -1;
+		}
+#endif
 		if (c->model_sel[k] > LAPIS_MODEL_MAX) {
 			snprintf(why, n, "class %d model is unsupported by the %s profile", k, LAPIS_BUILD_PROFILE);
+			return -1;
+		}
+		if (!LAPIS_ENABLE_PROPOSAL && (c->flags & F_ENFORCE) && c->model_sel[k]) {
+			snprintf(why, n, "class %d: production enforcement requires LAPIS-R", k);
 			return -1;
 		}
 	}
@@ -260,23 +284,54 @@ static inline int cfg_check_tree(const struct lapis_ml_tree *tree, unsigned inpu
 	return 0;
 }
 
+/* Validate before narrowing JSON weights. ABI 10 P2 uses the full s16
+ * Q12 range, whereas legacy models use the original +/-1 range. */
+static inline int cfg_ml_weight_valid(long long weight, int wide)
+{
+	return weight >= INT16_MIN && weight <= INT16_MAX &&
+	       (wide || (weight >= -4096 && weight <= 4096));
+}
+
+static inline int cfg_e13_tree_unmasked(const struct lapis_ml_tree *tree)
+{
+	for (unsigned i = 0; i < tree->count; i++) {
+		unsigned f = tree->nodes[i].feature;
+		if (f < ML_INPUTS && (ML_E13_MASKED & (1U << f))) return 0;
+	}
+	return 1;
+}
+
 static inline int cfg_check_ml_bank(const struct lapis_ml_bank *ml)
 {
+	int format5 = ml->per_class[0].dt.reserved == ML_E13_FORMAT5;
+	unsigned active_format = UINT32_MAX;
 	for (unsigned k = 0; k < C_N; k++) {
 		const struct lapis_ml_class *m = &ml->per_class[k];
+		unsigned format = m->dt.reserved;
 		if (m->rf_count > ML_RF_TREES || m->mlp_ready > 1 ||
-		    cfg_check_tree(&m->dt, ML_INPUTS, 2, ML_E13_P2 | ML_E13_ABLATED) ||
-		    m->dt.reserved == ML_E13_ABLATED) return -1;
+		    (format != 0 && format != ML_E13_P2 &&
+		     format != (ML_E13_P2 | ML_E13_ABLATED) && format != ML_E13_FORMAT5) ||
+		    format5 != (format == ML_E13_FORMAT5) ||
+		    cfg_check_tree(&m->dt, ML_INPUTS, 2, format) ||
+		    (format5 && !cfg_e13_tree_unmasked(&m->dt))) return -1;
+		if (m->dt.count || m->rf_count || m->mlp_ready) {
+			if (active_format != UINT32_MAX && active_format != format) return -1;
+			active_format = format;
+		}
 		for (unsigned i = 0; i < m->rf_count; i++)
-			if (!m->rf[i].count || cfg_check_tree(&m->rf[i], ML_INPUTS, 2, 0)) return -1;
-		if (!m->mlp_ready) continue;
+			if (!m->rf[i].count || cfg_check_tree(&m->rf[i], ML_INPUTS, 2, 0) ||
+			    (format5 && !cfg_e13_tree_unmasked(&m->rf[i]))) return -1;
+		if (!m->mlp_ready && !format5) continue;
+		if (m->mlp.intercept < -(1 << 24) || m->mlp.intercept > (1 << 24)) return -1;
 		for (unsigned f = 0; f < ML_INPUTS; f++)
-			if (m->mlp.scale[f] < 0 || m->mlp.scale[f] > (1 << 24)) return -1;
+			if (m->mlp.scale[f] < 0 || m->mlp.scale[f] > (1 << 24) ||
+			    (format5 && (ML_E13_MASKED & (1U << f)) && m->mlp.scale[f])) return -1;
 		for (unsigned i = 0; i < ML_HIDDEN; i++) {
+			if (m->mlp.bias[i] < -(1 << 24) || m->mlp.bias[i] > (1 << 24)) return -1;
 			if (m->mlp.output[i] < -(1 << 17) || m->mlp.output[i] > (1 << 17)) return -1;
-			if (!(m->dt.reserved & ML_E13_P2))
-				for (unsigned f = 0; f < ML_INPUTS; f++)
-					if (m->mlp.weight[i][f] < -4096 || m->mlp.weight[i][f] > 4096) return -1;
+			for (unsigned f = 0; f < ML_INPUTS; f++)
+				if (!cfg_ml_weight_valid(m->mlp.weight[i][f], format & ML_E13_P2) ||
+				    (format5 && (ML_E13_MASKED & (1U << f)) && m->mlp.weight[i][f])) return -1;
 		}
 	}
 #if LAPIS_ENABLE_PROPOSAL
@@ -284,8 +339,54 @@ static inline int cfg_check_ml_bank(const struct lapis_ml_bank *ml)
 	    cfg_check_tree(&ml->prop_dt, ML_PROP_INPUTS, ML_PROP_CLASSES, ML_PROP_P2)) return -1;
 	for (unsigned i = 0; i < ml->prop_rf_count; i++)
 		if (!ml->prop_rf[i].count || cfg_check_tree(&ml->prop_rf[i], ML_PROP_INPUTS, ML_PROP_CLASSES, 0)) return -1;
-	for (unsigned f = 0; f < ML_PROP_INPUTS; f++)
-		if (ml->prop_mlp.scale[f] > (1U << 24)) return -1;
+	if (ml->prop_mlp_ready) {
+		for (unsigned f = 0; f < ML_PROP_INPUTS; f++) {
+			if (ml->prop_mlp.mean[f] > ml->prop_mlp.clip[f]) return -1;
+			if (ml->prop_mlp.scale[f] > (1U << 24)) return -1;
+		}
+		for (unsigned i = 0; i < ML_PROP_HIDDEN; i++) {
+			if (ml->prop_mlp.bias[i] < -(1 << 24) || ml->prop_mlp.bias[i] > (1 << 24)) return -1;
+			for (unsigned f = 0; f < ML_PROP_INPUTS; f++)
+				if (!cfg_ml_weight_valid(ml->prop_mlp.weight[i][f], ml->prop_dt.reserved & ML_PROP_P2)) return -1;
+		}
+		for (unsigned k = 0; k < ML_PROP_CLASSES; k++) {
+			if (ml->prop_mlp.intercept[k] < -(1 << 24) || ml->prop_mlp.intercept[k] > (1 << 24)) return -1;
+			for (unsigned i = 0; i < ML_PROP_HIDDEN; i++)
+				if (!cfg_ml_weight_valid(ml->prop_mlp.output[k][i], 1)) return -1;
+		}
+	} else {
+		for (unsigned f = 0; f < ML_PROP_INPUTS; f++)
+			if (ml->prop_mlp.scale[f] > (1U << 24)) return -1;
+	}
+#endif
+#if LAPIS_ABI == 12
+	if (ml->v3_ready > 1) return -1;
+	if (ml->v3_ready == 1) {
+		for (unsigned k = 0; k < C_N; k++) {
+			const struct v3_gbdt_model *vm = &ml->v3_gbdt[k];
+			if (vm->cls != k || !vm->n_trees || vm->n_trees > V3_GBDT_MAX_TREES) return -1;
+			if (vm->tau_sus_q10 > vm->tau_atk_q10 || vm->cusum_sus > vm->cusum_atk ||
+			    vm->cusum_atk > vm->cusum_max || vm->cusum_pos_cap < 0 || vm->cusum_neg_cap < 0)
+				return -1;
+			for (unsigned t = 0; t < vm->n_trees; t++) {
+				unsigned depths[V3_GBDT_MAX_NODES] = {1};
+				for (unsigned i = 0; i < V3_GBDT_MAX_NODES; i++) {
+					const struct v3_gbdt_node *nd = &vm->trees[t].nodes[i];
+					if (!depths[i]) continue;
+					if (depths[i] > 4) return -1;
+					if (nd->feature == ML_LEAF) {
+						if (nd->left || nd->right) return -1;
+						continue;
+					}
+					if (nd->feature >= V3_N_FEATS || nd->left <= i || nd->right <= i ||
+					    nd->left >= V3_GBDT_MAX_NODES || nd->right >= V3_GBDT_MAX_NODES)
+						return -1;
+					if (depths[nd->left] < depths[i] + 1) depths[nd->left] = depths[i] + 1;
+					if (depths[nd->right] < depths[i] + 1) depths[nd->right] = depths[i] + 1;
+				}
+			}
+		}
+	}
 #endif
 	return 0;
 }

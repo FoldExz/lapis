@@ -131,13 +131,18 @@ ML_FN int lapis_ml_predict(const struct lapis_ml_bank *ml, __u32 cls, __u32 sel,
 }
 
 #if LAPIS_ENABLE_PROPOSAL
-struct lapis_prop_features { __u64 f[ML_PROP_INPUTS]; };
+/* The wrapper also reads the timer's existing a_f array in place. Keep a
+ * sized BTF pointee for the global BPF inference subprogram. */
+struct __attribute__((may_alias)) lapis_prop_features { __u64 f[ML_PROP_INPUTS]; };
 
 ML_Q14_FN int lapis_ml_prop_q14(const struct lapis_prop_mlp *m, const struct lapis_prop_features *enc,
                                 __u32 format)
 {
 	if (!m || !enc) return -1;
-	__s64 x[ML_PROP_INPUTS], hidden[ML_PROP_HIDDEN];
+	/* Scaling clamps to the signed 16-bit range. Keep that range on
+	 * the stack and widen explicitly before fixed-point accumulation. */
+	__s16 x[ML_PROP_INPUTS];
+	__s64 hidden[ML_PROP_HIDDEN];
 	__s64 multiplier = format & ML_PROP_P2 ? 1 : 256;
 	__u32 output_multiplier = format & ML_PROP_P2 ? 4 : 1;
 #pragma clang loop unroll(disable)
@@ -152,7 +157,8 @@ ML_Q14_FN int lapis_ml_prop_q14(const struct lapis_prop_mlp *m, const struct lap
 	for (int i = 0; i < ML_PROP_HIDDEN; i++) {
 		__s64 acc = (__s64)m->bias[i] * 256;
 #pragma clang loop unroll(disable)
-		for (int f = 0; f < ML_PROP_INPUTS; f++) acc += x[f] * m->weight[i][f] * multiplier;
+		for (int f = 0; f < ML_PROP_INPUTS; f++)
+			acc += (__s64)x[f] * m->weight[i][f] * multiplier;
 		hidden[i] = lapis_ml_relu(acc >> 8);
 	}
 	__s64 best = -9223372036854775807LL;

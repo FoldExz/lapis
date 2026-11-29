@@ -95,6 +95,10 @@ int main(int argc, char **argv)
   result("second flow does not reset source grant",ve->exp_ns==original_deadline,0);
  }
  event_loss_tests();result("all event reservation failures counted",1,baseline);
+ if (!baseline) {
+  ml_safety_gate_tests();
+  result("ML Hard Safety Gate blocks benign 10G TCP/QUIC/DNS M_ATTACK and flapping", 1, 0);
+ }
  if (baseline) printf("baseline: %u/%u defects reproduced; no fixes applied (helper emulation only)\n",reproduced,groups);
  else printf("protocol_state_host: %u groups, %u failed assertions (helper emulation only)\n",groups,failures);
  munmap(wire,4096);for(unsigned i=0;i<nm;i++){free(mm[i].keys);free(mm[i].vals);free(mm[i].used);}

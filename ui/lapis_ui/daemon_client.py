@@ -17,7 +17,6 @@ import secrets
 import socket
 import stat
 import sys
-import threading
 import time
 from pathlib import Path
 import traceback
@@ -88,9 +87,7 @@ def _operating_system() -> str:
 # LAPIS Unix-domain socket client
 
 class LapisSocket:
-    """Serialized, EOF-framed client for the LAPIS control socket."""
-
-    _lock = threading.Lock()
+    """EOF-framed client for the LAPIS control socket."""
 
     def __init__(self, path: str, actor: str = ""):
         self.path = path
@@ -107,35 +104,34 @@ class LapisSocket:
             return "ERR command contains newline; rejected"
         if len(clean.encode("utf-8")) >= CONTROL_LINE_BYTES:
             return "ERR command exceeds LAPIS_CTL_MAX_LINE"
-        with self._lock:
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(5.0)
+            sock.connect(self.path)
+            sock.sendall((clean + "\n").encode("utf-8"))
             try:
-                sock.settimeout(5.0)
-                sock.connect(self.path)
-                sock.sendall((clean + "\n").encode("utf-8"))
-                try:
-                    sock.shutdown(socket.SHUT_WR)
-                except OSError:
-                    pass
-                buf = b""
-                while len(buf) < 65536:
-                    chunk = sock.recv(16384)
-                    if not chunk:
-                        break
-                    buf += chunk
-                return buf.decode("utf-8", errors="replace").rstrip("\n")
-            except FileNotFoundError:
-                return f"ERR socket not found: {self.path}. Start lapis_run and verify --control-socket matches WebUI --socket"
-            except ConnectionRefusedError:
-                return "ERR connection refused (daemon stopped?)"
-            except PermissionError:
-                return f"ERR permission denied: {self.path} (run webui as root)"
-            except socket.timeout:
-                return "ERR daemon response timed out"
-            except OSError as exc:
-                return f"ERR socket: {exc}"
-            finally:
-                sock.close()
+                sock.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+            buf = b""
+            while len(buf) < 65536:
+                chunk = sock.recv(16384)
+                if not chunk:
+                    break
+                buf += chunk
+            return buf.decode("utf-8", errors="replace").rstrip("\n")
+        except FileNotFoundError:
+            return f"ERR socket not found: {self.path}. Start lapis_run and verify --control-socket matches WebUI --socket"
+        except ConnectionRefusedError:
+            return "ERR connection refused (daemon stopped?)"
+        except PermissionError:
+            return f"ERR permission denied: {self.path} (run webui as root)"
+        except socket.timeout:
+            return "ERR daemon response timed out"
+        except OSError as exc:
+            return f"ERR socket: {exc}"
+        finally:
+            sock.close()
 
     def ok(self, cmd: str, *, include_actor: bool = False) -> dict:
         raw = self.send(cmd, include_actor=include_actor)
@@ -379,6 +375,11 @@ def _parse_flags_bitmask(val) -> dict:
         "challenge":        bool(flags & (1 << 3)),
         "udp_default_drop": bool(flags & (1 << 4)),
         "unsupported_drop": bool(flags & (1 << 5)),
+        "passive":          bool(flags & (1 << 6)),
+        "strict_sockets":   bool(flags & (1 << 7)),
+        "host_dnat":        bool(flags & (1 << 8)),
+        "ipv6_guard_l4":    bool(flags & (1 << 9)),
+        "ipv6_multicast":   bool(flags & (1 << 10)),
     }
 
 

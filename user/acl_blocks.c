@@ -51,6 +51,41 @@ static int parse_block_network(const char *text, __u32 *ip, __u32 *mask)
 	return 0;
 }
 
+/* The daemon is the sole writer. Preserve the old bound on read errors. */
+static void refresh_rule_deadline(int fd, const void *gate, size_t size, __u64 now)
+{
+	if (fd < 0) return;
+	union {
+		struct prefix_block_key prefix;
+		struct acl_rule multi;
+	} key, next;
+	__u64 latest = now;
+	int have = 0, rc;
+	while (!(rc = bpf_map_get_next_key(fd, have ? &key : NULL, &next))) {
+		memcpy(&key, &next, size);
+		have = 1;
+		if (!memcmp(&key, gate, size)) continue;
+		__u64 expiry;
+		if (bpf_map_lookup_elem(fd, &key, &expiry)) return;
+		if (expiry > latest) latest = expiry;
+	}
+	if (rc != -ENOENT && (rc != -1 || errno != ENOENT)) return;
+	if (latest > now) (void)bpf_map_update_elem(fd, gate, &latest, BPF_ANY);
+	else (void)bpf_map_delete_elem(fd, gate);
+}
+
+void refresh_prefix_block_gate(__u64 now)
+{
+	struct prefix_block_key gate = {.tuple.proto = PREFIX_BLOCK_GATE_PROTO};
+	refresh_rule_deadline(prefix_blocks_fd, &gate, sizeof(gate), now);
+}
+
+void refresh_multi_block_gate(__u64 now)
+{
+	struct acl_rule gate = {.proto = PREFIX_BLOCK_GATE_PROTO};
+	refresh_rule_deadline(multi_blocks_fd, &gate, sizeof(gate), now);
+}
+
 /* Publish the upper bound before inserting a rule. A failed insert can
  * leave extra lookups until expiry, but cannot hide another active rule. */
 static int publish_prefix_deadline(__u64 expires)
@@ -116,6 +151,7 @@ void change_port_block(char *args, int add, int legacy)
 		if (bpf_map_delete_elem(fd, &rule) && errno != ENOENT) {
 			ctl_reply("ERR port block removal failed\n"); return;
 		}
+		if (scoped) refresh_prefix_block_gate(mono_ns());
 		refresh_block_gate();
 		audit(legacy ? "unblock-port" : "unblock-ipv4", "accepted");
 		ctl_reply("OK port block removed\n");
@@ -272,6 +308,7 @@ void change_acl(char *args, int add, int permanent)
 		if (bpf_map_delete_elem(fd, &rule) && errno != ENOENT) {
 			ctl_reply("ERR block removal failed\n"); return;
 		}
+		refresh_multi_block_gate(mono_ns());
 		refresh_block_gate();
 		audit("unblock-multi", "accepted");
 		ctl_reply("OK block removed\n");
@@ -328,11 +365,12 @@ int lapis_append_acl_row(const struct acl_rule *rule, char *out, size_t size,
 }
 
 void format_port_blocks(int fd, char *out, size_t size, size_t *used,
-                        int *truncated, __u64 now)
+                        int *truncated, __u64 now, __u64 deadline)
 {
 	struct prefix_block_key rule = {}, next = {};
 	int have = 0;
 	while (fd >= 0 && !bpf_map_get_next_key(fd, have ? &rule : NULL, &next)) {
+		if (mono_ns() >= deadline) { *truncated = 1; return; }
 		rule = next;
 		have = 1;
 		__u64 expires;
@@ -440,12 +478,13 @@ void change_ipv6_block(char *args, int add)
 }
 
 void format_ipv6_blocks(char *out, size_t size, size_t *used,
-                        int *truncated, __u64 now)
+                        int *truncated, __u64 now, __u64 deadline)
 {
 	if (v6_blocks_fd < 0) return;
 	struct v6_block_key key = {}, next = {};
 	int have = 0;
 	while (!bpf_map_get_next_key(v6_blocks_fd, have ? &key : NULL, &next)) {
+		if (mono_ns() >= deadline) { *truncated = 1; return; }
 		key = next;
 		have = 1;
 		__u64 expires;

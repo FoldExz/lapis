@@ -529,12 +529,12 @@
     {
       "id": 17,
       "type": "table",
-      "title": "Recent automatic block events",
-      "description": "Recent blocks reported in telemetry. Use the Blokir page for the current XDP rules and remaining time.",
+      "title": "Automatic blocks over 5 minutes",
+      "description": "Automatic block events by class. Use the Blokir page for active XDP rules and remaining time.",
       "gridPos": { "h": 7, "w": 12, "x": 12, "y": 36 },
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "targets": [
-        { "expr": "lapis_blocked_entity_info{job=\"$source\",instance=\"$instance\"}", "format": "table", "instant": true, "refId": "A" }
+        { "expr": "round(increase(lapis_blocks_total{job=\"$source\",instance=\"$instance\"}[5m]))", "format": "table", "instant": true, "refId": "A" }
       ],
       "transformations": [
         {
@@ -544,12 +544,11 @@
               "Time": true,
               "__name__": true,
               "instance": true,
-              "job": true,
-              "Value": true
+              "job": true
             },
             "renameByName": {
               "class": "Vector",
-              "entity": "Blocked IP / MAC"
+              "Value": "Blocks"
             }
           }
         }

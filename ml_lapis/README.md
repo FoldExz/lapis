@@ -1,8 +1,26 @@
 # Model E13 LAPIS
 
+## Dataset format 5
+
+Bank format 5 dilatih dari split train dan dikalibrasi pada benign validation serta fixture worst-case. Evaluasi holdout dibuka setelah bank dibekukan. Mode live tetap memakai LAPIS-R saat observer format 5 belum menyediakan snapshot lengkap.
+[Kontrak E13](../docs/E13-FEATURE-CONTRACT.md) · [Audit dan artefak Chat 2](DATASET-REPORT.md)
+
+```bash
+python3 ml_lapis/generate_scale_invariant_dataset.py
+python3 ml_lapis/validate_e13_dataset.py
+python3 ml_lapis/train_and_export.py
+```
+
+Perintah terakhir memeriksa matriks biner split train. Opsi `--split validation`
+dan `--split holdout` memilih split lain secara eksplisit.
+
+`make ml-lapis` melatih DT, RF, dan MLP Q14 untuk kelima kelas, mengekspor bank ke `models/`, lalu menguji paritas Python/C. Gunakan `make test KERN_TEST_RUNNER='sudo -n'` untuk menguji vektor yang sama dengan BPF. Laporan sintetis tersimpan di [metrics_e13_format5.json](results/metrics_e13_format5.json). Opsi `E13_BASELINE_JSON` pada Make menerima salinan bank format 3 untuk pembanding.
+
+## Pipeline historis
+
 Pipeline ini mengekstrak fitur E13 dari PCAP dan telemetri kernel. Model DT,
 RF, dan MLP Q14 dilatih per kelas ARP, ICMP, TCP, UDP, dan DNS. Ekspor ke
-`models/models.h` menghasilkan model C berbasis integer. Uji paritas
+`ml_lapis/results/legacy/models.h` menghasilkan model C berbasis integer. Uji paritas
 membandingkan prediksi C dan Python sebelum uji verifier Linux 6.8.
 
 ---
@@ -44,13 +62,12 @@ membandingkan prediksi C dan Python sebelum uji verifier Linux 6.8.
 ## Menjalankan pipeline
 
 ```bash
-# Ekstrak E13, latih model, ekspor header C, dan uji paritas
+# Latih dan verifikasi bank format 5
 make ml-lapis
 
-# Atau jalankan per tahap:
+# Reproduksi jalur format lama:
 python3 ml_lapis/pcap_to_e13.py
-python3 ml_lapis/train_and_export.py
-python3 ml_lapis/verify_parity_and_kernel.py
+python3 ml_lapis/train_and_export.py --csv ml_lapis/data/dataset_e13_full.csv
 
 # Rekonstruksi E13 murni dari file PCAP tunggal/berpasangan:
 python3 ml_lapis/pcap_to_e13.py \

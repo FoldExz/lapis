@@ -1,22 +1,41 @@
 CLANG ?= clang-18
 CC ?= cc
 PROFILE ?= demo
+ABI ?= 10
+ifneq ($(ABI),10)
+ifneq ($(ABI),11)
+ifneq ($(ABI),12)
+$(error ABI must be 10, 11, or 12)
+endif
+endif
+ABI_SUFFIX = -abi$(ABI)
+PROFILE_ID = $(PROFILE)-abi$(ABI)
+endif
+PROFILE_ID ?= $(PROFILE)
 ifeq ($(PROFILE),demo)
-OUT ?= build
+OUT ?= build$(ABI_SUFFIX)
 PROFILE_FLAGS = -DLAPIS_ENABLE_PROPOSAL=1
 PROPOSAL_HEADER = models/models_prop.h
 else ifeq ($(PROFILE),production)
-OUT ?= build-production
+OUT ?= build-production$(ABI_SUFFIX)
 PROFILE_FLAGS = -DLAPIS_ENABLE_PROPOSAL=0
 else
 $(error PROFILE must be demo or production)
 endif
-ARCH_INC ?= /usr/include/$(shell $(CC) -dumpmachine)
+CC_MACHINE := $(shell $(CC) -dumpmachine)
+ARCH_INC ?= /usr/include/$(CC_MACHINE)
+ifneq ($(filter x86_64-% i386-% i486-% i586-% i686-%,$(CC_MACHINE)),)
+BPF_ARCH ?= x86
+else ifneq ($(filter aarch64-%,$(CC_MACHINE)),)
+BPF_ARCH ?= arm64
+else
+BPF_ARCH ?= generic
+endif
 PC_MODELS_DIR ?= models
 KERN_TEST_RUNNER ?=
-BPFFLAGS = $(PROFILE_FLAGS) -O2 -g -Wall -Wextra -Werror -Wno-misleading-indentation -Wno-unused-function \
-           -target bpf -mcpu=v3 -D__TARGET_ARCH_x86 -Iinclude -Ibpf -I"$(PC_MODELS_DIR)" -Imodels -I$(ARCH_INC)
-HOSTFLAGS = $(PROFILE_FLAGS) -O2 -g -Wall -Wextra -Werror -Wno-unknown-pragmas -Iinclude -I"$(PC_MODELS_DIR)" -Imodels -I$(OUT) -pthread
+BPFFLAGS = $(PROFILE_FLAGS) -DLAPIS_ABI=$(ABI) -O2 -g -Wall -Wextra -Werror -Wno-misleading-indentation -Wno-unused-function \
+           -target bpf -mcpu=v3 -D__TARGET_ARCH_$(BPF_ARCH) -Iinclude -Ibpf -I"$(PC_MODELS_DIR)" -Imodels -I$(ARCH_INC)
+HOSTFLAGS = $(PROFILE_FLAGS) -DLAPIS_ABI=$(ABI) -O2 -g -Wall -Wextra -Werror -Wno-unknown-pragmas -Iinclude -I"$(PC_MODELS_DIR)" -Imodels -I$(OUT) -pthread
 PROFILE_STAMP = $(OUT)/.lapis-profile
 HDRS = $(wildcard include/*.h bpf/*.h) $(PC_MODELS_DIR)/models.h $(PROPOSAL_HEADER) $(PROFILE_STAMP)
 PREFIX ?= /usr/local
@@ -30,13 +49,18 @@ host: $(OUT)/loader $(OUT)/kern_test $(OUT)/prim_test $(OUT)/e2e $(OUT)/lapis_at
 $(OUT):
 	mkdir -p $(OUT)
 $(PROFILE_STAMP): FORCE | $(OUT)
-	@if [ ! -f "$@" ]; then (set -C; printf '%s\n' '$(PROFILE)' > "$@") || test -f "$@" || exit 1; fi
-	@if [ "$$(cat "$@")" != '$(PROFILE)' ]; then \
-		echo "$(OUT) belongs to a different LAPIS profile; choose a separate OUT" >&2; exit 1; \
+	@if [ ! -f "$@" ]; then (set -C; printf '%s\n' '$(PROFILE_ID)' > "$@") || test -f "$@" || exit 1; fi
+	@if [ "$$(cat "$@")" != '$(PROFILE_ID)' ]; then \
+		echo "$(OUT) belongs to a different LAPIS profile or ABI; choose a separate OUT" >&2; exit 1; \
 	fi
+ifeq ($(ABI),12)
+V3_MODEL_JSON = models/models_v3.json
+V3_BANK_FLAG = --v3 $(V3_MODEL_JSON)
+endif
+
 BANK = $(OUT)/lapis_ml_defaults.h
-$(BANK): scripts/export_bundle_bank.py $(PC_MODELS_DIR)/models.h $(PC_MODELS_DIR)/models.json $(PROPOSAL_HEADER) $(PROFILE_STAMP) | $(OUT)
-	python3 $< $(PC_MODELS_DIR)/models.json $(PROPOSAL_HEADER) $@.tmp
+$(BANK): scripts/export_bundle_bank.py $(PC_MODELS_DIR)/models.h $(PC_MODELS_DIR)/models.json $(PROPOSAL_HEADER) $(V3_MODEL_JSON) $(PROFILE_STAMP) | $(OUT)
+	python3 $< $(PC_MODELS_DIR)/models.json $(PROPOSAL_HEADER) $@.tmp $(V3_BANK_FLAG)
 	mv $@.tmp $@
 
 $(OUT)/lapis.bpf.o: bpf/lapis.bpf.c $(HDRS) $(PC_MODELS_DIR)/models.h | $(OUT)
@@ -51,7 +75,8 @@ $(OUT)/kern_test: tests/kern_test.c tests/kt.h tests/frames.h $(HDRS) $(BANK) | 
 	$(CC) $(HOSTFLAGS) -Wno-missing-field-initializers $< -o $@ -lbpf -lelf -lz
 ifeq ($(PC_MODELS_DIR),models)
 KERNEL_PARITY = $(OUT)/parity_vectors_e13.txt
-$(KERNEL_PARITY): ml_lapis/verify_parity_and_kernel.py ml_lapis/results/parity_vectors_e13.json | $(OUT)
+$(KERNEL_PARITY): ml_lapis/verify_parity_and_kernel.py ml_lapis/e13_evaluation.py ml_lapis/e13_format5.py \
+                 models/models.json ml_lapis/results/parity_vectors_e13.json $(wildcard ml_lapis/data/e13_format5/*) | $(OUT)
 	python3 $< --emit-kernel-vectors > $@.tmp
 	mv $@.tmp $@
 endif
@@ -62,7 +87,7 @@ test: all $(KERNEL_PARITY)
 	$(KERN_TEST_RUNNER) $(OUT)/loader --load-only $(OUT)/lapis.bpf.o
 	$(KERN_TEST_RUNNER) $(OUT)/kern_test $(OUT)/lapis.test.bpf.o $(KERNEL_PARITY)
 clean:
-	@if [ -f "$(PROFILE_STAMP)" ] && [ "$$(cat "$(PROFILE_STAMP)")" != '$(PROFILE)' ]; then \
+	@if [ -f "$(PROFILE_STAMP)" ] && [ "$$(cat "$(PROFILE_STAMP)")" != '$(PROFILE_ID)' ]; then \
 		echo "$(OUT) belongs to a different LAPIS profile" >&2; exit 1; \
 	fi
 	rm -rf -- "$(OUT)"
@@ -137,9 +162,12 @@ $(OUT)/slot_collision_poc: tests/slot_collision_poc.c tests/security_host.c bpf/
 poc-host: $(OUT)/slot_collision_poc
 	$(OUT)/slot_collision_poc
 
-ml-lapis:
-	python3 ml_lapis/pcap_to_e13.py $(if $(RUNS_DIRS),--runs-dir $(RUNS_DIRS),)
-	python3 ml_lapis/train_and_export.py
+E13_BASELINE_JSON ?= $(OUT)/e13-format3-baseline.json
+$(OUT)/e13-format3-baseline.json: | $(OUT)
+	git cat-file blob 279e2230e83d41cdf8ed28056efcd9a378407a91 > $@.tmp
+	mv $@.tmp $@
+ml-lapis: $(E13_BASELINE_JSON)
+	python3 ml_lapis/train_and_export.py --train-format5 --baseline-json "$(E13_BASELINE_JSON)"
 	python3 ml_lapis/verify_parity_and_kernel.py
 
 ml-proposal:
@@ -172,13 +200,17 @@ webui-check:
 webui:
 	@echo "See docs/CONTROL-PLANE.md for WebUI installation and token setup."
 
-$(OUT)/lapisd.service: deploy/systemd/lapisd.service $(PROFILE_STAMP) | $(OUT)
 ifeq ($(PROFILE),production)
-	sed -e 's|/sys/fs/bpf/lapis/abi10|/sys/fs/bpf/lapis/abi10-production|g' \
-	    -e 's|/var/lib/lapis/config|/var/lib/lapis/config-production|g' $< > $@.tmp
-else
-	cp $< $@.tmp
+UNIT_SUFFIX = -production
 endif
+ifneq ($(ABI),10)
+UNIT_CONFIG_SUFFIX = $(UNIT_SUFFIX)-abi$(ABI)
+else
+UNIT_CONFIG_SUFFIX = $(UNIT_SUFFIX)
+endif
+$(OUT)/lapisd.service: deploy/systemd/lapisd.service $(PROFILE_STAMP) Makefile | $(OUT)
+	sed -e 's|/sys/fs/bpf/lapis/abi10|/sys/fs/bpf/lapis/abi$(ABI)$(UNIT_SUFFIX)|g' \
+	    -e 's|/var/lib/lapis/config|/var/lib/lapis/config$(UNIT_CONFIG_SUFFIX)|g' $< > $@.tmp
 	mv $@.tmp $@
 
 install: $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/lapis.bpf.o $(OUT)/lapisd.service
@@ -202,12 +234,13 @@ install: $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/lapis.bpf.o $(OUT)/lapisd.servi
 	install -m 0644 docs/STORAGE-NAMESPACES.md $(DESTDIR)$(PREFIX)/share/doc/lapis/STORAGE-NAMESPACES.md
 	install -m 0644 docs/STORAGE-EXHAUSTION.md $(DESTDIR)$(PREFIX)/share/doc/lapis/STORAGE-EXHAUSTION.md
 	install -m 0644 docs/SHARED-STORAGE-RECOVERY.md $(DESTDIR)$(PREFIX)/share/doc/lapis/SHARED-STORAGE-RECOVERY.md
+	install -m 0644 monitoring/lapis_exporter.py monitoring/grafana-lapis-dashboard.json $(DESTDIR)$(PREFIX)/share/lapis/
 	install -m 0755 ui/lapis_webui.py $(DESTDIR)$(PREFIX)/share/lapis/lapis_webui.py
 	install -m 0644 ui/lapis_ui/*.py $(DESTDIR)$(PREFIX)/share/lapis/lapis_ui/
 	install -m 0644 ui/static/app.css $(DESTDIR)$(PREFIX)/share/lapis/static/app.css
 	install -m 0644 ui/static/js/*.js $(DESTDIR)$(PREFIX)/share/lapis/static/js/
 	install -m 0644 $(OUT)/lapisd.service $(DESTDIR)/etc/systemd/system/lapisd.service
-	install -m 0644 deploy/systemd/lapis-webui.service $(DESTDIR)/etc/systemd/system/lapis-webui.service
+	install -m 0644 deploy/systemd/lapis-webui.service deploy/systemd/lapis-exporter.service $(DESTDIR)/etc/systemd/system/
 	install -m 0644 deploy/sysusers/lapis.conf $(DESTDIR)/etc/sysusers.d/lapis.conf
 	install -m 0644 deploy/logrotate/lapis $(DESTDIR)/etc/logrotate.d/lapis
 	@if [ -z "$(DESTDIR)" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then \

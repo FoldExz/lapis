@@ -1,0 +1,2658 @@
+{
+  "method": "passive_pcap_offline_v1",
+  "scope": "Python replay decision modes. No packet verdicts, kernel measurements or live mitigation.",
+  "label_policy": "per class; nonempty full window within benign-client time and both capture directions; positive if verified stimulus overlaps the window despite clock uncertainty; negative if no possible stimulus overlap; other windows still advance replay state",
+  "arms": [
+    "control",
+    "flash",
+    "benign_crowd",
+    "benign_imperfect",
+    "arp",
+    "icmp",
+    "syn",
+    "udp",
+    "dns",
+    "udpslow",
+    "single_arp",
+    "single_icmp",
+    "single_syn",
+    "chal_dns_ramp"
+  ],
+  "splits": {
+    "train": {
+      "accepted": {
+        "runs-new-1001/lapis-1001-arp-r1": {
+          "seed": 1001,
+          "arm": "arp",
+          "profile": "arp",
+          "pcap_sha256": {
+            "ingress": "073ac0fa2f34351cba6e8a48974c9bd58a95821d55ad899103dffa0257a6a809",
+            "egress": "55cc5f1cf04ab6264924e1965e782d2009fb3ef27dda2ae3add914021f1d7f21"
+          },
+          "label_input_sha256": {
+            "job.json": "772adb443e28b506579902b97b34ff8ca620176013c34da7d3ac7d6afd718b8c",
+            "calibrate/manifest.json": "e5b4bdf5cd745877478f57755db02ca6de810e09e9663a0c1d7c386b64e508cf",
+            "calibrate-client.json": "74fd0e6cb83d57dbd02151fbe435a0cdcdd48e9e13f9441d10052a84d2944a25",
+            "calibrate/arrival-report.json": "099daac99f49819590ee29ba5e96c8971fd0cbbf097dfe4baa730a0ba7283ad5",
+            "calibrate-benign.json": "7123a7f536a93cc0f60b704691c0386dcb6681bbc0723ba0f76687bc25eb1bf5"
+          },
+          "clock_bound_ns": 5674357,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.475,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_ARP/1": 25,
+            "C_DNS/0": 4,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4
+          }
+        },
+        "runs-new-1001/lapis-1001-control-r1": {
+          "seed": 1001,
+          "arm": "control",
+          "profile": "control",
+          "pcap_sha256": {
+            "ingress": "73fc60bbf71052a7fb63ac0691fb47842e0cfc2848527a4144ab4d4b07bd7bd8",
+            "egress": "1133ba866ea00db4051f447e2035fe378c98c6b25aec83c4386c477bda9fa0db"
+          },
+          "label_input_sha256": {
+            "job.json": "643050e0fa786364f48e86ba0190e3020396f1df4822590ba5c6e0576a714048",
+            "calibrate/manifest.json": "12d129d3a13dffbfcb62d6699ad0c75845fe2cea88c3406386f20c3f4463c376",
+            "calibrate-client.json": "c18d421dc0c12ffeaedae65382d57d54c2ad4bf69f424d18e916a6a18b79b0a2",
+            "result.json": "45938ebecb5bcb6e9d32bbb99e877164e1f6bcc5915a5865a121cae4da7a25da"
+          },
+          "clock_bound_ns": 5628089,
+          "window_count": 35,
+          "observed_ingress_seconds": 31.473,
+          "labeled_windows": {
+            "C_ARP/0": 15,
+            "C_DNS/0": 29,
+            "C_ICMP/0": 29,
+            "C_TCP/0": 29,
+            "C_UDP/0": 29
+          }
+        },
+        "runs-new-1001/lapis-1001-dns-r1": {
+          "seed": 1001,
+          "arm": "dns",
+          "profile": "dns-amp",
+          "pcap_sha256": {
+            "ingress": "eb530351e36a84430c2cb9197153b3f9c9308827e39a7a88f059eb12f5e30c0f",
+            "egress": "e7b41231f1b27811ea200233fbb051e2d9233502663723e7d06c1c3c9ae88bc3"
+          },
+          "label_input_sha256": {
+            "job.json": "853b5b3b4e57b768fa126a7b6c4aee84ad8958c3e2a9df8e3c96c56f88f54127",
+            "calibrate/manifest.json": "6c03ab2f6c8d135b91e7b6586ff6e79248ab90cb327be79d448e0356bf5c0424",
+            "calibrate-client.json": "1e2864ceb8081a8d2732c9e7b60e37a014cab7e3a4733c8a9501d149e78f13e7",
+            "calibrate/arrival-report.json": "6ce80b036f62bbd70128eff186d399b80284baa1ab23fa28a19b3ee0cfe95e2c",
+            "calibrate-benign.json": "780c9b9d7089925336642761451090b6aa840db26b4c9c9b120ef3310ae26bac"
+          },
+          "clock_bound_ns": 5534191,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.477,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_DNS/0": 4,
+            "C_DNS/1": 25,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4
+          }
+        },
+        "runs-new-1001/lapis-1001-flash-r1": {
+          "seed": 1001,
+          "arm": "flash",
+          "profile": "control",
+          "pcap_sha256": {
+            "ingress": "4e59b53551ce5c7d2f78c53f79f0068fcb7a32612c253fd390227db9ae0a496a",
+            "egress": "10a8554877e1c041911f25a48fff15052ca5d2c7a6f8bb60214186b917256abb"
+          },
+          "label_input_sha256": {
+            "job.json": "1f69f484814dffca1bb77b7cfe652daa28c49e00d10d72cc08d1c0844eda3c01",
+            "calibrate/manifest.json": "3494a25bca316b487289fb0b0a28baf238ed436788a7e0ee6fff61cb1ce7f038",
+            "calibrate-client.json": "f1e59adc1fa9d2be358a40a20bfbde030d176f84c7046811e8d036e1ba3305e7",
+            "result.json": "222e3e1b4c61ee8dfbc3bbe22b7659ae4ce1f32cbcd961a40b16b8e7d728f45d"
+          },
+          "clock_bound_ns": 5617563,
+          "window_count": 33,
+          "observed_ingress_seconds": 33.262,
+          "labeled_windows": {
+            "C_ARP/0": 29,
+            "C_DNS/0": 29,
+            "C_ICMP/0": 29,
+            "C_TCP/0": 29,
+            "C_UDP/0": 29
+          }
+        },
+        "runs-new-1001/lapis-1001-icmp-r1": {
+          "seed": 1001,
+          "arm": "icmp",
+          "profile": "icmp",
+          "pcap_sha256": {
+            "ingress": "ff8c55c1360b39f0128ee107c7a8858de13cd983aa0d923e0d98056a868639b1",
+            "egress": "39892855e4c1c75ab54388590ed85fbc077277a9e5fa77400c65035b1e6b8d94"
+          },
+          "label_input_sha256": {
+            "job.json": "3ccf49c175a23008e146743118f61593b1de723b9afb970a8aabe8cfafcb29c0",
+            "calibrate/manifest.json": "9dc1a12a9be019f105efb157c12cf299151bd6656311cd555bddbdb496bfb630",
+            "calibrate-client.json": "3b06010957d5707d87397c16501504a00a65076ce60462401e821ccd9c42ddb2",
+            "calibrate/arrival-report.json": "4f492b33ebdd248bc09483cea4118277c6ec022bf7008a11e6c66db96e578bb0",
+            "calibrate-benign.json": "bef0d803b70a91c53304a3216ac81050cea8578522c3a764b58f4c51e694c199"
+          },
+          "clock_bound_ns": 5782176,
+          "window_count": 36,
+          "observed_ingress_seconds": 36.485,
+          "labeled_windows": {
+            "C_ARP/0": 6,
+            "C_DNS/0": 8,
+            "C_ICMP/0": 8,
+            "C_ICMP/1": 21,
+            "C_TCP/0": 8,
+            "C_UDP/0": 8
+          }
+        },
+        "runs-new-1001/lapis-1001-syn-r1": {
+          "seed": 1001,
+          "arm": "syn",
+          "profile": "syn",
+          "pcap_sha256": {
+            "ingress": "5193c658d6f70d81fa07f9db9b814a8f0ba0f758feab26d0b928b5dca72dfc7d",
+            "egress": "8e92f8f93a7eb502d8e78942fd9dee414cdd86e3f0d08ddea03c56fb76f33852"
+          },
+          "label_input_sha256": {
+            "job.json": "a506c82dc26fe7a8157398e30b058f1c73e62131ba58cb7c23d65c7d75444fc1",
+            "calibrate/manifest.json": "6f8c9bae6a8660a6ac3b3b1396b1aa70523ad6a81708032e4da872f24c245484",
+            "calibrate-client.json": "8c3bd8a6bf6cbe5411b75d2ff791f953945f9c3d356a007b2d37f2ffdab9f715",
+            "calibrate/arrival-report.json": "d1aa26b85345084c2c4ee409702e431664178e233ead01ca684f2daeeec1fa3c",
+            "calibrate-benign.json": "87f082bd52774a8ae8fa9f58e20a0725a409bd8415011ecc2216bbcae961a94a"
+          },
+          "clock_bound_ns": 5675557,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.475,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_DNS/0": 4,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_TCP/1": 25,
+            "C_UDP/0": 4
+          }
+        },
+        "runs-new-1001/lapis-1001-udp-r1": {
+          "seed": 1001,
+          "arm": "udp",
+          "profile": "udp",
+          "pcap_sha256": {
+            "ingress": "fa67b8ef4d82a5eb98e01c8e9d992e01c2a7d378cf277dbaca00de995e02ab7f",
+            "egress": "e6b7e4ceb9a8a7e707366c7d595cd84ab7b6ecd2a2ae8881105627e9a466883e"
+          },
+          "label_input_sha256": {
+            "job.json": "3184556c4b934140af3694989e783de48ab3c495418430e0625c6737e20df811",
+            "calibrate/manifest.json": "d43950c6bab5d0956ea50d8468e22bce58f7cede51f3fdd95164af877395f6b0",
+            "calibrate-client.json": "e6b6581e7dd366667b60fa00f02a2fd1c49ba9caaa245b89b4aedeb95431fc6a",
+            "calibrate/arrival-report.json": "ab09372c21b9f9791fe01c549cd1947b86273222cf76d1f3920e369c7ece59ed",
+            "calibrate-benign.json": "d338f1b884d5c69a0b1750987b26f3a3a40327b4e0be594ab2e5bd90c7f9293a"
+          },
+          "clock_bound_ns": 5677251,
+          "window_count": 32,
+          "observed_ingress_seconds": 32.17,
+          "labeled_windows": {
+            "C_ARP/0": 3,
+            "C_DNS/0": 4,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4,
+            "C_UDP/1": 25
+          }
+        },
+        "runs-new-1001/lapis-1001-udpslow-r1": {
+          "seed": 1001,
+          "arm": "udpslow",
+          "profile": "udp",
+          "pcap_sha256": {
+            "ingress": "a451bacd0019e2b7861136375fae50eb26be6b2156734dc100667fedf9564ed9",
+            "egress": "5a54364969db6d0173c9bc85cb6a68df74fa3cdff6897fcd8a402ced863d1c71"
+          },
+          "label_input_sha256": {
+            "job.json": "707540ae893b8dfbde185239c2584d1c9e5859ba206742092dec8d932ff2f53a",
+            "calibrate/manifest.json": "974d32b1011283ed5edfb79607216ac82e1dbdad0b2d340bf58b2ab874d78fe5",
+            "calibrate-client.json": "3755f45779f86bbe47b25b6ece40b346c4a7a4b68e374e93763c24f81e0a7b5b",
+            "calibrate/arrival-report.json": "d971e445ac2245960e66e3a3fe708a66b63b5a96101f6a261f4a006ad0f9e5c4",
+            "calibrate-benign.json": "5ed3dcb6ec472e7da8d7cab6a28a2d1f7cbf70601d3ae600225d217cf99ec3c7"
+          },
+          "clock_bound_ns": 5650447,
+          "window_count": 36,
+          "observed_ingress_seconds": 36.276,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_DNS/0": 4,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4,
+            "C_UDP/1": 25
+          }
+        },
+        "runs-supp-1001/lapis-1001-benign_crowd-r1": {
+          "seed": 1001,
+          "arm": "benign_crowd",
+          "profile": "control",
+          "pcap_sha256": {
+            "ingress": "f0eea82937277acaf78c85854ff33ed65d5344559e24b95b1bc5d5c5bece3114",
+            "egress": "02b7e447b21b086e5ded4059cd1870e08b7b2aac111bbf9d341b9ff83cf0bc0e"
+          },
+          "label_input_sha256": {
+            "job.json": "906a1444736274c588318204dc7b11eec8d1f9f4cd3e2262247009ebf0224b6c",
+            "calibrate/manifest.json": "a13694efc451903a2368b686f9ebbdc00e497196f50a590eb528aae19061b153",
+            "calibrate-client.json": "08efa8edf4dfbb7e67c25c88a684c9631805a3a6ff1c4823518ebe9f5d4235c2",
+            "result.json": "1ed5d2f2935dc320eaf3e557a76949f3f984b705212c87e14bfeec30bd280792"
+          },
+          "clock_bound_ns": 5518956,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.474,
+          "labeled_windows": {
+            "C_ARP/0": 29,
+            "C_DNS/0": 29,
+            "C_ICMP/0": 29,
+            "C_TCP/0": 29,
+            "C_UDP/0": 29
+          }
+        },
+        "runs-supp-1001/lapis-1001-benign_imperfect-r1": {
+          "seed": 1001,
+          "arm": "benign_imperfect",
+          "profile": "control",
+          "pcap_sha256": {
+            "ingress": "57246b90781fdc3bd748539834445ca6932b5a55e7bfbb9e90453a7efebde3e5",
+            "egress": "63908975a24fb01e9c4e7f8fe6b5df6797e9ec063caa2a89eabb213f3d76be2a"
+          },
+          "label_input_sha256": {
+            "job.json": "90f5fca696cc77e5e7c558bcff8e02a92cb28ed48116debb2329569c61e6adfa",
+            "calibrate/manifest.json": "e57f27a9d3c59cfd16e2ddd380799c82213aab272f44dad1793613195931dce5",
+            "calibrate-client.json": "b466da9863a9e12508408eedd5dccce0ccaadea7c3d9a087fa2b2daa9e9b78ab",
+            "result.json": "41fa1960ec86e4ecd371ff44b7aee5cac922b603ce77913e1a36a72a77b36faf"
+          },
+          "clock_bound_ns": 5551545,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.475,
+          "labeled_windows": {
+            "C_ARP/0": 29,
+            "C_DNS/0": 29,
+            "C_ICMP/0": 29,
+            "C_TCP/0": 29,
+            "C_UDP/0": 29
+          }
+        },
+        "runs-supp-1001/lapis-1001-single_arp-r1": {
+          "seed": 1001,
+          "arm": "single_arp",
+          "profile": "arp",
+          "pcap_sha256": {
+            "ingress": "c3798fee98d01f399e1735db0fa55c6bd39bf0fa5f53ca81103319123dc6c655",
+            "egress": "f32c2221a014019a69a6c19fe0b8e1ee952d3f786937a1d124196d04401a0f08"
+          },
+          "label_input_sha256": {
+            "job.json": "8637d4850f6c8ca9848c84f273157acf44114ac1c5ebd845a5c2ee9fb5d29165",
+            "calibrate/manifest.json": "77c9fb1782f17bf3f034cf8a77776309b56caf2f240fb5f431857059ffce0bf9",
+            "calibrate-client.json": "01fc5fdfda23d1530819aeaff5893c6f252bd6ebfeec8e4e2245bdef1e859da3",
+            "calibrate/arrival-report.json": "ad2dd24030e5821bbf71185d572da8b1506e98a36323443ecdbdb5da08ffd778",
+            "calibrate-benign.json": "d7aa249f7ce66b9a969e48d1f3a5816e2cdbcbb7b60692dcfbf8130132140133"
+          },
+          "clock_bound_ns": 5721750,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.475,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_ARP/1": 25,
+            "C_DNS/0": 4,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4
+          }
+        },
+        "runs-supp-1001/lapis-1001-single_icmp-r1": {
+          "seed": 1001,
+          "arm": "single_icmp",
+          "profile": "icmp",
+          "pcap_sha256": {
+            "ingress": "3cb52ef73608f8dece32ed041d051d796bec5ebe0debaf66951b3cd40d53be63",
+            "egress": "f250ae4d1d45ff254461ad3a993ec32a09fb9c57a849b9ccc4e857017c5806e8"
+          },
+          "label_input_sha256": {
+            "job.json": "b340b09706c7aba36d6d018ac554d02b4597c555d3863441a66b8663771aa0bf",
+            "calibrate/manifest.json": "78f73e7a6d602bf5c4a6a3df29591e508e0d88f6cb7063ca8b5cbf3bd5521bd2",
+            "calibrate-client.json": "a48eb447ecb0201412889454a7689915e2d8ac0ac1bc24cab4de53721e97d186",
+            "calibrate/arrival-report.json": "d70dcfad21df649b7312393c7756e91552463806a3f1f7c8b8a88b188cb8795f",
+            "calibrate-benign.json": "82d9261433683c23e2e9ba3f546cc60cfb7bf06fbb03206c42086ebfa50cea2c"
+          },
+          "clock_bound_ns": 5643984,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.498,
+          "labeled_windows": {
+            "C_ARP/0": 6,
+            "C_DNS/0": 8,
+            "C_ICMP/0": 8,
+            "C_ICMP/1": 21,
+            "C_TCP/0": 8,
+            "C_UDP/0": 8
+          }
+        },
+        "runs-supp-1001/lapis-1001-single_syn-r1": {
+          "seed": 1001,
+          "arm": "single_syn",
+          "profile": "syn",
+          "pcap_sha256": {
+            "ingress": "bbe6196d5cde57f8afe72f34ac13a841ce90adffa63ff204f517ee678f49545f",
+            "egress": "3bfad3bb2a8e7f943a96a3423c0a3feeab86f7d3c847520ba99e99f76895748c"
+          },
+          "label_input_sha256": {
+            "job.json": "d666dfb23b2f94026894c10b782cdf5e00ece54a5a89771d3242aff17d511bd3",
+            "calibrate/manifest.json": "6f5ce902878834d0248519292599190a91a4b450d188358d0979229251f0be7b",
+            "calibrate-client.json": "fd8b0eb625e49b9e65b360419ac8659ea7059e1f54291af4500ebdf1ed6e10f5",
+            "calibrate/arrival-report.json": "e28008a3108e7c2c3895b17e8aba647ab7a3681849ca399410f12a79b1a170c8",
+            "calibrate-benign.json": "45505044329d7cbf9ab19282fcf404da0a857cfe77acc0cdee454eab89e28e1e"
+          },
+          "clock_bound_ns": 5784048,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.475,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_DNS/0": 4,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_TCP/1": 25,
+            "C_UDP/0": 4
+          }
+        }
+      },
+      "excluded": {}
+    },
+    "calibration": {
+      "accepted": {
+        "runs-new-2002/lapis-2002-arp-r1": {
+          "seed": 2002,
+          "arm": "arp",
+          "profile": "arp",
+          "pcap_sha256": {
+            "ingress": "74a5b218b8aaaea4f1399e56c2f3a12e21d13edc9b9685634b503a86e10d181f",
+            "egress": "17b956874decb234736a4423a29dac29877531af06d6dd5511aa06e961a94bef"
+          },
+          "label_input_sha256": {
+            "job.json": "a51b35087e46c6ac5bbf50913bdcacc123a9bc38bcd5661f80dc25f222e37ad3",
+            "calibrate/manifest.json": "f358a405352fdb2b29e98ae2b53e4fc7bf577d4963c2225794ef0757b7cba7a4",
+            "calibrate-client.json": "fe3088c0feea92cdb92185d7f3f0b4324c1a36f5c50a64e93774caa6bbaac2d1",
+            "calibrate/arrival-report.json": "6c9fa8ec2724484d1f82512509543c2252308b457cc77011bda473ee0b19ac95",
+            "calibrate-benign.json": "0806410c847300e1216dacfb620a65d6272deea0884019d0716287cc7903916f"
+          },
+          "clock_bound_ns": 5586116,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.159,
+          "labeled_windows": {
+            "C_ARP/0": 3,
+            "C_ARP/1": 25,
+            "C_DNS/0": 3,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4
+          }
+        },
+        "runs-new-2002/lapis-2002-control-r1": {
+          "seed": 2002,
+          "arm": "control",
+          "profile": "control",
+          "pcap_sha256": {
+            "ingress": "2693b41efe456128cdfab3a60c91202b2d58a7dcb2181286d20bf8d198a7b70c",
+            "egress": "84a1095a3b115c2d256d038fa3a1c1268fa2fe7b3287d76bd4310ca7b7ac05e4"
+          },
+          "label_input_sha256": {
+            "job.json": "4e6787179e35a85a05aefb72e4b07552e9a5dead38bd1a00d01f2f4423562d36",
+            "calibrate/manifest.json": "276abcb1fa5edba24401866a78c601cdcd3f54ac45f98f11ba55725ff9821874",
+            "calibrate-client.json": "a5f88a790eb1bc50c2e43de330cd1a1e3bbffe5a1b783d146451663c2bebf259",
+            "result.json": "03d17fb2d93b82680019f9f3d296a265461ca967d998cb8f9a30f8fe22f72d31"
+          },
+          "clock_bound_ns": 5593852,
+          "window_count": 34,
+          "observed_ingress_seconds": 34.674,
+          "labeled_windows": {
+            "C_ARP/0": 15,
+            "C_DNS/0": 28,
+            "C_ICMP/0": 29,
+            "C_TCP/0": 29,
+            "C_UDP/0": 29
+          }
+        },
+        "runs-new-2002/lapis-2002-dns-r1": {
+          "seed": 2002,
+          "arm": "dns",
+          "profile": "dns-amp",
+          "pcap_sha256": {
+            "ingress": "a24540099fa6516389294afb85cb0ca89a675bda82aeac5a966ffc2a200498a7",
+            "egress": "d8580b7c8475a17a0aeedec2fee8a25a1a2644ce50d5596f8c155e45e67fbe44"
+          },
+          "label_input_sha256": {
+            "job.json": "f6816c1402c2396b38813838a2c827475ceb5dbc1ceee960e5c4aebef6dfd3b5",
+            "calibrate/manifest.json": "97718a76e6aad643fc00979138a2b08cc852e0f8b51ec511223324e43850d3f9",
+            "calibrate-client.json": "fc10733d1a622ac7b056ca6c43d22dbcdbcc4ad932e718681f970515ff8aaebe",
+            "calibrate/arrival-report.json": "4f0bb66a3b7597e3b2f6fc5825e40246d570946e0cd3455a0216e3362bc9fb01",
+            "calibrate-benign.json": "9bacbfd5e45fcadf760a696accccc6e9ae404a6ffd8a8bbcf5c8f3add8a4ff8e"
+          },
+          "clock_bound_ns": 5764725,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.172,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_DNS/0": 3,
+            "C_DNS/1": 25,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4
+          }
+        },
+        "runs-new-2002/lapis-2002-flash-r1": {
+          "seed": 2002,
+          "arm": "flash",
+          "profile": "control",
+          "pcap_sha256": {
+            "ingress": "ae9d59c64c1e87e80bda55fe91fd01e71ea7d103430e36c4f9ccf72e269fcde3",
+            "egress": "8f0b4c36ba17c18edfa9ad8ae94b17514bfa04b8525f10239cdd13e8911e802f"
+          },
+          "label_input_sha256": {
+            "job.json": "8c84687f25287cb0ec1ede8a8746dfa33e69aa6e79a666562647f272e16a77ef",
+            "calibrate/manifest.json": "cffc6f4b3a2a9b09bde42f2ad1beae21c00c63d4ec7ea4f6a273422ee1f47b06",
+            "calibrate-client.json": "39907282ddec27631627846ff611e390a3d7208b8cff530d7d0fcede9a06a762",
+            "result.json": "8e9a10b17e3c73ca54301d0d81cbe64014cc83274cd0d6cc6a883efa5cdd88a8"
+          },
+          "clock_bound_ns": 5498533,
+          "window_count": 34,
+          "observed_ingress_seconds": 34.443,
+          "labeled_windows": {
+            "C_ARP/0": 29,
+            "C_DNS/0": 28,
+            "C_ICMP/0": 29,
+            "C_TCP/0": 29,
+            "C_UDP/0": 29
+          }
+        },
+        "runs-new-2002/lapis-2002-icmp-r1": {
+          "seed": 2002,
+          "arm": "icmp",
+          "profile": "icmp",
+          "pcap_sha256": {
+            "ingress": "b2963cb171357d96094327b5b31c219b5430b76e45fe7cf98f06abe40e786f96",
+            "egress": "35b4426a76f7a45c17a873e95834745e8e837a17df3170561404e993853819de"
+          },
+          "label_input_sha256": {
+            "job.json": "aeacd59af27f76b578ebb8b67d09f8a0dbf979ce76f9f147d009be8dbea71ffa",
+            "calibrate/manifest.json": "d03ba4bd4debbd88227c76348a57a4cf5e706779b8fc8c050289a95d9c46c242",
+            "calibrate-client.json": "e55c2a2bcfd212419d48288fefb3df55163493de41b9753981fa8555df225f21",
+            "calibrate/arrival-report.json": "c1f69c9f14a80277b7be9ae63c88c995f88bd0c07ca5a1c08aae92d81cb9657a",
+            "calibrate-benign.json": "cdf85519765defb55c01604ca6e435d14550ad061ee6ff01c3a0663310b7dbf6"
+          },
+          "clock_bound_ns": 5732326,
+          "window_count": 33,
+          "observed_ingress_seconds": 33.245,
+          "labeled_windows": {
+            "C_ARP/0": 3,
+            "C_DNS/0": 8,
+            "C_ICMP/0": 9,
+            "C_ICMP/1": 20,
+            "C_TCP/0": 9,
+            "C_UDP/0": 9
+          }
+        },
+        "runs-new-2002/lapis-2002-syn-r1": {
+          "seed": 2002,
+          "arm": "syn",
+          "profile": "syn",
+          "pcap_sha256": {
+            "ingress": "1d5f5abcf75754ca6819ca3286dc57af006672a5c104e18fa1d3e3dd384eba23",
+            "egress": "f864278df4c70e29010bce3399a959c341447fd610019b859f256eed7ef474f2"
+          },
+          "label_input_sha256": {
+            "job.json": "1f1a756ca129a176c8edfb68f7d1551df917aed360e0148c378a662057272d68",
+            "calibrate/manifest.json": "7b3f02fb177364ce8dc617e9f32ce4cf9184b9e273ca6584b0b42ee91dee78cd",
+            "calibrate-client.json": "197465004caa0cce497603fae466cc915b09831a07001a813e8e260f2fd95012",
+            "calibrate/arrival-report.json": "107c458a5617667012359000b2ecd241f5b5b96120e6eda8933f48909579d8c2",
+            "calibrate-benign.json": "0ba83188b004c4fc98f0094758ea6f1d290817aec3516da6b168743c50d8dba8"
+          },
+          "clock_bound_ns": 5615791,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.513,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_DNS/0": 3,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_TCP/1": 25,
+            "C_UDP/0": 4
+          }
+        },
+        "runs-new-2002/lapis-2002-udp-r1": {
+          "seed": 2002,
+          "arm": "udp",
+          "profile": "udp",
+          "pcap_sha256": {
+            "ingress": "022674300e99bf69202b3485799708c31bee01144f264a869595d1dfb64c2d7f",
+            "egress": "d40a81c809dc712ce75b7b7d1be2fbe5b97c6b1d46e40b9d0f64b1cd160fbc5b"
+          },
+          "label_input_sha256": {
+            "job.json": "e96ecb61c495d9bc1c2108e7c02de42200fa65678afd64c7755cb425e154e67c",
+            "calibrate/manifest.json": "0b543845af95f83abaf5090ae01215656c92c547c2f666cf9c229386d0ea7c20",
+            "calibrate-client.json": "6e3069a5affebe9f49729dacaaf6d0eb13077e758528053bfa38460a8c708745",
+            "calibrate/arrival-report.json": "0d98f8f3f39f6a2fd3f078c93e901a43fd32d65ff4dcb9887112f9d8d258926f",
+            "calibrate-benign.json": "b45ed66a9f76200918ed15608f6507eb92a843d2ff5d40334f53195386036c35"
+          },
+          "clock_bound_ns": 5786945,
+          "window_count": 35,
+          "observed_ingress_seconds": 35.564,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_DNS/0": 3,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4,
+            "C_UDP/1": 25
+          }
+        },
+        "runs-new-2002/lapis-2002-udpslow-r1": {
+          "seed": 2002,
+          "arm": "udpslow",
+          "profile": "udp",
+          "pcap_sha256": {
+            "ingress": "d8f7e3b8125869330e5a8ed036eff93578babaefd4185b69ae80d003dfbca504",
+            "egress": "b4591688344cf7d878050f73d56c15ea7f9911e1c52d548f032aa152801b2caf"
+          },
+          "label_input_sha256": {
+            "job.json": "b3fbd016025c6400bb01f2e99177347f895b997eada6f56236c612bd6319732a",
+            "calibrate/manifest.json": "be60eba71ffcf728c89e0c0f9c390f53df6ec7425dd89312a3f20b8f72ef6071",
+            "calibrate-client.json": "cb5ac310ebc68ccb6a159fe7b30260182ae61cfded4c04e2192cd0f19d5185a0",
+            "calibrate/arrival-report.json": "65dc9326a352b54fb8c7d6c6752aac1711fcc49789ef8387a56364f6e3c464fd",
+            "calibrate-benign.json": "cfb30dcdb7458785c31695e6bdba5184bfeb165b0164234d14838f8d0c149b9f"
+          },
+          "clock_bound_ns": 5632746,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.143,
+          "labeled_windows": {
+            "C_ARP/0": 3,
+            "C_DNS/0": 3,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4,
+            "C_UDP/1": 25
+          }
+        },
+        "runs-supp-2002/lapis-2002-benign_crowd-r1": {
+          "seed": 2002,
+          "arm": "benign_crowd",
+          "profile": "control",
+          "pcap_sha256": {
+            "ingress": "8a52225e3ad2afab5f5df98353b89b9c32f4f30adbce2e8c137626df4ce781a7",
+            "egress": "f0a56a8e15f5f9f8fb6088c90fe42391accb373608579550863e234ac9b14c7e"
+          },
+          "label_input_sha256": {
+            "job.json": "79fca697e2497276612e1cbdd68b1c93b14c64be2e42902909f538b07fa52479",
+            "calibrate/manifest.json": "b907f5838a2ad7e3a333e3ad9e63c6558981dec12b157488924dbc172e4b0645",
+            "calibrate-client.json": "b760b128d137a36c6247e16acd840f0359e3b210d62e2f8820f161e8ca29a239",
+            "result.json": "c9b7c0f6047a53a43496e0c43c140fc4873bdcca392eb29ff01d64ff211d637c"
+          },
+          "clock_bound_ns": 5654044,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.174,
+          "labeled_windows": {
+            "C_ARP/0": 29,
+            "C_DNS/0": 28,
+            "C_ICMP/0": 29,
+            "C_TCP/0": 29,
+            "C_UDP/0": 29
+          }
+        },
+        "runs-supp-2002/lapis-2002-benign_imperfect-r1": {
+          "seed": 2002,
+          "arm": "benign_imperfect",
+          "profile": "control",
+          "pcap_sha256": {
+            "ingress": "b27278a967fa2f07f5163b24676a520a757feaf29a7c24cefe0e0fdb9bf6e54d",
+            "egress": "06d041409d331a6d4f13f7c4074288abec5f5b58dfd8fb5b06334878ceab5f9f"
+          },
+          "label_input_sha256": {
+            "job.json": "b4486dc760ce95e578a67cfad2cd44c3fb6beb0f698d24f23003f471e20f6702",
+            "calibrate/manifest.json": "ab5675db561cca0bc413871f46bbededbbdc7f6c08b9f60e1efa52f8264f095b",
+            "calibrate-client.json": "923b69550f7cce0034534c121bab4a87c29603022bbe2d1b1e235583e3e212ca",
+            "result.json": "a7bbcf8ea72b42973b0e9c6c6b8bf43bffd94393c5816ede6730dda605013fbc"
+          },
+          "clock_bound_ns": 5718692,
+          "window_count": 36,
+          "observed_ingress_seconds": 36.179,
+          "labeled_windows": {
+            "C_ARP/0": 30,
+            "C_DNS/0": 28,
+            "C_ICMP/0": 29,
+            "C_TCP/0": 30,
+            "C_UDP/0": 30
+          }
+        },
+        "runs-supp-2002/lapis-2002-single_arp-r1": {
+          "seed": 2002,
+          "arm": "single_arp",
+          "profile": "arp",
+          "pcap_sha256": {
+            "ingress": "26c66c0aeb2cfa335efd70530c48e82334c4ca2b23ea008035988a9213932ac6",
+            "egress": "0e2928ac1066ab0acbe5a4412d60ed65b5aa4e0a1be9e7ba36e077a1f19e7e77"
+          },
+          "label_input_sha256": {
+            "job.json": "c8eafea1ec29cb4dc4474c8c9e7afd9d42d68edcd463cab50696977092737dde",
+            "calibrate/manifest.json": "ac1d96118123c89c51b048651e6655579701290361e17d99ca0a1daea6e77c94",
+            "calibrate-client.json": "c6dcbacc2d4344b236e732c6b3961dd7cc0ff9326eb0fa898848e48488c4837e",
+            "calibrate/arrival-report.json": "cf006b7e1317ab3a32771aad5d533efb1014c2d17a9933b7febe65e389cfbfb8",
+            "calibrate-benign.json": "31426032d025986c91040f11dc4bffcc45b074099d84458701fac42a87ddd894"
+          },
+          "clock_bound_ns": 5753568,
+          "window_count": 32,
+          "observed_ingress_seconds": 32.172,
+          "labeled_windows": {
+            "C_ARP/0": 3,
+            "C_ARP/1": 25,
+            "C_DNS/0": 3,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4
+          }
+        },
+        "runs-supp-2002/lapis-2002-single_icmp-r1": {
+          "seed": 2002,
+          "arm": "single_icmp",
+          "profile": "icmp",
+          "pcap_sha256": {
+            "ingress": "1abb3a7b3d2b5b906c7d299f368f5e9e5d7bebf4e6e147ea1238375a4391a47f",
+            "egress": "759b455ba658468b8ad14f9b97334893ff9ca8c45d38bbffb1732b44e4c0656c"
+          },
+          "label_input_sha256": {
+            "job.json": "666494812e9291b40f45bb9bd44f3ccde804fda54e3925dc3677cd543867444d",
+            "calibrate/manifest.json": "943d430fb5b93580d523af43f12f2524d4007d769382e61743bcbff86075cbe0",
+            "calibrate-client.json": "d779b625394fb789b603f8e62f59d0bc84ba8e3c15389924b48a77c100fc0387",
+            "calibrate/arrival-report.json": "7280a863e7a1ff38e98c8158b8a0fe47f7f82a685ea838022f50c2a85831b54b",
+            "calibrate-benign.json": "303b0dfdee9b1955bd5a7950846d846c23ab9df24c74c4e6ef4e03b327ea21e4"
+          },
+          "clock_bound_ns": 5568024,
+          "window_count": 36,
+          "observed_ingress_seconds": 36.491,
+          "labeled_windows": {
+            "C_ARP/0": 4,
+            "C_DNS/0": 8,
+            "C_ICMP/0": 9,
+            "C_ICMP/1": 20,
+            "C_TCP/0": 9,
+            "C_UDP/0": 9
+          }
+        },
+        "runs-supp-2002/lapis-2002-single_syn-r1": {
+          "seed": 2002,
+          "arm": "single_syn",
+          "profile": "syn",
+          "pcap_sha256": {
+            "ingress": "635f32518449f98bddb5948b3f289a45de92c4c6a5eb505d4951571cfc8ffff7",
+            "egress": "5463bdcc47ed9d7998f30a10cfd64c46ef63412c5a7bcb2da7afd165793f2882"
+          },
+          "label_input_sha256": {
+            "job.json": "00856c83dd2562015e06d8fafaf6fb4d6ac50eb245dc6ab56de6488850bc8c0a",
+            "calibrate/manifest.json": "6b8c04e9f2d7ea9cbdd9e8267a79f3dd87636a0b39397f08bcc27f6b4aee3c0a",
+            "calibrate-client.json": "ae7f70042f553ee79258d2fd5b4925ddfadf044ffe3b326f95c92b397054b521",
+            "calibrate/arrival-report.json": "51db54d07cca84a6fdb34c6ab315a9fa2805b6d78f92dc0b22fcf98fd7857723",
+            "calibrate-benign.json": "5b96534e2fe81764d1c251095d7e7a2f0a156fac336801d4684610f00d565c09"
+          },
+          "clock_bound_ns": 5625901,
+          "window_count": 35,
+          "observed_ingress_seconds": 35.995,
+          "labeled_windows": {
+            "C_ARP/0": 4,
+            "C_DNS/0": 3,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_TCP/1": 25,
+            "C_UDP/0": 4
+          }
+        }
+      },
+      "excluded": {}
+    },
+    "holdout": {
+      "accepted": {
+        "compare_v2/lapis-4004-arp-none": {
+          "seed": 4004,
+          "arm": "arp",
+          "profile": "arp",
+          "pcap_sha256": {
+            "ingress": "b21b729e5d280e7ae6c19490d99c47a11e5596e49297f62e0ff0cf977c0aa525",
+            "egress": "8f34d573c830b690d4bac275bb527f7e2cd59a6b81e8ee2e3409a559c15a6b57"
+          },
+          "label_input_sha256": {
+            "job.json": "2a2a3c8179cf5a2b02eff62ba59b49ffbd4b72fb59da0420aaacbfed06c6eaf4",
+            "calibrate/manifest.json": "1682a8dfe18441d9fc7729a9882b6f80adee5d77fd7cc7c96b4f2e2c57bf3e1f",
+            "calibrate-client.json": "d9880987100b8e570a26ed05035a37c6d516661a10c04dbdf5416b0058e239d0",
+            "calibrate/arrival-report.json": "0f95081cec410a987792d39e27afd215031cfdd6241b13861dc8c696e05e6604",
+            "calibrate-benign.json": "9642063d8305d191a974763f9104ee73e44c900b4e96fa823caa512fbb797500"
+          },
+          "clock_bound_ns": 5613844,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.166,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_ARP/1": 25,
+            "C_DNS/0": 3,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4
+          }
+        },
+        "compare_v2/lapis-4004-benign_crowd-none": {
+          "seed": 4004,
+          "arm": "benign_crowd",
+          "profile": "control",
+          "pcap_sha256": {
+            "ingress": "36316d083cf1e019bbfc228daf1e697596eb743b4320da82ecdd5f03984f6ab0",
+            "egress": "ac16b57d52ca7a442b247f6c7e426d1b1b20e1421f28b4b45b19bc3edb81b0b3"
+          },
+          "label_input_sha256": {
+            "job.json": "e887292d1a33b616e07e295a6535cafb47d7bee9fd5e9975ef214f471700785b",
+            "calibrate/manifest.json": "466ae69a967191e1cc7cf5b5aedd808269cfd9f980bac212ae9d6756d817ebdf",
+            "calibrate-client.json": "f7f019d52fbd8464460de9c891443953391d9bf8f19cb200ce07996bcb08df85",
+            "result.json": "cf349bf2fa4261ac117b51b2b51b334f01d881665dc7bba360ddbae1e8b4bfec"
+          },
+          "clock_bound_ns": 5712747,
+          "window_count": 32,
+          "observed_ingress_seconds": 32.193,
+          "labeled_windows": {
+            "C_ARP/0": 29,
+            "C_DNS/0": 28,
+            "C_ICMP/0": 29,
+            "C_TCP/0": 29,
+            "C_UDP/0": 29
+          }
+        },
+        "compare_v2/lapis-4004-benign_imperfect-none": {
+          "seed": 4004,
+          "arm": "benign_imperfect",
+          "profile": "control",
+          "pcap_sha256": {
+            "ingress": "c486d7b44cffd2daac85534aa85fb1ff2a43f9922692f33f5e4e993e7c75b53f",
+            "egress": "b314e5e557a6014c70421512c3480ffcb9104e91de08b15c06597de55c6d6e80"
+          },
+          "label_input_sha256": {
+            "job.json": "4f563c005dc213e48bdfe8a7d4f58faa1d7e1b6569f459600b9b49e62e434b1d",
+            "calibrate/manifest.json": "521ef328c305acd9c43759d3ca3c144a01662e287a1e5fc1a6d85ba2ee760ae8",
+            "calibrate-client.json": "52d774faf2eb0c7703a0e5b1bb6b81587960af689480eec93d83da8e14071d17",
+            "result.json": "d9aee5dea78d1bf41285eb4cade22814a303e8dfda1e37fd6c6a3c0a9a5d43e7"
+          },
+          "clock_bound_ns": 5700462,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.178,
+          "labeled_windows": {
+            "C_ARP/0": 29,
+            "C_DNS/0": 28,
+            "C_ICMP/0": 29,
+            "C_TCP/0": 29,
+            "C_UDP/0": 29
+          }
+        },
+        "compare_v2/lapis-4004-control-none": {
+          "seed": 4004,
+          "arm": "control",
+          "profile": "control",
+          "pcap_sha256": {
+            "ingress": "626c28af18d31ed98282f86b9dae80cf182b7e66210229b9b4f8a55402d1d71e",
+            "egress": "eba0c166352b2b04c84b22bb7642cc2a21506efdf6f422eec9c7d71b40fe79d4"
+          },
+          "label_input_sha256": {
+            "job.json": "4a425edd549b3854f65b8b898634370a6c85aacdc8a59163c3053818dcc8bce3",
+            "calibrate/manifest.json": "477fec3f48694b0e29325bfff1d71c58f2ccbba375d8681652ec21993912d719",
+            "calibrate-client.json": "e843bb2832f21159c9c6cbda6c361defada09067eaf91725a41b74071b74f37d",
+            "result.json": "13e138c0b53303de24c6e2b4193e05f6ebbb67b886abaab08f5a379b8a52f709"
+          },
+          "clock_bound_ns": 5660548,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.522,
+          "labeled_windows": {
+            "C_ARP/0": 14,
+            "C_DNS/0": 28,
+            "C_ICMP/0": 29,
+            "C_TCP/0": 29,
+            "C_UDP/0": 29
+          }
+        },
+        "compare_v2/lapis-4004-flash-none": {
+          "seed": 4004,
+          "arm": "flash",
+          "profile": "control",
+          "pcap_sha256": {
+            "ingress": "3339c15de257c91b8215fb1010f0464eb9c82147495fe400c2e8786e7c20e69a",
+            "egress": "c6af29b2d9423d3d87b5a3d2eff3ffc27aaf1703b0d020869b9fcf59dbeaf212"
+          },
+          "label_input_sha256": {
+            "job.json": "dab5c736a77693fd5745a54872a8a1ef0378faa4444f30937821533cda7cfbe5",
+            "calibrate/manifest.json": "b13df0f705f8676a5a8954b5db2ce8f95ebb0c80b9e5d579c1faf26175e0f2dd",
+            "calibrate-client.json": "8d9fda565e0e1876058583bf299cae679b04667c8270961cfea4af9c44506692",
+            "result.json": "fcb7debf9e0d3d1008fdd2fb15a54a8645125b8bd0ebca318b4a6942f7e988d5"
+          },
+          "clock_bound_ns": 5586138,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.483,
+          "labeled_windows": {
+            "C_ARP/0": 29,
+            "C_DNS/0": 28,
+            "C_ICMP/0": 29,
+            "C_TCP/0": 29,
+            "C_UDP/0": 29
+          }
+        },
+        "compare_v2/lapis-4004-icmp-none": {
+          "seed": 4004,
+          "arm": "icmp",
+          "profile": "icmp",
+          "pcap_sha256": {
+            "ingress": "792919096044d4eef5c5ad20230a226c12905789b510e6e649270527a874b6e8",
+            "egress": "e8813b5adb903c3fc1c2e56ba357afa2fa977c39f589aabfe2a020ac4dde1813"
+          },
+          "label_input_sha256": {
+            "job.json": "fe40e7a518914ca60f9d4e99bd7a840e4bff1fd4b3e771d0c623a92a1f5d7b29",
+            "calibrate/manifest.json": "ca556ca58977a3b90b53d1dd64edbe1a80dff520c355ece6d0c6d4c24339aac5",
+            "calibrate-client.json": "9bbcc65df4d6c611ad8fd6f74ce4fc11a0081c39036d144d21433c48276b3ee3",
+            "calibrate/arrival-report.json": "c265f133f3d36b5c3f5d35a9b1462d9d83f7452a6c986d5932881a45ef3f2279",
+            "calibrate-benign.json": "d5b2ae7d6ddaa1f551476eb16f443f9f7c0642203417617f9f8fa8ffb8a8ee01"
+          },
+          "clock_bound_ns": 5974353,
+          "window_count": 33,
+          "observed_ingress_seconds": 33.164,
+          "labeled_windows": {
+            "C_ARP/0": 4,
+            "C_DNS/0": 7,
+            "C_ICMP/0": 8,
+            "C_ICMP/1": 21,
+            "C_TCP/0": 8,
+            "C_UDP/0": 8
+          }
+        },
+        "compare_v2/lapis-4004-single_arp-none": {
+          "seed": 4004,
+          "arm": "single_arp",
+          "profile": "arp",
+          "pcap_sha256": {
+            "ingress": "25fcac5f67ab5d3c51640ac2f6daf5aa28c0bb25a8f28fcb738b615a8603f478",
+            "egress": "9b4b5e4cf68ae56eaa3a4f268e51786136b5987c75497b4353cb1e83e1c914c0"
+          },
+          "label_input_sha256": {
+            "job.json": "1ff8e9d16f9d01bf679472efe27ef5660d757be716adabd457a6928aef35fd78",
+            "calibrate/manifest.json": "c3f78b7bfee5b077f93af33ace4aee39f01c485f2052c1e3c852b191127031b1",
+            "calibrate-client.json": "250695617fd91b3c1167fab6f37eb6444f5b8209bd95e24d64326f600a3ca2f1",
+            "calibrate/arrival-report.json": "efdc3c1b35772c72c621d961859c34ee2365a6b6b44ad6010dc5c8186b686392",
+            "calibrate-benign.json": "30c478b54f40b72b3ba2fd349d338dcd7e1127e7bc25b9e5e5bd808f1c3a8713"
+          },
+          "clock_bound_ns": 5553546,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.168,
+          "labeled_windows": {
+            "C_ARP/0": 3,
+            "C_ARP/1": 25,
+            "C_DNS/0": 3,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4
+          }
+        },
+        "compare_v2/lapis-4004-single_icmp-none": {
+          "seed": 4004,
+          "arm": "single_icmp",
+          "profile": "icmp",
+          "pcap_sha256": {
+            "ingress": "44c26256acf2e6994c368ae11139e70c67b1a01eb9830e2403815995aba0f714",
+            "egress": "ec708228772537dd777e33db34e35e828c50b5107019bd6fd732886ede147ca0"
+          },
+          "label_input_sha256": {
+            "job.json": "f3ddead418b19ffc43c7b286f54d7e78fccf72274bbaf1ac2acb1375060b4c7c",
+            "calibrate/manifest.json": "d49a59b7cc8a5fed167a4c57fc8be29b88386c555685d3dec543ad2a78649f86",
+            "calibrate-client.json": "589fb1049a512c3cfdd15c49eeb26e97107b3415ed2215677bd725557c78ea33",
+            "calibrate/arrival-report.json": "74710e9cff68d4070a75dd2b9a3e93647c740d07ee3568c053c62917f1071d5c",
+            "calibrate-benign.json": "e0f3597436d963a0a8d8b43f73d1b0970583569a6ec515dbd746be061e386cec"
+          },
+          "clock_bound_ns": 5695074,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.163,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_DNS/0": 4,
+            "C_ICMP/0": 5,
+            "C_ICMP/1": 24,
+            "C_TCP/0": 5,
+            "C_UDP/0": 5
+          }
+        },
+        "compare_v2/lapis-4004-single_syn-none": {
+          "seed": 4004,
+          "arm": "single_syn",
+          "profile": "syn",
+          "pcap_sha256": {
+            "ingress": "a6764890cdf9ee3e7fa5fe0c00d62d40d71102433df3f92bf9b54d995c946d79",
+            "egress": "02a01615182ec060806b3db597cfef274c9e1d1520c347f1f1696775e2551d9a"
+          },
+          "label_input_sha256": {
+            "job.json": "58825ad05ad905714e5583c2e318a227486fa39548a3c4f6a9fba4b8048d50c1",
+            "calibrate/manifest.json": "05401dcdeb49baecbc3be7a3d3a0ade752c345f08a0f11c2398a2d38186ea34a",
+            "calibrate-client.json": "ba4b11da67ab92ee608e777cbe5708a88b397e2a231dd42ffcf3d569a599094e",
+            "calibrate/arrival-report.json": "5cb46ef0caddf79ff40e034aee2b608a2ae8f7c899d3a9b95be8928da3a11411",
+            "calibrate-benign.json": "1b9b46136d4212f1006f6a983c70053ba35cdfb08243299c7f648081cccab1c1"
+          },
+          "clock_bound_ns": 5666503,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.21,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_DNS/0": 3,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_TCP/1": 25,
+            "C_UDP/0": 4
+          }
+        },
+        "compare_v2/lapis-4004-syn-none": {
+          "seed": 4004,
+          "arm": "syn",
+          "profile": "syn",
+          "pcap_sha256": {
+            "ingress": "52c31e9f0f1576a2cfcb24f918da8ba64273176df30d0e62365889b707a92c15",
+            "egress": "d1dc35214bb3cf515e758b9a495893770fe5a49769d06a6608a8a0bb4464b9f0"
+          },
+          "label_input_sha256": {
+            "job.json": "24e689a199652d88cd176a4e2433e511317b63aeb63b06324ed55d63996d964e",
+            "calibrate/manifest.json": "244deb7c42901a6b073c674904d5d913a9eb8b7b6b1036f04044b75fc4ee2e9d",
+            "calibrate-client.json": "14cd21252b7e22d735a2d3def68ff6e512314fcf5b0a39e32432b10ef48e2df4",
+            "calibrate/arrival-report.json": "c7cb5b80ca4d088a757b823e78e2c095814ab2ec24c183ab171328819cc1a2e4",
+            "calibrate-benign.json": "cb0cb390d617cd3983c23ad405a67b980174262ef91877306a6d216fba7c654f"
+          },
+          "clock_bound_ns": 5798300,
+          "window_count": 35,
+          "observed_ingress_seconds": 31.134,
+          "labeled_windows": {
+            "C_ARP/0": 4,
+            "C_DNS/0": 3,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_TCP/1": 25,
+            "C_UDP/0": 4
+          }
+        },
+        "compare_v2/lapis-4004-udp-none": {
+          "seed": 4004,
+          "arm": "udp",
+          "profile": "udp",
+          "pcap_sha256": {
+            "ingress": "5391ceb017d46cff4da104a31fdf62093b792c5237e9748f9a40fa3bcf653098",
+            "egress": "0b0d61881f04b5d576b5b0e5a966e17add5aa8bbec3b6f4e66c838abf2ddb3dd"
+          },
+          "label_input_sha256": {
+            "job.json": "1c886d182a1ab9729fb3ca1a73b95cd59af12e85824822ac46030cf16f64d337",
+            "calibrate/manifest.json": "ae262709e4a74b33d6aeb1a5b96059a3baae709f552d68d31243fa5c3c7595ee",
+            "calibrate-client.json": "26028dcd2146a85d7c06747309868c6baa6bfc56945c69e3d8ee0e97ccbf14d3",
+            "calibrate/arrival-report.json": "8c5d434f0c6fcf12a3fdacb1cf8238b20664b99da92a09b13ec1faac44a29eae",
+            "calibrate-benign.json": "c3b27f9fefb2942fb9126c70c791a22c258de6ffa17bfdd5cf1b044e411b6032"
+          },
+          "clock_bound_ns": 5672155,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.232,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_DNS/0": 3,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4,
+            "C_UDP/1": 25
+          }
+        },
+        "compare_v2/lapis-4004-udpslow-none": {
+          "seed": 4004,
+          "arm": "udpslow",
+          "profile": "udp",
+          "pcap_sha256": {
+            "ingress": "daa6b69367b3dc7681f97420ef6e64a9cffce0eab62e6b0c30f0f942d55e0a14",
+            "egress": "0283983a8a5dd4ba576d2ce9ecbd2bbaa0ca6ee33ecaecf299c98e2e63bd98a3"
+          },
+          "label_input_sha256": {
+            "job.json": "785a47805577ad4cbba7466bf9cb66529d1bb3799cbe7d48ab67f4dcc8dbee70",
+            "calibrate/manifest.json": "e1d000521ade8dd70035bc506c038b1520e16aaf2b389db70e3588d45de8e9dd",
+            "calibrate-client.json": "5baa1c6e9abbc45f87af00090c9751a9442381a365bb05d242a5a73cd845bc00",
+            "calibrate/arrival-report.json": "055f857971a486c8089dd0ff6c921277c0b3dfbfd4deaebd19527a8d69bc41a1",
+            "calibrate-benign.json": "dd4d3088aaa17c28f30336c4b888538ac78347077d2c526f150896c376570fae"
+          },
+          "clock_bound_ns": 5848011,
+          "window_count": 31,
+          "observed_ingress_seconds": 31.188,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_DNS/0": 3,
+            "C_ICMP/0": 4,
+            "C_TCP/0": 4,
+            "C_UDP/0": 4,
+            "C_UDP/1": 25
+          }
+        },
+        "runs-challenge-3003/lapis-3003-chal_dns_ramp-r1": {
+          "seed": 3003,
+          "arm": "chal_dns_ramp",
+          "profile": "dns-amp",
+          "pcap_sha256": {
+            "ingress": "ccf8811e669ade7188b8b127ee206bba4e0a876f6d265da11df0ba46c860884c",
+            "egress": "ec40936374642974c8a3edffb5a79b4ca00a12d2336654d584037e9d2bdd3322"
+          },
+          "label_input_sha256": {
+            "job.json": "9994e249092b8c1238b41851961d805eb0f80fae9e2ab95ec7be1e9d9c90c7ee",
+            "calibrate/manifest.json": "cf93492c866cb97a019b4f99ed8539a55d9b6568b0c291616e904e76068ebfce",
+            "calibrate-client.json": "39e588914a73193bb06315a4ac9f7ba08186602cd89b491c8461838c0b1a1956",
+            "calibrate/arrival-report.json": "121f8298f27854eaa15bcb71255c7f871cd39f1e0f02e2115a9e8acdebbf4d06",
+            "calibrate-benign.json": "9db27f19be88bd1dbcb679c11d5e33e048da9e506e1c3452190370543db7b7a5"
+          },
+          "clock_bound_ns": 5747061,
+          "window_count": 32,
+          "observed_ingress_seconds": 32.436,
+          "labeled_windows": {
+            "C_ARP/0": 2,
+            "C_DNS/0": 2,
+            "C_DNS/1": 26,
+            "C_ICMP/0": 3,
+            "C_TCP/0": 3,
+            "C_UDP/0": 3
+          }
+        }
+      },
+      "excluded": {
+        "compare_v2/lapis-4004-dns-none": "[Errno 2] No such file or directory: 'eval_results_v2/compare_v2/lapis-4004-dns-none/calibrate/arrival-report.json'"
+      }
+    }
+  },
+  "synthetic_bank_sha256": "2875321c13429acdd5479ef73c8a152a729459cbc48fdf1d2f3364f7a7fb04b4",
+  "python": "3.12.3",
+  "scikit_learn": "1.4.1.post1",
+  "python_host_c_parity": {
+    "checked": 2055,
+    "mismatches": 0,
+    "library_sha256": "535a9050a81252a1bd4eb1d63b56412ce1f83e629cef9e1447e4b8e58fb63091"
+  },
+  "results": {
+    "v3 rules reference": {
+      "negative_windows": 735,
+      "positive_windows": 221,
+      "false_attack_windows": 27,
+      "true_attack_windows": 172,
+      "true_suspect_or_attack_windows": 189,
+      "runs_with_false_attack": 8,
+      "negative_periods": {
+        "after_stimulus": {
+          "windows": 156,
+          "false_attacks": 25
+        },
+        "before_stimulus": {
+          "windows": 8,
+          "false_attacks": 0
+        },
+        "control": {
+          "windows": 561,
+          "false_attacks": 0
+        },
+        "during_stimulus": {
+          "windows": 10,
+          "false_attacks": 2
+        }
+      },
+      "runs": {
+        "compare_v2/lapis-4004-arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-benign_crowd-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-benign_imperfect-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-control-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 14,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-flash-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/0": 1,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 6,
+            "C_ICMP/0/1": 1,
+            "C_TCP/0/0": 8,
+            "C_UDP/0/0": 8,
+            "C_DNS/0/0": 7
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 3,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/0": 4,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 4,
+            "C_TCP/0/0": 5,
+            "C_UDP/0/0": 5,
+            "C_DNS/0/0": 4
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 4
+          }
+        },
+        "compare_v2/lapis-4004-single_syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-udp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 2,
+            "C_UDP/1/2": 23,
+            "C_UDP/0/2": 2,
+            "C_UDP/0/1": 2,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": 2
+          }
+        },
+        "compare_v2/lapis-4004-udpslow-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 25,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": null
+          }
+        },
+        "runs-challenge-3003/lapis-3003-chal_dns_ramp-r1": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 3,
+            "C_TCP/0/0": 3,
+            "C_UDP/0/0": 3,
+            "C_DNS/1/1": 13,
+            "C_DNS/1/2": 13,
+            "C_DNS/0/2": 2
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_DNS": 13
+          }
+        }
+      }
+    },
+    "Synthetic Mono-GBDT": {
+      "negative_windows": 735,
+      "positive_windows": 221,
+      "false_attack_windows": 29,
+      "true_attack_windows": 172,
+      "true_suspect_or_attack_windows": 210,
+      "runs_with_false_attack": 8,
+      "negative_periods": {
+        "after_stimulus": {
+          "windows": 156,
+          "false_attacks": 27
+        },
+        "before_stimulus": {
+          "windows": 8,
+          "false_attacks": 0
+        },
+        "control": {
+          "windows": 561,
+          "false_attacks": 0
+        },
+        "during_stimulus": {
+          "windows": 10,
+          "false_attacks": 2
+        }
+      },
+      "runs": {
+        "compare_v2/lapis-4004-arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-benign_crowd-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-benign_imperfect-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-control-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 14,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-flash-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/0": 1,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 6,
+            "C_ICMP/0/1": 1,
+            "C_TCP/0/0": 8,
+            "C_UDP/0/0": 8,
+            "C_DNS/0/0": 7
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 3,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/0": 4,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 4,
+            "C_TCP/0/0": 5,
+            "C_UDP/0/0": 5,
+            "C_DNS/0/0": 4
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 4
+          }
+        },
+        "compare_v2/lapis-4004-single_syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-udp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 1,
+            "C_UDP/1/1": 1,
+            "C_UDP/1/2": 23,
+            "C_UDP/0/2": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": 2
+          }
+        },
+        "compare_v2/lapis-4004-udpslow-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 4,
+            "C_UDP/1/1": 21,
+            "C_UDP/0/1": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": null
+          }
+        },
+        "runs-challenge-3003/lapis-3003-chal_dns_ramp-r1": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 3,
+            "C_TCP/0/0": 3,
+            "C_UDP/0/0": 3,
+            "C_DNS/1/0": 1,
+            "C_DNS/1/1": 12,
+            "C_DNS/1/2": 13,
+            "C_DNS/0/2": 2
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_DNS": 13
+          }
+        }
+      }
+    },
+    "Plain-DT": {
+      "negative_windows": 735,
+      "positive_windows": 221,
+      "false_attack_windows": 25,
+      "true_attack_windows": 149,
+      "true_suspect_or_attack_windows": 194,
+      "runs_with_false_attack": 7,
+      "negative_periods": {
+        "after_stimulus": {
+          "windows": 156,
+          "false_attacks": 23
+        },
+        "before_stimulus": {
+          "windows": 8,
+          "false_attacks": 0
+        },
+        "control": {
+          "windows": 561,
+          "false_attacks": 0
+        },
+        "during_stimulus": {
+          "windows": 10,
+          "false_attacks": 2
+        }
+      },
+      "runs": {
+        "compare_v2/lapis-4004-arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-benign_crowd-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-benign_imperfect-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-control-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 14,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-flash-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/1": 1,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 6,
+            "C_ICMP/0/1": 1,
+            "C_TCP/0/0": 8,
+            "C_UDP/0/0": 8,
+            "C_DNS/0/0": 7
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 3,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/1": 4,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 4,
+            "C_TCP/0/0": 5,
+            "C_UDP/0/0": 5,
+            "C_DNS/0/0": 4
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 4
+          }
+        },
+        "compare_v2/lapis-4004-single_syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-udp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 1,
+            "C_UDP/1/1": 24,
+            "C_UDP/0/1": 3,
+            "C_UDP/0/0": 1,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": null
+          }
+        },
+        "compare_v2/lapis-4004-udpslow-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 25,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": null
+          }
+        },
+        "runs-challenge-3003/lapis-3003-chal_dns_ramp-r1": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 3,
+            "C_TCP/0/0": 3,
+            "C_UDP/0/0": 3,
+            "C_DNS/1/0": 1,
+            "C_DNS/1/1": 12,
+            "C_DNS/1/2": 13,
+            "C_DNS/0/2": 2
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_DNS": 13
+          }
+        }
+      }
+    },
+    "Plain-RF": {
+      "negative_windows": 735,
+      "positive_windows": 221,
+      "false_attack_windows": 25,
+      "true_attack_windows": 149,
+      "true_suspect_or_attack_windows": 164,
+      "runs_with_false_attack": 7,
+      "negative_periods": {
+        "after_stimulus": {
+          "windows": 156,
+          "false_attacks": 23
+        },
+        "before_stimulus": {
+          "windows": 8,
+          "false_attacks": 0
+        },
+        "control": {
+          "windows": 561,
+          "false_attacks": 0
+        },
+        "during_stimulus": {
+          "windows": 10,
+          "false_attacks": 2
+        }
+      },
+      "runs": {
+        "compare_v2/lapis-4004-arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-benign_crowd-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-benign_imperfect-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-control-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 14,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-flash-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/1": 1,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 6,
+            "C_ICMP/0/1": 1,
+            "C_TCP/0/0": 8,
+            "C_UDP/0/0": 8,
+            "C_DNS/0/0": 7
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 3,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/1": 4,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 4,
+            "C_TCP/0/0": 5,
+            "C_UDP/0/0": 5,
+            "C_DNS/0/0": 4
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 4
+          }
+        },
+        "compare_v2/lapis-4004-single_syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-udp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 25,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": null
+          }
+        },
+        "compare_v2/lapis-4004-udpslow-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 25,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": null
+          }
+        },
+        "runs-challenge-3003/lapis-3003-chal_dns_ramp-r1": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 3,
+            "C_TCP/0/0": 3,
+            "C_UDP/0/0": 3,
+            "C_DNS/1/0": 7,
+            "C_DNS/1/1": 6,
+            "C_DNS/1/2": 13,
+            "C_DNS/0/2": 2
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_DNS": 13
+          }
+        }
+      }
+    },
+    "Plain-MLP": {
+      "negative_windows": 735,
+      "positive_windows": 221,
+      "false_attack_windows": 25,
+      "true_attack_windows": 148,
+      "true_suspect_or_attack_windows": 148,
+      "runs_with_false_attack": 7,
+      "negative_periods": {
+        "after_stimulus": {
+          "windows": 156,
+          "false_attacks": 23
+        },
+        "before_stimulus": {
+          "windows": 8,
+          "false_attacks": 0
+        },
+        "control": {
+          "windows": 561,
+          "false_attacks": 0
+        },
+        "during_stimulus": {
+          "windows": 10,
+          "false_attacks": 2
+        }
+      },
+      "runs": {
+        "compare_v2/lapis-4004-arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/0": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-benign_crowd-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-benign_imperfect-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-control-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 14,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-flash-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/0": 1,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 6,
+            "C_ICMP/0/1": 1,
+            "C_TCP/0/0": 8,
+            "C_UDP/0/0": 8,
+            "C_DNS/0/0": 7
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/0": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 3,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/0": 4,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 4,
+            "C_TCP/0/0": 5,
+            "C_UDP/0/0": 5,
+            "C_DNS/0/0": 4
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 4
+          }
+        },
+        "compare_v2/lapis-4004-single_syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/0": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/0": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-udp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 25,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": null
+          }
+        },
+        "compare_v2/lapis-4004-udpslow-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 25,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": null
+          }
+        },
+        "runs-challenge-3003/lapis-3003-chal_dns_ramp-r1": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 3,
+            "C_TCP/0/0": 3,
+            "C_UDP/0/0": 3,
+            "C_DNS/1/0": 14,
+            "C_DNS/1/2": 12,
+            "C_DNS/0/2": 2
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_DNS": 14
+          }
+        }
+      }
+    },
+    "Mono-GBDT": {
+      "negative_windows": 735,
+      "positive_windows": 221,
+      "false_attack_windows": 29,
+      "true_attack_windows": 172,
+      "true_suspect_or_attack_windows": 188,
+      "runs_with_false_attack": 8,
+      "negative_periods": {
+        "after_stimulus": {
+          "windows": 156,
+          "false_attacks": 27
+        },
+        "before_stimulus": {
+          "windows": 8,
+          "false_attacks": 0
+        },
+        "control": {
+          "windows": 561,
+          "false_attacks": 0
+        },
+        "during_stimulus": {
+          "windows": 10,
+          "false_attacks": 2
+        }
+      },
+      "runs": {
+        "compare_v2/lapis-4004-arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-benign_crowd-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-benign_imperfect-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-control-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 14,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-flash-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/1": 1,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 6,
+            "C_ICMP/0/1": 1,
+            "C_TCP/0/0": 8,
+            "C_UDP/0/0": 8,
+            "C_DNS/0/0": 7
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 3,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/1": 4,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 4,
+            "C_TCP/0/0": 5,
+            "C_UDP/0/0": 5,
+            "C_DNS/0/0": 4
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 4
+          }
+        },
+        "compare_v2/lapis-4004-single_syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-udp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 1,
+            "C_UDP/1/1": 1,
+            "C_UDP/1/2": 23,
+            "C_UDP/0/2": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": 2
+          }
+        },
+        "compare_v2/lapis-4004-udpslow-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 25,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": null
+          }
+        },
+        "runs-challenge-3003/lapis-3003-chal_dns_ramp-r1": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 3,
+            "C_TCP/0/0": 3,
+            "C_UDP/0/0": 3,
+            "C_DNS/1/0": 7,
+            "C_DNS/1/1": 6,
+            "C_DNS/1/2": 13,
+            "C_DNS/0/2": 2
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_DNS": 13
+          }
+        }
+      }
+    },
+    "Monotone-MLP": {
+      "negative_windows": 735,
+      "positive_windows": 221,
+      "false_attack_windows": 29,
+      "true_attack_windows": 169,
+      "true_suspect_or_attack_windows": 188,
+      "runs_with_false_attack": 8,
+      "negative_periods": {
+        "after_stimulus": {
+          "windows": 156,
+          "false_attacks": 27
+        },
+        "before_stimulus": {
+          "windows": 8,
+          "false_attacks": 0
+        },
+        "control": {
+          "windows": 561,
+          "false_attacks": 0
+        },
+        "during_stimulus": {
+          "windows": 10,
+          "false_attacks": 2
+        }
+      },
+      "runs": {
+        "compare_v2/lapis-4004-arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-benign_crowd-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-benign_imperfect-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-control-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 14,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-flash-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/1": 1,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 6,
+            "C_ICMP/0/1": 1,
+            "C_TCP/0/0": 8,
+            "C_UDP/0/0": 8,
+            "C_DNS/0/0": 7
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 3,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/1": 4,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 4,
+            "C_TCP/0/0": 5,
+            "C_UDP/0/0": 5,
+            "C_DNS/0/0": 4
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 4
+          }
+        },
+        "compare_v2/lapis-4004-single_syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-udp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 1,
+            "C_UDP/1/1": 4,
+            "C_UDP/1/2": 20,
+            "C_UDP/0/2": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": 5
+          }
+        },
+        "compare_v2/lapis-4004-udpslow-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 25,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": null
+          }
+        },
+        "runs-challenge-3003/lapis-3003-chal_dns_ramp-r1": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 3,
+            "C_TCP/0/0": 3,
+            "C_UDP/0/0": 3,
+            "C_DNS/1/0": 7,
+            "C_DNS/1/1": 6,
+            "C_DNS/1/2": 13,
+            "C_DNS/0/2": 2
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_DNS": 13
+          }
+        }
+      }
+    },
+    "Quantized-GA2M": {
+      "negative_windows": 735,
+      "positive_windows": 221,
+      "false_attack_windows": 25,
+      "true_attack_windows": 149,
+      "true_suspect_or_attack_windows": 188,
+      "runs_with_false_attack": 7,
+      "negative_periods": {
+        "after_stimulus": {
+          "windows": 156,
+          "false_attacks": 23
+        },
+        "before_stimulus": {
+          "windows": 8,
+          "false_attacks": 0
+        },
+        "control": {
+          "windows": 561,
+          "false_attacks": 0
+        },
+        "during_stimulus": {
+          "windows": 10,
+          "false_attacks": 2
+        }
+      },
+      "runs": {
+        "compare_v2/lapis-4004-arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-benign_crowd-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-benign_imperfect-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-control-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 14,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-flash-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 29,
+            "C_ICMP/0/0": 29,
+            "C_TCP/0/0": 29,
+            "C_UDP/0/0": 29,
+            "C_DNS/0/0": 28
+          },
+          "first_attack_windows_after_first_positive": {}
+        },
+        "compare_v2/lapis-4004-icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/1": 1,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 6,
+            "C_ICMP/0/1": 1,
+            "C_TCP/0/0": 8,
+            "C_UDP/0/0": 8,
+            "C_DNS/0/0": 7
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_arp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/1/1": 1,
+            "C_ARP/1/2": 24,
+            "C_ARP/0/2": 3,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ARP": 1
+          }
+        },
+        "compare_v2/lapis-4004-single_icmp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 1,
+            "C_ICMP/1/1": 4,
+            "C_ICMP/1/2": 20,
+            "C_ICMP/0/2": 4,
+            "C_TCP/0/0": 5,
+            "C_UDP/0/0": 5,
+            "C_DNS/0/0": 4
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_ICMP": 4
+          }
+        },
+        "compare_v2/lapis-4004-single_syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-syn-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 4,
+            "C_ICMP/0/0": 4,
+            "C_TCP/1/1": 1,
+            "C_TCP/1/2": 24,
+            "C_TCP/0/2": 4,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_TCP": 1
+          }
+        },
+        "compare_v2/lapis-4004-udp-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 1,
+            "C_UDP/1/1": 24,
+            "C_UDP/0/1": 3,
+            "C_UDP/0/0": 1,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": null
+          }
+        },
+        "compare_v2/lapis-4004-udpslow-none": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 4,
+            "C_TCP/0/0": 4,
+            "C_UDP/1/0": 25,
+            "C_UDP/0/0": 4,
+            "C_DNS/0/0": 3
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_UDP": null
+          }
+        },
+        "runs-challenge-3003/lapis-3003-chal_dns_ramp-r1": {
+          "class_label_mode_counts": {
+            "C_ARP/0/0": 2,
+            "C_ICMP/0/0": 3,
+            "C_TCP/0/0": 3,
+            "C_UDP/0/0": 3,
+            "C_DNS/1/0": 7,
+            "C_DNS/1/1": 6,
+            "C_DNS/1/2": 13,
+            "C_DNS/0/2": 2
+          },
+          "first_attack_windows_after_first_positive": {
+            "C_DNS": 13
+          }
+        }
+      }
+    }
+  }
+}

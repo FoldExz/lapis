@@ -32,6 +32,9 @@ sudo ./build/lapis_run build/lapis.bpf.o --standby /var/log/lapis.jsonl \
 The default paths live under `/run/lapis` (root-owned tmpfs per FHS 3.0) so the
 control socket is never exposed in world-writable `/tmp`. Use `/run/lapis`,
 `/var/lib/lapis`, and `/var/log/lapis` with root-owned directories in production.
+Production enforcement uses LAPIS-R. DT, RF, and MLP remain available for
+production observe-mode evaluation.
+
 The configuration, revision snapshots, model records, and configuration lock
 must be regular files. Use the actual configuration path when starting
 `lapis_run`.
@@ -82,12 +85,12 @@ daemon pins both links so they can survive a daemon crash and be adopted at
 restart. Recovery confirms a standby promotion after the timer starts. If a
 step fails, the daemon attempts to restore each replaced program using the
 program it installed as the expected current owner. A planned `DETACH` or
-shutdown removes those pins. `--tc-clsact`
-selects the classic classifier. Its filter survives the loss of the daemon FD
-and the service cleans it up using the recorded lease. When running the daemon
-manually, use `lapis_run --cleanup-tc /run/lapis/tc_lease.json` after a crash in
-the same network namespace. Pass `--tc-lease PATH` to choose a different lease.
-The cleanup checks the filter's program ID and leaves the qdisc in place.
+shutdown removes those pins. `--tc-clsact` selects the classic classifier.
+The filter survives a daemon crash. The packaged service preserves the TC
+lease across restarts so the daemon can recover the filter. For manual
+cleanup, run `lapis_run --cleanup-tc /run/lapis/tc_lease.json` in the same
+network namespace. Pass `--tc-lease PATH` to choose a different lease.
+Cleanup checks the filter's program ID and leaves the qdisc in place.
 [Linux 6.8 TCX implementation](https://github.com/torvalds/linux/blob/v6.8/kernel/bpf/tcx.c),
 [libbpf 1.3 TC filter operations](https://github.com/libbpf/libbpf/blob/v1.3.0/src/netlink.c)
 
@@ -148,19 +151,25 @@ sudo /usr/bin/unshare --mount --net --propagation private \
 ### Remote confirmed commit
 
 With XDP attached, the unprivileged control user requires a fresh TCP probe
-to confirm a policy trial. Add `--confirm-probe ADDRESS:PORT` to the daemon
-command with an IPv4 address on the protected ingress interface. The daemon
-binds a dedicated listener to that interface for the duration of the trial.
-Use a port available only to trusted management clients. The probe uses TCP
-and a per-trial token. The listener handles up to eight concurrent probes,
-with up to two connections per IPv4 source and a one-second limit to complete
-each exchange. The daemon marks the token verified after the socket accepts
-the complete `OK` reply. Local root can still run `lapisctl CONFIRM` directly.
+to confirm a policy trial. Configure `--confirm-probe ADDRESS:PORT` with a
+non-loopback IPv4 address reachable on the protected ingress interface. To
+allow an operator source or management subnet, specify
+`--confirm-probe-allow IPV4[/PREFIX]`. Without that option, the daemon uses
+the running policy's `mgmt.src`. Loopback endpoints (`127.0.0.0/8`) are
+rejected by `lapisd` and whenever the listener is bound to an ingress
+interface (`SO_BINDTOIFINDEX`), because loopback traffic arrives on `lo` and
+does not verify ingress reachability. The daemon binds the listener to the
+ingress interface for the duration of the trial.
 
-With the packaged service, set `LAPIS_CONFIRM_PROBE_ARGS="--confirm-probe ADDRESS:PORT"`
-in `/etc/lapis/lapisd.env` and restart `lapisd` during the maintenance window.
-Choose the address and port for the installed topology. Without an endpoint,
-an unprivileged WebUI reports the missing prerequisite before applying a trial.
+The listener handles up to 16 peers with one connection per source and an
+absolute 250 ms deadline to send the token. The daemon marks the token
+verified after the socket accepts the complete `OK` reply. Local root can
+run `lapisctl CONFIRM` directly. `lapisctl DETACH` and `lapisctl IMPORT-ML`
+require a root control-socket peer.
+
+With the packaged service, set
+`LAPIS_CONFIRM_PROBE_ARGS="--confirm-probe ADDRESS:PORT --confirm-probe-allow OPERATOR_IP"`
+in `/etc/lapis/lapisd.env` and restart `lapisd` during a maintenance window.
 
 1. Request a trial with **Apply temporarily** or `COMMIT`. Wait for preparation
    to finish and the confirmation countdown to appear.
@@ -448,8 +457,11 @@ LAPIS mencocokkan alamat di header yang terlihat sebelum Linux memilih rute
 atau melakukan DNAT. Router di belakang LAPIS dapat menjadi next hop walaupun
 IP tujuan di paket adalah alamat host yang lebih jauh. Jika ada NAT atau
 tunnel, gunakan alamat luar yang terlihat pada interface Outside. Aturan
-manual tidak memilih chain `INPUT` atau `FORWARD` Linux. Gateway yang
-dikonfigurasi dikecualikan sebagai tujuan aturan manual. OSPF dan GRE tidak
+manual tidak memilih chain `INPUT` atau `FORWARD` Linux. Alamat gateway dari
+generasi yang efektif dikecualikan sebagai sumber dan tujuan ACL ingress.
+Blok sumber manual dan otomatis juga melewati gateway tersebut. Validasi
+paket dan limit trafik tetap berlaku. Entri lama bertahan sampai dihapus
+atau kedaluwarsa dan dapat berlaku kembali saat rollback. OSPF dan GRE tidak
 cocok dengan pilihan manual. BGP memakai TCP 179 dan bisa ikut terblokir jika
 aturan cocok. Opsi **Other IPv4 protocols** pada kebijakan adaptif juga dapat
 membuang protokol seperti OSPF atau GRE yang ditujukan ke IP target adaptif.
@@ -546,6 +558,9 @@ each grant follows the policy slot.
 `GET mode` and `GET blocked` report the effective slot at the request's
 transaction snapshot. When a trial deadline has passed, `GET blocked` reads
 both permanent ACLs and automatic blocks from the fallback generation.
+The block listing batches automatic entries and limits formatting to 5 ms
+per request. The existing `(truncated)` marker indicates that the response
+reached its time or size limit.
 Manual source blocks match the IPv4 protocol on every TCP or ICMP fragment.
 A first UDP fragment can match the DNS class by source port. Later UDP
 fragments use the UDP class for manual blocks because they carry no ports.
@@ -553,9 +568,45 @@ Fragment rate limits still apply.
 [RFC 8342 §5.3](https://www.rfc-editor.org/rfc/rfc8342.html#section-5.3) ·
 [RFC 8900 §3.4](https://www.rfc-editor.org/rfc/rfc8900.html#section-3.4)
 
+New `blocked` maps use a shared LRU with 65,536 entries. A pinned outer map
+created by Prod-A keeps its per-CPU inner-map template. On that template,
+staging fills the CPU shards available to the daemon first. Inserts beyond
+their combined capacity can evict copied entries. A fresh shared-LRU outer
+created in a maintenance window removes this affinity limit.
+
+The eight packet-path LRU maps with per-CPU eviction have
+`ceil(max_entries / possible_cpus)` entries per shard. On 64 and 128 possible
+CPUs respectively, a 32,768-entry map has 512 and 256 entries per shard, a
+65,536-entry map has 1,024 and 512, and `tcp_flow` has 2,048 and 1,024.
+Qualification should measure the busiest RSS queue against its shard
+capacity. Compatible shared-LRU pins keep their existing eviction mode.
+[Linux LRU hash maps](https://docs.kernel.org/6.8/bpf/map_hash.html) ·
+[Linux map-in-map](https://docs.kernel.org/6.8/bpf/map_of_maps.html)
+
+For live JSONL telemetry, the exporter accepts `--state-file PATH` alongside
+`--jsonl` or `--watch-dir`. Keep a separate writable checkpoint for each
+exporter. It resumes at the last saved byte offset for the same file and
+restarts at byte zero when rotation or truncation invalidates that offset.
+Exporter counters start again with each process. The checkpoint also stores
+the input verdict and challenge totals so the first sample after resume is
+counted as a delta. An abrupt exit can replay records read since the last
+checkpoint.
+
 TCP source grants from passive handshakes and RST challenges apply to the
 same source IPv4, local IPv4, and destination port. After upgrading, a
 fresh proof is required for a service grant.
+
+In attack mode, SYN challenges spend source and /24 allowances before
+using the aggregate challenge pool. These GCRA allowances have separate
+debt from ordinary unverified admission. The default /24 limit is 16
+challenges per second with a burst of eight. Lower aggregate settings can
+reduce both limits. [RFC 4987](https://www.rfc-editor.org/rfc/rfc4987.html)
+
+UDP server verification requires two admitted request and reply exchanges.
+Common reflection ports cannot earn server proof, and solicited replies
+can still use a client association. A recognized undersized QUIC Initial
+on UDP/443 cannot start or advance server proof.
+[RFC 9000 §14.1](https://www.rfc-editor.org/rfc/rfc9000.html#section-14.1)
 
 For an active IPv4 TCP open, a local SYN records pending evidence for 30
 seconds. A matching ACK emitted by the protected stack confirms the flow.
@@ -702,12 +753,13 @@ The password is stored as a salted scrypt hash. Browser sessions expire after ei
 hours, logout, or a WebUI restart. The service runs as `lapis-webui` and receives
 the account file through systemd `LoadCredential`.
 
-The packaged loopback backend uses the authenticated Tailscale Serve login
-identity to assign login quotas. Direct requests and requests without identity
-use the socket peer address. Identity headers select a quota only. LAPIS still
-checks its administrator credentials and limits concurrent scrypt work.
-Enable `--trust-tailscale-serve` only behind Tailscale Serve on a trusted
-loopback host. Keep local root CLI access available for recovery.
+The packaged backend rate-limits logins by socket peer address before
+starting scrypt. It allows up to three concurrent scrypt operations and caps
+operator and observer sessions independently. Requests forwarded by a local
+proxy share the loopback rate limit. If you opt into
+`--trust-tailscale-serve`, run the backend on a trusted loopback host.
+The flag lets the backend use Tailscale Serve identities for role assignment
+and audit attribution. LAPIS still checks the local credentials.
 [Tailscale Serve identity headers](https://tailscale.com/docs/features/tailscale-serve#identity-headers)
 
 For a source checkout with no installed service, build LAPIS and start the
@@ -931,10 +983,10 @@ yang mengirim `Origin` harus memakai origin yang sama dengan WebUI.
 | POST | `/api/stage` | `generation` dan daftar `commands` ke transaksi draf |
 | POST | `/api/commit` | Terapkan dengan `generation`, `seconds`, dan opsional `label` |
 | POST | `/api/confirm`, `/api/rollback`, `/api/discard` | Operasi terhadap `generation` yang sedang ditinjau |
-| POST | `/api/attach`, `/api/detach`, `/api/block`, `/api/unblock`, `/api/validate` | Operasi antarmuka, blokir dan validasi |
+| POST | `/api/attach`, `/api/block`, `/api/unblock`, `/api/validate` | Operasi antarmuka, blokir dan validasi. Untuk detach, jalankan `lapisctl DETACH` sebagai root. |
 | POST | `/api/block-preview` | Pratinjau aturan dan cakupan blokir sebelum staging/apply |
 | POST | `/api/block`, `/api/unblock` dengan `dst` dan `dport` | Blok port TCP/UDP. `ip` menerima IPv4 atau `any`. `ttl` opsional saat menambah. |
-| POST | `/api/set` | Perintah tunggal `SET` atau `GET` untuk klien lama |
+| POST | `/api/set` | Wajib menyertakan `generation` dan satu perintah `SET` atau `GET`. Daemon menolak perubahan `SET` jika generasi draf sudah berubah. |
 
 ### Pengujian sebelum rilis
 

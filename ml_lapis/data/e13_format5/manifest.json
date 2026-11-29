@@ -1,0 +1,120 @@
+{
+  "abi": 10,
+  "active_slots": [
+    2,
+    3,
+    6,
+    7,
+    8,
+    11,
+    12
+  ],
+  "classes": [
+    "C_ARP",
+    "C_ICMP",
+    "C_TCP",
+    "C_UDP",
+    "C_DNS"
+  ],
+  "files": {
+    "golden_vectors.json": {
+      "sha256": "c56027e06718fd5cfde246af8bb28021fe984ee0438f7273b62d86c83016f571"
+    },
+    "holdout.jsonl.gz": {
+      "rows": 12000,
+      "sha256": "4408fa515edda1a54072fb58f59c223cc838931f902eada57be3bc3cf258fd2b"
+    },
+    "train.jsonl.gz": {
+      "rows": 18000,
+      "sha256": "808325ee7dd8615e0d19a50f1e0f8f7a57ecd041b157cc59a54b0bf3e005973d"
+    },
+    "validation.jsonl.gz": {
+      "rows": 9000,
+      "sha256": "398668fd966f8c19327e292396490ed70a8457a6314a00066605803efb2f681c"
+    }
+  },
+  "format": 5,
+  "grid": {
+    "baseline_history_windows": 31,
+    "duration_ns": 1000000000,
+    "freeze": "before episode",
+    "origin": "parent-relative",
+    "windows_per_trace": 6
+  },
+  "ground_truth": "synthetic_episode_schedule",
+  "label_mapping": {
+    "ATTACK": 1,
+    "NORMAL": 0
+  },
+  "masked_slots": [
+    0,
+    1,
+    4,
+    5,
+    9,
+    10
+  ],
+  "model_type": "per_class_binary",
+  "observer": {
+    "attribution": "scenario protocol and service cohort fixed before policy, including attributable invalid structure; IPv4 source, ARP sender MAC; DNS distinct from UDP",
+    "capacity": "nominal packets/s, pinned per parent/class; same cohort as offered counters",
+    "context": {
+      "C_ARP": "authoritative IPv4/MAC binding where required; probe may open",
+      "C_DNS": "outstanding query with source/destination address and port, ID and question per RFC 5452",
+      "C_ICMP": "echo request/reply match; PMTUD cohort presumes authoritative quoted-packet evidence",
+      "C_TCP": "observed stream or handshake progression for packets that require it; initial SYN opens",
+      "C_UDP": "observed association for client traffic; application state for server traffic"
+    },
+    "coverage_gaps": [
+      "real trace parser and authoritative transaction evidence",
+      "IPv6 outside E13",
+      "fragments and DNS TCP fallback",
+      "non-echo ICMP without authoritative context",
+      "opaque UDP-server state",
+      "live partial observability, RSS, sampling and sketch error",
+      "closed-loop behavior and live 10 Gb/s or 10 Mpps"
+    ],
+    "frame_length": "Ethernet L2 bytes without FCS; synthetic padding through 60 bytes, no offloads, no VLAN tags in this corpus; wire-rate illustration adds FCS, preamble/SFD and IFG (24 bytes)",
+    "kind": "synthetic aggregate fixtures",
+    "lifecycle": "supplied by synthetic ground truth; no timer, packet parser, duplicate resolution, TTL, cross-window state recovery or eviction implementation",
+    "scope": "offered Ethernet ingress IPv4 and ARP, per site, class and service cohort",
+    "state": "fixtures declare outcomes of complete contextual lookup independently of policy; synthetic partitions model opener, matched, unmatched and malformed counts",
+    "version": "e13-format5-synthetic-aggregate-v1",
+    "visibility": "complete bidirectional evidence or authoritative binding stipulated for eligible rows; missing sources, state and incompatible capacity illustrated in abstain fixtures"
+  },
+  "scale": {
+    "parents_per_bin": {
+      "holdout": 20,
+      "train": 30,
+      "validation": 15
+    },
+    "rate_bin_edges_pps": [
+      500,
+      1346,
+      3624,
+      9756,
+      26265,
+      70711,
+      190365,
+      512497,
+      1379730,
+      3714471,
+      10000000
+    ],
+    "rate_matching": "exact per class, split, parent window and label"
+  },
+  "seed": 521957,
+  "split": {
+    "holdout_only_workloads": {
+      "C_ARP": "arp_route_permission_change",
+      "C_DNS": "dns_cold_truncation",
+      "C_ICMP": "icmp_route_change",
+      "C_TCP": "tcp_restart_cold",
+      "C_UDP": "quic_cold_migration"
+    },
+    "key": "parent_id",
+    "trace_key": "trace_id",
+    "unseen_rates": true,
+    "unseen_sites": true
+  }
+}

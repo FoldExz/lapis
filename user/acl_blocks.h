@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include "daemon_state.h"
 
+void refresh_prefix_block_gate(__u64 now);
+void refresh_multi_block_gate(__u64 now);
 void reap_port_blocks(int fd, __u64 now);
 int parse_acl(char *text, struct acl_rule *rule, unsigned *seconds);
 void format_acl(const struct acl_rule *rule, char *out, size_t size);
@@ -16,9 +18,9 @@ int lapis_append_acl_row(const struct acl_rule *rule, char *out, size_t size,
                          size_t *used, int *truncated, const char *kind,
                          unsigned long long ttl);
 void format_port_blocks(int fd, char *out, size_t size, size_t *used,
-                        int *truncated, __u64 now);
+                        int *truncated, __u64 now, __u64 deadline);
 void change_ipv6_block(char *args, int add);
 void format_ipv6_blocks(char *out, size_t size, size_t *used,
-                        int *truncated, __u64 now);
+                        int *truncated, __u64 now, __u64 deadline);
 
 #endif /* LAPIS_USER_ACL_BLOCKS_H */

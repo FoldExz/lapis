@@ -5,12 +5,15 @@
 #include <stddef.h>
 #include <poll.h>
 
-enum { LAPIS_CONFIRM_PEERS = 8, LAPIS_CONFIRM_POLL_MAX = LAPIS_CONFIRM_PEERS + 1 };
+enum { LAPIS_CONFIRM_PEERS = 16, LAPIS_CONFIRM_POLL_MAX = LAPIS_CONFIRM_PEERS + 1 };
 
 int confirm_probe_configure(const char *endpoint);
+int confirm_probe_allow(const char *cidr);
+int confirm_probe_timeout_ms(int timeout);
 int confirm_probe_enabled(void);
+int confirm_probe_is_loopback(void);
 int confirm_probe_active(__u64 tx_id);
-int confirm_probe_start(__u64 tx_id, __u64 deadline, unsigned ifindex);
+int confirm_probe_start(__u64 tx_id, __u64 deadline, unsigned ifindex, __u32 mgmt_src);
 void confirm_probe_stop(void);
 int confirm_probe_verified(__u64 tx_id);
 int confirm_probe_format(__u64 tx_id, char *out, size_t size);

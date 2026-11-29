@@ -1,3 +1,6 @@
+# This source unit uses the default abi10 pin and configuration paths.
+# For production, install with make PROFILE=production install. It generates
+# build-production/lapisd.service with abi10-production and config-production.
 [Unit]
 Description=LAPIS eBPF/XDP anti-DDoS control plane
 Documentation=file:/usr/local/share/doc/lapis/CONTROL-PLANE.md
@@ -11,7 +14,7 @@ Group=root
 #   Standby (GUI-managed): LAPIS_TOPOLOGY_ARGS="--standby"
 #   Host (1-NIC):          LAPIS_TOPOLOGY_ARGS="--host ens18"
 #   Inline (2-NIC):        LAPIS_TOPOLOGY_ARGS="ens18 ens20" LAPIS_XDP_MODE_ARGS="--require-native"
-#   Confirm probe:         LAPIS_CONFIRM_PROBE_ARGS="--confirm-probe 192.0.2.10:9876"
+#   Confirm probe:         LAPIS_CONFIRM_PROBE_ARGS="--confirm-probe 192.0.2.10:9876 --confirm-probe-allow 192.0.2.20"
 #   TCP observer cgroup:   LAPIS_TCP_OBSERVER_ARGS="--tcp-observer-cgroup /sys/fs/cgroup"
 Environment="LAPIS_BPF_OBJ=/usr/local/lib/lapis/lapis.bpf.o"
 Environment="LAPIS_TOPOLOGY_ARGS=--standby"
@@ -25,7 +28,7 @@ EnvironmentFile=-/etc/lapis/lapisd.env
 # on whitespace and omits empty optional variables per systemd.service(5).
 ExecStart=/usr/local/sbin/lapis_run $LAPIS_BPF_OBJ $LAPIS_TOPOLOGY_ARGS $LAPIS_LOG_PATH --append-log $LAPIS_XDP_MODE_ARGS --control-socket /run/lapis/lapisd.sock --control-user lapis-webui --config /var/lib/lapis/config --audit /var/log/lapis/lapisd.audit --pin-dir /sys/fs/bpf/lapis/abi10 $LAPIS_CONFIRM_PROBE_ARGS $LAPIS_TCP_OBSERVER_ARGS $LAPIS_EXTRA_ARGS
 ExecReload=/bin/kill -HUP $MAINPID
-ExecStopPost=/usr/local/sbin/lapis_run --cleanup-tc /run/lapis/tc_lease.json
+RuntimeDirectoryPreserve=restart
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=15
@@ -53,7 +56,7 @@ ReadWritePaths=/sys/fs/bpf
 ProtectKernelModules=yes
 ProtectClock=yes
 LockPersonality=yes
-RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 RestrictSUIDSGID=yes
 
 RuntimeDirectory=lapis

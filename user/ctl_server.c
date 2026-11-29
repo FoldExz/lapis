@@ -16,8 +16,14 @@
 #include "async_log.h"
 #include "confirm_probe.h"
 
-static uid_t control_uid;
-static pid_t control_pid;
+static struct ctl_peer {
+	int active, fd;
+	uid_t uid;
+	pid_t pid;
+	double deadline;
+	size_t used;
+	char input[LAPIS_CTL_MAX_LINE], actor[64];
+} ctl_peers[LAPIS_CONTROL_PEERS];
 static const char command_whitespace[] = " \t\r\n\v\f";
 
 static int async_commits;
@@ -234,11 +240,13 @@ static int change_manual_block(__u32 ip, int first, int last, __u64 now, __u64 e
 	return rc;
 }
 
-static void format_manual_blocks(char *out, size_t size, size_t *used, int *truncated, __u64 now)
+static void format_manual_blocks(char *out, size_t size, size_t *used, int *truncated,
+                                 __u64 now, __u64 deadline)
 {
 	__u32 key, next;
 	int have = 0;
 	while (!bpf_map_get_next_key(manual_blocks_fd, have ? &key : NULL, &next)) {
+		if (mono_ns() >= deadline) { *truncated = 1; return; }
 		key = next;
 		have = 1;
 		struct manual_block entry;
@@ -376,6 +384,9 @@ static int scan_manual_block_maps(__u64 now, unsigned *total, __u64 *latest)
 void init_block_gate(int fd)
 {
 	block_gate_fd = fd;
+	__u64 now = mono_ns();
+	refresh_prefix_block_gate(now);
+	refresh_multi_block_gate(now);
 	refresh_block_gate();
 }
 
@@ -386,8 +397,8 @@ void refresh_block_gate(void)
 	__u64 latest = 1;
 	unsigned total = 0;
 	/* A zero gate means unknown and keeps all checks enabled. */
-	if (!scan_manual_block_maps(mono_ns(), &total, &latest))
-		(void)bpf_map_update_elem(block_gate_fd, &zero, &latest, BPF_ANY);
+	if (scan_manual_block_maps(mono_ns(), &total, &latest)) latest = 0;
+	(void)bpf_map_update_elem(block_gate_fd, &zero, &latest, BPF_ANY);
 }
 
 int extend_block_gate(__u64 expiry)
@@ -577,21 +588,22 @@ static void ctl_dispatch(char *line)
 		}
 		int blocks = lapis_slot_open(policy_maps.blocks, slot);
 		if (blocks < 0) { ctl_reply("ERR blocked map unavailable\n"); return; }
-		__u64 now = mono_ns();
+		__u64 now = mono_ns(), deadline = now + 5 * 1000000ULL;
 		/* Reserve trailing room for "(truncated)\n" / "(none)\n" so replies never overflow or split mid-line. */
 		size_t cap = sizeof(why) - sizeof("(truncated)\n");
 		size_t used = 0;
 		int truncated = 0;
 		why[0] = '\0';
 		(void)lapis_appendf(why, cap, &used, &truncated, "OK\n");
-		format_port_blocks(prefix_blocks_fd, why, cap, &used, &truncated, now);
-		format_port_blocks(port_blocks_fd, why, cap, &used, &truncated, now);
+		format_port_blocks(prefix_blocks_fd, why, cap, &used, &truncated, now, deadline);
+		if (!truncated) format_port_blocks(port_blocks_fd, why, cap, &used, &truncated, now, deadline);
 		for (unsigned i = 0; i < bundle.cfg.acl_count && !truncated; i++)
 			(void)lapis_append_acl_row(&bundle.cfg.acl[i], why, cap, &used, &truncated, "permanent", 0);
 		struct acl_rule acl_key, acl_next;
 		int have_acl = 0;
 		while (multi_blocks_fd >= 0 && !truncated &&
 		       !bpf_map_get_next_key(multi_blocks_fd, have_acl ? &acl_key : NULL, &acl_next)) {
+			if (mono_ns() >= deadline) { truncated = 1; break; }
 			acl_key = acl_next;
 			have_acl = 1;
 			__u64 expires;
@@ -600,34 +612,47 @@ static void ctl_dispatch(char *line)
 			(void)lapis_append_acl_row(&acl_key, why, cap, &used, &truncated, "multi",
 			                           (unsigned long long)((expires - now + L_NS - 1) / L_NS));
 		}
-		struct skey key, next;
-		int has_prev = 0;
-		if (!truncated) format_manual_blocks(why, cap, &used, &truncated, now);
-		if (!truncated) format_ipv6_blocks(why, cap, &used, &truncated, now);
-		for (unsigned i = 0; !truncated && i < LAPIS_BLOCK_MAX &&
-		     !bpf_map_get_next_key(blocks, has_prev ? &key : NULL, &next); i++) {
-			key = next; has_prev = 1;
-			struct blocked_ent be;
-			if (bpf_map_lookup_elem(blocks, &key, &be)) continue;
-			if (tx.state == TX_EXPIRED && be.created_gen_id == tx.active_gen_id) continue;
-			if (now >= be.exp_ns) continue;
-			__u64 rem_s = (be.exp_ns - now + L_NS - 1) / L_NS;
-			const char *cn = key.cls < C_N ? CLSNAME[key.cls] : "?";
-			if (key.cls == C_ARP) {
-				(void)lapis_appendf(why, cap, &used, &truncated,
-					"mac=%02x:%02x:%02x:%02x:%02x:%02x class=%s ttl_rem_s=%llu strikes=%u\n",
-					(unsigned)(key.id >> 40) & 255, (unsigned)(key.id >> 32) & 255,
-					(unsigned)(key.id >> 24) & 255, (unsigned)(key.id >> 16) & 255,
-					(unsigned)(key.id >> 8) & 255, (unsigned)key.id & 255,
-					cn, (unsigned long long)rem_s, be.strikes);
-			} else {
-				struct in_addr addr = { .s_addr = (__u32)key.id };
-				char ipbuf[INET_ADDRSTRLEN];
-				inet_ntop(AF_INET, &addr, ipbuf, sizeof(ipbuf));
-				(void)lapis_appendf(why, cap, &used, &truncated,
-					"ip=%s class=%s ttl_rem_s=%llu strikes=%u\n",
-					ipbuf, cn, (unsigned long long)rem_s, be.strikes);
+		if (!truncated) format_manual_blocks(why, cap, &used, &truncated, now, deadline);
+		if (!truncated) format_ipv6_blocks(why, cap, &used, &truncated, now, deadline);
+		enum { BLOCK_BATCH = 128 };
+		struct skey keys[BLOCK_BATCH];
+		struct blocked_ent entries[BLOCK_BATCH];
+		__u32 cursor = 0;
+		void *input = NULL;
+		for (unsigned batch = 0; !truncated; batch++) {
+			if (batch >= LAPIS_BLOCK_MAX / BLOCK_BATCH + 2 || mono_ns() >= deadline) {
+				truncated = 1;
+				break;
 			}
+			__u32 count = BLOCK_BATCH;
+			int rc = bpf_map_lookup_batch(blocks, input, &cursor, keys, entries, &count, NULL);
+			if (rc && errno != ENOENT) { truncated = 1; break; }
+			for (unsigned row = 0; row < count && !truncated; row++) {
+				if (mono_ns() >= deadline) { truncated = 1; break; }
+				struct skey key = keys[row];
+				struct blocked_ent be = entries[row];
+				if (tx.state == TX_EXPIRED && be.created_gen_id == tx.active_gen_id) continue;
+				if (now >= be.exp_ns) continue;
+				__u64 rem_s = (be.exp_ns - now + L_NS - 1) / L_NS;
+				const char *cn = key.cls < C_N ? CLSNAME[key.cls] : "?";
+				if (key.cls == C_ARP) {
+					(void)lapis_appendf(why, cap, &used, &truncated,
+						"mac=%02x:%02x:%02x:%02x:%02x:%02x class=%s ttl_rem_s=%llu strikes=%u\n",
+						(unsigned)(key.id >> 40) & 255, (unsigned)(key.id >> 32) & 255,
+						(unsigned)(key.id >> 24) & 255, (unsigned)(key.id >> 16) & 255,
+						(unsigned)(key.id >> 8) & 255, (unsigned)key.id & 255,
+						cn, (unsigned long long)rem_s, be.strikes);
+				} else {
+					struct in_addr addr = { .s_addr = (__u32)key.id };
+					char ipbuf[INET_ADDRSTRLEN];
+					inet_ntop(AF_INET, &addr, ipbuf, sizeof(ipbuf));
+					(void)lapis_appendf(why, cap, &used, &truncated,
+						"ip=%s class=%s ttl_rem_s=%llu strikes=%u\n",
+						ipbuf, cn, (unsigned long long)rem_s, be.strikes);
+				}
+			}
+			if (rc) break;
+			input = &cursor;
 		}
 		close(blocks);
 		if (truncated) (void)snprintf(why + used, sizeof(why) - used, "(truncated)\n");
@@ -1399,10 +1424,10 @@ static const char *activate_commit_trial(struct lapis_admin_tx *trial, __u32 sec
 	if (generation_command(ADMIN_ARM_TX, trial)) {
 		restore_running_services(); return "bundle activation failed";
 	}
-	if (g_xdp_attached && confirm_probe_start(trial->tx_id, trial->deadline_boot_ns, g_ifs[0])) {
+	if (g_xdp_attached && confirm_probe_start(trial->tx_id, trial->deadline_boot_ns, g_ifs[0], running_cfg->mgmt.src)) {
 		int rc = generation_command(ADMIN_EXPIRE_TX, trial);
 		if (rc && rc != -ESTALE) control_fault = 1;
-		restore_running_services(); return "TCP confirmation probe could not start";
+		restore_running_services(); return "TCP confirmation probe could not start (check listener and operator allowlist)";
 	}
 	return NULL;
 }
@@ -1543,6 +1568,12 @@ void ctl_command(char *line)
 		line = sp + 1;
 		while (*line == ' ') line++;
 	}
+	if (ctl_peer_valid && ctl_peer_uid != 0 &&
+	    (!strcmp(line, "DETACH") || !strncmp(line, "IMPORT-ML ", 10))) {
+		audit("control-access", "denied");
+		ctl_reply("ERR root privileges required\n");
+		return;
+	}
 	/* Cancellation must win over a ready worker whose result was not yet
 	 * activated. Other requests may collect completion before dispatch. */
 	if (strncmp(line, "CANCEL-COMMIT", 13)) sync_pending_commit();
@@ -1664,6 +1695,10 @@ static int same_inode(const struct stat *a, const struct stat *b)
 
 void control_close(void)
 {
+	for (unsigned i = 0; i < LAPIS_CONTROL_PEERS; i++) {
+		if (ctl_peers[i].active) close(ctl_peers[i].fd);
+		ctl_peers[i].active = 0;
+	}
 	if (ctl_fd >= 0) {
 		struct stat current;
 		if (!lstat(ctl_socket_path, &current) && same_inode(&current, &ctl_socket_stat))
@@ -1750,7 +1785,7 @@ int control_open(void)
 		return -1;
 	}
 	if ((webui_uid && (chown(ctl_socket_path, 0, webui_gid) || chmod(ctl_socket_path, 0660))) ||
-	    listen(fd, 4)) {
+	    listen(fd, LAPIS_CONTROL_PEERS * 2)) {
 		saved = errno;
 		struct stat current;
 		if (!lstat(ctl_socket_path, &current) && same_inode(&current, &bound))
@@ -1769,77 +1804,140 @@ void ctl_close_client(void)
 {
 	if (ctl_client >= 0) close(ctl_client);
 	ctl_client = -1;
-	ctl_used = 0;
 	ctl_peer_valid = 0;
 	ctl_peer_actor[0] = '\0';
-	ctl_client_deadline = 0.0;
 }
 
-void control_expire_client(void)
+nfds_t control_poll_fds(struct pollfd *fds)
 {
-	if (ctl_client < 0 || ctl_client_deadline <= 0.0 || mono() < ctl_client_deadline) return;
-	ctl_peer_uid = control_uid;
-	ctl_peer_pid = control_pid;
-	ctl_peer_valid = 1;
-	audit("control-client", "idle-timeout");
-	ctl_reply("ERR idle timeout\n");
-	ctl_close_client();
+	nfds_t count = 0;
+	if (ctl_fd >= 0) fds[count++] = (struct pollfd){.fd = ctl_fd, .events = POLLIN};
+	for (unsigned i = 0; i < LAPIS_CONTROL_PEERS; i++)
+		if (ctl_peers[i].active)
+			fds[count++] = (struct pollfd){.fd = ctl_peers[i].fd, .events = POLLIN};
+	return count;
+}
+
+static void accept_control_peers(double now)
+{
+	for (unsigned i = 0; ctl_fd >= 0 && i < LAPIS_CONTROL_PEERS; i++) {
+		int fd = accept4(ctl_fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+		if (fd < 0) return;
+		struct ucred creds = {};
+		socklen_t length = sizeof(creds);
+		if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &creds, &length) ||
+		    (creds.uid != 0 && creds.uid != webui_uid)) {
+			ctl_peer_uid = creds.uid;
+			ctl_peer_pid = creds.pid;
+			ctl_peer_valid = 1;
+			audit("control-access", "denied");
+			ctl_peer_valid = 0;
+			close(fd);
+			continue;
+		}
+		/* Keep two slots available for root even when the WebUI is busy. */
+		unsigned slots = creds.uid ? LAPIS_CONTROL_PEERS - 2 : LAPIS_CONTROL_PEERS;
+		while (slots > 0 && ctl_peers[slots - 1].active) slots--;
+		if (!slots) {
+			close(fd);
+			continue;
+		}
+		ctl_peers[slots - 1] = (struct ctl_peer){
+			.active = 1, .fd = fd, .uid = creds.uid, .pid = creds.pid,
+			.deadline = now + LAPIS_CTL_CLIENT_IDLE_S,
+		};
+	}
+}
+
+static char *control_line(struct ctl_peer *peer)
+{
+	return memchr(peer->input, '\n', peer->used);
 }
 
 int control_buffered(void)
 {
-	return ctl_client >= 0 && memchr(ctl_buf, '\n', ctl_used) != NULL;
+	for (unsigned i = 0; i < LAPIS_CONTROL_PEERS; i++)
+		if (ctl_peers[i].active && control_line(&ctl_peers[i])) return 1;
+	return 0;
+}
+
+static void dispatch_peer(struct ctl_peer *peer, char *newline, const char *error)
+{
+	ctl_client = peer->fd;
+	ctl_peer_uid = peer->uid;
+	ctl_peer_pid = peer->pid;
+	ctl_peer_valid = 1;
+	memcpy(ctl_peer_actor, peer->actor, sizeof(peer->actor));
+	if (error) {
+		if (mono() >= peer->deadline) audit("control-client", "idle-timeout");
+		ctl_reply(error);
+		ctl_close_client();
+	} else {
+		size_t length = (size_t)(newline - peer->input);
+		*newline = '\0';
+		ctl_command(peer->input);
+		peer->used -= length + 1;
+		memmove(peer->input, newline + 1, peer->used);
+		peer->deadline = mono() + LAPIS_CTL_CLIENT_IDLE_S;
+	}
+	peer->active = ctl_client >= 0;
+	memcpy(peer->actor, ctl_peer_actor, sizeof(peer->actor));
+	ctl_client = -1;
+	ctl_peer_valid = 0;
+	ctl_peer_actor[0] = '\0';
+}
+
+static int recovery_command(const struct ctl_peer *peer, const char *newline)
+{
+	const char *line = peer->input;
+	if (newline - line >= 7 && !memcmp(line, "@actor=", 7)) {
+		line = memchr(line, ' ', newline - line);
+		if (!line) return 0;
+		while (line < newline && *line == ' ') line++;
+	}
+	const char *prefixes[] = {"CONFIRM", "ROLLBACK", "CANCEL-COMMIT"};
+	for (unsigned i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+		size_t n = strlen(prefixes[i]);
+		if ((size_t)(newline - line) >= n && !memcmp(line, prefixes[i], n) &&
+		    (line + n == newline || line[n] == ' ')) return 1;
+	}
+	return 0;
 }
 
 void control_poll(void)
 {
-	if (ctl_client < 0) {
-		ctl_client = accept4(ctl_fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
-		if (ctl_client < 0) return;
-		ctl_used = 0;
-		struct ucred peer = {0};
-		socklen_t peer_len = sizeof(peer);
-		if (getsockopt(ctl_client, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) ||
-		    (peer.uid != 0 && peer.uid != webui_uid)) {
-			ctl_peer_uid = peer.uid; ctl_peer_pid = peer.pid; ctl_peer_valid = 1;
-			audit("control-access", "denied");
-			ctl_close_client();
-			return;
+	double now = mono();
+	accept_control_peers(now);
+	for (unsigned i = 0; i < LAPIS_CONTROL_PEERS; i++) {
+		struct ctl_peer *peer = &ctl_peers[i];
+		if (!peer->active) continue;
+		if (now >= peer->deadline) {
+			dispatch_peer(peer, NULL, "ERR idle timeout\n");
+			continue;
 		}
-		control_uid = peer.uid;
-		control_pid = peer.pid;
-		ctl_client_deadline = mono() + LAPIS_CTL_CLIENT_IDLE_S;
-		/* Fall through to attempt immediate non-blocking read if request is already queued. */
-	}
-	ctl_peer_uid = control_uid;
-	ctl_peer_pid = control_pid;
-	ctl_peer_valid = 1;
-	if (!control_buffered()) {
-		ssize_t n = recv(ctl_client, ctl_buf + ctl_used, sizeof(ctl_buf) - ctl_used, MSG_DONTWAIT);
-		if (n <= 0) {
-			if (n == 0 || (errno != EAGAIN && errno != EINTR))
-				ctl_close_client();
-			return;
+		if (control_line(peer)) continue;
+		ssize_t n = recv(peer->fd, peer->input + peer->used, sizeof(peer->input) - peer->used, MSG_DONTWAIT);
+		if (n > 0) peer->used += n;
+		else if (!n || (errno != EAGAIN && errno != EINTR)) {
+			close(peer->fd);
+			peer->active = 0;
+			continue;
 		}
-		ctl_used += (size_t)n;
+		if (peer->used == sizeof(peer->input) && !control_line(peer))
+			dispatch_peer(peer, NULL, "ERR command too long\n");
 	}
-	char *newline = memchr(ctl_buf, '\n', ctl_used);
-	if (newline) {
-		size_t len = (size_t)(newline - ctl_buf);
-		if (memchr(ctl_buf, '\0', len)) {
-			ctl_reply("ERR invalid command framing\n");
-			ctl_close_client();
-			return;
+
+	/* Dispatch at most one line per peer, with recovery requests first. */
+	unsigned served = 0;
+	for (int priority = 1; priority >= 0 && !control_fault; priority--) {
+		for (unsigned i = 0; i < LAPIS_CONTROL_PEERS && !control_fault; i++) {
+			struct ctl_peer *peer = &ctl_peers[i];
+			if (!peer->active || (served & (1U << i))) continue;
+			char *line = control_line(peer);
+			if (!line || recovery_command(peer, line) != priority) continue;
+			const char *error = memchr(peer->input, '\0', line - peer->input) ? "ERR invalid command framing\n" : NULL;
+			dispatch_peer(peer, line, error);
+			served |= 1U << i;
 		}
-		*newline = '\0';
-		ctl_command(ctl_buf);
-		if (control_fault || ctl_client < 0) return;
-		ctl_used -= len + 1;
-		memmove(ctl_buf, newline + 1, ctl_used);
-		ctl_client_deadline = mono() + LAPIS_CTL_CLIENT_IDLE_S;
-	}
-	if (ctl_used == sizeof(ctl_buf)) {
-		ctl_reply("ERR command too long\n");
-		ctl_close_client();
 	}
 }

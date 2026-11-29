@@ -118,8 +118,12 @@ static void phase(const char *title, int enforce, int pin_cpu)
 	struct sockaddr_ll dst = { .sll_family = AF_PACKET, .sll_ifindex = (int)ifb, .sll_halen = 6 };
 	double t_start = now_s();
 	int sampled = 0;
-	struct slice *sl = calloc((size_t)ncpu, sizeof(*sl));
-	if (!sl) { perror("slice sample"); exit(2); }
+	void *values = NULL;
+	size_t bytes = (size_t)ncpu * sizeof(struct slice);
+	int alloc_error = posix_memalign(&values, _Alignof(struct slice), bytes);
+	if (alloc_error) { fprintf(stderr, "slice sample: %s\n", strerror(alloc_error)); exit(2); }
+	memset(values, 0, bytes);
+	struct slice *sl = values;
 	cpu_set_t original_affinity;
 	if (pin_cpu >= 0) {
 		cpu_set_t one;

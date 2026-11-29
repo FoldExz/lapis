@@ -27,7 +27,7 @@ LPP int lapis_skb_prefix(struct __sk_buff *skb, __u32 needed)
 LPP int lapis_quic_undersized_initial(const unsigned char *l4, const unsigned char *end,
 				      __u32 avail, __u16 dport, __u32 udp_len)
 {
-	if (dport != 443 || avail < 13 || l4 + 13 > end || udp_len >= 1208)
+	if (dport != 443 || avail < 13 || udp_len < 13 || l4 + 13 > end || udp_len >= 1208)
 		return 0;
 	__u8 b0 = l4[8];
 	__u32 ver = rd32(l4 + 9);
@@ -208,8 +208,9 @@ LPP int lapis_parse_ipv4_prefix(const unsigned char *data, const unsigned char *
 		if (ul < 8 || (!mf && ul > pl)) return -1;
 		o->sport = rd16(l4); o->dport = rd16(l4 + 2);
 		o->udplen = (__u16)ul;
-		/* RFC 9000 s.14.1 / RFC 9369 s.3.2: QUIC Initial on UDP/443 must carry >= 1200 B payload. */
-		if (!o->is_frag && lapis_quic_undersized_initial(l4, end, pl, o->dport, ul))
+		/* RFC 9000 s.14.1 / RFC 9369 s.3.2: recognize both directions of UDP/443. */
+		__u16 quic_port = o->sport == 443 ? o->sport : o->dport;
+		if (!o->is_frag && lapis_quic_undersized_initial(l4, end, pl, quic_port, ul))
 			o->quic_undersized = 1;
 		if (o->sport == 67 && o->dport == 68 && ul >= 8 + 244 && l4 + 8 + 244 <= end) {
 			const unsigned char *bootp = l4 + 8;

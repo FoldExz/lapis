@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """
-LAPIS ABI 10 — Pipeline 1: E13 Model Training, Grouped CV, Ablation & C Header Export
-Trains per-class (`C_ARP=0..C_DNS=4`) binary classifiers across 3 model families:
+LAPIS ABI 10 E13 format-5 dataset preparation and legacy model export.
+
+The default path validates the selected format-5 split and constructs five
+binary training matrices. Use --train-format5 to fit the ABI 10 bank and
+--csv to reproduce historical models in a separate output directory.
+The legacy path trains per-class classifiers across 3 model families:
   - sel = 1: Decision Tree (DT, max_depth <= 6)
   - sel = 2: Random Forest (RF, 5 trees, max_depth <= 5)
   - sel = 3: Quantized Q14 Multi-Layer Perceptron (MLP, 13 -> 8 -> 1, ReLU, int32_t)
@@ -26,11 +30,14 @@ Outputs:
 from __future__ import annotations
 import argparse
 import csv
+import copy
 import hashlib
+import itertools
 import json
 import math
 import pathlib
 import sys
+import tempfile
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -46,7 +53,9 @@ from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.neural_network import MLPClassifier
 from sklearn.tree import DecisionTreeClassifier
 
+from e13_format5 import ACTIVE_SLOTS, CLASSES, DATA_DIR, FORMAT, MASKED_SLOTS, SPLITS, corpus_lock, read_split
 from pcap_to_e13 import base_arm
+from validate_e13_dataset import check_manifest, check_row
 
 C_ARP, C_ICMP, C_TCP, C_UDP, C_DNS, C_N = 0, 1, 2, 3, 4, 5
 CLS_NAMES = ["ARP", "ICMP", "TCP", "UDP", "DNS"]
@@ -55,8 +64,51 @@ FEAT_NAMES = [
     "F_TOP1", "F_TOP8", "F_AVG", "F_SZMODE", "F_BURST", "F_BASE", "F_POOL"
 ]
 Q14_ONE = 1 << 14  # 16384
-# Historical campaigns cannot identify a causal source-cardinality effect.
-DEPLOY_ABLATIONS = {4, 5, 9, 10}
+LEGACY_DEPLOY_ABLATIONS = {4, 5, 9, 10}
+SCALE_INVARIANT_ABLATIONS = MASKED_SLOTS
+DEPLOY_ABLATIONS = SCALE_INVARIANT_ABLATIONS
+ACTIVE_E13_FEATURES = list(ACTIVE_SLOTS)
+
+
+def checked_format5_rows(directory, split, manifest):
+    if split not in SPLITS:
+        raise ValueError(f"unknown split {split!r}")
+    check_manifest(directory, manifest, splits=(split,), golden=False)
+    rows = list(read_split(directory, split))
+    if len(rows) != manifest["files"][f"{split}.jsonl.gz"]["rows"]:
+        raise ValueError(f"{split} row count differs from manifest")
+    for row in rows:
+        check_row(row)
+        if row["split"] != split:
+            raise ValueError(f"{split} file contains a row from {row['split']}")
+    return rows
+
+
+def format5_matrices(rows, split):
+    vectors = [[] for _ in range(C_N)]
+    labels = [[] for _ in range(C_N)]
+    groups = [[] for _ in range(C_N)]
+    for row in rows:
+        k = row["cls"]
+        vectors[k].append(row["enc"])
+        labels[k].append(row["ground_truth"]["y"])
+        groups[k].append(row["parent_id"])
+    result = {}
+    for k in range(C_N):
+        if set(labels[k]) != {0, 1}:
+            raise ValueError(f"C_{CLS_NAMES[k]} lacks a binary label in {split}")
+        x = np.asarray(vectors[k], dtype=np.int64)
+        if np.any(x[:, sorted(DEPLOY_ABLATIONS)]):
+            raise ValueError(f"masked feature nonzero in C_{CLS_NAMES[k]} matrix")
+        result[k] = x, np.asarray(labels[k], dtype=np.int8), np.asarray(groups[k])
+    return result
+
+
+def load_format5_training_data(directory: pathlib.Path = DATA_DIR, split: str = "train") -> dict:
+    """Return per-class (X, y, parent_groups) for exactly one serialized split."""
+    with corpus_lock(directory):
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        return format5_matrices(checked_format5_rows(directory, split, manifest), split)
 
 
 def load_e13_csv(csv_path: pathlib.Path, source_filter: str = "all") -> List[dict]:
@@ -64,6 +116,8 @@ def load_e13_csv(csv_path: pathlib.Path, source_filter: str = "all") -> List[dic
     with csv_path.open("r", newline="") as f:
         rdr = csv.DictReader(f)
         for r in rdr:
+            if r["source"] == "synthetic_domain_rand":
+                raise ValueError("superseded synthetic CSV; use the format-5 dataset directory")
             if source_filter != "all" and r["source"] != source_filter:
                 continue
             enc = [int(r[f"f{i}"]) for i in range(13)]
@@ -120,8 +174,12 @@ class QuantizedMLP:
         alpha: float = 1e-2,
         learning_rate_init: float = 0.01,
         zero_feats: Optional[set] = None,
+        format5: bool = False,
+        sample_weight: Optional[np.ndarray] = None,
     ) -> "QuantizedMLP":
         zero_set = set(zero_feats) if zero_feats is not None else (DEPLOY_ABLATIONS if ablate_mask else set())
+        if format5:
+            zero_set |= MASKED_SLOTS
         X = X_train.astype(np.float64).copy()
         for zi in zero_set:
             X[:, zi] = 0.0
@@ -134,6 +192,8 @@ class QuantizedMLP:
         for i in range(13):
             if i in zero_set:
                 scale_q14.append(0)
+            elif format5:
+                scale_q14.append(1024)
             elif max_vals[i] <= 0:
                 scale_q14.append(0)
             else:
@@ -149,7 +209,12 @@ class QuantizedMLP:
         # Balance class weights via oversampling minority class for MLP stability
         pos_idx = np.where(y_train == 1)[0]
         neg_idx = np.where(y_train == 0)[0]
-        if len(pos_idx) > 0 and len(neg_idx) > len(pos_idx):
+        if sample_weight is not None:
+            # Integer weights work with older scikit-learn MLP versions too.
+            # Replication applies the weight to the training loss only.
+            fit_idx = np.repeat(np.arange(len(y_train)), sample_weight)
+            X_fit, y_fit = X_norm[fit_idx], y_train[fit_idx]
+        elif len(pos_idx) > 0 and len(neg_idx) > len(pos_idx):
             rng = np.random.RandomState(seed)
             rep_pos = rng.choice(pos_idx, size=len(neg_idx), replace=True)
             bal_idx = np.concatenate([neg_idx, rep_pos])
@@ -185,7 +250,8 @@ class QuantizedMLP:
                 if i in zero_set:
                     row.append(0)
                 else:
-                    row.append(int(round(float(W1[i, h]) * 4096.0)))
+                    weight_q12 = round(float(W1[i, h]) * 4096.0)
+                    row.append(max(-32768, min(32767, weight_q12)))
             w1_q14.append(row)
             b1_q14.append(int(round(float(b1[h]) * float(Q14_ONE))))
 
@@ -193,6 +259,8 @@ class QuantizedMLP:
         b2_q14 = int(round(float(b2) * float(Q14_ONE)))
 
         qmlp = cls(scale_q14, w1_q14, b1_q14, w2_q14, b2_q14, ablate_mask=ablate_mask)
+        if format5:
+            return qmlp
         # Calibrate b2_q14 threshold on training data to maximize F1 with an explicit false-positive penalty,
         # centering the chosen threshold on the optimal-score plateau so the hyperplane maximizes normal margin.
         scores = qmlp.decision_scores(X_train)
@@ -321,8 +389,12 @@ def train_models_for_class(
     rf_params: Optional[dict] = None,
     mlp_params: Optional[dict] = None,
     zero_feats: Optional[set] = None,
+    format5: bool = False,
+    qmlp: Optional[QuantizedMLP] = None,
 ) -> Tuple[DecisionTreeClassifier, RandomForestClassifier, QuantizedMLP]:
     zero_set = set(zero_feats) if zero_feats is not None else (DEPLOY_ABLATIONS if ablate else set())
+    if format5:
+        zero_set |= MASKED_SLOTS
     feat_map = [i for i in range(13) if i not in zero_set]
     X_sub = X[:, feat_map]
 
@@ -340,7 +412,7 @@ def train_models_for_class(
     mlp_cfg = {"hidden": 8, "alpha": 1e-2, "learning_rate_init": 0.01}
     if mlp_params:
         mlp_cfg.update(mlp_params)
-    mlp = QuantizedMLP.from_sklearn(
+    mlp = qmlp if qmlp is not None else QuantizedMLP.from_sklearn(
         X, y,
         ablate_mask=ablate,
         seed=seed,
@@ -348,6 +420,7 @@ def train_models_for_class(
         alpha=float(mlp_cfg["alpha"]),
         learning_rate_init=float(mlp_cfg["learning_rate_init"]),
         zero_feats=zero_set,
+        format5=format5,
     )
     return dt, rf, mlp
 
@@ -453,15 +526,21 @@ def evaluate_cv_and_holdout(
     return cv_summary, final_models
 
 
-def evaluate_multiclass_window_derivation(rows: List[dict], final_models: dict, ablate: bool) -> dict:
+def evaluate_multiclass_window_derivation(
+    rows: List[dict],
+    final_models: dict,
+    ablate: bool,
+    zero_feats: Optional[set] = None,
+) -> dict:
     """
     Evaluates the 6-class window-level multiclass derivation:
       0 = Normal, 1 = ARP, 2 = ICMP, 3 = TCP/SYN, 4 = UDP, 5 = DNS
-    Across all synchronized 5-class kernel windows.
+    Across all synchronized 5-class kernel or domain-randomized windows.
     """
+    zero_set = set(zero_feats) if zero_feats is not None else (DEPLOY_ABLATIONS if ablate else set())
     by_win: Dict[Tuple[str, int], Dict[int, dict]] = {}
     for r in rows:
-        if r["source"] != "kernel_ev_window":
+        if r["source"] not in ("kernel_ev_window", "synthetic_domain_rand"):
             continue
         key = (r["run_id"], r["epoch"])
         by_win.setdefault(key, {})[r["cls"]] = r
@@ -487,9 +566,8 @@ def evaluate_multiclass_window_derivation(rows: List[dict], final_models: dict, 
             best_ratio = -1
             for k in range(C_N):
                 enc = np.array([w[k]["enc"]], dtype=np.int64)
-                if ablate:
-                    enc[:, 9] = 0
-                    enc[:, 10] = 0
+                for zi in zero_set:
+                    enc[:, zi] = 0
                 mod = final_models[k][m_name]
                 if m_name == "DT":
                     p = int(eval_sklearn_tree_int(mod, enc)[0])
@@ -757,7 +835,7 @@ def export_tree_json(tree_model: DecisionTreeClassifier) -> dict:
     return {"count": len(nodes), "nodes": nodes}
 
 
-def generate_models_json(final_models: dict, out_path: pathlib.Path, sha: str) -> None:
+def generate_models_json(final_models: dict, out_path: pathlib.Path, sha: str, *, format5=False) -> None:
     per_class = []
     for k in range(C_N):
         dt_dict = export_tree_json(final_models[k]["DT"])
@@ -768,13 +846,15 @@ def generate_models_json(final_models: dict, out_path: pathlib.Path, sha: str) -
             est._feat_map = feat_map
             rf_list.append(export_tree_json(est))
         mlp: QuantizedMLP = final_models[k]["MLP"]
-        dt_dict["format"] = 3 if mlp.ablate_mask else 1
+        dt_dict["format"] = FORMAT if format5 else 3 if mlp.ablate_mask else 1
         hidden = len(mlp.w2_q14)
         active_feats = [
             i for i in range(13)
             if mlp.scale_q14[i] != 0
             and any(mlp.w2_q14[h] != 0 and mlp.w1_q14[h][i] != 0 for h in range(hidden))
         ]
+        if format5:
+            active_feats = ACTIVE_SLOTS
         scale = [int(mlp.scale_q14[i]) if i in active_feats else 0 for i in range(13)]
         bias = [0] * 16
         output = [0] * 16
@@ -785,7 +865,7 @@ def generate_models_json(final_models: dict, out_path: pathlib.Path, sha: str) -
             bias[h] = int(mlp.b1_q14[h])
             output[h] = int(mlp.w2_q14[h])
             for i in active_feats:
-                weight[h][i] = int(mlp.w1_q14[h][i])
+                weight[h][i] = max(-32768, min(32767, int(mlp.w1_q14[h][i])))
         intercept = int(mlp.b2_q14) if active_feats else (1 if mlp.b2_q14 > 0 else 0)
         per_class.append({
             "class": CLS_NAMES[k].lower(),
@@ -809,26 +889,352 @@ def generate_models_json(final_models: dict, out_path: pathlib.Path, sha: str) -
     }, indent=2) + "\n")
 
 
+HARD_BENIGN = {
+    "flash_crowd", "shared_nat", "state_churn", "tcp_bulk_10g_profile",
+    "tcp_short_high_cps", "tcp_syn_retransmit_restart", "quic_busy",
+    "quic_initial_retry_migration", "game_server_busy", "dns_resolver_busy",
+    "dns_cache_burst", "dns_retransmit_large_truncated",
+}
+SUSPECT_MAX_NORMAL_MARGIN = -3201
+ATTACK_MAX_BENIGN_MARGIN = 9536
+# One packet at minimum support contributes 128 Q14 units. Use a
+# one-percent envelope for ratios (including the source-estimation contract)
+# and one Q10 bin for average frame size.
+BENIGN_RADIUS_Q14 = np.asarray([0, 0, 164, 164, 0, 0, 164, 164, 16, 0, 0, 164, 164])
+
+
+def format5_envelope_mlp(x, y, hidden):
+    """Initialize one-sided ReLUs at the training benign feature envelope."""
+    scaled = x >> 4
+    benign, attack = scaled[y == 0], scaled[y == 1]
+    directions = []
+    for f in ACTIVE_SLOTS:
+        for sign in (1, -1):
+            threshold = int((sign * benign[:, f]).max())
+            detected = int(np.count_nonzero(sign * attack[:, f] > threshold + 12))
+            directions.append((detected, f, sign, threshold))
+    directions.sort(reverse=True)
+    units = (directions + directions[:2])[:hidden]
+    w1, b1, w2 = [], [], []
+    for _, f, sign, threshold in units:
+        row = [0] * 13
+        row[f] = sign * 32767
+        w1.append(row)
+        b1.append(-round(16 * threshold * 32767 / 4096))
+        w2.append(8 * Q14_ONE)
+    return QuantizedMLP([1024 if f in ACTIVE_SLOTS else 0 for f in range(13)],
+                        w1, b1, w2, SUSPECT_MAX_NORMAL_MARGIN)
+
+
+def refit_format5_margin(fitted, x, y, weights, alpha):
+    """Optimize the gap between the benign and attack margins on train."""
+    from scipy.optimize import minimize
+    from scipy.special import expit
+
+    active = list(ACTIVE_SLOTS)
+    features = (x[:, active] >> 4) / 1024.0
+    hidden = len(fitted.w2_q14)
+    n = hidden * len(active)
+    initial = np.concatenate((np.asarray(fitted.w1_q14)[:, active].ravel() / 4096,
+                              np.asarray(fitted.b1_q14) / Q14_ONE,
+                              np.asarray(fitted.w2_q14) / Q14_ONE, [fitted.b2_q14 / Q14_ONE]))
+    weights = weights / weights.sum()
+    attack = y == 1
+
+    def objective(theta):
+        w = theta[:n].reshape(hidden, -1)
+        bias, output = theta[n:n + hidden], theta[n + hidden:-1]
+        pre = features @ w.T + bias
+        act = np.maximum(pre, 0)
+        margin = act @ output + theta[-1]
+        error = np.where(attack, 1.0 - margin, margin + 0.5)
+        softness = 0.125
+        gap = softness * np.logaddexp(0, error / softness)
+        loss = np.where(attack, gap, 15 * gap ** 2)
+        d_margin = weights * expit(error / softness) * np.where(attack, -1, 30 * gap)
+        d_pre = (d_margin[:, None] * output) * (pre > 0)
+        reg = alpha * 0.05
+        gradient = np.concatenate(((d_pre.T @ features + reg * w).ravel(),
+                                   d_pre.sum(axis=0), d_margin @ act + reg * output, [d_margin.sum()]))
+        return weights @ loss + reg / 2 * (np.square(w).sum() + output @ output), gradient
+
+    bounds = [(-8, 32767 / 4096)] * n + [(-32, 32)] * hidden + [(-8, 8)] * hidden + [(-64, 64)]
+    fitted_params = minimize(objective, initial, jac=True, method="L-BFGS-B", bounds=bounds,
+                             options={"maxiter": 350}).x
+    w1 = np.zeros((hidden, 13), dtype=np.int64)
+    w1[:, active] = np.rint(fitted_params[:n].reshape(hidden, -1) * 4096).astype(np.int64)
+    return QuantizedMLP(fitted.scale_q14, w1.tolist(),
+                        np.rint(fitted_params[n:n + hidden] * Q14_ONE).astype(int).tolist(),
+                        np.rint(fitted_params[n + hidden:-1] * Q14_ONE).astype(int).tolist(),
+                        round(fitted_params[-1] * Q14_ONE))
+
+
+def select_format5_mlp(x, y, hard, train_benign, validation, golden, overrides):
+    from e13_evaluation import ATTACK, NORMAL, context, ml_levels, safety_cap, replay, transitions
+
+    vctx = [(r["cls"], context(r)) for r in validation]
+    vx = np.asarray([r["enc"] for r in validation])
+    vy = np.asarray([r["ground_truth"]["y"] for r in validation], dtype=bool)
+    benign = train_benign + [r for r in validation if not r["ground_truth"]["y"]] + golden
+    bx = np.asarray([r["enc"] for r in benign])
+    benign_lo = np.maximum(bx - BENIGN_RADIUS_Q14, 0) >> 4
+    benign_hi = np.minimum(bx + BENIGN_RADIUS_Q14, Q14_ONE) >> 4
+    cap_open = np.asarray([
+        safety_cap(r["cls"], context(r, overrides.get((r["trace_id"], r["window"])))) > NORMAL
+        for r in benign
+    ])
+    if not cap_open.any():
+        raise ValueError("missing cap-open calibration windows")
+    traces = {}
+    for i, row in enumerate(validation):
+        traces.setdefault(row["trace_id"], []).append(i)
+    mixed = [sorted(indices, key=lambda i: validation[i]["window"]) for indices in traces.values()
+             if vy[indices].any() and not vy[indices].all()]
+    best = None
+    best_key = None
+    configs = itertools.product((8, 12, 16), (0.002, 0.02), (11, 42))
+
+    def candidates():
+        for hidden, alpha, seed in configs:
+            penalty = 5
+            weights = np.where(y == 1, 2, np.where(hard, penalty, 1))
+            fitted = QuantizedMLP.from_sklearn(x, y, format5=True, seed=seed,
+                                              hidden=hidden, alpha=alpha, sample_weight=weights)
+            yield hidden, alpha, seed, penalty, "weighted_adam", fitted
+            yield hidden, alpha, seed, penalty, "margin_refit", refit_format5_margin(fitted, x, y, weights, alpha)
+        for hidden in (8, 12, 16):
+            fitted = format5_envelope_mlp(x, y, hidden)
+            for penalty in (2, 5):
+                weights = np.where(y == 1, 2, np.where(hard, penalty, 1))
+                yield hidden, 0.002, None, penalty, "envelope_margin_refit", refit_format5_margin(
+                    fitted, x, y, weights, 0.002)
+
+    positive = np.flatnonzero(vy)
+    attack_capable = [i for i in positive if ml_levels(*vctx[i], 1000, NORMAL, 3)[0] == ATTACK]
+    for hidden, alpha, seed, penalty, method, fitted in candidates():
+        max_output = max(abs(w) for w in fitted.w2_q14)
+        if max_output == 0 or max_output > (1 << 17):
+            continue
+        for gain in sorted({1.0, min(2.0, (1 << 17) / max_output), (1 << 17) / max_output}):
+            mlp = copy.copy(fitted)
+            mlp.w2_q14 = [round(w * gain) for w in fitted.w2_q14]
+            mlp.b2_q14 = round(fitted.b2_q14 * gain)
+            # Interval bound of the integer evaluator over each benign
+            # neighborhood. Negative output weights use the lower ReLU bound.
+            w = np.asarray(mlp.w1_q14, dtype=np.int64).T
+            bias = 256 * np.asarray(mlp.b1_q14, dtype=np.int64)
+            pos_w, neg_w = np.maximum(w, 0), np.minimum(w, 0)
+            lo = np.maximum((benign_lo @ pos_w + benign_hi @ neg_w + bias) >> 8, 0)
+            hi = np.maximum((benign_hi @ pos_w + benign_lo @ neg_w + bias) >> 8, 0)
+            output = np.asarray(mlp.w2_q14, dtype=np.int64)
+            margins = mlp.b2_q14 + ((np.where(output >= 0, hi, lo) * output) >> 14).sum(axis=1)
+            shift = max(int(margins[cap_open].max()) - SUSPECT_MAX_NORMAL_MARGIN,
+                        int(margins.max()) - ATTACK_MAX_BENIGN_MARGIN)
+            mlp.b2_q14 -= shift
+            margins = np.clip(mlp.decision_scores(vx), -32000, 32000)
+            scores = (500 + ((margins + 63 * (margins > 0)) >> 6)).tolist()
+            if any(transitions(replay([(*vctx[i], scores[i]) for i in indices], True))[1]
+                   for indices in mixed):
+                continue
+            detected = sum(scores[i] >= 650 for i in attack_capable)
+            proposed = sum(scores[i] >= 650 for i in positive)
+            suspect = sum(scores[i] >= 450 for i in np.flatnonzero(~vy))
+            key = (detected, -suspect, proposed, -hidden)
+            if best_key is None or key > best_key:
+                best_key = key
+                best = mlp, dict(hidden=hidden, alpha=alpha, seed=seed, hard_benign_weight=penalty,
+                                 attack_weight=2, method=method, output_gain=gain, margin_shift_q14=shift,
+                                 validation_detected=detected, validation_proposed=proposed,
+                                 validation_positives=int(vy.sum()), validation_raw_suspect=suspect)
+    if best is None:
+        raise ValueError("no MLP satisfies the format-5 validation gates")
+    return best
+
+
+def train_format5(directory, header, metrics, baseline_json):
+    from threadpoolctl import threadpool_limits
+
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+    from scripts.export_bundle_bank import generate_header, load_and_validate
+
+    seed = 42
+    with corpus_lock(directory):
+        manifest = json.loads((directory / "manifest.json").read_text())
+        check_manifest(directory, manifest, splits=(), golden=True)
+        golden = json.loads((directory / "golden_vectors.json").read_text())
+        training_rows = checked_format5_rows(directory, "train", manifest)
+        validation = checked_format5_rows(directory, "validation", manifest)
+    train = format5_matrices(training_rows, "train")
+    format5_matrices(validation, "validation")
+    worst = golden["worst_case_benign"]
+    overrides = {(f["trace_id"], f["window"]): f["legacy_cap_inputs"] for f in golden["legacy_cap_contexts"]}
+    hard = [[] for _ in range(C_N)]
+    for row in training_rows:
+        hard[row["cls"]].append(row["scenario"] in HARD_BENIGN)
+    final_models, selection = {}, {}
+    for k, (x, y, _) in train.items():
+        with threadpool_limits(limits=1, user_api="blas"):
+            mlp, selection[CLS_NAMES[k]] = select_format5_mlp(
+                x, y, np.asarray(hard[k]),
+                [r for r in training_rows if r["cls"] == k and not r["ground_truth"]["y"]],
+                [r for r in validation if r["cls"] == k],
+                [r for r in worst if r["cls"] == k], overrides)
+        print(f"{CLS_NAMES[k]} {selection[CLS_NAMES[k]]}", flush=True)
+        dt, rf, _ = train_models_for_class(x, y, seed=seed, format5=True, qmlp=mlp)
+        final_models[k] = {"DT": dt, "RF": rf, "MLP": mlp}
+
+    model_json = header.with_suffix(".json")
+    header.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=header.parent) as staging:
+        staged_json = pathlib.Path(staging) / model_json.name
+        staged_header = pathlib.Path(staging) / header.name
+        generate_models_json(final_models, staged_json, "", format5=True)
+        validated, _ = load_and_validate(staged_json, None)
+        block = generate_header(validated, None, name="lapis_format5_ml")
+        sha = hashlib.sha256(block.encode()).hexdigest()[:16]
+        generate_models_json(final_models, staged_json, sha, format5=True)
+        staged_header.write_text(f"""/* Generated by ml_lapis/train_and_export.py. ABI 10 E13 format 5. */
+#ifndef LAPIS_MODELS_H
+#define LAPIS_MODELS_H
+#include "lapis_ml.h"
+
+#define LAPIS_MODELS_READY 1
+#define LAPIS_MODELS_SHA "{sha}"
+
+{block}
+static inline int lapis_predict(__u32 cls, __u32 sel, const struct feat *enc)
+{{
+	int score = lapis_ml_predict(&lapis_format5_ml, cls, sel, enc);
+	return score < 0 ? score : score > 500;
+}}
+#endif
+""")
+        # Freeze the serialized candidate before the first holdout read and
+        # leave the deployed files in place if an acceptance check fails.
+        with corpus_lock(directory):
+            holdout = checked_format5_rows(directory, "holdout", manifest)
+        report = evaluate_format5(validated["per_class"], holdout, golden, overrides, baseline_json)
+        report.update(bank_sha=sha, training_seed=seed,
+                      dataset_sha256={name: info["sha256"] for name, info in manifest["files"].items()},
+                      calibration=["train benign", "validation benign", "golden worst-case benign"],
+                      benign_radius_q14=BENIGN_RADIUS_Q14.tolist(), mlp_selection=selection)
+        metrics.parent.mkdir(parents=True, exist_ok=True)
+        metrics.write_text(json.dumps(report, indent=2) + "\n")
+        if (any(r["raw_attack"] for split in report["benign"].values() for r in split.values())
+                or any(r["after_suspect"] for r in report["benign"]["golden"].values())):
+            raise ValueError("format-5 MLP exceeded the benign score gates")
+        if any(r["mlp_flaps"] for r in report["mixed_near_threshold_replay"].values()):
+            raise ValueError("format-5 MLP flapped on the near-threshold replay")
+        if any(r["mismatches"] for r in report["scale_joint"].values()):
+            raise ValueError("joint scale invariance failed")
+        for staged, target in ((staged_json, model_json), (staged_header, header)):
+            if not target.exists() or staged.read_bytes() != target.read_bytes():
+                staged.replace(target)
+    print(f"Exported format-5 bank {sha} and replay metrics to {metrics}")
+
+
+def evaluate_format5(bank, holdout, golden, overrides, baseline_json):
+    from e13_evaluation import (
+        ATTACK, NORMAL, attack_counts, bank_scores, context, legacy_encoding,
+        ml_levels, near_threshold_replay, replay,
+    )
+
+    baseline = json.loads(baseline_json.read_text())["per_class"]
+    all_benign = {
+        "golden": golden["worst_case_benign"],
+        "holdout": [r for r in holdout if not r["ground_truth"]["y"]],
+    }
+    benign_metrics = {}
+    for split, rows in all_benign.items():
+        benign_metrics[split] = {}
+        for row in rows:
+            scenario = benign_metrics[split].setdefault(
+                row["scenario"], dict(windows=0, before_suspect=0, before_attack=0, after_suspect=0,
+                                      after_attack=0, after_dt_attack=0, after_rf_attack=0,
+                                      raw_suspect=0, raw_attack=0,
+                                      hard_override=0))
+            k = row["cls"]
+            c = context(row, overrides.get((row["trace_id"], row["window"])))
+            before = bank_scores(baseline[k], legacy_encoding(row, c))[2]
+            dt, rf, after = bank_scores(bank[k], row["enc"])
+            scenario["raw_suspect"] += after >= 450
+            scenario["raw_attack"] += after >= 650
+            for name, score in (("before", before), ("after", after)):
+                level, _ = ml_levels(k, c, score, NORMAL, 3)
+                scenario[name + "_suspect"] += level > NORMAL
+                scenario[name + "_attack"] += level == ATTACK
+            scenario["after_dt_attack"] += ml_levels(k, c, dt, NORMAL, 3)[0] == ATTACK
+            scenario["after_rf_attack"] += ml_levels(k, c, rf, NORMAL, 3)[0] == ATTACK
+            scenario["hard_override"] += replay([(k, c, after)], True)[0] == ATTACK
+            scenario["windows"] += 1
+    scale = {}
+    reference = {}
+    for row in golden["scale"]:
+        if row["case"] != "joint":
+            continue
+        k = CLASSES.index(row["class"])
+        scores = bank_scores(bank[k], row["expected_enc"])
+        original = reference.setdefault(k, scores)
+        result = scale.setdefault(row["rate_pps"], dict(comparisons=0, mismatches=0))
+        result["comparisons"] += len(scores)
+        result["mismatches"] += sum(x != y for x, y in zip(scores, original))
+    return dict(
+        baseline_sha256=hashlib.sha256(baseline_json.read_bytes()).hexdigest(),
+        benign=benign_metrics, holdout_recall=attack_counts(bank, holdout),
+        scale_joint=scale, mixed_near_threshold_replay=near_threshold_replay(bank, holdout),
+    )
+
+
 def main() -> int:
     repo_root = pathlib.Path(__file__).resolve().parents[1]
-    ap = argparse.ArgumentParser(description="LAPIS ABI 10 E13 Trainer & C Exporter")
-    ap.add_argument(
+    ap = argparse.ArgumentParser(description="Prepare E13 format-5 matrices or explicitly export legacy models")
+    sources = ap.add_mutually_exclusive_group()
+    sources.add_argument("--dataset-dir", type=pathlib.Path, help=f"Format-5 dataset directory (default: {DATA_DIR})")
+    sources.add_argument(
         "--csv",
-        default=str(repo_root / "ml_lapis/data/dataset_e13_full.csv"),
-        help="Path to dataset_e13_full.csv",
+        help="Historical pre-format-5 CSV for legacy training and export",
     )
-    ap.add_argument(
-        "--out-header",
-        default=str(repo_root / "models/models.h"),
-        help="Output C header path",
-    )
+    ap.add_argument("--train-format5", action="store_true", help="Fit and export the format-5 candidate bank")
+    ap.add_argument("--baseline-json", type=pathlib.Path, help="Format-3 bank for the paired proxy replay")
+    ap.add_argument("--split", choices=SPLITS, help="Format-5 split to prepare (default: train)")
+    ap.add_argument("--out-header", help="C header output path")
     ap.add_argument(
         "--out-metrics",
-        default=str(repo_root / "ml_lapis/results/metrics_e13.json"),
-        help="Output JSON metrics report",
+        help="Metrics output path",
     )
     args = ap.parse_args()
 
+    if args.train_format5:
+        if args.csv or args.split or not args.baseline_json:
+            ap.error("--train-format5 requires --baseline-json and uses the predefined dataset splits")
+        train_format5(args.dataset_dir or DATA_DIR,
+                      pathlib.Path(args.out_header or repo_root / "models/models.h"),
+                      pathlib.Path(args.out_metrics or repo_root / "ml_lapis/results/metrics_e13_format5.json"),
+                      args.baseline_json)
+        return 0
+    if args.baseline_json:
+        ap.error("--baseline-json requires --train-format5")
+    if args.csv is None:
+        if args.out_header is not None or args.out_metrics is not None:
+            ap.error("--out-header and --out-metrics require --train-format5 or --csv")
+        split = args.split or "train"
+        try:
+            matrices = load_format5_training_data(args.dataset_dir or DATA_DIR, split)
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            ap.exit(1, f"E13 format-5 preparation failed: {error}\n")
+        for k, (x, y, groups) in matrices.items():
+            print(f"{split} C_{CLS_NAMES[k]}: {x.shape[0]} x {x.shape[1]}, "
+                  f"NORMAL={np.count_nonzero(y == 0)}, ATTACK={np.count_nonzero(y == 1)}, "
+                  f"parents={len(np.unique(groups))}")
+        return 0
+
+    if args.split is not None:
+        ap.error("--split is only available for format-5 datasets")
+    args.out_header = pathlib.Path(args.out_header or repo_root / "ml_lapis/results/legacy/models.h")
+    if args.out_header.with_suffix(".json").resolve() == (repo_root / "models/models.json").resolve():
+        ap.error("choose a separate legacy output path for --csv")
+    args.out_header.parent.mkdir(parents=True, exist_ok=True)
+    args.out_metrics = args.out_metrics or repo_root / "ml_lapis/results/metrics_e13.json"
     rows = load_e13_csv(pathlib.Path(args.csv), source_filter="all")
     train_seed, holdout_seed = campaign_seeds(rows)
     holdout_rows = [row for row in rows if row["seed"] == holdout_seed]

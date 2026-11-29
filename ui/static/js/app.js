@@ -434,16 +434,6 @@ document.addEventListener("click", async (e) => {
       }
       updateAttachMode();
     }
-  } else if(act === "detach"){
-    const ok = await confirmModal(
-      "Detach XDP data plane",
-      "Detaching stops the LAPIS timer and removes XDP hooks from both interfaces. Traffic passes without LAPIS inspection until re-attached.",
-      "Detach"
-    );
-    if(!ok) return;
-    const r = await api("POST", "/api/detach", {});
-    toast(r.ok ? "XDP detached" : `Failed: ${r.raw || r.error}`, r.ok ? "ok" : "err");
-    if(r.ok) navTo("interfaces", false);
   } else if(act === "edit-service"){
     document.getElementById("svc-port").value = el.dataset.port;
     const role = document.getElementById("svc-role");

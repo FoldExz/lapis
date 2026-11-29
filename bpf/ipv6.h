@@ -67,10 +67,7 @@ static __always_inline void record_v6_l4_flow(const struct lapis_v6 *p, __u64 no
 	} else {
 		return;
 	}
-	struct exp_ent *old = bpf_map_lookup_elem(&ipv6_tx, &k);
-	if (old && L_READ_ONCE(old->exp_ns) > now + TTL_STATE_NS) return;
-	struct exp_ent current = {.exp_ns = now + 2 * TTL_STATE_NS};
-	(void)bpf_map_update_elem(&ipv6_tx, &k, &current, BPF_ANY);
+	(void)store_expiry(&ipv6_tx, &k, now + TTL_STATE_NS, now + 2 * TTL_STATE_NS);
 }
 
 static __always_inline int v6_has_l4_flow(const struct lapis_v6 *p, __u64 now)
@@ -104,20 +101,30 @@ static __always_inline void record_v6_ptb(struct lapis_v6 *p, int gso, __u64 now
 	if (payload_len <= 1280 - 40) return;
 	p->key.gso = gso;
 	p->key.payload_len = gso ? 0 : payload_len;
-	struct exp_ent *old = bpf_map_lookup_elem(&ipv6_tx, &p->key);
 	__u64 expiry = now + 2 * TTL_STATE_NS;
-	if (gso) {
-		__u64 previous = old ? L_READ_ONCE(old->exp_ns) : 0;
+	if (!gso) {
+		if (store_expiry(&ipv6_tx, &p->key, now + TTL_STATE_NS, expiry))
+			cnt_why(C_N, W_FAILOPEN_FULL);
+		return;
+	}
+	expiry = (expiry & ~V6_PTB_LENGTH_MASK) | payload_len;
+	struct exp_ent *entry = bpf_map_lookup_elem(&ipv6_tx, &p->key);
+	if (!entry) {
+		struct exp_ent value = {.exp_ns = expiry};
+		long rc = bpf_map_update_elem(&ipv6_tx, &p->key, &value, BPF_NOEXIST);
+		if (!rc) return;
+		if (rc == -EEXIST) entry = bpf_map_lookup_elem(&ipv6_tx, &p->key);
+		if (!entry) { cnt_why(C_N, W_FAILOPEN_FULL); return; }
+	}
+#pragma unroll
+	for (unsigned i = 0; i < 3; i++) {
+		__u64 previous = L_READ_ONCE(entry->exp_ns);
 		__u16 previous_len = previous & V6_PTB_LENGTH_MASK;
 		__u64 previous_expiry = previous & ~V6_PTB_LENGTH_MASK;
 		if (previous_len > payload_len && previous_expiry > now) return;
 		if (previous_len == payload_len && previous_expiry > now + TTL_STATE_NS) return;
-		expiry = (expiry & ~V6_PTB_LENGTH_MASK) | payload_len;
-	} else if (old && L_READ_ONCE(old->exp_ns) > now + TTL_STATE_NS) {
-		return;
+		if (__sync_val_compare_and_swap(&entry->exp_ns, previous, expiry) == previous) return;
 	}
-	struct exp_ent current = {.exp_ns = expiry};
-	if (bpf_map_update_elem(&ipv6_tx, &p->key, &current, BPF_ANY)) cnt_why(C_N, W_FAILOPEN_FULL);
 }
 
 static __noinline void observe_ipv6(struct __sk_buff *skb, struct pctx *x)
@@ -207,13 +214,13 @@ static __noinline int v6_source_budget(const struct pctx *x, const struct lapis_
 	__u32 index = lane * V6_METER_SIZE +
 	              (idx_src(mix64(prefix) ^ host, cls, c->seed, 48) & (V6_METER_SIZE - 1));
 	const struct gcra_p *source = x->ver ? &c->l1v[cls] : &c->l1u[cls];
-	__u64 *tat = bpf_map_lookup_elem(&v6_bud, &index);
+	__u64 *tat = lapis_meter_tat(bpf_map_lookup_elem(&v6_bud, &index));
 	if (source->T_ns && (!tat || !gres(gcra_cas(tat, x->now, source->T_ns, source->tau_ns), x->ver, cls)))
 		return W_DROP_L1;
 	index = (lane + 1) * V6_METER_SIZE +
 	        (idx_src(prefix, cls, c->seed, 48) & (V6_METER_SIZE - 1));
 	const struct gcra_p *subnet = &c->l2[cls];
-	tat = bpf_map_lookup_elem(&v6_bud, &index);
+	tat = lapis_meter_tat(bpf_map_lookup_elem(&v6_bud, &index));
 	if (subnet->T_ns && (!tat || !gres(gcra_cas(tat, x->now, subnet->T_ns, subnet->tau_ns), x->ver, cls)))
 		return W_DROP_L2;
 	return 0;

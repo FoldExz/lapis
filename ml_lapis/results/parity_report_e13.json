@@ -1,6 +1,12 @@
 {
-  "total_rows": 16235,
-  "total_evaluations": 48705,
-  "parity_mismatches": 0,
-  "ablation_invariance_mismatches": 0
+  "bank_sha": "e2a7a372663584e1",
+  "base_score_vectors": 39233,
+  "mutation_vectors": 1984,
+  "encoder_vectors": 293,
+  "host": {
+    "score_vectors": 41217,
+    "score_comparisons": 123651,
+    "encoder_vectors": 293,
+    "mismatches": 0
+  }
 }

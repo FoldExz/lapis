@@ -51,6 +51,9 @@ MAP(btag,  BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct bank_tag, 1);
 MAP(pcb,   BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct pc_bank, 2);
 MAP(hll,   BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct hll_reg, 2 * C_N);
 MAP(ss,    BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct ss_bank, 2);
+#if LAPIS_ABI == 12
+MAP(rev_pcb, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct v3_rev_bank, 2);
+#endif
 MAP(why_cnt, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct why_s, 1);
 /* One slot per XDP action (0 aborted, 1 drop, 2 pass, 3 tx, 4 redirect), counted at the single exit of lapis_in. */
 MAP(verdict_cnt, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, __u64, 8);
@@ -67,23 +70,55 @@ union ml_workspace {
 #if LAPIS_ENABLE_PROPOSAL
 	struct lapis_prop_mlp prop;
 #endif
+#if LAPIS_ABI == 12
+	struct {
+		struct v3_obs obs;
+		struct v3_baseline_state ms;
+		struct v3_feat_aux aux;
+	} v3;
+#endif
 };
 MAP(ml_scratch, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, union ml_workspace, 1);
+
+/* Format-5 telemetry only. These maps are per object and have no ABI pins.
+ * Limit exact source tracking to sixteen distinct IDs per class and window. */
+#define E13_SOURCES 16
+struct e13_source { __u64 id, count; };
+struct e13_counts {
+	__u64 offered, structural, bytes_clipped, start_ns;
+	struct e13_source src[E13_SOURCES];
+	__u32 epoch, incomplete;
+};
+struct e13_history {
+	__u64 baseline_q14, gen;
+	__u32 epoch, windows;
+};
+struct e13_timer_state {
+	struct e13_history history[C_N];
+	struct e13_counts merged;
+	__u64 start_loss, retired_loss;
+	__u32 tracked_epoch;
+	int started, window_complete;
+};
+MAP(e13_offered, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct e13_counts, 2 * C_N);
+MAP(e13_timer, BPF_MAP_TYPE_ARRAY, __u32, struct e13_timer_state, 1);
+MAP(e13_loss, BPF_MAP_TYPE_ARRAY, __u32, __u64, 1);
 
 /* admission state */
 MAP(verified, BPF_MAP_TYPE_LRU_HASH, struct skey, struct verified_ent, 32768);
 MAP(chal_verified, BPF_MAP_TYPE_LRU_HASH, struct skey, struct verified_ent, 8192);
 /* New admissions use the larger table. Keep the ABI 10 map for older pins. */
-MAP(chal_grants, BPF_MAP_TYPE_LRU_HASH, struct skey, struct verified_ent, 65536);
-MAP(chal_src, BPF_MAP_TYPE_ARRAY, __u32, __u64, LAPIS_UNV_BUD);
-#define V6_METER_SIZE 4096U
+MAPF(chal_grants, BPF_MAP_TYPE_LRU_HASH, struct skey, struct verified_ent, 65536, BPF_F_NO_COMMON_LRU);
+MAP(chal_src, BPF_MAP_TYPE_ARRAY, __u32, lapis_meter, LAPIS_UNV_BUD);
+#define V6_METER_SIZE LAPIS_V6_BUD
 /* Separate source and prefix meters for unverified, verified and control traffic. */
-MAP(v6_bud, BPF_MAP_TYPE_ARRAY, __u32, __u64, 6 * V6_METER_SIZE);
+MAP(v6_bud, BPF_MAP_TYPE_ARRAY, __u32, lapis_meter, 6 * V6_METER_SIZE);
 /* Separate inner maps also separate LRU capacity and eviction. */
-#define POLICY_LRU(name, key_type, value_type, capacity) \
+#define POLICY_LRU(name, key_type, value_type, capacity, flags) \
 	struct name##_inner { \
 		__uint(type, BPF_MAP_TYPE_LRU_HASH); \
 		__uint(max_entries, capacity); \
+		__uint(map_flags, flags); \
 		__uint(key_size, sizeof(key_type)); \
 		__uint(value_size, sizeof(value_type)); \
 	}; \
@@ -93,30 +128,32 @@ MAP(v6_bud, BPF_MAP_TYPE_ARRAY, __u32, __u64, 6 * V6_METER_SIZE);
 		__type(key, __u32); \
 		__array(values, struct name##_inner); \
 	} name SEC(".maps")
-POLICY_LRU(blocked, struct skey, struct blocked_ent, LAPIS_BLOCK_MAX);
+POLICY_LRU(blocked, struct skey, struct blocked_ent, LAPIS_BLOCK_MAX, 0);
 MAPF(manual_blocks, BPF_MAP_TYPE_HASH, __u32, struct manual_block, LAPIS_BLOCK_MAX, BPF_F_RDONLY_PROG);
 MAPF(v6_blocks, BPF_MAP_TYPE_HASH, struct v6_block_key, __u64, LAPIS_V6_BLOCK_MAX, BPF_F_RDONLY_PROG);
-POLICY_LRU(proof_bud, struct proof_bud_key, __u64, LAPIS_PROOF_BUD_MAX);
+#if LAPIS_COMPAT_PROOF_MAP
+POLICY_LRU(proof_bud, struct proof_bud_key, __u64, LAPIS_PROOF_BUD_MAX, 0);
+#endif
 MAP(ingress_blocks, BPF_MAP_TYPE_HASH, struct port_block_key, __u64, LAPIS_PORT_BLOCK_MAX);
 /* One reserved entry stores an upper bound on all rule deadlines. */
 MAP(ingress_prefix, BPF_MAP_TYPE_HASH, struct prefix_block_key, __u64, LAPIS_PREFIX_BLOCK_MAX + 1);
 MAP(ingress_multi, BPF_MAP_TYPE_HASH, struct acl_rule, __u64, LAPIS_ACL_MAX + 1);
 MAPF(block_gate, BPF_MAP_TYPE_ARRAY, __u32, __u64, 1, BPF_F_RDONLY_PROG);
-MAPF(unv_bud, BPF_MAP_TYPE_ARRAY, __u32, __u64, LAPIS_BUNDLE_SLOTS * LAPIS_UNV_BUD, BPF_F_MMAPABLE);
-MAPF(ver_bud, BPF_MAP_TYPE_ARRAY, __u32, __u64, LAPIS_BUNDLE_SLOTS * LAPIS_VER_BUD, BPF_F_MMAPABLE);
-MAPF(pfx_bud, BPF_MAP_TYPE_ARRAY, __u32, __u64, LAPIS_BUNDLE_SLOTS * LAPIS_PFX_BUD, BPF_F_MMAPABLE);
+MAPF(unv_bud, BPF_MAP_TYPE_ARRAY, __u32, lapis_meter, LAPIS_BUNDLE_SLOTS * LAPIS_UNV_BUD, BPF_F_MMAPABLE);
+MAPF(ver_bud, BPF_MAP_TYPE_ARRAY, __u32, lapis_meter, LAPIS_BUNDLE_SLOTS * LAPIS_VER_BUD, BPF_F_MMAPABLE);
+MAPF(pfx_bud, BPF_MAP_TYPE_ARRAY, __u32, lapis_meter, LAPIS_BUNDLE_SLOTS * LAPIS_PFX_BUD, BPF_F_MMAPABLE);
 MAP(glob_bud, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct slice, LAPIS_BUNDLE_SLOTS * C_N * LV_N);
 MAP(svc_policy, BPF_MAP_TYPE_HASH, struct svc_key, struct svc_ent, 256);
 
 /* protocol evidence tables, all bounded LRU */
-MAP(chal_consumed, BPF_MAP_TYPE_LRU_HASH, struct chal_replay_key, __u8, CHAL_REPLAY_MAX);
-MAP(tcp_hs,    BPF_MAP_TYPE_LRU_HASH, struct hs_key,   struct hs_ent,  65536);
-MAP(tcp_flow,  BPF_MAP_TYPE_LRU_HASH, struct hs_key,   struct flow_ent, 131072);
-MAP(ipv6_tx, BPF_MAP_TYPE_LRU_HASH, struct v6_evidence_key, struct exp_ent, 32768);
-MAP(dns_q,     BPF_MAP_TYPE_LRU_HASH, struct dnsq_key, struct dnsq_ent, 65536);
+MAPF(chal_consumed, BPF_MAP_TYPE_LRU_HASH, struct chal_replay_key, __u8, CHAL_REPLAY_MAX, BPF_F_NO_COMMON_LRU);
+MAPF(tcp_hs,    BPF_MAP_TYPE_LRU_HASH, struct hs_key,   struct hs_ent,  65536, BPF_F_NO_COMMON_LRU);
+MAPF(tcp_flow,  BPF_MAP_TYPE_LRU_HASH, struct hs_key,   struct flow_ent, 131072, BPF_F_NO_COMMON_LRU);
+MAPF(ipv6_tx, BPF_MAP_TYPE_LRU_HASH, struct v6_evidence_key, struct exp_ent, 32768, BPF_F_NO_COMMON_LRU);
+MAPF(dns_q,     BPF_MAP_TYPE_LRU_HASH, struct dnsq_key, struct dnsq_ent, 65536, BPF_F_NO_COMMON_LRU);
 MAP(icmp_echo, BPF_MAP_TYPE_LRU_HASH, struct echo_key, struct exp_ent, 16384);
-MAP(udp_assoc, BPF_MAP_TYPE_LRU_HASH, struct u5_key,   struct exp_ent, 65536);
-MAP(udp_server, BPF_MAP_TYPE_LRU_HASH, struct u5_key, struct exp_ent, 65536);
+MAPF(udp_assoc, BPF_MAP_TYPE_LRU_HASH, struct u5_key,   struct exp_ent, 65536, BPF_F_NO_COMMON_LRU);
+MAPF(udp_server, BPF_MAP_TYPE_LRU_HASH, struct u5_key, struct exp_ent, 65536, BPF_F_NO_COMMON_LRU);
 MAP(udp_quote, BPF_MAP_TYPE_LRU_HASH, struct u5_key,   struct exp_ent, 65536);
 MAP(arp_mac,   BPF_MAP_TYPE_LRU_HASH, __u64,           struct arp_ent, 16384);
 

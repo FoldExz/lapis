@@ -1,0 +1,681 @@
+{
+  "active_slots": [
+    2,
+    3,
+    6,
+    7,
+    8,
+    11,
+    12
+  ],
+  "contradictory_vectors": 0,
+  "coverage": {
+    "gaps": [
+      "real trace parser and authoritative transaction evidence",
+      "IPv6 outside E13",
+      "fragments and DNS TCP fallback",
+      "non-echo ICMP without authoritative context",
+      "opaque UDP-server state",
+      "live partial observability, RSS, sampling and sketch error",
+      "closed-loop behavior and live 10 Gb/s or 10 Mpps"
+    ],
+    "golden_expected_abstentions": 55,
+    "sample_kind": "synthetic aggregate fixtures",
+    "training_eligible_abstentions": 0
+  },
+  "format": 5,
+  "golden": {
+    "ambiguous_observations": 1,
+    "boundaries": 65,
+    "legacy_cap_contexts": 10,
+    "pre_action_pairs": 5,
+    "pulse_timeline": 25,
+    "scale": 100,
+    "worst_case_benign": 92
+  },
+  "manifest_sha256": "4fba8331a73843cc937df97977059ceb03a039a6f678bd8bc86c5f4ad6369379",
+  "masked_slots": [
+    0,
+    1,
+    4,
+    5,
+    9,
+    10
+  ],
+  "rate_label_balance": "exact identical empirical rate distribution between labels within each class and split",
+  "rows": 39000,
+  "split_leakage": {
+    "capacity": 0,
+    "parent": 0,
+    "rate": 0,
+    "site": 0,
+    "snapshot": 0,
+    "trace": 0
+  },
+  "splits": {
+    "holdout": {
+      "parents": 200,
+      "per_class": {
+        "C_ARP": {
+          "ATTACK": 1200,
+          "NORMAL": 1200,
+          "incident_subtypes": {
+            "arp_flood": 666,
+            "arp_spoof": 534
+          },
+          "pps_by_label": {
+            "max": 10000000,
+            "min": 500,
+            "per_log_bin": [
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "arp_failover": 174,
+            "arp_flood": 246,
+            "arp_probe_announcement": 174,
+            "arp_route_permission_change": 168,
+            "arp_spoof": 246,
+            "flash_crowd": 168,
+            "low_rate_pulsing": 264,
+            "multi_vector": 180,
+            "pool_exhaustion": 264,
+            "shared_nat": 174,
+            "state_churn": 174,
+            "steady_service": 168
+          }
+        },
+        "C_DNS": {
+          "ATTACK": 1200,
+          "NORMAL": 1200,
+          "incident_subtypes": {
+            "dns_unmatched_flood": 1200
+          },
+          "pps_by_label": {
+            "max": 10000000,
+            "min": 500,
+            "per_log_bin": [
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "dns_cache_burst": 144,
+            "dns_cold_truncation": 144,
+            "dns_resolver_busy": 150,
+            "dns_retransmit_large_truncated": 144,
+            "dns_unmatched_flood": 342,
+            "flash_crowd": 156,
+            "low_rate_pulsing": 342,
+            "multi_vector": 180,
+            "pool_exhaustion": 336,
+            "shared_nat": 156,
+            "state_churn": 156,
+            "steady_service": 150
+          }
+        },
+        "C_ICMP": {
+          "ATTACK": 1200,
+          "NORMAL": 1200,
+          "incident_subtypes": {
+            "icmp_flood": 1200
+          },
+          "pps_by_label": {
+            "max": 10000000,
+            "min": 500,
+            "per_log_bin": [
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "flash_crowd": 168,
+            "icmp_echo": 174,
+            "icmp_flood": 342,
+            "icmp_pmtud": 174,
+            "icmp_route_change": 168,
+            "low_rate_pulsing": 342,
+            "multi_vector": 180,
+            "pool_exhaustion": 336,
+            "shared_nat": 174,
+            "state_churn": 174,
+            "steady_service": 168
+          }
+        },
+        "C_TCP": {
+          "ATTACK": 1200,
+          "NORMAL": 1200,
+          "incident_subtypes": {
+            "tcp_ack_flood": 432,
+            "tcp_rst_flood": 420,
+            "tcp_syn_flood": 348
+          },
+          "pps_by_label": {
+            "max": 10000000,
+            "min": 500,
+            "per_log_bin": [
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "flash_crowd": 156,
+            "low_rate_pulsing": 204,
+            "multi_vector": 180,
+            "pool_exhaustion": 204,
+            "shared_nat": 156,
+            "state_churn": 156,
+            "steady_service": 150,
+            "tcp_ack_flood": 204,
+            "tcp_bulk_10g_profile": 66,
+            "tcp_restart_cold": 144,
+            "tcp_rst_flood": 204,
+            "tcp_short_high_cps": 228,
+            "tcp_syn_flood": 204,
+            "tcp_syn_retransmit_restart": 144
+          }
+        },
+        "C_UDP": {
+          "ATTACK": 1200,
+          "NORMAL": 1200,
+          "incident_subtypes": {
+            "udp_amplification": 618,
+            "udp_reflection": 582
+          },
+          "pps_by_label": {
+            "max": 10000000,
+            "min": 500,
+            "per_log_bin": [
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120,
+              120
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "flash_crowd": 138,
+            "game_server_busy": 132,
+            "low_rate_pulsing": 264,
+            "multi_vector": 180,
+            "pool_exhaustion": 264,
+            "quic_busy": 132,
+            "quic_cold_migration": 132,
+            "quic_initial_retry_migration": 132,
+            "shared_nat": 132,
+            "state_churn": 132,
+            "steady_service": 138,
+            "udp_amplification": 246,
+            "udp_client": 132,
+            "udp_reflection": 246
+          }
+        }
+      },
+      "rates": 1200,
+      "rows": 12000,
+      "sites": 5,
+      "traces": 1760
+    },
+    "train": {
+      "parents": 300,
+      "per_class": {
+        "C_ARP": {
+          "ATTACK": 1800,
+          "NORMAL": 1800,
+          "incident_subtypes": {
+            "arp_flood": 840,
+            "arp_spoof": 960
+          },
+          "pps_by_label": {
+            "max": 9839537,
+            "min": 508,
+            "per_log_bin": [
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "arp_failover": 300,
+            "arp_flood": 384,
+            "arp_probe_announcement": 300,
+            "arp_spoof": 378,
+            "flash_crowd": 300,
+            "low_rate_pulsing": 402,
+            "multi_vector": 240,
+            "pool_exhaustion": 396,
+            "shared_nat": 300,
+            "state_churn": 300,
+            "steady_service": 300
+          }
+        },
+        "C_DNS": {
+          "ATTACK": 1800,
+          "NORMAL": 1800,
+          "incident_subtypes": {
+            "dns_unmatched_flood": 1800
+          },
+          "pps_by_label": {
+            "max": 9839537,
+            "min": 508,
+            "per_log_bin": [
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "dns_cache_burst": 252,
+            "dns_resolver_busy": 252,
+            "dns_retransmit_large_truncated": 252,
+            "dns_unmatched_flood": 516,
+            "flash_crowd": 264,
+            "low_rate_pulsing": 522,
+            "multi_vector": 240,
+            "pool_exhaustion": 522,
+            "shared_nat": 264,
+            "state_churn": 258,
+            "steady_service": 258
+          }
+        },
+        "C_ICMP": {
+          "ATTACK": 1800,
+          "NORMAL": 1800,
+          "incident_subtypes": {
+            "icmp_flood": 1800
+          },
+          "pps_by_label": {
+            "max": 9839537,
+            "min": 508,
+            "per_log_bin": [
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "flash_crowd": 300,
+            "icmp_echo": 300,
+            "icmp_flood": 516,
+            "icmp_pmtud": 300,
+            "low_rate_pulsing": 522,
+            "multi_vector": 240,
+            "pool_exhaustion": 522,
+            "shared_nat": 300,
+            "state_churn": 300,
+            "steady_service": 300
+          }
+        },
+        "C_TCP": {
+          "ATTACK": 1800,
+          "NORMAL": 1800,
+          "incident_subtypes": {
+            "tcp_ack_flood": 642,
+            "tcp_rst_flood": 678,
+            "tcp_syn_flood": 480
+          },
+          "pps_by_label": {
+            "max": 9839537,
+            "min": 508,
+            "per_log_bin": [
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "flash_crowd": 264,
+            "low_rate_pulsing": 312,
+            "multi_vector": 240,
+            "pool_exhaustion": 312,
+            "shared_nat": 264,
+            "state_churn": 258,
+            "steady_service": 258,
+            "tcp_ack_flood": 312,
+            "tcp_bulk_10g_profile": 120,
+            "tcp_rst_flood": 312,
+            "tcp_short_high_cps": 384,
+            "tcp_syn_flood": 312,
+            "tcp_syn_retransmit_restart": 252
+          }
+        },
+        "C_UDP": {
+          "ATTACK": 1800,
+          "NORMAL": 1800,
+          "incident_subtypes": {
+            "udp_amplification": 804,
+            "udp_reflection": 996
+          },
+          "pps_by_label": {
+            "max": 9839537,
+            "min": 508,
+            "per_log_bin": [
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180,
+              180
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "flash_crowd": 228,
+            "game_server_busy": 222,
+            "low_rate_pulsing": 402,
+            "multi_vector": 240,
+            "pool_exhaustion": 396,
+            "quic_busy": 228,
+            "quic_initial_retry_migration": 216,
+            "shared_nat": 228,
+            "state_churn": 228,
+            "steady_service": 222,
+            "udp_amplification": 378,
+            "udp_client": 228,
+            "udp_reflection": 384
+          }
+        }
+      },
+      "rates": 1800,
+      "rows": 18000,
+      "sites": 5,
+      "traces": 2680
+    },
+    "validation": {
+      "parents": 150,
+      "per_class": {
+        "C_ARP": {
+          "ATTACK": 900,
+          "NORMAL": 900,
+          "incident_subtypes": {
+            "arp_flood": 432,
+            "arp_spoof": 468
+          },
+          "pps_by_label": {
+            "max": 9529449,
+            "min": 515,
+            "per_log_bin": [
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "arp_failover": 144,
+            "arp_flood": 192,
+            "arp_probe_announcement": 150,
+            "arp_spoof": 186,
+            "flash_crowd": 150,
+            "low_rate_pulsing": 204,
+            "multi_vector": 120,
+            "pool_exhaustion": 198,
+            "shared_nat": 156,
+            "state_churn": 156,
+            "steady_service": 144
+          }
+        },
+        "C_DNS": {
+          "ATTACK": 900,
+          "NORMAL": 900,
+          "incident_subtypes": {
+            "dns_unmatched_flood": 900
+          },
+          "pps_by_label": {
+            "max": 9529449,
+            "min": 515,
+            "per_log_bin": [
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "dns_cache_burst": 126,
+            "dns_resolver_busy": 126,
+            "dns_retransmit_large_truncated": 126,
+            "dns_unmatched_flood": 258,
+            "flash_crowd": 132,
+            "low_rate_pulsing": 264,
+            "multi_vector": 120,
+            "pool_exhaustion": 258,
+            "shared_nat": 132,
+            "state_churn": 126,
+            "steady_service": 132
+          }
+        },
+        "C_ICMP": {
+          "ATTACK": 900,
+          "NORMAL": 900,
+          "incident_subtypes": {
+            "icmp_flood": 900
+          },
+          "pps_by_label": {
+            "max": 9529449,
+            "min": 515,
+            "per_log_bin": [
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "flash_crowd": 150,
+            "icmp_echo": 150,
+            "icmp_flood": 258,
+            "icmp_pmtud": 144,
+            "low_rate_pulsing": 264,
+            "multi_vector": 120,
+            "pool_exhaustion": 258,
+            "shared_nat": 156,
+            "state_churn": 156,
+            "steady_service": 144
+          }
+        },
+        "C_TCP": {
+          "ATTACK": 900,
+          "NORMAL": 900,
+          "incident_subtypes": {
+            "tcp_ack_flood": 354,
+            "tcp_rst_flood": 330,
+            "tcp_syn_flood": 216
+          },
+          "pps_by_label": {
+            "max": 9529449,
+            "min": 515,
+            "per_log_bin": [
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "flash_crowd": 132,
+            "low_rate_pulsing": 156,
+            "multi_vector": 120,
+            "pool_exhaustion": 156,
+            "shared_nat": 132,
+            "state_churn": 126,
+            "steady_service": 132,
+            "tcp_ack_flood": 156,
+            "tcp_bulk_10g_profile": 60,
+            "tcp_rst_flood": 156,
+            "tcp_short_high_cps": 192,
+            "tcp_syn_flood": 156,
+            "tcp_syn_retransmit_restart": 126
+          }
+        },
+        "C_UDP": {
+          "ATTACK": 900,
+          "NORMAL": 900,
+          "incident_subtypes": {
+            "udp_amplification": 450,
+            "udp_reflection": 450
+          },
+          "pps_by_label": {
+            "max": 9529449,
+            "min": 515,
+            "per_log_bin": [
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90,
+              90
+            ]
+          },
+          "rate_label_pearson_r": 0.0,
+          "rate_only_roc_auc": 0.5,
+          "scenarios": {
+            "flash_crowd": 114,
+            "game_server_busy": 114,
+            "low_rate_pulsing": 204,
+            "multi_vector": 120,
+            "pool_exhaustion": 198,
+            "quic_busy": 114,
+            "quic_initial_retry_migration": 108,
+            "shared_nat": 114,
+            "state_churn": 114,
+            "steady_service": 108,
+            "udp_amplification": 186,
+            "udp_client": 114,
+            "udp_reflection": 192
+          }
+        }
+      },
+      "rates": 900,
+      "rows": 9000,
+      "sites": 5,
+      "traces": 1340
+    }
+  },
+  "status": "pass"
+}

@@ -7,6 +7,8 @@
 #include <fcntl.h>
 #include <linux/if_link.h>
 #include <linux/rtnetlink.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,9 +31,9 @@
 
 static struct ctl_svc mock_services[LAPIS_CTL_MAX_SERVICES];
 static struct {
-	struct prefix_block_key key;
+	union { struct prefix_block_key prefix; struct acl_rule multi; } key;
 	__u64 expires;
-} mock_ports[5];
+} mock_ports[8];
 static int fail_update_after = -1;
 static int store_sync_error, cleanup_clobbers_errno;
 int __real_fsync(int fd);
@@ -93,6 +95,8 @@ struct mock_block_row { struct skey key; struct blocked_ent value; };
 static struct mock_block_row mock_blocks[LAPIS_BUNDLE_SLOTS][BLOCK_ROWS], mock_block_stage[BLOCK_ROWS];
 static int have_blocks[LAPIS_BUNDLE_SLOTS], have_proof[LAPIS_BUNDLE_SLOTS];
 static struct lapis_tx_ctrl mock_tx;
+static pthread_mutex_t mock_tx_lock = PTHREAD_MUTEX_INITIALIZER;
+static _Atomic int hold_block_copy, block_copy_entered;
 static struct lapis_abi_meta mock_meta;
 static struct lapis_gen_bundle mock_slots[LAPIS_BUNDLE_SLOTS], mock_inner;
 static struct mode_s mock_modes[LAPIS_BUNDLE_SLOTS * C_N];
@@ -146,13 +150,14 @@ int __wrap_bpf_map_create(enum bpf_map_type type, const char *name, __u32 ks, __
                           __u32 max, const struct bpf_map_create_opts *opts)
 {
 	if (type == BPF_MAP_TYPE_LRU_HASH) {
-		assert(!strcmp(name, "lapis_policy") && !opts);
+		assert(!strcmp(name, "lapis_policy"));
 		if (ks == sizeof(struct skey)) {
-			assert(vs == sizeof(struct blocked_ent) && max == LAPIS_BLOCK_MAX);
+			assert(vs == sizeof(struct blocked_ent) && max == LAPIS_BLOCK_MAX && opts &&
+			       !(opts->map_flags & ~BPF_F_NO_COMMON_LRU));
 			memset(mock_block_stage, 0, sizeof(mock_block_stage));
 			return MOCK_BLOCK_FD;
 		}
-		assert(ks == sizeof(struct proof_bud_key) && vs == sizeof(__u64) && max == LAPIS_PROOF_BUD_MAX);
+		assert(ks == sizeof(struct proof_bud_key) && vs == sizeof(__u64) && max == LAPIS_PROOF_BUD_MAX && !opts);
 		return MOCK_PROOF_FD;
 	}
 	assert(type == BPF_MAP_TYPE_ARRAY && !strcmp(name, "lapis_bundle") &&
@@ -201,12 +206,17 @@ int __wrap_bpf_map_lookup_batch(int fd, void *in, void *out, void *keys, void *v
 	struct mock_block_row *rows = block_rows(fd);
 	*count = 0;
 	if (rows) {
+		if (atomic_load(&hold_block_copy)) {
+			atomic_store(&block_copy_entered, 1);
+			while (atomic_load(&hold_block_copy)) usleep(1000);
+		}
 		for (int i = 0; i < BLOCK_ROWS; i++) {
 			if (!rows[i].value.exp_ns) continue;
 			((struct skey *)keys)[*count] = rows[i].key;
 			((struct blocked_ent *)values)[(*count)++] = rows[i].value;
 		}
-	} else if (fd <= MOCK_PROOF_FD || fd > MOCK_PROOF_FD + LAPIS_BUNDLE_SLOTS) {
+	} else {
+		assert(fd <= MOCK_PROOF_FD || fd > MOCK_PROOF_FD + LAPIS_BUNDLE_SLOTS);
 		size_t key_size;
 		size_t value_size = sizeof(__u64);
 		if (fd == MOCK_MANUAL_FD) {
@@ -215,7 +225,7 @@ int __wrap_bpf_map_lookup_batch(int fd, void *in, void *out, void *keys, void *v
 		} else if (fd == MOCK_V6_FD) {
 			key_size = sizeof(struct v6_block_key);
 		} else {
-			assert(fd == port_blocks_fd || fd == prefix_blocks_fd);
+			assert(fd == port_blocks_fd || fd == prefix_blocks_fd || fd == multi_blocks_fd);
 			key_size = port_key_size(fd);
 		}
 		for (;;) {
@@ -257,6 +267,13 @@ int __wrap_bpf_obj_get_info_by_fd(int fd, void *info, __u32 *len)
 		*(struct bpf_prog_info *)info = (struct bpf_prog_info){.id = MOCK_XDP_ID};
 		return 0;
 	}
+	if (block_rows(fd)) {
+		*(struct bpf_map_info *)info = (struct bpf_map_info){
+			.type = BPF_MAP_TYPE_LRU_HASH, .key_size = sizeof(struct skey),
+			.value_size = sizeof(struct blocked_ent), .max_entries = LAPIS_BLOCK_MAX,
+		};
+		return 0;
+	}
 	assert(fd > MOCK_GEN_FD && fd <= MOCK_GEN_FD + LAPIS_BUNDLE_SLOTS);
 	assert(*len >= sizeof(struct bpf_map_info));
 	*(struct bpf_map_info *)info = (struct bpf_map_info){
@@ -269,7 +286,9 @@ int __wrap_bpf_obj_get_info_by_fd(int fd, void *info, __u32 *len)
 int __wrap_bpf_map_lookup_elem_flags(int fd, const void *key, void *value, __u64 flags)
 {
 	assert(fd == tx_fd && !*(const __u32 *)key && flags == BPF_F_LOCK);
+	pthread_mutex_lock(&mock_tx_lock);
 	*(struct lapis_tx_ctrl *)value = mock_tx;
+	pthread_mutex_unlock(&mock_tx_lock);
 	return 0;
 }
 
@@ -348,12 +367,23 @@ int __wrap_bpf_xdp_query_id(int ifindex, int flags, __u32 *id)
 
 static size_t port_key_size(int fd)
 {
+	if (fd == multi_blocks_fd) return sizeof(struct acl_rule);
 	return fd == prefix_blocks_fd ? sizeof(struct prefix_block_key) : sizeof(struct port_block_key);
+}
+
+static int port_first(int fd)
+{
+	return fd == multi_blocks_fd ? 5 : fd == prefix_blocks_fd ? 2 : 0;
+}
+
+static int port_end(int fd)
+{
+	return fd == multi_blocks_fd ? 8 : fd == prefix_blocks_fd ? 5 : 2;
 }
 
 static int port_slot(int fd, const void *key)
 {
-	for (int i = fd == prefix_blocks_fd ? 2 : 0; i < (fd == prefix_blocks_fd ? 5 : 2); i++)
+	for (int i = port_first(fd); i < port_end(fd); i++)
 		if (mock_ports[i].expires && !memcmp(key, &mock_ports[i].key, port_key_size(fd))) return i;
 	return -1;
 }
@@ -428,7 +458,7 @@ int __wrap_bpf_map_lookup_elem(int fd, const void *key, void *value)
 		*(struct lapis_gen_bundle *)value = mock_slots[fd - MOCK_GEN_FD - 1];
 		return 0;
 	}
-	assert(fd == port_blocks_fd || fd == prefix_blocks_fd);
+	assert(fd == port_blocks_fd || fd == prefix_blocks_fd || fd == multi_blocks_fd);
 	int slot = port_slot(fd, key);
 	if (slot >= 0) {
 		*(__u64 *)value = mock_ports[slot].expires;
@@ -458,11 +488,11 @@ int __wrap_bpf_map_get_next_key(int fd, const void *key, void *next)
 		errno = ENOENT;
 		return -ENOENT;
 	}
-	if (fd == port_blocks_fd || fd == prefix_blocks_fd) {
-		int first = fd == prefix_blocks_fd ? 2 : 0;
+	if (fd == port_blocks_fd || fd == prefix_blocks_fd || fd == multi_blocks_fd) {
+		int first = port_first(fd);
 		int prev = key ? port_slot(fd, key) : -1;
 		int start = prev >= 0 ? prev + 1 : first;
-		for (int i = start; i < (fd == prefix_blocks_fd ? 5 : 2); i++) {
+		for (int i = start; i < port_end(fd); i++) {
 			if (!mock_ports[i].expires) continue;
 			memcpy(next, &mock_ports[i].key, port_key_size(fd));
 			return 0;
@@ -514,7 +544,7 @@ int __wrap_bpf_map_delete_elem(int fd, const void *key)
 		rows[row].value.exp_ns = 0;
 		return 0;
 	}
-	if (fd == port_blocks_fd || fd == prefix_blocks_fd) {
+	if (fd == port_blocks_fd || fd == prefix_blocks_fd || fd == multi_blocks_fd) {
 		int slot = port_slot(fd, key);
 		if (slot >= 0) { mock_ports[slot].expires = 0; return 0; }
 		errno = ENOENT;
@@ -593,10 +623,10 @@ int __wrap_bpf_map_update_elem(int fd, const void *key, const void *value, __u64
 	}
 	if (fd == tx_fd) { assert(flags == BPF_F_LOCK); mock_tx = *(const struct lapis_tx_ctrl *)value; return 0; }
 	if (fd == meta_fd) { mock_meta = *(const struct lapis_abi_meta *)value; return 0; }
-	if (fd == port_blocks_fd || fd == prefix_blocks_fd) {
+	if (fd == port_blocks_fd || fd == prefix_blocks_fd || fd == multi_blocks_fd) {
 		int slot = port_slot(fd, key);
 		if (slot < 0)
-			for (int i = fd == prefix_blocks_fd ? 2 : 0; i < (fd == prefix_blocks_fd ? 5 : 2); i++)
+			for (int i = port_first(fd); i < port_end(fd); i++)
 				if (!mock_ports[i].expires) { slot = i; break; }
 		if (slot < 0) { errno = E2BIG; return -1; }
 		memcpy(&mock_ports[slot].key, key, port_key_size(fd));
@@ -872,8 +902,8 @@ static void history_retention_test(void)
 	for (__u64 rev = 1; rev <= last_imported_rev; rev++) {
 		assert(!history_file(path, sizeof(path), rev));
 		FILE *imported = fopen(path, "wx");
-		assert(imported && fprintf(imported, "version=10\nmode=observe\nwindow_ms=1000\nrevision=%llu\n",
-		                           (unsigned long long)rev) > 0 && !fclose(imported));
+		assert(imported && fprintf(imported, "version=%u\nmode=observe\nwindow_ms=1000\nrevision=%llu\n",
+		                           LAPIS_ABI, (unsigned long long)rev) > 0 && !fclose(imported));
 	}
 	struct rev_meta latest = {};
 	assert(load_history_entries(&latest, 1) == 1 && latest.rev == last_imported_rev);
@@ -1056,6 +1086,19 @@ static void pin_publication_test(const char *object)
 	struct bpf_object *obj = bpf_object__open_file(object, NULL);
 	assert(obj && !libbpf_get_error(obj));
 	assert(lapis_object_profile_matches(obj));
+	struct bpf_map *flow = bpf_object__find_map_by_name(obj, "tcp_flow");
+	assert(flow && bpf_map__map_flags(flow) == BPF_F_NO_COMMON_LRU);
+	unsigned cpus = libbpf_num_possible_cpus();
+	struct bpf_map_info legacy = {.type = BPF_MAP_TYPE_LRU_HASH,
+		.key_size = sizeof(struct hs_key), .value_size = sizeof(struct flow_ent),
+		.max_entries = bpf_map__max_entries(flow)};
+	assert(pinned_map_matches(flow, &legacy));
+	struct bpf_map_info sharded = legacy;
+	sharded.map_flags = BPF_F_NO_COMMON_LRU;
+	sharded.max_entries = (legacy.max_entries + cpus - 1) / cpus * cpus;
+	assert(pinned_map_matches(flow, &sharded));
+	sharded.map_flags |= BPF_F_RDONLY_PROG;
+	assert(!pinned_map_matches(flow, &sharded));
 	char published[sizeof(dir) + sizeof("/maps/abi_meta")];
 	assert(snprintf(published, sizeof(published), "%s/maps/abi_meta", dir) < (int)sizeof(published));
 	fail_pin_after = 2;
@@ -1079,7 +1122,7 @@ static void pin_publication_test(const char *object)
 static int mock_budget_fd(size_t entries)
 {
 	int fd = memfd_create("lapis-test-debt", MFD_CLOEXEC);
-	assert(fd >= 0 && !ftruncate(fd, LAPIS_BUNDLE_SLOTS * entries * sizeof(__u64)));
+	assert(fd >= 0 && !ftruncate(fd, LAPIS_BUNDLE_SLOTS * entries * sizeof(lapis_meter)));
 	return fd;
 }
 
@@ -1116,47 +1159,68 @@ static void probe_tick(void)
 	confirm_probe_poll(fds, count);
 }
 
-static int probe_connect(const struct sockaddr_in *addr)
+static int probe_connect(const struct sockaddr_in *addr, const char *source)
 {
 	int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	assert(fd >= 0 && !connect(fd, (const struct sockaddr *)addr, sizeof(*addr)));
+	struct sockaddr_in local = {.sin_family = AF_INET, .sin_addr.s_addr = ip4(source)};
+	assert(fd >= 0 && !bind(fd, (struct sockaddr *)&local, sizeof(local)) &&
+	       !connect(fd, (const struct sockaddr *)addr, sizeof(*addr)));
 	return fd;
 }
 
 static void tcp_probe_test(void)
 {
+	assert(confirm_probe_configure("0.0.0.0:9876") == -EINVAL);
+	assert(confirm_probe_configure("0.1.2.3:9876") == -EINVAL);
+	assert(confirm_probe_configure("224.0.0.1:9876") == -EINVAL);
+	assert(confirm_probe_configure("255.255.255.255:9876") == -EINVAL);
+	assert(!confirm_probe_enabled() && !confirm_probe_is_loopback());
+	assert(!confirm_probe_configure("192.0.2.10:9876"));
+	assert(confirm_probe_enabled() && !confirm_probe_is_loopback());
 	assert(!confirm_probe_configure("127.0.0.1:0"));
+	assert(confirm_probe_enabled() && confirm_probe_is_loopback());
+	assert(confirm_probe_configure("224.0.0.1:9876") == -EINVAL);
+	assert(confirm_probe_is_loopback()); /* Failed reconfigure must preserve prior state. */
+	assert(confirm_probe_allow("0.0.0.0/0") == -EINVAL);
+	assert(!confirm_probe_allow("127.0.0.0/29"));
 	char reply[160], token[33], previous[33];
 	unsigned port;
 	unsigned long long tx;
 	int verified;
 	struct sockaddr_in addr = {.sin_family = AF_INET, .sin_addr.s_addr = ip4("127.0.0.1")};
-	assert(!confirm_probe_start(77, boot_ns() + 10 * L_NS, 0));
+	/* Loopback endpoint bound to an ingress ifindex cannot accept loopback SYNs. */
+	assert(confirm_probe_start(76, boot_ns() + 10 * L_NS, 1, 0) == -EINVAL);
+	assert(!confirm_probe_active(76) && confirm_probe_format(76, reply, sizeof(reply)) == -ENOENT);
+	assert(!confirm_probe_start(77, boot_ns() + 10 * L_NS, 0, 0));
 	assert(confirm_probe_active(77) && !confirm_probe_verified(77) && !confirm_probe_active(78));
 	assert(!confirm_probe_format(77, reply, sizeof(reply)));
 	assert(sscanf(reply, "OK tx_id=%llu address=127.0.0.1 port=%u token=%32s verified=%d",
 	              &tx, &port, previous, &verified) == 4 && tx == 77 && !verified);
 	addr.sin_port = htons(port);
-	int old = probe_connect(&addr);
+	int old = probe_connect(&addr, "127.0.0.1");
 	probe_tick(); /* Keep a real connection open across transactions. */
-	assert(!confirm_probe_start(78, boot_ns() + 10 * L_NS, 0));
+	assert(!confirm_probe_start(78, boot_ns() + 10 * L_NS, 0, 0));
 	assert(!confirm_probe_format(78, reply, sizeof(reply)));
 	assert(sscanf(reply, "OK tx_id=%llu address=127.0.0.1 port=%u token=%32s verified=%d",
 	              &tx, &port, token, &verified) == 4 && tx == 78 && !verified);
 	assert(strcmp(previous, token) && !confirm_probe_verified(77) && !confirm_probe_verified(78));
 	close(old);
 	addr.sin_port = htons(port);
-	int idle = probe_connect(&addr);
-	int second = probe_connect(&addr);
-	int excess = probe_connect(&addr);
+	int idle[] = {probe_connect(&addr, "127.0.0.2"), probe_connect(&addr, "127.0.0.3"),
+	              probe_connect(&addr, "127.0.0.4"), probe_connect(&addr, "127.0.0.5")};
+	int duplicate = probe_connect(&addr, "127.0.0.2");
+	int denied = probe_connect(&addr, "127.0.0.9");
 	probe_tick();
 	struct pollfd watched[LAPIS_CONFIRM_POLL_MAX];
-	assert(confirm_probe_poll_fds(watched) == 3); /* Two peers and the listener. */
-	close(second);
-	close(excess);
-	probe_tick();
+	assert(confirm_probe_poll_fds(watched) == 5); /* Four distinct peers plus listener. */
+	assert(confirm_probe_timeout_ms(1000) <= 250);
+	char ignored;
+	assert(recv(duplicate, &ignored, 1, MSG_DONTWAIT) == 0);
+	assert(recv(denied, &ignored, 1, MSG_DONTWAIT) == 0);
+	close(duplicate);
+	close(denied);
 	for (int step = 0; step < 3; step++) {
-		int client = probe_connect(&addr);
+		int client = probe_connect(&addr, "127.0.0.1");
 		probe_tick();
 		const char *value = step ? token : previous;
 		assert(send(client, value, 32, MSG_NOSIGNAL) == 32);
@@ -1171,86 +1235,119 @@ static void tcp_probe_test(void)
 		if (step == 2) {
 			char ack[3];
 			assert(recv(client, ack, sizeof(ack), MSG_WAITALL) == sizeof(ack) && !memcmp(ack, "OK\n", sizeof(ack)));
-		} else assert(confirm_probe_poll_fds(watched) == 2); /* Idle peer still open. */
+		}
 		close(client);
 	}
-	close(idle);
+	for (unsigned i = 0; i < sizeof(idle) / sizeof(idle[0]); i++) close(idle[i]);
+	assert(!confirm_probe_start(79, boot_ns() + 10 * L_NS, 0, 0));
+	assert(!confirm_probe_format(79, reply, sizeof(reply)));
+	assert(sscanf(reply, "OK tx_id=%llu address=127.0.0.1 port=%u", &tx, &port) == 2);
+	addr.sin_port = htons(port);
+	int expired = probe_connect(&addr, "127.0.0.2");
+	probe_tick();
+	assert(confirm_probe_poll_fds(watched) == 2);
+	usleep(260000);
+	probe_tick();
+	assert(confirm_probe_poll_fds(watched) == 1); /* Absolute deadline expired. */
+	close(expired);
 	confirm_probe_stop();
-	assert(!confirm_probe_active(78) && !confirm_probe_verified(78) &&
-	       confirm_probe_format(78, reply, sizeof(reply)));
+	assert(!confirm_probe_active(79) && !confirm_probe_verified(79) &&
+	       confirm_probe_format(79, reply, sizeof(reply)));
+}
+
+static int control_fixture_listener(struct sockaddr_un *addr, const char *tag, socklen_t *length)
+{
+	*addr = (struct sockaddr_un){.sun_family = AF_UNIX};
+	int n = snprintf(addr->sun_path + 1, sizeof(addr->sun_path) - 1, "lapis-%s-%ld", tag, (long)getpid());
+	assert(n > 0 && (size_t)n < sizeof(addr->sun_path) - 1);
+	*length = offsetof(struct sockaddr_un, sun_path) + 1 + n;
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	assert(fd >= 0 && !bind(fd, (struct sockaddr *)addr, *length) && !listen(fd, LAPIS_CONTROL_PEERS));
+	return fd;
+}
+
+static int control_fixture_peer(const struct sockaddr_un *addr, socklen_t length)
+{
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	assert(fd >= 0 && !connect(fd, (const struct sockaddr *)addr, length));
+	return fd;
 }
 
 static void control_peer_framing_test(void)
 {
-	if (!geteuid()) return;
-	struct sockaddr_un addr = {.sun_family = AF_UNIX};
-	int len = snprintf(addr.sun_path + 1, sizeof(addr.sun_path) - 1, "lapis-peer-test-%ld", (long)getpid());
-	assert(len > 0 && (size_t)len < sizeof(addr.sun_path) - 1);
-	socklen_t size = offsetof(struct sockaddr_un, sun_path) + 1 + len;
-	ctl_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	assert(ctl_fd >= 0 && !bind(ctl_fd, (struct sockaddr *)&addr, size) && !listen(ctl_fd, 1));
-	int peer = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-	assert(peer >= 0 && !connect(peer, (struct sockaddr *)&addr, size));
+	struct sockaddr_un addr;
+	socklen_t length;
+	ctl_fd = control_fixture_listener(&addr, "peers", &length);
 	webui_uid = geteuid();
-	assert(write(peer, "COM", 3) == 3);
+	int idle[4];
+	for (unsigned i = 0; i < sizeof(idle) / sizeof(idle[0]); i++) {
+		idle[i] = control_fixture_peer(&addr, length);
+		assert(write(idle[i], "COM", 3) == 3);
+	}
 	control_poll();
-	assert(ctl_peer_valid && ctl_peer_uid == geteuid());
-	ctl_peer_valid = 0; /* The daemon clears audit credentials between polls. */
-	g_xdp_attached = 1;
-	assert(write(peer, "MIT 60\n", 7) == 7);
+	int peer = control_fixture_peer(&addr, length);
+	assert(write(peer, "STATUS\n", 7) == 7);
 	control_poll();
-	char response[256] = {};
-	assert(read(peer, response, sizeof(response) - 1) > 0);
-	assert(strstr(response, "configure the TCP confirmation probe"));
-	g_xdp_attached = 0;
-	ctl_close_client();
+	char response[512] = {};
+	assert(recv(peer, response, sizeof(response) - 1, MSG_DONTWAIT) > 0);
+	assert(strstr(response, "OK running=yes") && !ctl_peer_valid);
+	if (geteuid()) {
+		const char *restricted[] = {"@actor=webui DETACH\n", "IMPORT-ML /nonexistent/model.json\n"};
+		for (unsigned i = 0; i < sizeof(restricted) / sizeof(restricted[0]); i++) {
+			assert(write(peer, restricted[i], strlen(restricted[i])) == (ssize_t)strlen(restricted[i]));
+			control_poll();
+			memset(response, 0, sizeof(response));
+			assert(recv(peer, response, sizeof(response) - 1, MSG_DONTWAIT) > 0);
+			assert(!strcmp(response, "ERR root privileges required\n"));
+		}
+		g_xdp_attached = 1;
+		assert(write(idle[0], "MIT 60\n", 7) == 7);
+		control_poll();
+		memset(response, 0, sizeof(response));
+		assert(recv(idle[0], response, sizeof(response) - 1, MSG_DONTWAIT) > 0);
+		assert(strstr(response, "configure the TCP confirmation probe"));
+		g_xdp_attached = 0;
+	}
 	close(peer);
-	close(ctl_fd);
-	ctl_fd = -1;
+	for (unsigned i = 0; i < sizeof(idle) / sizeof(idle[0]); i++) close(idle[i]);
+	control_close();
 	webui_uid = 0;
 }
 
 static void control_stream_test(void)
 {
-	int pair[2];
-	assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair));
-	ctl_client = pair[0];
-	double initial_deadline = mono() + 2.0;
-	ctl_client_deadline = initial_deadline;
-	assert(write(pair[1], "STAT", 4) == 4);
+	struct sockaddr_un addr;
+	socklen_t length;
+	ctl_fd = control_fixture_listener(&addr, "stream", &length);
+	webui_uid = geteuid();
+	int peer = control_fixture_peer(&addr, length);
+	assert(write(peer, "STAT", 4) == 4);
 	control_poll();
-	assert(ctl_used == 4 && ctl_client_deadline == initial_deadline);
+	char response[512] = {};
+	assert(recv(peer, response, sizeof(response) - 1, MSG_DONTWAIT) == -1 && errno == EAGAIN);
 
 	char input[LAPIS_CTL_MAX_LINE];
 	memset(input, ' ', sizeof(input));
 	memcpy(input, "US\n", 3);
 	input[sizeof(input) - 1] = '\n';
-	assert(write(pair[1], input, sizeof(input)) == sizeof(input));
+	assert(write(peer, input, sizeof(input)) == sizeof(input));
 	control_poll();
-	char response[512] = {};
-	assert(recv(pair[1], response, sizeof(response) - 1, MSG_DONTWAIT) > 0);
-	assert(strstr(response, "OK running=yes") && ctl_client == pair[0] &&
-	       ctl_client_deadline > initial_deadline);
-	assert(!strstr(response, "ERR unknown command"));
+	assert(recv(peer, response, sizeof(response) - 1, MSG_DONTWAIT) > 0);
+	assert(strstr(response, "OK running=yes") && !strstr(response, "ERR unknown command"));
 	control_poll();
 	memset(response, 0, sizeof(response));
-	assert(recv(pair[1], response, sizeof(response) - 1, MSG_DONTWAIT) > 0);
-	assert(strstr(response, "ERR unknown command") && !ctl_used);
-	assert(write(pair[1], "STATUS\nSTATUS\n", 14) == 14);
+	assert(recv(peer, response, sizeof(response) - 1, MSG_DONTWAIT) > 0);
+	assert(strstr(response, "ERR unknown command"));
+	assert(write(peer, "STATUS\nSTATUS\n", 14) == 14);
 	control_poll();
-	assert(control_buffered() && ctl_used == 7);
-	assert(recv(pair[1], response, sizeof(response), MSG_DONTWAIT) > 0);
+	assert(control_buffered());
+	assert(recv(peer, response, sizeof(response), MSG_DONTWAIT) > 0);
 	control_poll();
-	assert(!control_buffered() && !ctl_used);
-	assert(recv(pair[1], response, sizeof(response), MSG_DONTWAIT) > 0);
-
-	ctl_client_deadline = mono();
-	assert(write(pair[1], "STATUS\n", 7) == 7);
-	control_expire_client();
-	memset(response, 0, sizeof(response));
-	assert(recv(pair[1], response, sizeof(response) - 1, MSG_DONTWAIT) > 0);
-	assert(!strcmp(response, "ERR idle timeout\n") && ctl_client == -1 && !ctl_peer_valid);
-	close(pair[1]);
+	assert(!control_buffered());
+	assert(recv(peer, response, sizeof(response), MSG_DONTWAIT) > 0);
+	close(peer);
+	control_close();
+	webui_uid = 0;
 }
 
 static void local_scope_event_test(void)
@@ -1280,13 +1377,14 @@ static void local_scope_event_test(void)
 	assert(!local_scope_event_matches(&event.header, &scope));
 }
 
-static void unknown_audit_storage(struct logger_storage storage[3])
+static void unknown_audit_storage(unsigned id, struct logger_storage *storage)
 {
-	memset(storage, 0, sizeof(*storage) * 3);
+	(void)id;
+	memset(storage, 0, sizeof(*storage));
 }
 
-static void audit_worker_maintenance(int reopen) { (void)reopen; }
-static int audit_worker_close(void) { return 0; }
+static void audit_worker_maintenance(unsigned id, int reopen) { (void)id; (void)reopen; }
+static int audit_worker_close(unsigned id) { (void)id; return 0; }
 static int audit_worker_record(unsigned sink, const char *data, size_t len)
 {
 	(void)sink;
@@ -1317,7 +1415,7 @@ static void control_backpressure_test(void)
 	while (send(ctl_client, pending, sizeof(pending), MSG_DONTWAIT) > 0) {}
 	assert(errno == EAGAIN || errno == EWOULDBLOCK);
 	ctl_reply("OK pending\n");
-	assert(ctl_client == -1 && !ctl_used && !ctl_peer_valid);
+	assert(ctl_client == -1 && !ctl_peer_valid);
 	close(pair[1]);
 }
 
@@ -1379,12 +1477,12 @@ static void overload_management_config_test(void)
 	assert(restored.tcp_cps_count == 1 &&
 	       !memcmp(restored.tcp_cps, candidate_cfg->tcp_cps, sizeof(restored.tcp_cps)));
 	FILE *legacy = fopen(path, "w");
-	assert(legacy && fputs("version=10\nmode=observe\nwindow_ms=1000\nrevision=1\n", legacy) >= 0 && !fclose(legacy));
+	assert(legacy && fprintf(legacy, "version=%u\nmode=observe\nwindow_ms=1000\nrevision=1\n", LAPIS_ABI) >= 0 && !fclose(legacy));
 	assert(!load_config_file(path, &restored, services, &rev, NULL, &present));
 	assert(!restored.cpu_overload_pps && !restored.sketch_factor && !restored.mgmt.limit.T_ns && !restored.mgmt.port &&
 	       !restored.tcp_cps_count);
 	legacy = fopen(path, "w");
-	assert(legacy && fputs("version=10\nmode=observe\nwindow_ms=1000\nrevision=1\nmodel_2=6\n", legacy) >= 0 && !fclose(legacy));
+	assert(legacy && fprintf(legacy, "version=%u\nmode=observe\nwindow_ms=1000\nrevision=1\nmodel_2=6\n", LAPIS_ABI) >= 0 && !fclose(legacy));
 	assert((!load_config_file(path, &restored, services, &rev, NULL, &present)) == LAPIS_ENABLE_PROPOSAL);
 	command("SET overload off", "OK candidate changed");
 	command("SET management off", "OK candidate changed");
@@ -1702,7 +1800,7 @@ int main(int argc, char **argv)
 	manual_blocks_fd = MOCK_MANUAL_FD;
 	v6_blocks_fd = MOCK_V6_FD;
 	policy_maps = (struct lapis_policy_maps){
-		.blocks = 20, .proof = 21, .unverified = mock_budget_fd(LAPIS_UNV_BUD),
+		.blocks = 20, .proof = LAPIS_COMPAT_PROOF_MAP ? 21 : -1, .unverified = mock_budget_fd(LAPIS_UNV_BUD),
 		.verified = mock_budget_fd(LAPIS_VER_BUD), .prefix = mock_budget_fd(LAPIS_PFX_BUD),
 		.mode = 18, .budgets = 19, .ncpu = 2,
 	};
@@ -1789,6 +1887,51 @@ int main(int argc, char **argv)
 	command("IMPORT-ML models/models.json", "OK ML weights staged into candidate");
 	command("DISCARD", "OK candidate discarded");
 	command("IMPORT-ML /nonexistent/model.json", "ERR cannot open ML file");
+	{
+		FILE *src = fopen("models/models.json", "rb");
+		assert(src && !fseek(src, 0, SEEK_END));
+		long sz = ftell(src);
+		assert(sz > 0 && !fseek(src, 0, SEEK_SET));
+		char *base = malloc((size_t)sz + 1);
+		assert(base && fread(base, 1, (size_t)sz, src) == (size_t)sz);
+		base[sz] = '\0';
+		fclose(src);
+
+		const struct { const char *field; unsigned index; const char *replacement; } cases[] = {
+			{ "\"weight\"", F_UNVR, "32768" },
+			{ "\"weight\"", F_UNVR, "-32769" },
+			{ "\"bias\"", 0, "16777217" },
+			{ "\"scale\"", F_PPS, "1" },
+			{ "\"weight\"", F_PPSU, "-1" },
+		};
+		for (unsigned ci = 0; ci < sizeof(cases) / sizeof(cases[0]); ci++) {
+			const char *array = strstr(base, cases[ci].field);
+			assert(array && (array = strchr(array, ':')));
+			const char *pos = array + 1;
+			char *end;
+			for (unsigned i = 0; ; i++) {
+				pos += strspn(pos, " \t\r\n[,]");
+				strtol(pos, &end, 10);
+				assert(end != pos);
+				if (i == cases[ci].index) break;
+				pos = end;
+			}
+			size_t old_len = (size_t)(end - pos), new_len = strlen(cases[ci].replacement);
+			size_t prefix = (size_t)(pos - base);
+			char tmp[] = "/tmp/lapis-ml-test.XXXXXX";
+			int fd = mkstemp(tmp);
+			assert(fd >= 0);
+			assert(write(fd, base, prefix) == (ssize_t)prefix);
+			assert(write(fd, cases[ci].replacement, new_len) == (ssize_t)new_len);
+			assert(write(fd, pos + old_len, (size_t)sz - prefix - old_len) == (ssize_t)((size_t)sz - prefix - old_len));
+			close(fd);
+			char cmd[128];
+			snprintf(cmd, sizeof(cmd), "IMPORT-ML %s", tmp);
+			command(cmd, "ERR");
+			unlink(tmp);
+		}
+		free(base);
+	}
 	candidate_generation = 100;
 	command("BLOCK-IPV4 any tcp-udp 192.168.30.9 53 60", "ERR update");
 	ingress_blocks_supported = 1;
@@ -1811,7 +1954,20 @@ int main(int argc, char **argv)
 	command("BLOCK-IPV4 any tcp 192.168.30.0/0 443 60", "ERR");
 	command("BLOCK-IPV4 any tcp 192.168.30.0/0.0.0.255 443 60", "ERR");
 	command("BLOCK-IPV4 any tcp 126.0.0.0/7 443 60", "ERR choose");
+	command("BLOCK-IPV4 203.0.113.0/24 tcp 192.168.30.0/24 444 3600", "OK");
+	struct prefix_block_key gate = {.tuple.proto = PREFIX_BLOCK_GATE_PROTO};
+	__u64 latest, reduced;
+	assert(!__wrap_bpf_map_lookup_elem(prefix_blocks_fd, &gate, &latest));
+	command("UNBLOCK-IPV4 203.0.113.0/24 tcp 192.168.30.0/24 444", "OK");
+	assert(!__wrap_bpf_map_lookup_elem(prefix_blocks_fd, &gate, &reduced) && reduced < latest);
 	command("UNBLOCK-IPV4 203.0.113.0/24 tcp 192.168.30.0/255.255.255.0 443", "OK");
+	assert(__wrap_bpf_map_lookup_elem(prefix_blocks_fd, &gate, &latest) && errno == ENOENT);
+	multi_blocks_fd = 14;
+	command("BLOCK-MULTI 203.0.113.0/24 tcp 192.168.30.0/24 443,445 60", "OK block added");
+	struct acl_rule multi_gate = {.proto = PREFIX_BLOCK_GATE_PROTO};
+	assert(!__wrap_bpf_map_lookup_elem(multi_blocks_fd, &multi_gate, &latest));
+	command("UNBLOCK-MULTI 203.0.113.0/24 tcp 192.168.30.0/24 443,445", "OK block removed");
+	assert(__wrap_bpf_map_lookup_elem(multi_blocks_fd, &multi_gate, &latest) && errno == ENOENT);
 	command("GET blocked", "(none)");
 	command("STAGE 100 SET mode observe|SET missing bad", "ERR unknown command");
 	assert(candidate.flags == running.flags && candidate_generation == 100);
@@ -2050,7 +2206,9 @@ int main(int argc, char **argv)
 	__u64 until = mono_ns() + 5 * L_NS;
 	while (!strcmp(confirmation_writer_state(), "writing") && mono_ns() < until) usleep(1000);
 	__u64 txid = mock_tx.tx_id;
+	pthread_mutex_lock(&mock_tx_lock);
 	mock_tx.tx_id++;
+	pthread_mutex_unlock(&mock_tx_lock);
 	int async_rc;
 	do { async_rc = persist_confirmed_generation(1); if (async_rc == 1) usleep(1000); }
 	while (async_rc == 1 && mono_ns() < until);
@@ -2071,19 +2229,25 @@ int main(int argc, char **argv)
 	assert(!rmdir(failed_snapshot));
 	while (confirm_pending && mono_ns() < until) { (void)sync_pending_trial(); usleep(1000); }
 	assert(!confirm_pending && !access(failed_snapshot, F_OK));
-	assert(!stop_confirmation_writer(2000));
+	command("SET window-ms 3800", "OK candidate changed");
+	command("COMMIT 60", "OK committed-confirmed");
+	previous_meta = mock_meta.active_gen_id;
+	command("CONFIRM", "OK confirmed persistence=pending");
+	assert(mock_meta.active_gen_id == previous_meta && bundle_gen != previous_meta);
+	assert(!stop_confirmation_writer(2000) && mock_meta.active_gen_id == bundle_gen);
+	assert(!sync_pending_trial() && !confirm_pending);
 
 	struct lapis_cfg startup = running;
 	startup.flags |= F_ENFORCE;
 	startup.window_ns = 3500ULL * 1000000;
 	startup.recip_sub = (16ULL << 32) / startup.window_ns;
-	startup.model_sel[C_TCP] = 3;
+	startup.model_sel[C_TCP] = LAPIS_ENABLE_PROPOSAL ? 3 : 0;
 	__u64 before_startup = revision;
 	assert(!commit_startup_override(&startup));
 	assert(revision > before_startup && running_parent_rev == before_startup);
 	assert(mock_meta.active_gen_id == bundle_gen && mock_tx.state == TX_CONFIRMED);
 	assert(running.window_ns == startup.window_ns && (running.flags & F_ENFORCE) &&
-	       mock_slots[mock_tx.cur_slot].cfg.model_sel[C_TCP] == 3);
+	       mock_slots[mock_tx.cur_slot].cfg.model_sel[C_TCP] == startup.model_sel[C_TCP]);
 
 	/* Direct startup can already contain the requested pair. It still needs a
 	 * first-attach transaction with a passive fallback and recoverable intent. */
@@ -2124,8 +2288,8 @@ int main(int argc, char **argv)
 	assert(!history_file(retained_snapshot, sizeof(retained_snapshot), retained_rev));
 	FILE *retained_file = fopen(retained_snapshot, "wx");
 	assert(retained_file);
-	assert(fprintf(retained_file, "version=10\r\nmode=enforce\r\nwindow_ms=1000\r\nrevision=%llu\r\n \tbundle_gen_id \t=0%llu\r\n",
-	               (unsigned long long)retained_rev, (unsigned long long)referenced_gen) > 0);
+	assert(fprintf(retained_file, "version=%u\r\nmode=enforce\r\nwindow_ms=1000\r\nrevision=%llu\r\n \tbundle_gen_id \t=0%llu\r\n",
+	               LAPIS_ABI, (unsigned long long)retained_rev, (unsigned long long)referenced_gen) > 0);
 	assert(!fclose(retained_file));
 	struct lapis_cfg retained_cfg = *running_cfg;
 	struct rev_meta retained_meta;
@@ -2160,7 +2324,14 @@ int main(int argc, char **argv)
 	command("GET running", "commit_preparation=cancelled");
 	assert(!confirm_pending && bundle_gen == async_base && revision == async_rev);
 
+	atomic_store(&hold_block_copy, 1);
 	command("COMMIT 60", "OK preparing-commit");
+	until = mono_ns() + 5 * L_NS;
+	while (!atomic_load(&block_copy_entered) && mono_ns() < until) usleep(1000);
+	assert(atomic_load(&block_copy_entered));
+	command("GET running", "commit_preparation=writing");
+	assert(!confirm_pending && bundle_gen == async_base);
+	atomic_store(&hold_block_copy, 0);
 	until = mono_ns() + 5 * L_NS;
 	while (!confirm_pending && mono_ns() < until) { sync_pending_commit(); usleep(1000); }
 	assert(confirm_pending && bundle_gen != async_base && running_cfg->window_ns == 3800ULL * 1000000);
@@ -2182,7 +2353,9 @@ int main(int argc, char **argv)
 	/* A different kernel transaction invalidates completion. */
 	command("COMMIT 60", "OK preparing-commit");
 	__u64 before_txid = mock_tx.tx_id;
+	pthread_mutex_lock(&mock_tx_lock);
 	mock_tx.tx_id++;
+	pthread_mutex_unlock(&mock_tx_lock);
 	until = mono_ns() + 5 * L_NS;
 	while (commit_preparation_pending() && mono_ns() < until) { sync_pending_commit(); usleep(1000); }
 	assert(!commit_preparation_pending());
@@ -2193,7 +2366,9 @@ int main(int argc, char **argv)
 	/* A changed fallback slot with the same generation IDs is also stale. */
 	command("COMMIT 60", "OK preparing-commit");
 	__u32 before_fallback_slot = mock_tx.fallback_slot;
+	pthread_mutex_lock(&mock_tx_lock);
 	mock_tx.fallback_slot = (before_fallback_slot + 1) % LAPIS_BUNDLE_SLOTS;
+	pthread_mutex_unlock(&mock_tx_lock);
 	until = mono_ns() + 5 * L_NS;
 	while (commit_preparation_pending() && mono_ns() < until) { sync_pending_commit(); usleep(1000); }
 	assert(!commit_preparation_pending());

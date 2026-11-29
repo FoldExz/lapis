@@ -1713,7 +1713,7 @@ static int json_parse_u32_array(const char *arr, const char *end, __u32 *out, in
 }
 #endif
 
-static int json_parse_s16_matrix(const char *arr, const char *end, __s16 *out, int rows, int cols)
+static int json_parse_s16_matrix(const char *arr, const char *end, __s16 *out, int rows, int cols, int wide)
 {
 	const char *arr_end = json_span_end(arr, end);
 	if (!arr_end) return -1;
@@ -1725,7 +1725,7 @@ static int json_parse_s16_matrix(const char *arr, const char *end, __s16 *out, i
 		for (int c = 0; c < cols; c++) {
 			if (json_next_elem(&row_p, row_end, c == 0) != 1) return -1;
 			long long v = 0;
-			if (json_parse_i64(&row_p, row_end, &v) || v < INT16_MIN || v > INT16_MAX) return -1;
+			if (json_parse_i64(&row_p, row_end, &v) || !cfg_ml_weight_valid(v, wide)) return -1;
 			out[r * cols + c] = (__s16)v;
 		}
 		if (json_next_elem(&row_p, row_end, 0) != 0) return -1;
@@ -1790,7 +1790,7 @@ static int parse_ml_bank_json(const char *buf, size_t len, struct lapis_ml_bank 
 				    json_parse_s32_array(bp, mlp_end, mc->mlp.bias, ML_HIDDEN) ||
 				    json_parse_s32_array(op, mlp_end, mc->mlp.output, ML_HIDDEN) ||
 				    json_parse_i64(&ip, mlp_end, &ic) || ic < INT32_MIN || ic > INT32_MAX ||
-				    json_parse_s16_matrix(wp, mlp_end, &mc->mlp.weight[0][0], ML_HIDDEN, ML_INPUTS))
+				    json_parse_s16_matrix(wp, mlp_end, &mc->mlp.weight[0][0], ML_HIDDEN, ML_INPUTS, mc->dt.reserved & ML_E13_P2))
 					return -1;
 				mc->mlp.intercept = (__s32)ic;
 			}
@@ -1850,8 +1850,8 @@ static int parse_ml_bank_json(const char *buf, size_t len, struct lapis_ml_bank 
 			    json_parse_u32_array(sp, mlp_end, bank->prop_mlp.scale, ML_PROP_INPUTS) ||
 			    json_parse_s32_array(bp, mlp_end, bank->prop_mlp.bias, ML_PROP_HIDDEN) ||
 			    json_parse_s32_array(ip, mlp_end, bank->prop_mlp.intercept, ML_PROP_CLASSES) ||
-			    json_parse_s16_matrix(wp, mlp_end, &bank->prop_mlp.weight[0][0], ML_PROP_HIDDEN, ML_PROP_INPUTS) ||
-			    json_parse_s16_matrix(op, mlp_end, &bank->prop_mlp.output[0][0], ML_PROP_CLASSES, ML_PROP_HIDDEN))
+			    json_parse_s16_matrix(wp, mlp_end, &bank->prop_mlp.weight[0][0], ML_PROP_HIDDEN, ML_PROP_INPUTS, bank->prop_dt.reserved & ML_PROP_P2) ||
+			    json_parse_s16_matrix(op, mlp_end, &bank->prop_mlp.output[0][0], ML_PROP_CLASSES, ML_PROP_HIDDEN, 1))
 				return -1;
 		}
 		parsed_any = 1;
@@ -2072,7 +2072,7 @@ int generation_status(struct lapis_tx_ctrl *tx)
 
 struct retained_bundle {
 	struct retained_bundle *next;
-	int fd;
+	int fd, blocks;
 };
 
 static struct retained_bundle *retained;
@@ -2091,29 +2091,56 @@ void release_retained_bundles(int shutdown)
 	while (retained) {
 		struct retained_bundle *entry = retained;
 		retained = entry->next;
-		close(entry->fd);
+		if (entry->fd >= 0) close(entry->fd);
+		if (entry->blocks >= 0) close(entry->blocks);
 		free(entry);
 	}
 }
 
-static int retain_slot(__u32 slot)
+static int collect_retired_slot(int outer, int block_outer, __u32 slot, int attached,
+                                struct retained_bundle **result)
 {
-	int fd = lapis_slot_open(bundle_fd, slot);
-	if (fd == -ENOENT || (fd < 0 && errno == ENOENT)) return 0;
-	if (fd < 0) return -1;
+	int fd = lapis_slot_open(outer, slot);
+	if (fd < 0 && fd != -ENOENT && errno != ENOENT) return -1;
+	int blocks = lapis_slot_open(block_outer, slot);
+	if (blocks < 0 && blocks != -ENOENT && errno != ENOENT) {
+		if (fd >= 0) close(fd);
+		return -1;
+	}
+	if (fd < 0 && blocks < 0) return 0;
 	/* The route already excludes this slot. Wait out readers that may still
 	 * have its old bank indices before reseeding the slot's shared arrays. */
-	if (g_xdp_attached && syscall(SYS_membarrier, MEMBARRIER_CMD_GLOBAL, 0, 0)) {
+	if (attached && syscall(SYS_membarrier, MEMBARRIER_CMD_GLOBAL, 0, 0)) {
 		int error = errno;
-		close(fd);
+		if (fd >= 0) close(fd);
+		if (blocks >= 0) close(blocks);
 		errno = error;
 		return -1;
 	}
 	struct retained_bundle *entry = malloc(sizeof(*entry));
-	if (!entry) { close(fd); return -1; }
-	*entry = (struct retained_bundle){.fd = fd, .next = retained};
-	retained = entry;
+	if (!entry) {
+		if (fd >= 0) close(fd);
+		if (blocks >= 0) close(blocks);
+		return -1;
+	}
+	*entry = (struct retained_bundle){.fd = fd, .blocks = blocks};
+	*result = entry;
 	return 0;
+}
+
+static void keep_retired_slot(struct retained_bundle *entry)
+{
+	if (!entry) return;
+	entry->next = retained;
+	retained = entry;
+}
+
+static int retain_slot(__u32 slot)
+{
+	struct retained_bundle *entry = NULL;
+	int rc = collect_retired_slot(bundle_fd, policy_maps.blocks, slot, g_xdp_attached, &entry);
+	keep_retired_slot(entry);
+	return rc;
 }
 
 static struct rev_meta running_meta(void)
@@ -2152,8 +2179,8 @@ int stage_generation(const struct lapis_cfg *cfg, const struct ctl_svc *services
 	return stage_generation_policy(cfg, services, meta, model_gen, req, 0);
 }
 
-/* The main loop owns this payload until pthread_create, and regains ownership
- * only after join. No worker operation accesses BPF or mutable daemon state. */
+/* The main loop owns this payload until pthread_create and regains it after
+ * join. The worker uses captured map FDs and writes only the excluded slot. */
 static struct {
 	int active;
 	pthread_t thread;
@@ -2166,7 +2193,38 @@ static struct {
 	__u64 model_gen;
 	int has_staged_ml;
 	struct lapis_ml_bank staged_ml;
+	struct lapis_policy_maps maps;
+	struct retained_bundle *retired;
+	int outer, control, attached, stage_error;
+	__u32 slot;
 } commit_writer;
+
+static int commit_route_matches(const struct lapis_tx_ctrl *tx)
+{
+	const struct lapis_tx_ctrl *base = &commit_writer.tx;
+	return tx->state != TX_PENDING && tx->state == base->state && tx->tx_id == base->tx_id &&
+	       tx->active_gen_id == base->active_gen_id && tx->fallback_gen_id == base->fallback_gen_id &&
+	       tx->cur_slot == base->cur_slot && tx->fallback_slot == base->fallback_slot &&
+	       tx->retired_slot == base->retired_slot && tx->route == base->route;
+}
+
+static int stage_commit_slot(void)
+{
+	struct lapis_tx_ctrl tx;
+	if (lapis_tx_read(commit_writer.control, &tx) || !commit_route_matches(&tx))
+		return ESTALE;
+	__u32 slot = lapis_staging_slot(&tx);
+	if (slot >= LAPIS_BUNDLE_SLOTS) return EPROTO;
+	if (collect_retired_slot(commit_writer.outer, commit_writer.maps.blocks, slot,
+	                         commit_writer.attached, &commit_writer.retired))
+		return errno ? errno : EIO;
+	int rc = lapis_stage_generation(commit_writer.outer, &commit_writer.maps, lapis_active_slot(&tx),
+	                                slot, &commit_writer.bundle);
+	if (rc) return rc < -1 ? -rc : errno ? errno : EIO;
+	commit_writer.slot = slot;
+	return 0;
+}
+
 
 static void *write_commit_journal(void *unused)
 {
@@ -2209,6 +2267,7 @@ static void *write_commit_journal(void *unused)
 	int error = rc ? (errno ? errno : EIO) : 0;
 	atomic_store(&persistence_errno, error);
 	atomic_store(&commit_writer.error, error);
+	if (!error) commit_writer.stage_error = stage_commit_slot();
 	atomic_store_explicit(&commit_writer.done, 1, memory_order_release);
 	return NULL;
 }
@@ -2227,6 +2286,11 @@ int begin_commit_generation(const struct rev_meta *meta)
 	commit_writer.old_meta = running_meta();
 	commit_writer.model_gen = candidate_model_gen;
 	commit_writer.has_staged_ml = g_has_staged_ml;
+	commit_writer.maps = policy_maps;
+	commit_writer.outer = bundle_fd;
+	commit_writer.control = tx_fd;
+	commit_writer.attached = g_xdp_attached;
+	commit_writer.stage_error = 0;
 	if (g_has_staged_ml) commit_writer.staged_ml = g_staged_ml;
 	atomic_store(&commit_writer.done, 0);
 	atomic_store(&commit_writer.error, 0);
@@ -2244,6 +2308,8 @@ int poll_commit_generation(void)
 	if (rc == EBUSY) return 1;
 	if (rc) { errno = rc; return -1; }
 	commit_writer.active = 0;
+	keep_retired_slot(commit_writer.retired);
+	commit_writer.retired = NULL;
 	if (atomic_load(&commit_writer.error)) { errno = atomic_load(&commit_writer.error); return -1; }
 	return 0;
 }
@@ -2252,21 +2318,15 @@ int publish_commit_generation(struct rev_meta *meta, struct lapis_admin_tx *req)
 {
 	if (commit_writer.active || !atomic_load_explicit(&commit_writer.done, memory_order_acquire) ||
 	    atomic_load(&commit_writer.error)) { errno = EBUSY; return -1; }
+	if (commit_writer.stage_error) { errno = commit_writer.stage_error; return -1; }
 	struct lapis_tx_ctrl tx;
-	if (generation_status(&tx) || tx.state == TX_PENDING ||
-	    tx.state != commit_writer.tx.state || tx.tx_id != commit_writer.tx.tx_id ||
-	    tx.active_gen_id != commit_writer.tx.active_gen_id ||
-	    tx.fallback_gen_id != commit_writer.tx.fallback_gen_id ||
-	    tx.cur_slot != commit_writer.tx.cur_slot || tx.fallback_slot != commit_writer.tx.fallback_slot ||
-	    tx.retired_slot != commit_writer.tx.retired_slot || tx.route != commit_writer.tx.route) {
+	if (generation_status(&tx) || !commit_route_matches(&tx) ||
+	    commit_writer.slot != lapis_staging_slot(&tx)) {
 		errno = ESTALE; return -1;
 	}
-	__u32 slot = lapis_staging_slot(&tx);
-	if (slot >= LAPIS_BUNDLE_SLOTS || retain_slot(slot) ||
-	    lapis_stage_generation(bundle_fd, &policy_maps, lapis_active_slot(&tx), slot, &commit_writer.bundle)) return -1;
 	*meta = commit_writer.meta;
 	__u64 gen = meta->bundle_gen;
-	*req = (struct lapis_admin_tx){.tx_id = gen, .gen_id = gen, .slot = slot};
+	*req = (struct lapis_admin_tx){.tx_id = gen, .gen_id = gen, .slot = commit_writer.slot};
 	return 0;
 }
 
@@ -2276,7 +2336,12 @@ int stop_commit_writer(unsigned timeout_ms)
 	__u64 deadline = mono_ns() + (__u64)timeout_ms * 1000000;
 	do {
 		int rc = pthread_tryjoin_np(commit_writer.thread, NULL);
-		if (!rc) { commit_writer.active = 0; return 0; }
+		if (!rc) {
+			commit_writer.active = 0;
+			keep_retired_slot(commit_writer.retired);
+			commit_writer.retired = NULL;
+			return 0;
+		}
 		if (rc != EBUSY) { errno = rc; return -1; }
 		struct timespec delay = {.tv_nsec = 1000000};
 		nanosleep(&delay, NULL);
@@ -2352,6 +2417,21 @@ unsigned long long confirmation_writer_age_ms(void)
 	       (mono_ns() - confirmation_writer.started_ns) / 1000000ULL : 0;
 }
 
+static int finish_confirmation_writer(void)
+{
+	struct lapis_tx_ctrl tx;
+	__u64 expected = confirmation_writer.meta.bundle_gen;
+	if (expected != bundle_gen || generation_status(&tx) || tx.state != TX_CONFIRMED ||
+	    tx.active_gen_id != expected || tx.tx_id != expected) { errno = ESTALE; return -1; }
+	struct lapis_abi_meta abi;
+	__u32 zero = 0;
+	if (bpf_map_lookup_elem(meta_fd, &zero, &abi)) return -1;
+	abi.active_gen_id = expected;
+	if (bpf_map_update_elem(meta_fd, &zero, &abi, BPF_ANY)) return -1;
+	confirmation_writer.files_ready = 0;
+	return 0;
+}
+
 int persist_confirmed_generation(int snapshot)
 {
 	if (!confirmation_writer.enabled) {
@@ -2372,17 +2452,7 @@ int persist_confirmed_generation(int snapshot)
 		confirmation_writer.files_ready = 1;
 	}
 	if (confirmation_writer.files_ready) {
-		struct lapis_tx_ctrl tx;
-		__u64 expected = confirmation_writer.meta.bundle_gen;
-		if (expected != bundle_gen || generation_status(&tx) || tx.state != TX_CONFIRMED ||
-		    tx.active_gen_id != expected || tx.tx_id != expected) { errno = ESTALE; return -1; }
-		struct lapis_abi_meta abi;
-		__u32 zero = 0;
-		if (bpf_map_lookup_elem(meta_fd, &zero, &abi)) return -1;
-		abi.active_gen_id = expected;
-		if (bpf_map_update_elem(meta_fd, &zero, &abi, BPF_ANY)) return -1;
-		confirmation_writer.files_ready = 0;
-		return 0;
+		return finish_confirmation_writer();
 	}
 	if (atomic_load(&confirmation_writer.error) && mono_ns() < confirmation_writer.retry_after_ns) {
 		errno = atomic_load(&confirmation_writer.error);
@@ -2410,19 +2480,19 @@ int stop_confirmation_writer(unsigned timeout_ms)
 {
 	if (!confirmation_writer.active) {
 		confirmation_writer.enabled = 0;
-		if (atomic_load(&confirmation_writer.error) || confirmation_writer.files_ready) {
-			errno = atomic_load(&confirmation_writer.error) ? atomic_load(&confirmation_writer.error) : EINPROGRESS;
-			return -1;
-		}
-		return 0;
+		int error = atomic_load(&confirmation_writer.error);
+		if (error) { errno = error; return -1; }
+		return confirmation_writer.files_ready ? finish_confirmation_writer() : 0;
 	}
 	__u64 deadline = mono_ns() + (__u64)timeout_ms * 1000000;
 	while (mono_ns() < deadline) {
 		int rc = pthread_tryjoin_np(confirmation_writer.thread, NULL);
 		if (!rc) {
 			confirmation_writer.active = confirmation_writer.enabled = 0;
-			if (atomic_load(&confirmation_writer.error)) { errno = atomic_load(&confirmation_writer.error); return -1; }
-			return 0;
+			int error = atomic_load(&confirmation_writer.error);
+			if (error) { errno = error; return -1; }
+			confirmation_writer.files_ready = 1;
+			return finish_confirmation_writer();
 		}
 		if (rc != EBUSY) { errno = rc; return -1; }
 		struct timespec delay = {.tv_nsec = 1000000};
@@ -2467,9 +2537,11 @@ int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 	int blocks = lapis_slot_open(policy_maps.blocks, slot);
 	if (blocks < 0) return -1;
 	close(blocks);
+#if LAPIS_COMPAT_PROOF_MAP
 	int proof = lapis_slot_open(policy_maps.proof, slot);
 	if (proof < 0) return -1;
 	close(proof);
+#endif
 	__u32 desired_mode = cfg->flags & F_ENFORCE;
 	*cfg = b.cfg;
 	if (cfg->service_count > LAPIS_MAX_SERVICES) return -1;

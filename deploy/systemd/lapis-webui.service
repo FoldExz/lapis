@@ -11,7 +11,7 @@ Type=simple
 User=lapis-webui
 Group=lapis-webui
 LoadCredential=admin:/etc/lapis/admin.json
-ExecStart=/usr/bin/python3 /usr/local/share/lapis/lapis_webui.py --bind 127.0.0.1:8080 --socket /run/lapis/lapisd.sock --secure-cookie --trust-tailscale-serve --auth-file %d/admin
+ExecStart=/usr/bin/python3 /usr/local/share/lapis/lapis_webui.py --bind 127.0.0.1:8080 --socket /run/lapis/lapisd.sock --secure-cookie --auth-file %d/admin
 
 Restart=on-failure
 RestartSec=10
@@ -21,8 +21,8 @@ StandardError=journal
 
 # Resource isolation (Linux cgroups v2): guarantee WebUI can never starve
 # lapis_run or XDP softirqs under attack or memory pressure.
-MemoryHigh=48M
-MemoryMax=64M
+MemoryHigh=144M
+MemoryMax=192M
 CPUQuota=15%
 Nice=15
 CPUSchedulingPolicy=batch

@@ -1,0 +1,4071 @@
+{
+  "elapsed_sec": 45.09,
+  "calibration_thresholds_mono_gbdt": {
+    "C_ARP": {
+      "tau_sus_q10": -1024,
+      "tau_atk_q10": 5244,
+      "cusum_indiff_q10": 0,
+      "cusum_sus": 1536,
+      "cusum_atk": 6400,
+      "n_trees": 32
+    },
+    "C_ICMP": {
+      "tau_sus_q10": -1024,
+      "tau_atk_q10": 256,
+      "cusum_indiff_q10": 0,
+      "cusum_sus": 1536,
+      "cusum_atk": 3072,
+      "n_trees": 32
+    },
+    "C_TCP": {
+      "tau_sus_q10": -1024,
+      "tau_atk_q10": 256,
+      "cusum_indiff_q10": 0,
+      "cusum_sus": 1536,
+      "cusum_atk": 3072,
+      "n_trees": 32
+    },
+    "C_UDP": {
+      "tau_sus_q10": -1024,
+      "tau_atk_q10": 256,
+      "cusum_indiff_q10": 0,
+      "cusum_sus": 1536,
+      "cusum_atk": 3072,
+      "n_trees": 32
+    },
+    "C_DNS": {
+      "tau_sus_q10": -1024,
+      "tau_atk_q10": 256,
+      "cusum_indiff_q10": 0,
+      "cusum_sus": 1536,
+      "cusum_atk": 3072,
+      "n_trees": 32
+    }
+  },
+  "holdout": {
+    "LAPIS-R": {
+      "ben_windows": 19600,
+      "ben_atk_fp_windows": 7841,
+      "fpr_atk_win_pct": 40.005102040816325,
+      "fpr_atk_wilson95_ucb_pct": 40.6928679526194,
+      "fpr_sus_win_pct": 38.566326530612244,
+      "ben_episodes": 980,
+      "ben_atk_fp_episodes": 394,
+      "atk_windows": 12240,
+      "recall_atk_win_pct": 69.17483660130719,
+      "recall_sus_win_pct": 100.0,
+      "atk_episodes": 1020,
+      "atk_ep_recall_pct": 70.58823529411765,
+      "atk_ep_sus_recall_pct": 100.0,
+      "mean_ttm_win": 0.24,
+      "flaps_per_atk_ep": 0.035,
+      "by_ben_stratum": {
+        "cgnat_shared_nat": {
+          "n_w": 2800,
+          "atk_fp": 1125,
+          "fpr_pct": 40.1786,
+          "sus_fp": 1675,
+          "ep_fp": 57,
+          "n_ep": 140
+        },
+        "dns_resolver_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "flash_crowd": {
+          "n_w": 4200,
+          "atk_fp": 1400,
+          "fpr_pct": 33.3333,
+          "sus_fp": 1400,
+          "ep_fp": 70,
+          "n_ep": 210
+        },
+        "quic_http3_busy": {
+          "n_w": 1400,
+          "atk_fp": 1128,
+          "fpr_pct": 80.5714,
+          "sus_fp": 272,
+          "ep_fp": 57,
+          "n_ep": 70
+        },
+        "state_churn_and_failover": {
+          "n_w": 7000,
+          "atk_fp": 4188,
+          "fpr_pct": 59.8286,
+          "sus_fp": 1412,
+          "ep_fp": 210,
+          "n_ep": 350
+        },
+        "tcp_bulk_10g": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 1400,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "tcp_short_api_cps": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 1400,
+          "ep_fp": 0,
+          "n_ep": 70
+        }
+      },
+      "by_atk_type": {
+        "arp_spoof_and_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "dns_unmatched_amp": {
+          "n_w": 540,
+          "rec_atk_pct": 97.59,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 97.78,
+          "flaps_ep": 0.02
+        },
+        "icmp_echo_and_err_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "low_and_slow_ramp": {
+          "n_w": 2520,
+          "rec_atk_pct": 44.72,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 49.05,
+          "flaps_ep": 0.06
+        },
+        "multi_dport_rt1": {
+          "n_w": 900,
+          "rec_atk_pct": 53.78,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 54.67,
+          "flaps_ep": 0.07
+        },
+        "multi_vector_simultaneous": {
+          "n_w": 1260,
+          "rec_atk_pct": 95.16,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 95.24,
+          "flaps_ep": 0.01
+        },
+        "pulsing_rt3": {
+          "n_w": 2520,
+          "rec_atk_pct": 72.94,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 74.76,
+          "flaps_ep": 0.06
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 900,
+          "rec_atk_pct": 0.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 0.0,
+          "flaps_ep": 0.0
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 80.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 81.33,
+          "flaps_ep": 0.04
+        },
+        "tcp_syn_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 85.33,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 85.33,
+          "flaps_ep": 0.0
+        },
+        "udp_amp_reflection": {
+          "n_w": 720,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "verified_echo_flood": {
+          "n_w": 720,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 3920,
+          "fpr_pct": 42.8571,
+          "atk_w": 2448,
+          "rec_atk_pct": 69.57
+        },
+        "50k-500k": {
+          "ben_w": 3920,
+          "fpr_pct": 42.8571,
+          "atk_w": 2448,
+          "rec_atk_pct": 68.79
+        },
+        "5M+": {
+          "ben_w": 3920,
+          "fpr_pct": 42.8571,
+          "atk_w": 2448,
+          "rec_atk_pct": 66.99
+        },
+        "5k-50k": {
+          "ben_w": 3920,
+          "fpr_pct": 42.8571,
+          "atk_w": 2448,
+          "rec_atk_pct": 71.69
+        },
+        "<5k": {
+          "ben_w": 3920,
+          "fpr_pct": 28.5969,
+          "atk_w": 2448,
+          "rec_atk_pct": 68.83
+        }
+      }
+    },
+    "Plain-DT": {
+      "ben_windows": 19600,
+      "ben_atk_fp_windows": 0,
+      "fpr_atk_win_pct": 0.0,
+      "fpr_atk_wilson95_ucb_pct": 0.019596159152806047,
+      "fpr_sus_win_pct": 0.0,
+      "ben_episodes": 980,
+      "ben_atk_fp_episodes": 0,
+      "atk_windows": 12240,
+      "recall_atk_win_pct": 95.45751633986929,
+      "recall_sus_win_pct": 99.79575163398692,
+      "atk_episodes": 1020,
+      "atk_ep_recall_pct": 99.50980392156863,
+      "atk_ep_sus_recall_pct": 99.80392156862744,
+      "mean_ttm_win": 0.489,
+      "flaps_per_atk_ep": 0.43,
+      "by_ben_stratum": {
+        "cgnat_shared_nat": {
+          "n_w": 2800,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 140
+        },
+        "dns_resolver_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "flash_crowd": {
+          "n_w": 4200,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 210
+        },
+        "quic_http3_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "state_churn_and_failover": {
+          "n_w": 7000,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 350
+        },
+        "tcp_bulk_10g": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "tcp_short_api_cps": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        }
+      },
+      "by_atk_type": {
+        "arp_spoof_and_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "dns_unmatched_amp": {
+          "n_w": 540,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "icmp_echo_and_err_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "low_and_slow_ramp": {
+          "n_w": 2520,
+          "rec_atk_pct": 91.75,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.99
+        },
+        "multi_dport_rt1": {
+          "n_w": 900,
+          "rec_atk_pct": 98.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.23
+        },
+        "multi_vector_simultaneous": {
+          "n_w": 1260,
+          "rec_atk_pct": 98.89,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.13
+        },
+        "pulsing_rt3": {
+          "n_w": 2520,
+          "rec_atk_pct": 96.43,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.21
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 900,
+          "rec_atk_pct": 91.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 99.33,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.08
+        },
+        "tcp_syn_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 99.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "udp_amp_reflection": {
+          "n_w": 720,
+          "rec_atk_pct": 99.31,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.08
+        },
+        "verified_echo_flood": {
+          "n_w": 720,
+          "rec_atk_pct": 82.92,
+          "rec_sus_pct": 96.53,
+          "ep_rec_pct": 91.67,
+          "flaps_ep": 0.93
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 94.44
+        },
+        "50k-500k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 95.63
+        },
+        "5M+": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 95.38
+        },
+        "5k-50k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 95.83
+        },
+        "<5k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 96.0
+        }
+      }
+    },
+    "Plain-RF": {
+      "ben_windows": 19600,
+      "ben_atk_fp_windows": 0,
+      "fpr_atk_win_pct": 0.0,
+      "fpr_atk_wilson95_ucb_pct": 0.019596159152806047,
+      "fpr_sus_win_pct": 0.0,
+      "ben_episodes": 980,
+      "ben_atk_fp_episodes": 0,
+      "atk_windows": 12240,
+      "recall_atk_win_pct": 95.45751633986929,
+      "recall_sus_win_pct": 99.79575163398692,
+      "atk_episodes": 1020,
+      "atk_ep_recall_pct": 99.50980392156863,
+      "atk_ep_sus_recall_pct": 99.80392156862744,
+      "mean_ttm_win": 0.489,
+      "flaps_per_atk_ep": 0.43,
+      "by_ben_stratum": {
+        "cgnat_shared_nat": {
+          "n_w": 2800,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 140
+        },
+        "dns_resolver_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "flash_crowd": {
+          "n_w": 4200,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 210
+        },
+        "quic_http3_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "state_churn_and_failover": {
+          "n_w": 7000,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 350
+        },
+        "tcp_bulk_10g": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "tcp_short_api_cps": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        }
+      },
+      "by_atk_type": {
+        "arp_spoof_and_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "dns_unmatched_amp": {
+          "n_w": 540,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "icmp_echo_and_err_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "low_and_slow_ramp": {
+          "n_w": 2520,
+          "rec_atk_pct": 91.75,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.99
+        },
+        "multi_dport_rt1": {
+          "n_w": 900,
+          "rec_atk_pct": 98.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.23
+        },
+        "multi_vector_simultaneous": {
+          "n_w": 1260,
+          "rec_atk_pct": 98.89,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.13
+        },
+        "pulsing_rt3": {
+          "n_w": 2520,
+          "rec_atk_pct": 96.43,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.21
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 900,
+          "rec_atk_pct": 91.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 99.33,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.08
+        },
+        "tcp_syn_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 99.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "udp_amp_reflection": {
+          "n_w": 720,
+          "rec_atk_pct": 99.31,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.08
+        },
+        "verified_echo_flood": {
+          "n_w": 720,
+          "rec_atk_pct": 82.92,
+          "rec_sus_pct": 96.53,
+          "ep_rec_pct": 91.67,
+          "flaps_ep": 0.93
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 94.44
+        },
+        "50k-500k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 95.63
+        },
+        "5M+": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 95.38
+        },
+        "5k-50k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 95.83
+        },
+        "<5k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 96.0
+        }
+      }
+    },
+    "Plain-MLP": {
+      "ben_windows": 19600,
+      "ben_atk_fp_windows": 0,
+      "fpr_atk_win_pct": 0.0,
+      "fpr_atk_wilson95_ucb_pct": 0.019596159152806047,
+      "fpr_sus_win_pct": 0.0,
+      "ben_episodes": 980,
+      "ben_atk_fp_episodes": 0,
+      "atk_windows": 12240,
+      "recall_atk_win_pct": 76.62581699346406,
+      "recall_sus_win_pct": 83.43954248366013,
+      "atk_episodes": 1020,
+      "atk_ep_recall_pct": 82.54901960784314,
+      "atk_ep_sus_recall_pct": 85.68627450980392,
+      "mean_ttm_win": 0.861,
+      "flaps_per_atk_ep": 0.282,
+      "by_ben_stratum": {
+        "cgnat_shared_nat": {
+          "n_w": 2800,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 140
+        },
+        "dns_resolver_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "flash_crowd": {
+          "n_w": 4200,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 210
+        },
+        "quic_http3_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "state_churn_and_failover": {
+          "n_w": 7000,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 350
+        },
+        "tcp_bulk_10g": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "tcp_short_api_cps": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        }
+      },
+      "by_atk_type": {
+        "arp_spoof_and_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "dns_unmatched_amp": {
+          "n_w": 540,
+          "rec_atk_pct": 99.26,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "icmp_echo_and_err_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 93.33,
+          "rec_sus_pct": 93.33,
+          "ep_rec_pct": 93.33,
+          "flaps_ep": 0.0
+        },
+        "low_and_slow_ramp": {
+          "n_w": 2520,
+          "rec_atk_pct": 47.38,
+          "rec_sus_pct": 61.94,
+          "ep_rec_pct": 65.71,
+          "flaps_ep": 0.68
+        },
+        "multi_dport_rt1": {
+          "n_w": 900,
+          "rec_atk_pct": 95.56,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 97.33,
+          "flaps_ep": 0.2
+        },
+        "multi_vector_simultaneous": {
+          "n_w": 1260,
+          "rec_atk_pct": 91.67,
+          "rec_sus_pct": 92.06,
+          "ep_rec_pct": 92.38,
+          "flaps_ep": 0.06
+        },
+        "pulsing_rt3": {
+          "n_w": 2520,
+          "rec_atk_pct": 95.87,
+          "rec_sus_pct": 98.41,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.21
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 900,
+          "rec_atk_pct": 45.11,
+          "rec_sus_pct": 82.78,
+          "ep_rec_pct": 57.33,
+          "flaps_ep": 0.79
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 99.33,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.08
+        },
+        "tcp_syn_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 99.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "udp_amp_reflection": {
+          "n_w": 720,
+          "rec_atk_pct": 94.31,
+          "rec_sus_pct": 94.31,
+          "ep_rec_pct": 95.0,
+          "flaps_ep": 0.03
+        },
+        "verified_echo_flood": {
+          "n_w": 720,
+          "rec_atk_pct": 0.0,
+          "rec_sus_pct": 0.0,
+          "ep_rec_pct": 0.0,
+          "flaps_ep": 0.0
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 77.45
+        },
+        "50k-500k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 77.86
+        },
+        "5M+": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 78.39
+        },
+        "5k-50k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 75.49
+        },
+        "<5k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 73.94
+        }
+      }
+    },
+    "Mono-GBDT": {
+      "ben_windows": 19600,
+      "ben_atk_fp_windows": 0,
+      "fpr_atk_win_pct": 0.0,
+      "fpr_atk_wilson95_ucb_pct": 0.019596159152806047,
+      "fpr_sus_win_pct": 0.10204081632653061,
+      "ben_episodes": 980,
+      "ben_atk_fp_episodes": 0,
+      "atk_windows": 12240,
+      "recall_atk_win_pct": 95.34313725490196,
+      "recall_sus_win_pct": 99.79575163398692,
+      "atk_episodes": 1020,
+      "atk_ep_recall_pct": 99.50980392156863,
+      "atk_ep_sus_recall_pct": 99.80392156862744,
+      "mean_ttm_win": 0.502,
+      "flaps_per_atk_ep": 0.429,
+      "by_ben_stratum": {
+        "cgnat_shared_nat": {
+          "n_w": 2800,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 140
+        },
+        "dns_resolver_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "flash_crowd": {
+          "n_w": 4200,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 210
+        },
+        "quic_http3_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "state_churn_and_failover": {
+          "n_w": 7000,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 350
+        },
+        "tcp_bulk_10g": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 20,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "tcp_short_api_cps": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        }
+      },
+      "by_atk_type": {
+        "arp_spoof_and_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "dns_unmatched_amp": {
+          "n_w": 540,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "icmp_echo_and_err_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "low_and_slow_ramp": {
+          "n_w": 2520,
+          "rec_atk_pct": 91.31,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.99
+        },
+        "multi_dport_rt1": {
+          "n_w": 900,
+          "rec_atk_pct": 98.22,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.21
+        },
+        "multi_vector_simultaneous": {
+          "n_w": 1260,
+          "rec_atk_pct": 98.89,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.13
+        },
+        "pulsing_rt3": {
+          "n_w": 2520,
+          "rec_atk_pct": 96.27,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.21
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 900,
+          "rec_atk_pct": 91.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 99.33,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.08
+        },
+        "tcp_syn_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 99.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "udp_amp_reflection": {
+          "n_w": 720,
+          "rec_atk_pct": 99.31,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.08
+        },
+        "verified_echo_flood": {
+          "n_w": 720,
+          "rec_atk_pct": 82.92,
+          "rec_sus_pct": 96.53,
+          "ep_rec_pct": 91.67,
+          "flaps_ep": 0.93
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 94.32
+        },
+        "50k-500k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 95.47
+        },
+        "5M+": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 95.26
+        },
+        "5k-50k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 95.71
+        },
+        "<5k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 95.96
+        }
+      }
+    },
+    "Monotone-MLP": {
+      "ben_windows": 19600,
+      "ben_atk_fp_windows": 0,
+      "fpr_atk_win_pct": 0.0,
+      "fpr_atk_wilson95_ucb_pct": 0.019596159152806047,
+      "fpr_sus_win_pct": 0.0,
+      "ben_episodes": 980,
+      "ben_atk_fp_episodes": 0,
+      "atk_windows": 12240,
+      "recall_atk_win_pct": 95.19607843137256,
+      "recall_sus_win_pct": 99.76307189542484,
+      "atk_episodes": 1020,
+      "atk_ep_recall_pct": 99.2156862745098,
+      "atk_ep_sus_recall_pct": 99.80392156862744,
+      "mean_ttm_win": 0.486,
+      "flaps_per_atk_ep": 0.429,
+      "by_ben_stratum": {
+        "cgnat_shared_nat": {
+          "n_w": 2800,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 140
+        },
+        "dns_resolver_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "flash_crowd": {
+          "n_w": 4200,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 210
+        },
+        "quic_http3_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "state_churn_and_failover": {
+          "n_w": 7000,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 350
+        },
+        "tcp_bulk_10g": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "tcp_short_api_cps": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        }
+      },
+      "by_atk_type": {
+        "arp_spoof_and_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "dns_unmatched_amp": {
+          "n_w": 540,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "icmp_echo_and_err_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "low_and_slow_ramp": {
+          "n_w": 2520,
+          "rec_atk_pct": 91.75,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.99
+        },
+        "multi_dport_rt1": {
+          "n_w": 900,
+          "rec_atk_pct": 98.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.23
+        },
+        "multi_vector_simultaneous": {
+          "n_w": 1260,
+          "rec_atk_pct": 98.89,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.13
+        },
+        "pulsing_rt3": {
+          "n_w": 2520,
+          "rec_atk_pct": 96.55,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.21
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 900,
+          "rec_atk_pct": 87.22,
+          "rec_sus_pct": 99.56,
+          "ep_rec_pct": 96.0,
+          "flaps_ep": 0.99
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 99.33,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.08
+        },
+        "tcp_syn_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 99.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "udp_amp_reflection": {
+          "n_w": 720,
+          "rec_atk_pct": 99.31,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.08
+        },
+        "verified_echo_flood": {
+          "n_w": 720,
+          "rec_atk_pct": 82.92,
+          "rec_sus_pct": 96.53,
+          "ep_rec_pct": 91.67,
+          "flaps_ep": 0.93
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 94.12
+        },
+        "50k-500k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 95.63
+        },
+        "5M+": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 94.53
+        },
+        "5k-50k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 95.71
+        },
+        "<5k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 96.0
+        }
+      }
+    },
+    "Quantized-GA2M": {
+      "ben_windows": 19600,
+      "ben_atk_fp_windows": 0,
+      "fpr_atk_win_pct": 0.0,
+      "fpr_atk_wilson95_ucb_pct": 0.019596159152806047,
+      "fpr_sus_win_pct": 0.0,
+      "ben_episodes": 980,
+      "ben_atk_fp_episodes": 0,
+      "atk_windows": 12240,
+      "recall_atk_win_pct": 88.5702614379085,
+      "recall_sus_win_pct": 91.98529411764706,
+      "atk_episodes": 1020,
+      "atk_ep_recall_pct": 92.84313725490196,
+      "atk_ep_sus_recall_pct": 93.13725490196079,
+      "mean_ttm_win": 0.552,
+      "flaps_per_atk_ep": 0.364,
+      "by_ben_stratum": {
+        "cgnat_shared_nat": {
+          "n_w": 2800,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 140
+        },
+        "dns_resolver_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "flash_crowd": {
+          "n_w": 4200,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 210
+        },
+        "quic_http3_busy": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "state_churn_and_failover": {
+          "n_w": 7000,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 350
+        },
+        "tcp_bulk_10g": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        },
+        "tcp_short_api_cps": {
+          "n_w": 1400,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 70
+        }
+      },
+      "by_atk_type": {
+        "arp_spoof_and_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 99.44,
+          "rec_sus_pct": 99.44,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.07
+        },
+        "dns_unmatched_amp": {
+          "n_w": 540,
+          "rec_atk_pct": 97.04,
+          "rec_sus_pct": 97.04,
+          "ep_rec_pct": 97.78,
+          "flaps_ep": 0.04
+        },
+        "icmp_echo_and_err_flood": {
+          "n_w": 180,
+          "rec_atk_pct": 93.33,
+          "rec_sus_pct": 93.33,
+          "ep_rec_pct": 93.33,
+          "flaps_ep": 0.0
+        },
+        "low_and_slow_ramp": {
+          "n_w": 2520,
+          "rec_atk_pct": 61.9,
+          "rec_sus_pct": 67.22,
+          "ep_rec_pct": 70.48,
+          "flaps_ep": 0.7
+        },
+        "multi_dport_rt1": {
+          "n_w": 900,
+          "rec_atk_pct": 98.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.23
+        },
+        "multi_vector_simultaneous": {
+          "n_w": 1260,
+          "rec_atk_pct": 95.4,
+          "rec_sus_pct": 96.11,
+          "ep_rec_pct": 96.19,
+          "flaps_ep": 0.1
+        },
+        "pulsing_rt3": {
+          "n_w": 2520,
+          "rec_atk_pct": 95.87,
+          "rec_sus_pct": 97.94,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.21
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 900,
+          "rec_atk_pct": 90.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 99.33,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.08
+        },
+        "tcp_syn_flood": {
+          "n_w": 900,
+          "rec_atk_pct": 99.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "udp_amp_reflection": {
+          "n_w": 720,
+          "rec_atk_pct": 99.31,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.08
+        },
+        "verified_echo_flood": {
+          "n_w": 720,
+          "rec_atk_pct": 82.92,
+          "rec_sus_pct": 96.53,
+          "ep_rec_pct": 91.67,
+          "flaps_ep": 0.93
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 87.62
+        },
+        "50k-500k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 89.3
+        },
+        "5M+": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 88.52
+        },
+        "5k-50k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 88.6
+        },
+        "<5k": {
+          "ben_w": 3920,
+          "fpr_pct": 0.0,
+          "atk_w": 2448,
+          "rec_atk_pct": 88.81
+        }
+      }
+    }
+  },
+  "blind_egress": {
+    "LAPIS-R": {
+      "ben_windows": 315,
+      "ben_atk_fp_windows": 90,
+      "fpr_atk_win_pct": 28.571428571428573,
+      "fpr_atk_wilson95_ucb_pct": 33.79506096675956,
+      "fpr_sus_win_pct": 42.857142857142854,
+      "ben_episodes": 21,
+      "ben_atk_fp_episodes": 6,
+      "atk_windows": 756,
+      "recall_atk_win_pct": 71.03174603174604,
+      "recall_sus_win_pct": 100.0,
+      "atk_episodes": 63,
+      "atk_ep_recall_pct": 74.60317460317461,
+      "atk_ep_sus_recall_pct": 100.0,
+      "mean_ttm_win": 0.574,
+      "flaps_per_atk_ep": 0.079,
+      "by_ben_stratum": {
+        "dns_resolver_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "flash_crowd": {
+          "n_w": 135,
+          "atk_fp": 45,
+          "fpr_pct": 33.3333,
+          "sus_fp": 45,
+          "ep_fp": 3,
+          "n_ep": 9
+        },
+        "quic_http3_busy": {
+          "n_w": 45,
+          "atk_fp": 45,
+          "fpr_pct": 100.0,
+          "sus_fp": 0,
+          "ep_fp": 3,
+          "n_ep": 3
+        },
+        "tcp_bulk_10g": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 45,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_short_api_cps": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 45,
+          "ep_fp": 0,
+          "n_ep": 3
+        }
+      },
+      "by_atk_type": {
+        "dns_unmatched_amp": {
+          "n_w": 72,
+          "rec_atk_pct": 66.67,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 66.67,
+          "flaps_ep": 0.0
+        },
+        "low_and_slow_ramp": {
+          "n_w": 72,
+          "rec_atk_pct": 6.94,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 33.33,
+          "flaps_ep": 0.33
+        },
+        "pulsing_rt3": {
+          "n_w": 144,
+          "rec_atk_pct": 97.22,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.08
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 108,
+          "rec_atk_pct": 0.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 0.0,
+          "flaps_ep": 0.0
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 86.11,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 88.89,
+          "flaps_ep": 0.11
+        },
+        "tcp_syn_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 99.07,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "udp_amp_reflection": {
+          "n_w": 72,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "verified_echo_flood": {
+          "n_w": 72,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 105,
+          "fpr_pct": 28.5714,
+          "atk_w": 252,
+          "rec_atk_pct": 71.43
+        },
+        "50k-500k": {
+          "ben_w": 105,
+          "fpr_pct": 28.5714,
+          "atk_w": 252,
+          "rec_atk_pct": 76.59
+        },
+        "<5k": {
+          "ben_w": 105,
+          "fpr_pct": 28.5714,
+          "atk_w": 252,
+          "rec_atk_pct": 65.08
+        }
+      }
+    },
+    "Plain-DT": {
+      "ben_windows": 315,
+      "ben_atk_fp_windows": 3,
+      "fpr_atk_win_pct": 0.9523809523809523,
+      "fpr_atk_wilson95_ucb_pct": 2.76226579254834,
+      "fpr_sus_win_pct": 0.0,
+      "ben_episodes": 21,
+      "ben_atk_fp_episodes": 1,
+      "atk_windows": 756,
+      "recall_atk_win_pct": 94.70899470899471,
+      "recall_sus_win_pct": 99.86772486772487,
+      "atk_episodes": 63,
+      "atk_ep_recall_pct": 98.41269841269842,
+      "atk_ep_sus_recall_pct": 100.0,
+      "mean_ttm_win": 0.452,
+      "flaps_per_atk_ep": 0.413,
+      "by_ben_stratum": {
+        "dns_resolver_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "flash_crowd": {
+          "n_w": 135,
+          "atk_fp": 3,
+          "fpr_pct": 2.2222,
+          "sus_fp": 0,
+          "ep_fp": 1,
+          "n_ep": 9
+        },
+        "quic_http3_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_bulk_10g": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_short_api_cps": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        }
+      },
+      "by_atk_type": {
+        "dns_unmatched_amp": {
+          "n_w": 72,
+          "rec_atk_pct": 97.22,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.33
+        },
+        "low_and_slow_ramp": {
+          "n_w": 72,
+          "rec_atk_pct": 91.67,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        },
+        "pulsing_rt3": {
+          "n_w": 144,
+          "rec_atk_pct": 97.22,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.17
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 108,
+          "rec_atk_pct": 81.48,
+          "rec_sus_pct": 99.07,
+          "ep_rec_pct": 88.89,
+          "flaps_ep": 1.0
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 99.07,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "tcp_syn_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "udp_amp_reflection": {
+          "n_w": 72,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "verified_echo_flood": {
+          "n_w": 72,
+          "rec_atk_pct": 90.28,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 105,
+          "fpr_pct": 0.0,
+          "atk_w": 252,
+          "rec_atk_pct": 95.63
+        },
+        "50k-500k": {
+          "ben_w": 105,
+          "fpr_pct": 0.0,
+          "atk_w": 252,
+          "rec_atk_pct": 92.86
+        },
+        "<5k": {
+          "ben_w": 105,
+          "fpr_pct": 2.8571,
+          "atk_w": 252,
+          "rec_atk_pct": 95.63
+        }
+      }
+    },
+    "Plain-RF": {
+      "ben_windows": 315,
+      "ben_atk_fp_windows": 3,
+      "fpr_atk_win_pct": 0.9523809523809523,
+      "fpr_atk_wilson95_ucb_pct": 2.76226579254834,
+      "fpr_sus_win_pct": 0.0,
+      "ben_episodes": 21,
+      "ben_atk_fp_episodes": 1,
+      "atk_windows": 756,
+      "recall_atk_win_pct": 94.70899470899471,
+      "recall_sus_win_pct": 100.0,
+      "atk_episodes": 63,
+      "atk_ep_recall_pct": 98.41269841269842,
+      "atk_ep_sus_recall_pct": 100.0,
+      "mean_ttm_win": 0.452,
+      "flaps_per_atk_ep": 0.397,
+      "by_ben_stratum": {
+        "dns_resolver_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "flash_crowd": {
+          "n_w": 135,
+          "atk_fp": 3,
+          "fpr_pct": 2.2222,
+          "sus_fp": 0,
+          "ep_fp": 1,
+          "n_ep": 9
+        },
+        "quic_http3_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_bulk_10g": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_short_api_cps": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        }
+      },
+      "by_atk_type": {
+        "dns_unmatched_amp": {
+          "n_w": 72,
+          "rec_atk_pct": 97.22,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.33
+        },
+        "low_and_slow_ramp": {
+          "n_w": 72,
+          "rec_atk_pct": 91.67,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        },
+        "pulsing_rt3": {
+          "n_w": 144,
+          "rec_atk_pct": 97.22,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.17
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 108,
+          "rec_atk_pct": 81.48,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 88.89,
+          "flaps_ep": 0.89
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 99.07,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "tcp_syn_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "udp_amp_reflection": {
+          "n_w": 72,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "verified_echo_flood": {
+          "n_w": 72,
+          "rec_atk_pct": 90.28,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 105,
+          "fpr_pct": 0.0,
+          "atk_w": 252,
+          "rec_atk_pct": 95.63
+        },
+        "50k-500k": {
+          "ben_w": 105,
+          "fpr_pct": 0.0,
+          "atk_w": 252,
+          "rec_atk_pct": 92.86
+        },
+        "<5k": {
+          "ben_w": 105,
+          "fpr_pct": 2.8571,
+          "atk_w": 252,
+          "rec_atk_pct": 95.63
+        }
+      }
+    },
+    "Plain-MLP": {
+      "ben_windows": 315,
+      "ben_atk_fp_windows": 3,
+      "fpr_atk_win_pct": 0.9523809523809523,
+      "fpr_atk_wilson95_ucb_pct": 2.76226579254834,
+      "fpr_sus_win_pct": 0.0,
+      "ben_episodes": 21,
+      "ben_atk_fp_episodes": 1,
+      "atk_windows": 756,
+      "recall_atk_win_pct": 74.73544973544973,
+      "recall_sus_win_pct": 83.46560846560847,
+      "atk_episodes": 63,
+      "atk_ep_recall_pct": 77.77777777777777,
+      "atk_ep_sus_recall_pct": 84.12698412698413,
+      "mean_ttm_win": 0.469,
+      "flaps_per_atk_ep": 0.222,
+      "by_ben_stratum": {
+        "dns_resolver_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "flash_crowd": {
+          "n_w": 135,
+          "atk_fp": 3,
+          "fpr_pct": 2.2222,
+          "sus_fp": 0,
+          "ep_fp": 1,
+          "n_ep": 9
+        },
+        "quic_http3_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_bulk_10g": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_short_api_cps": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        }
+      },
+      "by_atk_type": {
+        "dns_unmatched_amp": {
+          "n_w": 72,
+          "rec_atk_pct": 97.22,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.33
+        },
+        "low_and_slow_ramp": {
+          "n_w": 72,
+          "rec_atk_pct": 79.17,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        },
+        "pulsing_rt3": {
+          "n_w": 144,
+          "rec_atk_pct": 97.22,
+          "rec_sus_pct": 98.61,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.17
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 108,
+          "rec_atk_pct": 10.19,
+          "rec_sus_pct": 52.78,
+          "ep_rec_pct": 11.11,
+          "flaps_ep": 0.33
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 99.07,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "tcp_syn_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "udp_amp_reflection": {
+          "n_w": 72,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "verified_echo_flood": {
+          "n_w": 72,
+          "rec_atk_pct": 0.0,
+          "rec_sus_pct": 0.0,
+          "ep_rec_pct": 0.0,
+          "flaps_ep": 0.0
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 105,
+          "fpr_pct": 0.0,
+          "atk_w": 252,
+          "rec_atk_pct": 77.38
+        },
+        "50k-500k": {
+          "ben_w": 105,
+          "fpr_pct": 0.0,
+          "atk_w": 252,
+          "rec_atk_pct": 75.0
+        },
+        "<5k": {
+          "ben_w": 105,
+          "fpr_pct": 2.8571,
+          "atk_w": 252,
+          "rec_atk_pct": 71.83
+        }
+      }
+    },
+    "Mono-GBDT": {
+      "ben_windows": 315,
+      "ben_atk_fp_windows": 3,
+      "fpr_atk_win_pct": 0.9523809523809523,
+      "fpr_atk_wilson95_ucb_pct": 2.76226579254834,
+      "fpr_sus_win_pct": 0.0,
+      "ben_episodes": 21,
+      "ben_atk_fp_episodes": 1,
+      "atk_windows": 756,
+      "recall_atk_win_pct": 94.70899470899471,
+      "recall_sus_win_pct": 100.0,
+      "atk_episodes": 63,
+      "atk_ep_recall_pct": 98.41269841269842,
+      "atk_ep_sus_recall_pct": 100.0,
+      "mean_ttm_win": 0.452,
+      "flaps_per_atk_ep": 0.397,
+      "by_ben_stratum": {
+        "dns_resolver_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "flash_crowd": {
+          "n_w": 135,
+          "atk_fp": 3,
+          "fpr_pct": 2.2222,
+          "sus_fp": 0,
+          "ep_fp": 1,
+          "n_ep": 9
+        },
+        "quic_http3_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_bulk_10g": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_short_api_cps": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        }
+      },
+      "by_atk_type": {
+        "dns_unmatched_amp": {
+          "n_w": 72,
+          "rec_atk_pct": 97.22,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.33
+        },
+        "low_and_slow_ramp": {
+          "n_w": 72,
+          "rec_atk_pct": 91.67,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        },
+        "pulsing_rt3": {
+          "n_w": 144,
+          "rec_atk_pct": 97.22,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.17
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 108,
+          "rec_atk_pct": 81.48,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 88.89,
+          "flaps_ep": 0.89
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 99.07,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "tcp_syn_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "udp_amp_reflection": {
+          "n_w": 72,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "verified_echo_flood": {
+          "n_w": 72,
+          "rec_atk_pct": 90.28,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 105,
+          "fpr_pct": 0.0,
+          "atk_w": 252,
+          "rec_atk_pct": 95.63
+        },
+        "50k-500k": {
+          "ben_w": 105,
+          "fpr_pct": 0.0,
+          "atk_w": 252,
+          "rec_atk_pct": 92.86
+        },
+        "<5k": {
+          "ben_w": 105,
+          "fpr_pct": 2.8571,
+          "atk_w": 252,
+          "rec_atk_pct": 95.63
+        }
+      }
+    },
+    "Monotone-MLP": {
+      "ben_windows": 315,
+      "ben_atk_fp_windows": 3,
+      "fpr_atk_win_pct": 0.9523809523809523,
+      "fpr_atk_wilson95_ucb_pct": 2.76226579254834,
+      "fpr_sus_win_pct": 0.0,
+      "ben_episodes": 21,
+      "ben_atk_fp_episodes": 1,
+      "atk_windows": 756,
+      "recall_atk_win_pct": 88.75661375661376,
+      "recall_sus_win_pct": 95.1058201058201,
+      "atk_episodes": 63,
+      "atk_ep_recall_pct": 92.06349206349206,
+      "atk_ep_sus_recall_pct": 95.23809523809524,
+      "mean_ttm_win": 0.431,
+      "flaps_per_atk_ep": 0.349,
+      "by_ben_stratum": {
+        "dns_resolver_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "flash_crowd": {
+          "n_w": 135,
+          "atk_fp": 3,
+          "fpr_pct": 2.2222,
+          "sus_fp": 0,
+          "ep_fp": 1,
+          "n_ep": 9
+        },
+        "quic_http3_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_bulk_10g": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_short_api_cps": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        }
+      },
+      "by_atk_type": {
+        "dns_unmatched_amp": {
+          "n_w": 72,
+          "rec_atk_pct": 97.22,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.33
+        },
+        "low_and_slow_ramp": {
+          "n_w": 72,
+          "rec_atk_pct": 91.67,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        },
+        "pulsing_rt3": {
+          "n_w": 144,
+          "rec_atk_pct": 97.22,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.17
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 108,
+          "rec_atk_pct": 39.81,
+          "rec_sus_pct": 65.74,
+          "ep_rec_pct": 44.44,
+          "flaps_ep": 0.56
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 99.07,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "tcp_syn_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "udp_amp_reflection": {
+          "n_w": 72,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "verified_echo_flood": {
+          "n_w": 72,
+          "rec_atk_pct": 90.28,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 105,
+          "fpr_pct": 0.0,
+          "atk_w": 252,
+          "rec_atk_pct": 86.9
+        },
+        "50k-500k": {
+          "ben_w": 105,
+          "fpr_pct": 0.0,
+          "atk_w": 252,
+          "rec_atk_pct": 92.46
+        },
+        "<5k": {
+          "ben_w": 105,
+          "fpr_pct": 2.8571,
+          "atk_w": 252,
+          "rec_atk_pct": 86.9
+        }
+      }
+    },
+    "Quantized-GA2M": {
+      "ben_windows": 315,
+      "ben_atk_fp_windows": 3,
+      "fpr_atk_win_pct": 0.9523809523809523,
+      "fpr_atk_wilson95_ucb_pct": 2.76226579254834,
+      "fpr_sus_win_pct": 0.0,
+      "ben_episodes": 21,
+      "ben_atk_fp_episodes": 1,
+      "atk_windows": 756,
+      "recall_atk_win_pct": 82.80423280423281,
+      "recall_sus_win_pct": 86.77248677248677,
+      "atk_episodes": 63,
+      "atk_ep_recall_pct": 85.71428571428571,
+      "atk_ep_sus_recall_pct": 87.3015873015873,
+      "mean_ttm_win": 0.407,
+      "flaps_per_atk_ep": 0.27,
+      "by_ben_stratum": {
+        "dns_resolver_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "flash_crowd": {
+          "n_w": 135,
+          "atk_fp": 3,
+          "fpr_pct": 2.2222,
+          "sus_fp": 0,
+          "ep_fp": 1,
+          "n_ep": 9
+        },
+        "quic_http3_busy": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_bulk_10g": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        },
+        "tcp_short_api_cps": {
+          "n_w": 45,
+          "atk_fp": 0,
+          "fpr_pct": 0.0,
+          "sus_fp": 0,
+          "ep_fp": 0,
+          "n_ep": 3
+        }
+      },
+      "by_atk_type": {
+        "dns_unmatched_amp": {
+          "n_w": 72,
+          "rec_atk_pct": 66.67,
+          "rec_sus_pct": 66.67,
+          "ep_rec_pct": 66.67,
+          "flaps_ep": 0.0
+        },
+        "low_and_slow_ramp": {
+          "n_w": 72,
+          "rec_atk_pct": 0.0,
+          "rec_sus_pct": 0.0,
+          "ep_rec_pct": 0.0,
+          "flaps_ep": 0.0
+        },
+        "pulsing_rt3": {
+          "n_w": 144,
+          "rec_atk_pct": 95.83,
+          "rec_sus_pct": 97.22,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.17
+        },
+        "subtle_multi_feat_10g": {
+          "n_w": 108,
+          "rec_atk_pct": 81.48,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 88.89,
+          "flaps_ep": 0.89
+        },
+        "tcp_ack_rst_fin_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 99.07,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.11
+        },
+        "tcp_syn_flood": {
+          "n_w": 108,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "udp_amp_reflection": {
+          "n_w": 72,
+          "rec_atk_pct": 100.0,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 0.0
+        },
+        "verified_echo_flood": {
+          "n_w": 72,
+          "rec_atk_pct": 90.28,
+          "rec_sus_pct": 100.0,
+          "ep_rec_pct": 100.0,
+          "flaps_ep": 1.0
+        }
+      },
+      "by_scale": {
+        "500k-5M": {
+          "ben_w": 105,
+          "fpr_pct": 0.0,
+          "atk_w": 252,
+          "rec_atk_pct": 82.54
+        },
+        "50k-500k": {
+          "ben_w": 105,
+          "fpr_pct": 0.0,
+          "atk_w": 252,
+          "rec_atk_pct": 84.13
+        },
+        "<5k": {
+          "ben_w": 105,
+          "fpr_pct": 2.8571,
+          "atk_w": 252,
+          "rec_atk_pct": 81.75
+        }
+      }
+    }
+  },
+  "poisoning": {
+    "5pct": {
+      "sanitizer_stats": {
+        "y0_in": 3026,
+        "y0_kept": 2592,
+        "quarantined_proto": 412,
+        "quarantined_if": 22,
+        "poison_dropped": 338,
+        "poison_total": 338
+      },
+      "unprotected": {
+        "ben_windows": 9800,
+        "ben_atk_fp_windows": 0,
+        "fpr_atk_win_pct": 0.0,
+        "fpr_atk_wilson95_ucb_pct": 0.03918463962126846,
+        "fpr_sus_win_pct": 0.0,
+        "ben_episodes": 490,
+        "ben_atk_fp_episodes": 0,
+        "atk_windows": 6120,
+        "recall_atk_win_pct": 95.45751633986929,
+        "recall_sus_win_pct": 99.98366013071896,
+        "atk_episodes": 510,
+        "atk_ep_recall_pct": 99.41176470588235,
+        "atk_ep_sus_recall_pct": 100.0,
+        "mean_ttm_win": 0.477,
+        "flaps_per_atk_ep": 0.41,
+        "by_ben_stratum": {
+          "cgnat_shared_nat": {
+            "n_w": 1200,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 60
+          },
+          "dns_resolver_busy": {
+            "n_w": 700,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 35
+          },
+          "flash_crowd": {
+            "n_w": 2300,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 115
+          },
+          "quic_http3_busy": {
+            "n_w": 900,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 45
+          },
+          "state_churn_and_failover": {
+            "n_w": 3300,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 165
+          },
+          "tcp_bulk_10g": {
+            "n_w": 700,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 35
+          },
+          "tcp_short_api_cps": {
+            "n_w": 700,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 35
+          }
+        },
+        "by_atk_type": {
+          "arp_spoof_and_flood": {
+            "n_w": 180,
+            "rec_atk_pct": 99.44,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.07
+          },
+          "dns_unmatched_amp": {
+            "n_w": 240,
+            "rec_atk_pct": 99.17,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.1
+          },
+          "low_and_slow_ramp": {
+            "n_w": 1200,
+            "rec_atk_pct": 91.83,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.98
+          },
+          "multi_dport_rt1": {
+            "n_w": 480,
+            "rec_atk_pct": 98.54,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.17
+          },
+          "multi_vector_simultaneous": {
+            "n_w": 660,
+            "rec_atk_pct": 99.24,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.09
+          },
+          "pulsing_rt3": {
+            "n_w": 1320,
+            "rec_atk_pct": 96.52,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.21
+          },
+          "subtle_multi_feat_10g": {
+            "n_w": 420,
+            "rec_atk_pct": 90.95,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 1.0
+          },
+          "tcp_ack_rst_fin_flood": {
+            "n_w": 480,
+            "rec_atk_pct": 99.58,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.05
+          },
+          "tcp_syn_flood": {
+            "n_w": 420,
+            "rec_atk_pct": 98.57,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.17
+          },
+          "udp_amp_reflection": {
+            "n_w": 360,
+            "rec_atk_pct": 99.44,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.07
+          },
+          "verified_echo_flood": {
+            "n_w": 360,
+            "rec_atk_pct": 80.28,
+            "rec_sus_pct": 99.72,
+            "ep_rec_pct": 90.0,
+            "flaps_ep": 0.93
+          }
+        },
+        "by_scale": {
+          "500k-5M": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 94.44
+          },
+          "50k-500k": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.67
+          },
+          "5M+": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.42
+          },
+          "5k-50k": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.92
+          },
+          "<5k": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.83
+          }
+        }
+      },
+      "sanitized": {
+        "ben_windows": 9800,
+        "ben_atk_fp_windows": 0,
+        "fpr_atk_win_pct": 0.0,
+        "fpr_atk_wilson95_ucb_pct": 0.03918463962126846,
+        "fpr_sus_win_pct": 0.0,
+        "ben_episodes": 490,
+        "ben_atk_fp_episodes": 0,
+        "atk_windows": 6120,
+        "recall_atk_win_pct": 95.22875816993464,
+        "recall_sus_win_pct": 99.98366013071896,
+        "atk_episodes": 510,
+        "atk_ep_recall_pct": 99.41176470588235,
+        "atk_ep_sus_recall_pct": 100.0,
+        "mean_ttm_win": 0.505,
+        "flaps_per_atk_ep": 0.41,
+        "by_ben_stratum": {
+          "cgnat_shared_nat": {
+            "n_w": 1200,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 60
+          },
+          "dns_resolver_busy": {
+            "n_w": 700,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 35
+          },
+          "flash_crowd": {
+            "n_w": 2300,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 115
+          },
+          "quic_http3_busy": {
+            "n_w": 900,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 45
+          },
+          "state_churn_and_failover": {
+            "n_w": 3300,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 165
+          },
+          "tcp_bulk_10g": {
+            "n_w": 700,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 35
+          },
+          "tcp_short_api_cps": {
+            "n_w": 700,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 35
+          }
+        },
+        "by_atk_type": {
+          "arp_spoof_and_flood": {
+            "n_w": 180,
+            "rec_atk_pct": 99.44,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.07
+          },
+          "dns_unmatched_amp": {
+            "n_w": 240,
+            "rec_atk_pct": 99.17,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.1
+          },
+          "low_and_slow_ramp": {
+            "n_w": 1200,
+            "rec_atk_pct": 90.67,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.98
+          },
+          "multi_dport_rt1": {
+            "n_w": 480,
+            "rec_atk_pct": 98.54,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.17
+          },
+          "multi_vector_simultaneous": {
+            "n_w": 660,
+            "rec_atk_pct": 99.24,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.09
+          },
+          "pulsing_rt3": {
+            "n_w": 1320,
+            "rec_atk_pct": 96.52,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.21
+          },
+          "subtle_multi_feat_10g": {
+            "n_w": 420,
+            "rec_atk_pct": 90.95,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 1.0
+          },
+          "tcp_ack_rst_fin_flood": {
+            "n_w": 480,
+            "rec_atk_pct": 99.58,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.05
+          },
+          "tcp_syn_flood": {
+            "n_w": 420,
+            "rec_atk_pct": 98.57,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.17
+          },
+          "udp_amp_reflection": {
+            "n_w": 360,
+            "rec_atk_pct": 99.44,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.07
+          },
+          "verified_echo_flood": {
+            "n_w": 360,
+            "rec_atk_pct": 80.28,
+            "rec_sus_pct": 99.72,
+            "ep_rec_pct": 90.0,
+            "flaps_ep": 0.93
+          }
+        },
+        "by_scale": {
+          "500k-5M": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 94.2
+          },
+          "50k-500k": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.51
+          },
+          "5M+": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.18
+          },
+          "5k-50k": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.67
+          },
+          "<5k": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.59
+          }
+        }
+      }
+    },
+    "10pct": {
+      "sanitizer_stats": {
+        "y0_in": 3309,
+        "y0_kept": 2597,
+        "quarantined_proto": 689,
+        "quarantined_if": 23,
+        "poison_dropped": 617,
+        "poison_total": 621
+      },
+      "unprotected": {
+        "ben_windows": 9800,
+        "ben_atk_fp_windows": 0,
+        "fpr_atk_win_pct": 0.0,
+        "fpr_atk_wilson95_ucb_pct": 0.03918463962126846,
+        "fpr_sus_win_pct": 0.0,
+        "ben_episodes": 490,
+        "ben_atk_fp_episodes": 0,
+        "atk_windows": 6120,
+        "recall_atk_win_pct": 95.45751633986929,
+        "recall_sus_win_pct": 99.98366013071896,
+        "atk_episodes": 510,
+        "atk_ep_recall_pct": 99.41176470588235,
+        "atk_ep_sus_recall_pct": 100.0,
+        "mean_ttm_win": 0.477,
+        "flaps_per_atk_ep": 0.41,
+        "by_ben_stratum": {
+          "cgnat_shared_nat": {
+            "n_w": 1200,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 60
+          },
+          "dns_resolver_busy": {
+            "n_w": 700,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 35
+          },
+          "flash_crowd": {
+            "n_w": 2300,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 115
+          },
+          "quic_http3_busy": {
+            "n_w": 900,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 45
+          },
+          "state_churn_and_failover": {
+            "n_w": 3300,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 165
+          },
+          "tcp_bulk_10g": {
+            "n_w": 700,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 35
+          },
+          "tcp_short_api_cps": {
+            "n_w": 700,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 35
+          }
+        },
+        "by_atk_type": {
+          "arp_spoof_and_flood": {
+            "n_w": 180,
+            "rec_atk_pct": 99.44,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.07
+          },
+          "dns_unmatched_amp": {
+            "n_w": 240,
+            "rec_atk_pct": 99.17,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.1
+          },
+          "low_and_slow_ramp": {
+            "n_w": 1200,
+            "rec_atk_pct": 91.83,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.98
+          },
+          "multi_dport_rt1": {
+            "n_w": 480,
+            "rec_atk_pct": 98.54,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.17
+          },
+          "multi_vector_simultaneous": {
+            "n_w": 660,
+            "rec_atk_pct": 99.24,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.09
+          },
+          "pulsing_rt3": {
+            "n_w": 1320,
+            "rec_atk_pct": 96.52,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.21
+          },
+          "subtle_multi_feat_10g": {
+            "n_w": 420,
+            "rec_atk_pct": 90.95,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 1.0
+          },
+          "tcp_ack_rst_fin_flood": {
+            "n_w": 480,
+            "rec_atk_pct": 99.58,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.05
+          },
+          "tcp_syn_flood": {
+            "n_w": 420,
+            "rec_atk_pct": 98.57,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.17
+          },
+          "udp_amp_reflection": {
+            "n_w": 360,
+            "rec_atk_pct": 99.44,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.07
+          },
+          "verified_echo_flood": {
+            "n_w": 360,
+            "rec_atk_pct": 80.28,
+            "rec_sus_pct": 99.72,
+            "ep_rec_pct": 90.0,
+            "flaps_ep": 0.93
+          }
+        },
+        "by_scale": {
+          "500k-5M": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 94.44
+          },
+          "50k-500k": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.67
+          },
+          "5M+": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.42
+          },
+          "5k-50k": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.92
+          },
+          "<5k": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.83
+          }
+        }
+      },
+      "sanitized": {
+        "ben_windows": 9800,
+        "ben_atk_fp_windows": 0,
+        "fpr_atk_win_pct": 0.0,
+        "fpr_atk_wilson95_ucb_pct": 0.03918463962126846,
+        "fpr_sus_win_pct": 0.0,
+        "ben_episodes": 490,
+        "ben_atk_fp_episodes": 0,
+        "atk_windows": 6120,
+        "recall_atk_win_pct": 95.45751633986929,
+        "recall_sus_win_pct": 99.98366013071896,
+        "atk_episodes": 510,
+        "atk_ep_recall_pct": 99.41176470588235,
+        "atk_ep_sus_recall_pct": 100.0,
+        "mean_ttm_win": 0.477,
+        "flaps_per_atk_ep": 0.41,
+        "by_ben_stratum": {
+          "cgnat_shared_nat": {
+            "n_w": 1200,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 60
+          },
+          "dns_resolver_busy": {
+            "n_w": 700,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 35
+          },
+          "flash_crowd": {
+            "n_w": 2300,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 115
+          },
+          "quic_http3_busy": {
+            "n_w": 900,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 45
+          },
+          "state_churn_and_failover": {
+            "n_w": 3300,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 165
+          },
+          "tcp_bulk_10g": {
+            "n_w": 700,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 35
+          },
+          "tcp_short_api_cps": {
+            "n_w": 700,
+            "atk_fp": 0,
+            "fpr_pct": 0.0,
+            "sus_fp": 0,
+            "ep_fp": 0,
+            "n_ep": 35
+          }
+        },
+        "by_atk_type": {
+          "arp_spoof_and_flood": {
+            "n_w": 180,
+            "rec_atk_pct": 99.44,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.07
+          },
+          "dns_unmatched_amp": {
+            "n_w": 240,
+            "rec_atk_pct": 99.17,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.1
+          },
+          "low_and_slow_ramp": {
+            "n_w": 1200,
+            "rec_atk_pct": 91.83,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.98
+          },
+          "multi_dport_rt1": {
+            "n_w": 480,
+            "rec_atk_pct": 98.54,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.17
+          },
+          "multi_vector_simultaneous": {
+            "n_w": 660,
+            "rec_atk_pct": 99.24,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.09
+          },
+          "pulsing_rt3": {
+            "n_w": 1320,
+            "rec_atk_pct": 96.52,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.21
+          },
+          "subtle_multi_feat_10g": {
+            "n_w": 420,
+            "rec_atk_pct": 90.95,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 1.0
+          },
+          "tcp_ack_rst_fin_flood": {
+            "n_w": 480,
+            "rec_atk_pct": 99.58,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.05
+          },
+          "tcp_syn_flood": {
+            "n_w": 420,
+            "rec_atk_pct": 98.57,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.17
+          },
+          "udp_amp_reflection": {
+            "n_w": 360,
+            "rec_atk_pct": 99.44,
+            "rec_sus_pct": 100.0,
+            "ep_rec_pct": 100.0,
+            "flaps_ep": 0.07
+          },
+          "verified_echo_flood": {
+            "n_w": 360,
+            "rec_atk_pct": 80.28,
+            "rec_sus_pct": 99.72,
+            "ep_rec_pct": 90.0,
+            "flaps_ep": 0.93
+          }
+        },
+        "by_scale": {
+          "500k-5M": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 94.44
+          },
+          "50k-500k": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.67
+          },
+          "5M+": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.42
+          },
+          "5k-50k": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.92
+          },
+          "<5k": {
+            "ben_w": 1960,
+            "fpr_pct": 0.0,
+            "atk_w": 1224,
+            "rec_atk_pct": 95.83
+          }
+        }
+      }
+    }
+  },
+  "property_and_parity": {
+    "c_parity_window_checks": 1868,
+    "c_parity_mismatches": 0,
+    "c_es_parity_mismatches": 0,
+    "scale_invariance_max_q14_diff_1x_to_10000x": 0,
+    "scale_invariance_max_margin_diff": 0,
+    "pre_action_drop_max_q14_diff": 0,
+    "boiling_frog_detected_after_windows": 1,
+    "boiling_frog_v3_base_ratio": 1.0,
+    "boiling_frog_legacy_ewma_base_pps": 51001,
+    "cold_start_flood_atk_windows_of_12": 12,
+    "rt6_elastic_sketch_hh_est_of_80": 80,
+    "rt6_elastic_sketch_top1": 80,
+    "rt6_naive_spacesaving_hh_est_of_80": 0,
+    "adversarial_escalation_evasion": {
+      "Plain-DT": {
+        "tested": 2820,
+        "score_dropped_cnt": 0,
+        "score_drop_pct": 0.0,
+        "evaded_cnt": 0,
+        "evasion_pct": 0.0
+      },
+      "Plain-RF": {
+        "tested": 2820,
+        "score_dropped_cnt": 167,
+        "score_drop_pct": 5.92,
+        "evaded_cnt": 0,
+        "evasion_pct": 0.0
+      },
+      "Plain-MLP": {
+        "tested": 1518,
+        "score_dropped_cnt": 1377,
+        "score_drop_pct": 90.71,
+        "evaded_cnt": 133,
+        "evasion_pct": 8.76
+      },
+      "Mono-GBDT": {
+        "tested": 2742,
+        "score_dropped_cnt": 0,
+        "score_drop_pct": 0.0,
+        "evaded_cnt": 0,
+        "evasion_pct": 0.0
+      },
+      "Monotone-MLP": {
+        "tested": 2821,
+        "score_dropped_cnt": 0,
+        "score_drop_pct": 0.0,
+        "evaded_cnt": 0,
+        "evasion_pct": 0.0
+      },
+      "Quantized-GA2M": {
+        "tested": 2256,
+        "score_dropped_cnt": 0,
+        "score_drop_pct": 0.0,
+        "evaded_cnt": 0,
+        "evasion_pct": 0.0
+      }
+    }
+  },
+  "real_testbed_pcaps": {
+    "arp": {
+      "n_windows": 32,
+      "target_cls": "C_ARP",
+      "engines": {
+        "Plain-DT": {
+          "max": {
+            "C_ARP": 2
+          },
+          "atk": {
+            "C_ARP": 28
+          },
+          "sus": {
+            "C_ARP": 1
+          }
+        },
+        "Plain-RF": {
+          "max": {
+            "C_ARP": 2
+          },
+          "atk": {
+            "C_ARP": 28
+          },
+          "sus": {
+            "C_ARP": 1
+          }
+        },
+        "Plain-MLP": {
+          "max": {
+            "C_ARP": 2
+          },
+          "atk": {
+            "C_ARP": 28
+          },
+          "sus": {
+            "C_ARP": 1
+          }
+        },
+        "Mono-GBDT": {
+          "max": {
+            "C_ARP": 2
+          },
+          "atk": {
+            "C_ARP": 28
+          },
+          "sus": {
+            "C_ARP": 1
+          }
+        },
+        "Monotone-MLP": {
+          "max": {
+            "C_ARP": 2
+          },
+          "atk": {
+            "C_ARP": 28
+          },
+          "sus": {
+            "C_ARP": 2
+          }
+        },
+        "Quantized-GA2M": {
+          "max": {
+            "C_ARP": 2
+          },
+          "atk": {
+            "C_ARP": 28
+          },
+          "sus": {
+            "C_ARP": 1
+          }
+        }
+      },
+      "r_max_mode": {
+        "C_ARP": 2
+      },
+      "r_atk_wins": {
+        "C_ARP": 28
+      },
+      "r_sus_wins": {
+        "C_ARP": 2
+      }
+    },
+    "benign_crowd": {
+      "n_windows": 33,
+      "target_cls": "BENIGN",
+      "engines": {
+        "Plain-DT": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Plain-RF": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Plain-MLP": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Mono-GBDT": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Monotone-MLP": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Quantized-GA2M": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        }
+      },
+      "r_max_mode": {},
+      "r_atk_wins": {},
+      "r_sus_wins": {}
+    },
+    "benign_imperfect": {
+      "n_windows": 32,
+      "target_cls": "BENIGN",
+      "engines": {
+        "Plain-DT": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Plain-RF": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Plain-MLP": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Mono-GBDT": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Monotone-MLP": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Quantized-GA2M": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        }
+      },
+      "r_max_mode": {},
+      "r_atk_wins": {},
+      "r_sus_wins": {}
+    },
+    "control": {
+      "n_windows": 32,
+      "target_cls": "BENIGN",
+      "engines": {
+        "Plain-DT": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Plain-RF": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Plain-MLP": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Mono-GBDT": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Monotone-MLP": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Quantized-GA2M": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        }
+      },
+      "r_max_mode": {},
+      "r_atk_wins": {},
+      "r_sus_wins": {}
+    },
+    "dns": {
+      "n_windows": 32,
+      "target_cls": "C_DNS",
+      "engines": {
+        "Plain-DT": {
+          "max": {
+            "C_DNS": 2
+          },
+          "atk": {
+            "C_DNS": 28
+          },
+          "sus": {
+            "C_DNS": 2
+          }
+        },
+        "Plain-RF": {
+          "max": {
+            "C_DNS": 2
+          },
+          "atk": {
+            "C_DNS": 29
+          },
+          "sus": {
+            "C_DNS": 1
+          }
+        },
+        "Plain-MLP": {
+          "max": {
+            "C_DNS": 2
+          },
+          "atk": {
+            "C_DNS": 29
+          },
+          "sus": {
+            "C_DNS": 1
+          }
+        },
+        "Mono-GBDT": {
+          "max": {
+            "C_DNS": 2
+          },
+          "atk": {
+            "C_DNS": 29
+          },
+          "sus": {
+            "C_DNS": 1
+          }
+        },
+        "Monotone-MLP": {
+          "max": {
+            "C_DNS": 2
+          },
+          "atk": {
+            "C_DNS": 29
+          },
+          "sus": {
+            "C_DNS": 1
+          }
+        },
+        "Quantized-GA2M": {
+          "max": {
+            "C_DNS": 2
+          },
+          "atk": {
+            "C_DNS": 28
+          },
+          "sus": {
+            "C_DNS": 2
+          }
+        }
+      },
+      "r_max_mode": {
+        "C_DNS": 2
+      },
+      "r_atk_wins": {
+        "C_DNS": 29
+      },
+      "r_sus_wins": {
+        "C_DNS": 1
+      }
+    },
+    "flash": {
+      "n_windows": 32,
+      "target_cls": "BENIGN",
+      "engines": {
+        "Plain-DT": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Plain-RF": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Plain-MLP": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Mono-GBDT": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Monotone-MLP": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        },
+        "Quantized-GA2M": {
+          "max": {},
+          "atk": {},
+          "sus": {}
+        }
+      },
+      "r_max_mode": {},
+      "r_atk_wins": {},
+      "r_sus_wins": {}
+    },
+    "icmp": {
+      "n_windows": 33,
+      "target_cls": "C_ICMP",
+      "engines": {
+        "Plain-DT": {
+          "max": {
+            "C_ICMP": 2
+          },
+          "atk": {
+            "C_ICMP": 26
+          },
+          "sus": {
+            "C_ICMP": 3
+          }
+        },
+        "Plain-RF": {
+          "max": {
+            "C_ICMP": 2
+          },
+          "atk": {
+            "C_ICMP": 26
+          },
+          "sus": {
+            "C_ICMP": 3
+          }
+        },
+        "Plain-MLP": {
+          "max": {
+            "C_ICMP": 2
+          },
+          "atk": {
+            "C_ICMP": 26
+          },
+          "sus": {
+            "C_ICMP": 3
+          }
+        },
+        "Mono-GBDT": {
+          "max": {
+            "C_ICMP": 2
+          },
+          "atk": {
+            "C_ICMP": 26
+          },
+          "sus": {
+            "C_ICMP": 3
+          }
+        },
+        "Monotone-MLP": {
+          "max": {
+            "C_ICMP": 2
+          },
+          "atk": {
+            "C_ICMP": 26
+          },
+          "sus": {
+            "C_ICMP": 3
+          }
+        },
+        "Quantized-GA2M": {
+          "max": {
+            "C_ICMP": 2
+          },
+          "atk": {
+            "C_ICMP": 26
+          },
+          "sus": {
+            "C_ICMP": 3
+          }
+        }
+      },
+      "r_max_mode": {
+        "C_ICMP": 2
+      },
+      "r_atk_wins": {
+        "C_ICMP": 26
+      },
+      "r_sus_wins": {
+        "C_ICMP": 3
+      }
+    },
+    "single_arp": {
+      "n_windows": 32,
+      "target_cls": "C_ARP",
+      "engines": {
+        "Plain-DT": {
+          "max": {
+            "C_ARP": 2
+          },
+          "atk": {
+            "C_ARP": 28
+          },
+          "sus": {
+            "C_ARP": 1
+          }
+        },
+        "Plain-RF": {
+          "max": {
+            "C_ARP": 2
+          },
+          "atk": {
+            "C_ARP": 28
+          },
+          "sus": {
+            "C_ARP": 1
+          }
+        },
+        "Plain-MLP": {
+          "max": {
+            "C_ARP": 2
+          },
+          "atk": {
+            "C_ARP": 28
+          },
+          "sus": {
+            "C_ARP": 1
+          }
+        },
+        "Mono-GBDT": {
+          "max": {
+            "C_ARP": 2
+          },
+          "atk": {
+            "C_ARP": 28
+          },
+          "sus": {
+            "C_ARP": 1
+          }
+        },
+        "Monotone-MLP": {
+          "max": {
+            "C_ARP": 2
+          },
+          "atk": {
+            "C_ARP": 28
+          },
+          "sus": {
+            "C_ARP": 2
+          }
+        },
+        "Quantized-GA2M": {
+          "max": {
+            "C_ARP": 2
+          },
+          "atk": {
+            "C_ARP": 28
+          },
+          "sus": {
+            "C_ARP": 1
+          }
+        }
+      },
+      "r_max_mode": {
+        "C_ARP": 2
+      },
+      "r_atk_wins": {
+        "C_ARP": 28
+      },
+      "r_sus_wins": {
+        "C_ARP": 2
+      }
+    },
+    "single_icmp": {
+      "n_windows": 32,
+      "target_cls": "C_ICMP",
+      "engines": {
+        "Plain-DT": {
+          "max": {
+            "C_ICMP": 2
+          },
+          "atk": {
+            "C_ICMP": 24
+          },
+          "sus": {
+            "C_ICMP": 1
+          }
+        },
+        "Plain-RF": {
+          "max": {
+            "C_ICMP": 2
+          },
+          "atk": {
+            "C_ICMP": 24
+          },
+          "sus": {
+            "C_ICMP": 1
+          }
+        },
+        "Plain-MLP": {
+          "max": {
+            "C_ICMP": 2
+          },
+          "atk": {
+            "C_ICMP": 24
+          },
+          "sus": {
+            "C_ICMP": 1
+          }
+        },
+        "Mono-GBDT": {
+          "max": {
+            "C_ICMP": 2
+          },
+          "atk": {
+            "C_ICMP": 24
+          },
+          "sus": {
+            "C_ICMP": 1
+          }
+        },
+        "Monotone-MLP": {
+          "max": {
+            "C_ICMP": 2
+          },
+          "atk": {
+            "C_ICMP": 25
+          },
+          "sus": {
+            "C_ICMP": 0
+          }
+        },
+        "Quantized-GA2M": {
+          "max": {
+            "C_ICMP": 2
+          },
+          "atk": {
+            "C_ICMP": 24
+          },
+          "sus": {
+            "C_ICMP": 1
+          }
+        }
+      },
+      "r_max_mode": {
+        "C_ICMP": 2
+      },
+      "r_atk_wins": {
+        "C_ICMP": 24
+      },
+      "r_sus_wins": {
+        "C_ICMP": 1
+      }
+    },
+    "single_syn": {
+      "n_windows": 32,
+      "target_cls": "C_TCP",
+      "engines": {
+        "Plain-DT": {
+          "max": {
+            "C_TCP": 2
+          },
+          "atk": {
+            "C_TCP": 29
+          },
+          "sus": {
+            "C_TCP": 1
+          }
+        },
+        "Plain-RF": {
+          "max": {
+            "C_TCP": 2
+          },
+          "atk": {
+            "C_TCP": 29
+          },
+          "sus": {
+            "C_TCP": 1
+          }
+        },
+        "Plain-MLP": {
+          "max": {
+            "C_TCP": 2
+          },
+          "atk": {
+            "C_TCP": 29
+          },
+          "sus": {
+            "C_TCP": 1
+          }
+        },
+        "Mono-GBDT": {
+          "max": {
+            "C_TCP": 2
+          },
+          "atk": {
+            "C_TCP": 29
+          },
+          "sus": {
+            "C_TCP": 1
+          }
+        },
+        "Monotone-MLP": {
+          "max": {
+            "C_TCP": 2
+          },
+          "atk": {
+            "C_TCP": 29
+          },
+          "sus": {
+            "C_TCP": 1
+          }
+        },
+        "Quantized-GA2M": {
+          "max": {
+            "C_TCP": 2
+          },
+          "atk": {
+            "C_TCP": 29
+          },
+          "sus": {
+            "C_TCP": 1
+          }
+        }
+      },
+      "r_max_mode": {
+        "C_TCP": 2
+      },
+      "r_atk_wins": {
+        "C_TCP": 28
+      },
+      "r_sus_wins": {
+        "C_TCP": 2
+      }
+    },
+    "syn": {
+      "n_windows": 35,
+      "target_cls": "C_TCP",
+      "engines": {
+        "Plain-DT": {
+          "max": {
+            "C_TCP": 2
+          },
+          "atk": {
+            "C_TCP": 32
+          },
+          "sus": {
+            "C_TCP": 1
+          }
+        },
+        "Plain-RF": {
+          "max": {
+            "C_TCP": 2
+          },
+          "atk": {
+            "C_TCP": 32
+          },
+          "sus": {
+            "C_TCP": 1
+          }
+        },
+        "Plain-MLP": {
+          "max": {
+            "C_TCP": 2
+          },
+          "atk": {
+            "C_TCP": 32
+          },
+          "sus": {
+            "C_TCP": 1
+          }
+        },
+        "Mono-GBDT": {
+          "max": {
+            "C_TCP": 2
+          },
+          "atk": {
+            "C_TCP": 32
+          },
+          "sus": {
+            "C_TCP": 1
+          }
+        },
+        "Monotone-MLP": {
+          "max": {
+            "C_TCP": 2
+          },
+          "atk": {
+            "C_TCP": 32
+          },
+          "sus": {
+            "C_TCP": 1
+          }
+        },
+        "Quantized-GA2M": {
+          "max": {
+            "C_TCP": 2
+          },
+          "atk": {
+            "C_TCP": 32
+          },
+          "sus": {
+            "C_TCP": 1
+          }
+        }
+      },
+      "r_max_mode": {
+        "C_TCP": 2
+      },
+      "r_atk_wins": {
+        "C_TCP": 28
+      },
+      "r_sus_wins": {
+        "C_TCP": 5
+      }
+    },
+    "udp": {
+      "n_windows": 32,
+      "target_cls": "C_UDP",
+      "engines": {
+        "Plain-DT": {
+          "max": {
+            "C_UDP": 2
+          },
+          "atk": {
+            "C_UDP": 28
+          },
+          "sus": {
+            "C_UDP": 1
+          }
+        },
+        "Plain-RF": {
+          "max": {
+            "C_UDP": 1
+          },
+          "atk": {
+            "C_UDP": 0
+          },
+          "sus": {
+            "C_UDP": 29
+          }
+        },
+        "Plain-MLP": {
+          "max": {
+            "C_UDP": 0
+          },
+          "atk": {
+            "C_UDP": 0
+          },
+          "sus": {
+            "C_UDP": 0
+          }
+        },
+        "Mono-GBDT": {
+          "max": {
+            "C_UDP": 2
+          },
+          "atk": {
+            "C_UDP": 28
+          },
+          "sus": {
+            "C_UDP": 1
+          }
+        },
+        "Monotone-MLP": {
+          "max": {
+            "C_UDP": 2
+          },
+          "atk": {
+            "C_UDP": 27
+          },
+          "sus": {
+            "C_UDP": 2
+          }
+        },
+        "Quantized-GA2M": {
+          "max": {
+            "C_UDP": 2
+          },
+          "atk": {
+            "C_UDP": 28
+          },
+          "sus": {
+            "C_UDP": 1
+          }
+        }
+      },
+      "r_max_mode": {
+        "C_UDP": 2
+      },
+      "r_atk_wins": {
+        "C_UDP": 25
+      },
+      "r_sus_wins": {
+        "C_UDP": 3
+      }
+    },
+    "udpslow": {
+      "n_windows": 32,
+      "target_cls": "C_UDP",
+      "engines": {
+        "Plain-DT": {
+          "max": {
+            "C_UDP": 1
+          },
+          "atk": {
+            "C_UDP": 0
+          },
+          "sus": {
+            "C_UDP": 28
+          }
+        },
+        "Plain-RF": {
+          "max": {
+            "C_UDP": 1
+          },
+          "atk": {
+            "C_UDP": 0
+          },
+          "sus": {
+            "C_UDP": 27
+          }
+        },
+        "Plain-MLP": {
+          "max": {
+            "C_UDP": 0
+          },
+          "atk": {
+            "C_UDP": 0
+          },
+          "sus": {
+            "C_UDP": 0
+          }
+        },
+        "Mono-GBDT": {
+          "max": {
+            "C_UDP": 1
+          },
+          "atk": {
+            "C_UDP": 0
+          },
+          "sus": {
+            "C_UDP": 28
+          }
+        },
+        "Monotone-MLP": {
+          "max": {
+            "C_UDP": 1
+          },
+          "atk": {
+            "C_UDP": 0
+          },
+          "sus": {
+            "C_UDP": 26
+          }
+        },
+        "Quantized-GA2M": {
+          "max": {
+            "C_UDP": 1
+          },
+          "atk": {
+            "C_UDP": 0
+          },
+          "sus": {
+            "C_UDP": 28
+          }
+        }
+      },
+      "r_max_mode": {
+        "C_UDP": 0
+      },
+      "r_atk_wins": {
+        "C_UDP": 0
+      },
+      "r_sus_wins": {
+        "C_UDP": 0
+      }
+    }
+  }
+}

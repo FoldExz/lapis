@@ -1,4 +1,4 @@
-/* LAPIS ABI 10 -- shared between the BPF object, the loader and the tests.
+/* LAPIS ABI -- shared between the BPF object, the loader and the tests.
  * Layered Admission and Protection In-kernel System.
  *
  * Conventions
@@ -12,7 +12,22 @@
 #include <linux/types.h>
 #include <linux/bpf.h>
 
+#ifndef LAPIS_ABI
 #define LAPIS_ABI      10
+#endif
+#define LAPIS_COMPAT_PROOF_MAP (LAPIS_ABI == 10)
+#if LAPIS_ABI == 10
+#define LAPIS_PIN_BASE "/sys/fs/bpf/lapis/abi10"
+#define LAPIS_CONFIG_ABI_SUFFIX ""
+#elif LAPIS_ABI == 11
+#define LAPIS_PIN_BASE "/sys/fs/bpf/lapis/abi11"
+#define LAPIS_CONFIG_ABI_SUFFIX "-abi11"
+#elif LAPIS_ABI == 12
+#define LAPIS_PIN_BASE "/sys/fs/bpf/lapis/abi12"
+#define LAPIS_CONFIG_ABI_SUFFIX "-abi12"
+#else
+#error Unsupported LAPIS ABI
+#endif
 #define LAPIS_MAXCPU   128
 #define L_NS           1000000000ULL
 #ifndef LAPIS_ENABLE_PROPOSAL
@@ -20,16 +35,30 @@
 #endif
 #if LAPIS_ENABLE_PROPOSAL
 #define LAPIS_BUILD_PROFILE "demo"
+#if LAPIS_ABI == 12
+#define LAPIS_MODEL_MAX 7
+#define LAPIS_MODEL_NAMES "r|dt|rf|mlp|prop-dt|prop-rf|prop-mlp"
+#define LAPIS_PIN_DIR LAPIS_PIN_BASE
+#define LAPIS_MODEL_RECORD_SCHEMA 0x76335f3132676231ULL
+#else
 #define LAPIS_MODEL_MAX 6
 #define LAPIS_MODEL_NAMES "r|dt|rf|mlp|prop-dt|prop-rf|prop-mlp"
-#define LAPIS_PIN_DIR "/sys/fs/bpf/lapis/abi10"
+#define LAPIS_PIN_DIR LAPIS_PIN_BASE
 #define LAPIS_MODEL_RECORD_SCHEMA 0xce3e2dc913575422ULL
+#endif
 #else
 #define LAPIS_BUILD_PROFILE "production"
+#if LAPIS_ABI == 12
+#define LAPIS_MODEL_MAX 7
+#define LAPIS_MODEL_NAMES "r|dt|rf|mlp"
+#define LAPIS_PIN_DIR LAPIS_PIN_BASE "-production"
+#define LAPIS_MODEL_RECORD_SCHEMA 0x76335f3132676232ULL
+#else
 #define LAPIS_MODEL_MAX 3
 #define LAPIS_MODEL_NAMES "r|dt|rf|mlp"
-#define LAPIS_PIN_DIR "/sys/fs/bpf/lapis/abi10-production"
+#define LAPIS_PIN_DIR LAPIS_PIN_BASE "-production"
 #define LAPIS_MODEL_RECORD_SCHEMA 0x1b16416c5cbdbc1dULL
+#endif
 #endif
 
 #define LAPIS_BUNDLE_SLOTS 3
@@ -37,7 +66,14 @@
 #define LAPIS_BLOCK_MAX 65536U
 #define LAPIS_PROOF_BUD_MAX 65536U
 #define LAPIS_UNV_BUD 65536U
-#define LAPIS_VER_BUD 16384U
+#if LAPIS_ABI >= 11
+#define LAPIS_VER_BUD_SHIFT 48
+#define LAPIS_V6_BUD 16384U
+#else
+#define LAPIS_VER_BUD_SHIFT 50
+#define LAPIS_V6_BUD 4096U
+#endif
+#define LAPIS_VER_BUD (1U << (64 - LAPIS_VER_BUD_SHIFT))
 #define LAPIS_PFX_BUD 16384U
 
 #define LAPIS_LOCAL_ADDRS 8192U
@@ -224,7 +260,12 @@ static __inline __attribute__((always_inline)) int lapis_cps_index(const struct 
 /* Per-class DT header metadata applies to all three E13 models for this class. */
 #define ML_E13_P2 1U
 #define ML_E13_ABLATED 2U
+#define ML_E13_FORMAT5 (ML_E13_P2 | 4U)
+#define ML_E13_MASKED ((1U << 0) | (1U << 1) | (1U << 4) | (1U << 5) | (1U << 9) | (1U << 10))
 #define ML_PROP_P2 1U
+#if LAPIS_ABI == 12
+#include "lapis_v3_types.h"
+#endif
 
 struct lapis_ml_node {
 	__u64 threshold;
@@ -257,6 +298,10 @@ struct lapis_ml_bank {
 	struct lapis_ml_tree prop_dt, prop_rf[ML_PROP_RF_TREES];
 	struct lapis_prop_mlp prop_mlp;
 	__u32 prop_rf_count, prop_mlp_ready;
+#endif
+#if LAPIS_ABI == 12
+	__u32 v3_ready, v3_pad;
+	struct v3_gbdt_model v3_gbdt[C_N];
 #endif
 };
 struct lapis_gen_bundle {
@@ -294,12 +339,18 @@ static __inline __attribute__((always_inline)) __u64 lapis_tx_route(__u64 gen, _
 }
 
 /* Bump the layout salt for semantic changes that preserve sizes and offsets. */
-#define LAPIS_SCHEMA_HASH (0xb37ea81dc4ef9652ULL ^ \
+#if LAPIS_ABI == 12
+#define LAPIS_ABI12_SCHEMA_SALT (0x5633ULL ^ ((__u64)sizeof(struct pc_bank) << 20) ^ ((__u64)sizeof(struct mode_s) << 36))
+#else
+#define LAPIS_ABI12_SCHEMA_SALT 0ULL
+#endif
+#define LAPIS_SCHEMA_HASH (0xb37ea81dc4ef9652ULL ^ LAPIS_ABI12_SCHEMA_SALT ^ \
 	((__u64)sizeof(struct lapis_gen_bundle) << 32) ^ \
 	((__u64)__builtin_offsetof(struct lapis_gen_bundle, ml) << 16) ^ \
 	((__u64)sizeof(struct lapis_tx_ctrl) << 8) ^ sizeof(struct lapis_cfg) ^ \
 	((__u64)sizeof(struct tstate) << 40) ^ ((unsigned long long)sizeof(struct blocked_ent) << 24) ^ \
-	((__u64)sizeof(struct epoch_s) << 48) ^ ((__u64)sizeof(struct slice) << 56))
+	((__u64)sizeof(struct epoch_s) << 48) ^ ((__u64)sizeof(struct slice) << 56) ^ \
+	((__u64)(LAPIS_ABI - 10) << 16))
 
 /* parsed packet */
 #define DNS_QUESTION_BYTES 132 /* existing parser bound: 128 name bytes + QTYPE/QCLASS */
@@ -427,18 +478,61 @@ struct pc_bank {
 	__u64 v6_off_pkts, v6_off_bytes, v6_pass_pkts, v6_drop_pkts, v6_ver_pkts;
 	__u32 sketch_factor;
 	union { __u32 pad, tcp_syn; };
+#if LAPIS_ABI == 12
+	__u64 off_struct_ok[C_N], off_ver_pre[C_N], off_opener[C_N], off_unver_req[C_N], off_port_anom[C_N];
+	__u64 dport_mask[C_N];
+	__u32 sub_unv[C_N][16];
+	__u64 udp_srv_new, dns_bad_or_incomp, icmp_bad_err_or_unp, arp_unsol_reply;
+	__u32 udp_srv_active, pad_v3;
+#endif
 };
 #define HLL_M 1024
 struct hll_reg { __u8 r[HLL_M]; };
+#if LAPIS_ABI == 12
+struct ss_bank {
+	struct v3_es_entry ways[V3_ES_SETS * V3_ES_WAYS];
+	__u32 neg[V3_ES_SETS];
+};
+_Static_assert(sizeof(struct pc_bank) % 8 == 0, "ABI 12 pc_bank alignment");
+_Static_assert(sizeof(struct ss_bank) % 8 == 0, "ABI 12 ss_bank alignment");
+#else
 #define SS_SETS 32
 #define SS_WAYS 4
 struct ss_ent  { __u64 key; __u32 cnt; __u32 err; };
 struct ss_bank { struct ss_ent e[SS_SETS * SS_WAYS]; };
+#endif
 
 struct why_s { __u64 c[(C_N + 1) * W_N]; };              /* reason counters, index cls*W_N+why, cls==C_N: none */
 
 /* global budget slice (per CPU) */
-struct slice { __u64 tat, T_ns, tau_ns, gen_id; __u32 seq, unlimited; };
+struct slice {
+	__u64 tat, T_ns, tau_ns, gen_id;
+	__u32 seq, unlimited;
+#if LAPIS_ABI >= 11
+	__u8 pad[24];
+#endif
+}
+#if LAPIS_ABI >= 11
+__attribute__((aligned(64)))
+#endif
+;
+
+#if LAPIS_ABI >= 11
+typedef struct { __u64 tat; __u8 pad[56]; } lapis_meter;
+_Static_assert(sizeof(struct slice) == 64 && _Alignof(struct slice) == 64, "ABI >= 11 slice");
+_Static_assert(sizeof(lapis_meter) == 64, "ABI >= 11 meter");
+#else
+typedef __u64 lapis_meter;
+#endif
+
+static __inline __attribute__((always_inline)) __u64 *lapis_meter_tat(lapis_meter *meter)
+{
+#if LAPIS_ABI >= 11
+	return meter ? &meter->tat : (void *)0;
+#else
+	return meter;
+#endif
+}
 
 /* epoch */
 /* Asymmetric seqlock (timer is the sole writer) paired with per-CPU active bank
@@ -454,16 +548,46 @@ struct win_cpu_s {
 	__u64 bank_gen[2];
 };
 
-/* Ordered, single-copy accesses for the cross-CPU epoch publication below. Linux memory-barriers.txt: memory references not
- * protected by READ_ONCE()/WRITE_ONCE() may be merged, split or reordered by the compiler, so the "ws first, then epoch"
- * order the design relies on has to be spelled out. These are compiler-level only: the lab target is x86 (TSO keeps
- * store->store and load->load order in hardware). A weakly ordered CPU would need real release/acquire barriers. */
+/* Single-copy accesses, with explicit ordering at publication sites. BPF v3
+ * has no standalone fence, so weakly ordered JITs need the fetch form of a
+ * map-value RMW. Do not use it on read-only maps or context fields. */
+#define L_COMPILER_BARRIER() __asm__ __volatile__("" ::: "memory")
+#if !defined(__BPF__) && !defined(__x86_64__) && !defined(__i386__)
+#define L_READ_ONCE(x)      __atomic_load_n(&(x), __ATOMIC_RELAXED)
+#define L_WRITE_ONCE(x, v)  __atomic_store_n(&(x), (v), __ATOMIC_RELAXED)
+#else
 #define L_READ_ONCE(x)      (*(const volatile __typeof__(x) *)&(x))
 #define L_WRITE_ONCE(x, v)  (*(volatile __typeof__(x) *)&(x) = (v))
-#define L_BARRIER()         __asm__ __volatile__("" ::: "memory")
+#endif
+
+#if defined(__BPF__) && !defined(__TARGET_ARCH_x86)
+#define L_RMW_ADD(x, v) do { \
+	__typeof__(x) old = __sync_fetch_and_add(&(x), (v)); \
+	__asm__ __volatile__("" : "+r"(old) :: "memory"); \
+} while (0)
+#define L_BARRIER(x) L_RMW_ADD(x, 0)
+#else
+#define L_RMW_ADD(x, v) ((void)__sync_fetch_and_add(&(x), (v)))
+#if defined(__BPF__) || defined(__x86_64__) || defined(__i386__)
+#define L_BARRIER(x) L_COMPILER_BARRIER()
+#else
+#define L_BARRIER(x) __atomic_thread_fence(__ATOMIC_ACQ_REL)
+#endif
+#endif
 
 /* mode / baseline state (timer is the only writer) */
-struct mode_s { __u32 mode, since_epoch, stable, streak_atk, ncold, pad; __u64 baseline_pps; };
+struct mode_s {
+	__u32 mode, since_epoch, stable, streak_atk, ncold, pad;
+	__u64 baseline_pps;
+#if LAPIS_ABI == 12
+	__s32 cusum;
+	__u32 prev_srv_syn_resp, prev_hs_ack_matched, dist_init_mask;
+	__u64 prev_nv_rate, anchor_pps, base_unv_pps;
+	__u16 base_szh_q14[8];
+	__u16 base_unvr_q14, base_open_q14, base_churn_q14, base_upp_q14;
+	__u16 base_unv_top8_q14, base_port_anom_q14, base_burst_q14, base_dport_bits_q14;
+#endif
+};
 
 /* model input vector (13 features, u16, <= 32767)
  * raw[NFEAT] is the log vector: 13 model features + F_DROP (metric, R_hard; post-action, never a model input).
@@ -491,8 +615,12 @@ struct lapis_event {
 };
 
 /* periodic path state (timer is the only writer) */
+#if LAPIS_ABI == 12
+#define CAND_N  1024
+#else
 #define CAND_N  512
-struct cand_ent  { __u64 key; __u32 est; __u32 err; };    /* key = ((cls+1)<<56)|id, est = summed Space-Saving count */
+#endif
+struct cand_ent  { __u64 key; __u32 est; __u32 err; };    /* key = ((cls+1)<<56)|id, est = summed sketch count */
 
 struct cagg {                                              /* one window, one class, summed over CPUs */
 	__u64 off_pkts, off_bytes, off_unver, try_, ok_, drops, l4hit;
@@ -502,6 +630,10 @@ struct cagg {                                              /* one window, one cl
 	__u32 uniq, new_src, top1, top8, top[8];
 	__u64 raw[NFEAT];
 	struct feat enc;
+#if LAPIS_ABI == 12
+	__u64 off_struct_ok, off_ver_pre, off_opener, off_unver_req, off_port_anom, dport_mask;
+	__u32 sub_unv[16];
+#endif
 };
 struct tstate {
 	__u32 phase, running, ep_old, seen;
@@ -523,10 +655,18 @@ struct tstate {
 	__s32 a_pred; __u32 a_pad;       /* proposal model verdict for this window: -1 none, 0 normal, 1..5 = class k+1 */
 	__u64 a_f[9];                    /* the 9-feature vector the proposal model last saw (evidence/tests) */
 #endif
+#if LAPIS_ABI == 12
+	__u64 v3_udp_srv_new, v3_dns_bad_or_incomp, v3_icmp_bad_err_or_unp, v3_arp_unsol_reply;
+	__u64 v3_rev_synack_tx, v3_rev_rst_tx, v3_rev_dns_q, v3_rev_udp_promoted, v3_rev_total;
+	__u32 v3_udp_srv_active, v3_pad;
+#endif
 	__u64 v6_off_pkts, v6_off_bytes, v6_pass_pkts, v6_drop_pkts, v6_ver_pkts;
 	__u32 v6_attack, v6_state;
 	struct cagg c[C_N];
 };
+#if LAPIS_ABI == 12
+_Static_assert(sizeof(struct cagg) % 8 == 0, "ABI 12 cagg alignment");
+#endif
 struct tctl { struct bpf_timer t; __u32 running; __u32 pad; };
 enum { PH_ROTATE = 0, PH_SUM, PH_HLL0, PH_HLL1, PH_HLL2, PH_HLL3, PH_HLL4, PH_HH, PH_DECIDE, PH_BLOCK,
        PH_REBAL, PH_END, PH_N };

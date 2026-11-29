@@ -16,28 +16,36 @@ struct record_queue {
     unsigned capacity;
     struct log_record *records;
 };
-struct record_builder { unsigned id; size_t used; int overflow, active; char data[LOGGER_RECORD_BYTES]; };
-static struct {
-    _Atomic unsigned active;
-    int wake;
+struct record_builder { size_t used; int overflow, active; char data[LOGGER_RECORD_BYTES]; };
+struct log_worker {
+    unsigned id;
+    int wake, started;
     pthread_t thread;
-    pthread_mutex_t cache_lock;
-    _Atomic unsigned stopping, done, reopen, alive;
+    _Atomic unsigned reopen, alive;
     _Atomic int close_error, record_error;
     _Atomic uint64_t progress_ns;
+};
+
+static struct {
+    _Atomic unsigned active, stopping;
+    pthread_mutex_t cache_lock;
+    struct log_worker workers[2];
     struct record_queue queue[2];
     struct log_record events[LOGGER_EVENT_RECORDS], audits[LOGGER_AUDIT_RECORDS];
     struct record_builder builder[2];
     FILE *streams[2];
     struct logger_storage cache[3], previous[3];
-    uint64_t cache_ns, previous_ns;
+    uint64_t cache_ns[3], previous_ns[3];
     struct logger_ops ops;
 } logger;
 
-static void wake_worker(void)
+static void wake_worker(struct log_worker *worker)
 {
     uint64_t one = 1;
-    ssize_t rc = write(logger.wake, &one, sizeof(one)); /* EAGAIN coalesces wakeups. */
+    ssize_t rc;
+    do {
+        rc = write(worker->wake, &one, sizeof(one));
+    } while (rc < 0 && errno == EINTR); /* EAGAIN coalesces wakeups. */
     (void)rc;
 }
 
@@ -54,8 +62,9 @@ static ssize_t build_record(void *cookie, const char *data, size_t len)
     return (ssize_t)len;
 }
 
-static int consume(unsigned id)
+static int consume(struct log_worker *worker)
 {
+    unsigned id = worker->id;
     struct record_queue *queue = &logger.queue[id];
     uint64_t tail = atomic_load_explicit(&queue->tail, memory_order_relaxed);
     if (tail == atomic_load_explicit(&queue->head, memory_order_acquire)) return 0;
@@ -63,78 +72,105 @@ static int consume(unsigned id)
     /* Keep the slot occupied while I/O is in flight. The producer can never
      * overwrite the record, including when a filesystem blocks indefinitely. */
     if (logger.ops.record(id, record->data, record->len))
-        atomic_store(&logger.record_error, 1);
+        atomic_store(&worker->record_error, 1);
     atomic_store_explicit(&queue->tail, tail + 1, memory_order_release);
-    atomic_store(&logger.progress_ns, mono_ns());
+    atomic_store(&worker->progress_ns, mono_ns());
     return 1;
 }
 
-static void *worker(void *unused)
+static void sample_storage(unsigned id)
 {
-    (void)unused;
+    struct logger_storage sample = {};
+    logger.ops.sample(id, &sample);
+    pthread_mutex_lock(&logger.cache_lock);
+    logger.cache[id] = sample;
+    logger.cache_ns[id] = mono_ns();
+    pthread_mutex_unlock(&logger.cache_lock);
+}
+
+static void *run_worker(void *arg)
+{
+    struct log_worker *worker = arg;
+    if (!atomic_load(&logger.active)) {
+        /* Startup publishes both workers together. On partial startup failure
+         * the caller still owns the streams, so do not invoke any callbacks. */
+        struct pollfd pfd = {.fd = worker->wake, .events = POLLIN};
+        while (poll(&pfd, 1, -1) < 0 && errno == EINTR) {}
+        if (!atomic_load(&logger.active)) return NULL;
+    }
     uint64_t next_sample = 0;
     for (;;) {
-        atomic_store(&logger.progress_ns, mono_ns());
-        int reopen = atomic_exchange(&logger.reopen, 0);
-        logger.ops.maintenance(reopen);
+        atomic_store(&worker->progress_ns, mono_ns());
+        int reopen = atomic_exchange(&worker->reopen, 0);
+        logger.ops.maintenance(worker->id, reopen);
         uint64_t now = mono_ns();
-        if (now >= next_sample) {
-            struct logger_storage sample[3];
-            logger.ops.sample(sample); /* No cache lock held across filesystem I/O. */
-            pthread_mutex_lock(&logger.cache_lock);
-            memcpy(logger.cache, sample, sizeof(sample));
-            logger.cache_ns = mono_ns();
-            pthread_mutex_unlock(&logger.cache_lock);
+        if (now >= next_sample || reopen) {
+            sample_storage(worker->id);
+            if (worker->id == 0) sample_storage(2);
             next_sample = mono_ns() + L_NS;
         }
-        /* Audit has reserved capacity and gets first service. Both queues are
-         * FIFO. Neither accepts an acknowledgement of durable persistence. */
-        int consumed = consume(1);
-        consumed |= consume(0);
-        if (consumed) continue;
+        if (consume(worker)) continue;
         if (atomic_load(&logger.stopping)) break;
-        struct pollfd pfd = {.fd = logger.wake, .events = POLLIN};
+        struct pollfd pfd = {.fd = worker->wake, .events = POLLIN};
         int rc = poll(&pfd, 1, 250);
         if (rc < 0 && errno != EINTR) break;
         uint64_t value;
-        if (rc > 0) { ssize_t drained = read(logger.wake, &value, sizeof(value)); (void)drained; }
+        if (rc > 0) { ssize_t drained = read(worker->wake, &value, sizeof(value)); (void)drained; }
     }
-    atomic_store(&logger.close_error, logger.ops.close());
-    atomic_store(&logger.alive, 0);
-    atomic_store(&logger.done, 1);
+    atomic_store(&worker->alive, 0);
+    atomic_store(&worker->close_error, logger.ops.close(worker->id));
     return NULL;
+}
+
+static void release_workers(void)
+{
+    for (unsigned id = 0; id < 2; id++) {
+        if (logger.streams[id]) fclose(logger.streams[id]);
+        if (logger.workers[id].wake >= 0) close(logger.workers[id].wake);
+    }
+    pthread_mutex_destroy(&logger.cache_lock);
 }
 
 int logger_start(const struct logger_ops *ops)
 {
     if (logger.active) { errno = EBUSY; return -1; }
     memset(&logger, 0, sizeof(logger));
-    logger.wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    if (logger.wake < 0) return -1;
     logger.ops = *ops;
     logger.queue[0].capacity = LOGGER_EVENT_RECORDS;
     logger.queue[0].records = logger.events;
     logger.queue[1].capacity = LOGGER_AUDIT_RECORDS;
     logger.queue[1].records = logger.audits;
-    if (pthread_mutex_init(&logger.cache_lock, NULL)) goto fail;
+    for (unsigned id = 0; id < 2; id++) logger.workers[id].wake = -1;
+    int rc = pthread_mutex_init(&logger.cache_lock, NULL);
+    if (rc) { errno = rc; return -1; }
     for (unsigned id = 0; id < 2; id++) {
-        logger.builder[id].id = id;
+        struct log_worker *worker = &logger.workers[id];
+        worker->id = id;
+        worker->wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+        if (worker->wake < 0) goto fail;
         cookie_io_functions_t io = {.write = build_record};
         logger.streams[id] = fopencookie(&logger.builder[id], "w", io);
-        if (!logger.streams[id]) goto fail_mutex;
-        if (setvbuf(logger.streams[id], NULL, _IONBF, 0)) goto fail_mutex;
+        if (!logger.streams[id] || setvbuf(logger.streams[id], NULL, _IONBF, 0)) goto fail;
+        atomic_store(&worker->progress_ns, mono_ns());
+        atomic_store(&worker->alive, 1);
+        rc = pthread_create(&worker->thread, NULL, run_worker, worker);
+        if (rc) { errno = rc; goto fail; }
+        worker->started = 1;
     }
-    atomic_store(&logger.progress_ns, mono_ns());
-    atomic_store(&logger.alive, 1);
-    int rc = pthread_create(&logger.thread, NULL, worker, NULL);
-    if (rc) { errno = rc; goto fail_mutex; }
     logger.active = 1;
+    for (unsigned id = 0; id < 2; id++) wake_worker(&logger.workers[id]);
     return 0;
-fail_mutex:
-    for (unsigned id = 0; id < 2; id++) if (logger.streams[id]) fclose(logger.streams[id]);
-    pthread_mutex_destroy(&logger.cache_lock);
+
 fail:
-    close(logger.wake);
+    rc = errno;
+    for (unsigned id = 0; id < 2; id++) {
+        struct log_worker *worker = &logger.workers[id];
+        if (!worker->started) continue;
+        wake_worker(worker);
+        pthread_join(worker->thread, NULL);
+    }
+    release_workers();
+    errno = rc;
     return -1;
 }
 
@@ -153,7 +189,7 @@ int logger_begin_reserved(unsigned id, unsigned reserve)
     logger.builder[id].active = 0;
     struct record_queue *queue = &logger.queue[id];
     uint64_t head = atomic_load_explicit(&queue->head, memory_order_relaxed);
-    if (!atomic_load(&logger.alive) || atomic_load(&logger.stopping) ||
+    if (!atomic_load(&logger.workers[id].alive) || atomic_load(&logger.stopping) ||
         head - atomic_load_explicit(&queue->tail, memory_order_acquire) >= queue->capacity - reserve) {
         atomic_fetch_add(&queue->dropped, 1);
         return 0;
@@ -177,7 +213,7 @@ void logger_submit(unsigned id)
     builder->active = 0;
     struct record_queue *queue = &logger.queue[id];
     uint64_t head = atomic_load_explicit(&queue->head, memory_order_relaxed);
-    if (builder->overflow || ferror(logger.streams[id]) || !atomic_load(&logger.alive) ||
+    if (builder->overflow || ferror(logger.streams[id]) || !atomic_load(&logger.workers[id].alive) ||
         head - atomic_load_explicit(&queue->tail, memory_order_acquire) >= queue->capacity) {
         atomic_fetch_add(&queue->dropped, 1);
         return;
@@ -186,28 +222,37 @@ void logger_submit(unsigned id)
     memcpy(record->data, builder->data, builder->used);
     record->len = builder->used;
     atomic_store_explicit(&queue->head, head + 1, memory_order_release);
-    wake_worker();
+    wake_worker(&logger.workers[id]);
 }
 
-void logger_reopen(void) { atomic_store(&logger.reopen, 1); wake_worker(); }
+void logger_reopen(void)
+{
+    for (unsigned id = 0; id < 2; id++) {
+        struct log_worker *worker = &logger.workers[id];
+        atomic_store(&worker->reopen, 1);
+        wake_worker(worker);
+    }
+}
 
 void logger_snapshot(struct logger_view *view)
 {
     memset(view, 0, sizeof(*view));
     if (!logger.active) return;
-    /* Never wait for the worker, including if it is descheduled while copying. */
+    /* Never wait for a worker, including if it is descheduled while copying. */
     if (!pthread_mutex_trylock(&logger.cache_lock)) {
         memcpy(logger.previous, logger.cache, sizeof(logger.previous));
-        logger.previous_ns = logger.cache_ns;
+        memcpy(logger.previous_ns, logger.cache_ns, sizeof(logger.previous_ns));
         pthread_mutex_unlock(&logger.cache_lock);
     }
     memcpy(view->storage, logger.previous, sizeof(view->storage));
-    uint64_t progress = atomic_load(&logger.progress_ns);
     uint64_t now = mono_ns();
-    view->age_ms = logger.previous_ns ? (now - logger.previous_ns) / 1000000 : UINT64_MAX;
-    view->lag_ms = now >= progress ? (now - progress) / 1000000 : 0;
-    view->alive = atomic_load(&logger.alive);
+    for (unsigned id = 0; id < 3; id++)
+        view->age_ms[id] = logger.previous_ns[id] ? (now - logger.previous_ns[id]) / 1000000 : UINT64_MAX;
     for (unsigned id = 0; id < 2; id++) {
+        struct log_worker *worker = &logger.workers[id];
+        uint64_t progress = atomic_load(&worker->progress_ns);
+        view->lag_ms[id] = now >= progress ? (now - progress) / 1000000 : 0;
+        view->alive[id] = atomic_load(&worker->alive);
         struct record_queue *queue = &logger.queue[id];
         uint64_t head = atomic_load_explicit(&queue->head, memory_order_relaxed);
         view->queued[id] = head - atomic_load_explicit(&queue->tail, memory_order_acquire);
@@ -221,8 +266,8 @@ const char *logger_problem(void)
     if (!logger.active) return NULL;
     struct logger_view view;
     logger_snapshot(&view);
-    if (!view.alive) return "log_worker_unavailable";
-    if (view.lag_ms >= 2000) return "log_worker_stalled";
+    if (!view.alive[0] || !view.alive[1]) return "log_worker_unavailable";
+    if (view.lag_ms[0] >= 2000 || view.lag_ms[1] >= 2000) return "log_worker_stalled";
     if (view.queued[0] >= LOGGER_EVENT_RECORDS || view.queued[1] >= LOGGER_AUDIT_RECORDS) return "log_queue_full";
     if (view.storage[0].state == 3 || view.storage[1].state == 3) return "log_storage_error";
     return NULL;
@@ -233,32 +278,35 @@ int logger_audit_ready(void)
     if (!logger.active) return 1;
     struct logger_view view;
     logger_snapshot(&view);
-    return view.alive && view.lag_ms < 2000 && view.storage[1].known &&
-           view.storage[1].state < 3 && view.queued[1] < LOGGER_AUDIT_RECORDS - 8;
+    return view.alive[1] && view.lag_ms[1] < 2000 && view.age_ms[1] < 2000 &&
+           view.storage[1].known && view.storage[1].state < 3 &&
+           view.queued[1] < LOGGER_AUDIT_RECORDS - 8;
 }
 
 int logger_stop(unsigned timeout_ms)
 {
     if (!logger.active) return 0;
     atomic_store(&logger.stopping, 1);
-    wake_worker();
+    for (unsigned id = 0; id < 2; id++) wake_worker(&logger.workers[id]);
     uint64_t deadline = mono_ns() + (uint64_t)timeout_ms * 1000000;
-    int joined = 0;
-    while (mono_ns() < deadline) {
-        int rc = pthread_tryjoin_np(logger.thread, NULL);
-        if (!rc) { joined = 1; break; }
-        if (rc != EBUSY) { errno = rc; return -1; }
-        struct timespec delay = {.tv_nsec = 1000000};
-        nanosleep(&delay, NULL);
+    for (unsigned id = 0; id < 2; id++) {
+        struct log_worker *worker = &logger.workers[id];
+        while (worker->started) {
+            int rc = pthread_tryjoin_np(worker->thread, NULL);
+            if (!rc) { worker->started = 0; break; }
+            if (rc != EBUSY) { errno = rc; return -1; }
+            /* Caller must finish BPF cleanup and _Exit on timeout. */
+            if (mono_ns() >= deadline) { errno = ETIMEDOUT; return -1; }
+            struct timespec delay = {.tv_nsec = 1000000};
+            nanosleep(&delay, NULL);
+        }
     }
-    /* Caller must finish BPF cleanup and _Exit on timeout. Joining or invoking
-     * libc exit while a worker holds a stdio lock can block without a bound. */
-    if (!joined) { errno = ETIMEDOUT; return -1; }
-    for (unsigned id = 0; id < 2; id++) fclose(logger.streams[id]);
-    close(logger.wake);
-    pthread_mutex_destroy(&logger.cache_lock);
+    release_workers();
     logger.active = 0;
-    if (atomic_load(&logger.close_error) || atomic_load(&logger.record_error)) { errno = EIO; return -1; }
+    for (unsigned id = 0; id < 2; id++) {
+        struct log_worker *worker = &logger.workers[id];
+        if (atomic_load(&worker->close_error) || atomic_load(&worker->record_error)) { errno = EIO; return -1; }
+    }
     if (atomic_load(&logger.queue[0].dropped) || atomic_load(&logger.queue[1].dropped)) {
         errno = ENOBUFS;
         return -1;

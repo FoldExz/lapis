@@ -17,6 +17,11 @@ ML_PROP_HIDDEN = 12
 ML_PROP_CLASSES = 6
 ML_PROP_RF_TREES = 5
 C_N = 5
+E13_FORMAT5 = 5
+E13_MASKED = (0, 1, 4, 5, 9, 10)
+V3_N_FEATS = 14
+V3_GBDT_MAX_TREES = 32
+V3_GBDT_MAX_NODES = 15
 
 
 def resolve_json_path(path: Path) -> Path:
@@ -28,7 +33,7 @@ def resolve_json_path(path: Path) -> Path:
     raise FileNotFoundError(f"canonical JSON metadata not found for {path} (expected {candidate})")
 
 
-def validate_tree(tree: dict, max_features: int, max_labels: int, ctx: str) -> dict:
+def validate_tree(tree: dict, max_features: int, max_labels: int, ctx: str, masked=()) -> dict:
     if not isinstance(tree, dict):
         raise ValueError(f"{ctx}: tree must be a JSON object")
     count = int(tree.get("count", 0))
@@ -56,7 +61,7 @@ def validate_tree(tree: dict, max_features: int, max_labels: int, ctx: str) -> d
             if left != 0 or right != 0 or threshold != 0 or label < 0 or label >= max_labels:
                 raise ValueError(f"{ctx}[{idx}]: invalid leaf node {node}")
         else:
-            if feature < 0 or feature >= max_features or label != 0:
+            if feature < 0 or feature >= max_features or feature in masked or label != 0:
                 raise ValueError(f"{ctx}[{idx}]: invalid internal node feature/label {node}")
             if left <= idx or right <= idx or left >= count or right >= count:
                 raise ValueError(f"{ctx}[{idx}]: non-forward or out-of-bounds DAG edge ({left}, {right})")
@@ -73,24 +78,25 @@ def validate_tree(tree: dict, max_features: int, max_labels: int, ctx: str) -> d
 
 
 def validate_per_class_mlp(mlp: dict, ctx: str, e13_format: int) -> dict:
-    scale = [int(x) for x in mlp["scale"]]
-    bias = [int(x) for x in mlp["bias"]]
-    output = [int(x) for x in mlp["output"]]
-    intercept = int(mlp["intercept"])
-    weight = [[int(w) for w in row] for row in mlp["weight"]]
+    scale, bias, output, intercept, weight = (mlp[key] for key in ("scale", "bias", "output", "intercept", "weight"))
     if len(scale) != ML_INPUTS or len(bias) != ML_HIDDEN or len(output) != ML_HIDDEN or len(weight) != ML_HIDDEN:
         raise ValueError(f"{ctx}: invalid per-class MLP dimensions")
+    if type(intercept) is not int or abs(intercept) > (1 << 24):
+        raise ValueError(f"{ctx}: invalid intercept")
+    masked = E13_MASKED if e13_format == E13_FORMAT5 else ()
     for f, s in enumerate(scale):
-        if s < 0 or s > (1 << 24):
+        if type(s) is not int or not 0 <= s <= (1 << 24) or (f in masked and s):
             raise ValueError(f"{ctx}: scale[{f}]={s} out of Q14 bounds [0, 1<<24]")
     for i in range(ML_HIDDEN):
-        if output[i] < -(1 << 17) or output[i] > (1 << 17):
+        if type(bias[i]) is not int or abs(bias[i]) > (1 << 24):
+            raise ValueError(f"{ctx}: invalid bias[{i}]")
+        if type(output[i]) is not int or abs(output[i]) > (1 << 17):
             raise ValueError(f"{ctx}: output[{i}]={output[i]} out of Q14 bounds")
         if len(weight[i]) != ML_INPUTS:
             raise ValueError(f"{ctx}: weight[{i}] length mismatch")
         for f, w in enumerate(weight[i]):
             lower, upper = (-32768, 32767) if e13_format & 1 else (-4096, 4096)
-            if not lower <= w <= upper:
+            if type(w) is not int or not lower <= w <= upper or (f in masked and w):
                 raise ValueError(f"{ctx}: weight[{i}][{f}]={w} out of [{lower}, {upper}]")
     return {"scale": scale, "bias": bias, "output": output, "intercept": intercept, "weight": weight}
 
@@ -169,6 +175,65 @@ def render_prop_mlp_c(mlp: dict) -> str:
     return "\n".join(lines)
 
 
+def validate_v3_bank(v3_path: Path) -> list[dict]:
+    data = json.loads(resolve_json_path(v3_path).read_text())
+    models = data.get("v3_gbdt", [])
+    if not data.get("ready", True) or len(models) != C_N:
+        raise ValueError(f"{v3_path}: expected {C_N} v3_gbdt models")
+    validated = []
+    for cls, m in enumerate(models):
+        if int(m["cls"]) != cls:
+            raise ValueError(f"{v3_path}: expected cls={cls}, got {m['cls']}")
+        trees = m["trees"]
+        n_trees = int(m.get("n_trees", len(trees)))
+        if n_trees != len(trees) or not 1 <= n_trees <= V3_GBDT_MAX_TREES:
+            raise ValueError(f"{v3_path}[{cls}]: invalid n_trees {n_trees}")
+        for t_idx, t in enumerate(trees):
+            nodes = t["nodes"]
+            if not 1 <= len(nodes) <= V3_GBDT_MAX_NODES:
+                raise ValueError(f"{v3_path}[{cls}].tree[{t_idx}]: bad node count {len(nodes)}")
+            for idx, n in enumerate(nodes):
+                feat = int(n["feature"])
+                left = int(n["left"])
+                right = int(n["right"])
+                if feat == ML_LEAF:
+                    leaf = int(n["leaf_q10"])
+                    if left != 0 or right != 0 or not (-32768 <= leaf <= 32767):
+                        raise ValueError(f"{v3_path}[{cls}].tree[{t_idx}][{idx}]: bad leaf")
+                else:
+                    thr = int(n["threshold"])
+                    if not (0 <= feat < V3_N_FEATS) or not (0 <= thr <= 65535):
+                        raise ValueError(f"{v3_path}[{cls}].tree[{t_idx}][{idx}]: bad split")
+                    if left <= idx or right <= idx or left >= len(nodes) or right >= len(nodes):
+                        raise ValueError(f"{v3_path}[{cls}].tree[{t_idx}][{idx}]: invalid DAG edge")
+        validated.append(m)
+    return validated
+
+
+def render_v3_gbdt_c(m: dict) -> str:
+    tree_strs = []
+    for t in m["trees"]:
+        node_strs = []
+        for n in t["nodes"]:
+            feat = int(n["feature"])
+            if feat == ML_LEAF:
+                node_strs.append(f"{{{{.leaf_q10 = {int(n['leaf_q10'])}}}, {ML_LEAF}, 0, 0}}")
+            else:
+                node_strs.append(
+                    f"{{{{.threshold = {int(n['threshold'])}}}, {feat}, {int(n['left'])}, {int(n['right'])}}}"
+                )
+        tree_strs.append("{.nodes = {" + ", ".join(node_strs) + "}}")
+    return (
+        f"{{.cls = {int(m['cls'])}, .n_trees = {int(m['n_trees'])}, "
+        f".base_score_q10 = {int(m['base_score_q10'])}, "
+        f".tau_sus_q10 = {int(m['tau_sus_q10'])}, .tau_atk_q10 = {int(m['tau_atk_q10'])}, "
+        f".cusum_indiff_q10 = {int(m['cusum_indiff_q10'])}, "
+        f".cusum_pos_cap = {int(m['cusum_pos_cap'])}, .cusum_neg_cap = {int(m['cusum_neg_cap'])}, "
+        f".cusum_sus = {int(m['cusum_sus'])}, .cusum_atk = {int(m['cusum_atk'])}, "
+        f".cusum_max = {int(m['cusum_max'])}, .trees = " + c_array(tree_strs) + "}"
+    )
+
+
 def load_and_validate(pc_path: Path, prop_path: Path | None) -> tuple[dict, dict | None]:
     pc_data = json.loads(resolve_json_path(pc_path).read_text())
     if pc_data.get("ready", True):
@@ -176,22 +241,35 @@ def load_and_validate(pc_path: Path, prop_path: Path | None) -> tuple[dict, dict
         if len(classes) != C_N:
             raise ValueError(f"expected {C_N} per_class entries, got {len(classes)}")
         validated_pc = []
+        format5 = classes[0]["dt"].get("format", 0) == E13_FORMAT5
+        active_formats = set()
         for cls, entry in enumerate(classes):
-            dt = validate_tree(entry["dt"], ML_INPUTS, 2, f"per_class[{cls}].dt")
-            e13_format = int(entry["dt"].get("format", 0))
-            if e13_format not in (0, 1, 3):
+            e13_format = entry["dt"].get("format", 0)
+            if (type(e13_format) is not int or e13_format not in (0, 1, 3, E13_FORMAT5)
+                    or format5 != (e13_format == E13_FORMAT5)):
                 raise ValueError(f"per_class[{cls}].dt: unsupported format {e13_format}")
+            masked = E13_MASKED if format5 else ()
+            dt = validate_tree(entry["dt"], ML_INPUTS, 2, f"per_class[{cls}].dt", masked)
             dt["format"] = e13_format
             rf_list = entry.get("rf", [])
             rf_count = int(entry.get("rf_count", len(rf_list)))
             if rf_count != len(rf_list) or rf_count > ML_RF_TREES:
                 raise ValueError(f"per_class[{cls}]: invalid rf_count {rf_count}")
-            rf = [validate_tree(t, ML_INPUTS, 2, f"per_class[{cls}].rf[{i}]") for i, t in enumerate(rf_list)]
+            if any(tree.get("format", 0) != 0 for tree in rf_list):
+                raise ValueError(f"per_class[{cls}]: RF tree has unexpected format metadata")
+            rf = [validate_tree(t, ML_INPUTS, 2, f"per_class[{cls}].rf[{i}]", masked)
+                  for i, t in enumerate(rf_list)]
+            if any(not tree["count"] for tree in rf):
+                raise ValueError(f"per_class[{cls}]: empty RF tree")
             mlp_ready = int(entry.get("mlp_ready", 1))
             if mlp_ready not in (0, 1):
                 raise ValueError(f"per_class[{cls}]: invalid mlp_ready {mlp_ready}")
+            if dt["count"] or rf_count or mlp_ready:
+                active_formats.add(e13_format)
             mlp = validate_per_class_mlp(entry["mlp"], f"per_class[{cls}].mlp", e13_format)
             validated_pc.append({"dt": dt, "rf_count": rf_count, "rf": rf, "mlp_ready": mlp_ready, "mlp": mlp})
+        if len(active_formats) > 1:
+            raise ValueError("mixed formats in the active per-class bank")
         pc_validated = {"ready": True, "per_class": validated_pc}
     else:
         pc_validated = {"ready": False, "per_class": []}
@@ -223,10 +301,10 @@ def load_and_validate(pc_path: Path, prop_path: Path | None) -> tuple[dict, dict
     return pc_validated, prop_validated
 
 
-def generate_header(pc_validated: dict, prop_validated: dict | None) -> str:
+def generate_header(pc_validated: dict, prop_validated: dict | None, name="lapis_default_ml", v3_validated: list[dict] | None = None) -> str:
     lines = [
-        "/* Generated from canonical structured JSON model metadata (ABI 10). */",
-        "static const struct lapis_ml_bank lapis_default_ml = {",
+        "/* Generated from canonical structured JSON model metadata. */",
+        f"static const struct lapis_ml_bank {name} = {{",
         ".per_class = {",
     ]
     if pc_validated["ready"]:
@@ -245,6 +323,12 @@ def generate_header(pc_validated: dict, prop_validated: dict | None) -> str:
             f".prop_mlp_ready = {prop_validated['prop_mlp_ready']}, .prop_mlp = " +
             render_prop_mlp_c(prop_validated["prop_mlp"]) + ",",
         ])
+    if v3_validated is not None:
+        lines.append(".v3_ready = 1,")
+        lines.append(".v3_gbdt = {")
+        for cls, m in enumerate(v3_validated):
+            lines.append(f"[{cls}] = " + render_v3_gbdt_c(m) + ",")
+        lines.append("},")
     lines.append("};\n")
     return "\n".join(lines)
 
@@ -297,12 +381,14 @@ def main():
     parser.add_argument("pc", type=Path)
     parser.add_argument("proposal", type=Path, nargs="?")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--v3", type=Path, default=None, help="Optional ABI 12 Mono-GBDT JSON bank input")
     parser.add_argument("--export-json", type=Path, default=None, help="Optional combined canonical JSON bank output")
     parser.add_argument("--export-binary", type=Path, default=None, help="Optional raw binary lapis_ml_bank output")
     args = parser.parse_args()
 
     pc_validated, prop_validated = load_and_validate(args.pc, args.proposal)
-    args.output.write_text(generate_header(pc_validated, prop_validated))
+    v3_validated = validate_v3_bank(args.v3) if args.v3 else None
+    args.output.write_text(generate_header(pc_validated, prop_validated, v3_validated=v3_validated))
     if args.export_json:
         combined = {"schema": "lapis-ml-bank-v10", "per_class": pc_validated["per_class"]}
         if prop_validated:

@@ -1,6 +1,7 @@
 #ifndef LAPIS_USER_CTL_SERVER_H
 #define LAPIS_USER_CTL_SERVER_H
 
+#include <poll.h>
 #include <stddef.h>
 #include "daemon_state.h"
 
@@ -16,7 +17,8 @@ void control_close(void);
 int control_claim(void);
 int control_open(void);
 void ctl_close_client(void);
-void control_expire_client(void);
+enum { LAPIS_CONTROL_PEERS = 8, LAPIS_CONTROL_POLL_MAX = LAPIS_CONTROL_PEERS + 1 };
+nfds_t control_poll_fds(struct pollfd *fds);
 void control_poll(void);
 int control_buffered(void);
 void init_block_gate(int fd);

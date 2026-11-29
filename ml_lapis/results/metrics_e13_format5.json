@@ -1,0 +1,840 @@
+{
+  "baseline_sha256": "dc10376642aee005cff3a3ef8bc5dc957fbb8e84d9264d6cd6a4e46e973faf33",
+  "benign": {
+    "golden": {
+      "arp_probe_announcement": {
+        "windows": 2,
+        "before_suspect": 1,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "arp_failover": {
+        "windows": 2,
+        "before_suspect": 2,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "flash_crowd": {
+        "windows": 30,
+        "before_suspect": 13,
+        "before_attack": 12,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 2,
+        "after_rf_attack": 1,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 15
+      },
+      "shared_nat": {
+        "windows": 10,
+        "before_suspect": 5,
+        "before_attack": 5,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 1,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 5
+      },
+      "state_churn": {
+        "windows": 10,
+        "before_suspect": 8,
+        "before_attack": 5,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 2,
+        "after_rf_attack": 2,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 5
+      },
+      "arp_route_permission_change": {
+        "windows": 2,
+        "before_suspect": 1,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 1,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "icmp_echo": {
+        "windows": 2,
+        "before_suspect": 1,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "icmp_pmtud": {
+        "windows": 2,
+        "before_suspect": 1,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "icmp_route_change": {
+        "windows": 2,
+        "before_suspect": 2,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "tcp_short_high_cps": {
+        "windows": 2,
+        "before_suspect": 1,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 1,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "tcp_syn_retransmit_restart": {
+        "windows": 2,
+        "before_suspect": 1,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "tcp_bulk_10g_profile": {
+        "windows": 6,
+        "before_suspect": 1,
+        "before_attack": 0,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 3
+      },
+      "tcp_restart_cold": {
+        "windows": 2,
+        "before_suspect": 0,
+        "before_attack": 0,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "udp_client": {
+        "windows": 2,
+        "before_suspect": 1,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "quic_busy": {
+        "windows": 2,
+        "before_suspect": 2,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "game_server_busy": {
+        "windows": 2,
+        "before_suspect": 2,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "quic_initial_retry_migration": {
+        "windows": 2,
+        "before_suspect": 1,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "quic_cold_migration": {
+        "windows": 2,
+        "before_suspect": 1,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "dns_resolver_busy": {
+        "windows": 2,
+        "before_suspect": 1,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "dns_cache_burst": {
+        "windows": 2,
+        "before_suspect": 1,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "dns_retransmit_large_truncated": {
+        "windows": 2,
+        "before_suspect": 2,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 1,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "dns_cold_truncation": {
+        "windows": 2,
+        "before_suspect": 1,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 1,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      }
+    },
+    "holdout": {
+      "steady_service": {
+        "windows": 774,
+        "before_suspect": 319,
+        "before_attack": 188,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 44,
+        "after_rf_attack": 29,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 141
+      },
+      "flash_crowd": {
+        "windows": 786,
+        "before_suspect": 82,
+        "before_attack": 82,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 5,
+        "after_rf_attack": 1,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 38
+      },
+      "shared_nat": {
+        "windows": 792,
+        "before_suspect": 45,
+        "before_attack": 42,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 5,
+        "after_rf_attack": 8,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 10
+      },
+      "state_churn": {
+        "windows": 792,
+        "before_suspect": 658,
+        "before_attack": 498,
+        "after_suspect": 1,
+        "after_attack": 0,
+        "after_dt_attack": 275,
+        "after_rf_attack": 199,
+        "raw_suspect": 1,
+        "raw_attack": 0,
+        "hard_override": 374
+      },
+      "arp_probe_announcement": {
+        "windows": 174,
+        "before_suspect": 26,
+        "before_attack": 21,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 11,
+        "after_rf_attack": 4,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 8
+      },
+      "icmp_echo": {
+        "windows": 174,
+        "before_suspect": 23,
+        "before_attack": 21,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 7
+      },
+      "tcp_short_high_cps": {
+        "windows": 228,
+        "before_suspect": 15,
+        "before_attack": 9,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 9,
+        "after_rf_attack": 4,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 18
+      },
+      "udp_client": {
+        "windows": 132,
+        "before_suspect": 45,
+        "before_attack": 11,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 1
+      },
+      "dns_resolver_busy": {
+        "windows": 150,
+        "before_suspect": 8,
+        "before_attack": 8,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 0
+      },
+      "arp_failover": {
+        "windows": 174,
+        "before_suspect": 156,
+        "before_attack": 112,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 50,
+        "after_rf_attack": 40,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 93
+      },
+      "icmp_pmtud": {
+        "windows": 174,
+        "before_suspect": 89,
+        "before_attack": 52,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 35
+      },
+      "tcp_syn_retransmit_restart": {
+        "windows": 144,
+        "before_suspect": 7,
+        "before_attack": 5,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 4,
+        "after_rf_attack": 3,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 3
+      },
+      "quic_busy": {
+        "windows": 132,
+        "before_suspect": 129,
+        "before_attack": 61,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 50
+      },
+      "dns_cache_burst": {
+        "windows": 144,
+        "before_suspect": 56,
+        "before_attack": 29,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 2,
+        "after_rf_attack": 8,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 20
+      },
+      "arp_route_permission_change": {
+        "windows": 168,
+        "before_suspect": 147,
+        "before_attack": 90,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 63,
+        "after_rf_attack": 24,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 53
+      },
+      "icmp_route_change": {
+        "windows": 168,
+        "before_suspect": 148,
+        "before_attack": 115,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 13,
+        "after_rf_attack": 11,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 86
+      },
+      "game_server_busy": {
+        "windows": 132,
+        "before_suspect": 132,
+        "before_attack": 86,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 73
+      },
+      "dns_retransmit_large_truncated": {
+        "windows": 144,
+        "before_suspect": 71,
+        "before_attack": 56,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 8,
+        "after_rf_attack": 26,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 37
+      },
+      "tcp_restart_cold": {
+        "windows": 144,
+        "before_suspect": 4,
+        "before_attack": 4,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 4,
+        "after_rf_attack": 1,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 2
+      },
+      "quic_initial_retry_migration": {
+        "windows": 132,
+        "before_suspect": 26,
+        "before_attack": 21,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 8
+      },
+      "dns_cold_truncation": {
+        "windows": 144,
+        "before_suspect": 61,
+        "before_attack": 35,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 5,
+        "after_rf_attack": 18,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 24
+      },
+      "quic_cold_migration": {
+        "windows": 132,
+        "before_suspect": 8,
+        "before_attack": 1,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 0
+      },
+      "tcp_bulk_10g_profile": {
+        "windows": 66,
+        "before_suspect": 6,
+        "before_attack": 4,
+        "after_suspect": 0,
+        "after_attack": 0,
+        "after_dt_attack": 0,
+        "after_rf_attack": 0,
+        "raw_suspect": 0,
+        "raw_attack": 0,
+        "hard_override": 4
+      }
+    }
+  },
+  "holdout_recall": {
+    "C_ARP": {
+      "DT": {
+        "positives": 1200,
+        "detected": 877,
+        "capped": 122,
+        "proposed": 1096
+      },
+      "RF": {
+        "positives": 1200,
+        "detected": 842,
+        "capped": 66,
+        "proposed": 994
+      },
+      "MLP": {
+        "positives": 1200,
+        "detected": 598,
+        "capped": 0,
+        "proposed": 636
+      }
+    },
+    "C_ICMP": {
+      "DT": {
+        "positives": 1200,
+        "detected": 794,
+        "capped": 57,
+        "proposed": 879
+      },
+      "RF": {
+        "positives": 1200,
+        "detected": 754,
+        "capped": 32,
+        "proposed": 814
+      },
+      "MLP": {
+        "positives": 1200,
+        "detected": 613,
+        "capped": 0,
+        "proposed": 627
+      }
+    },
+    "C_TCP": {
+      "DT": {
+        "positives": 1200,
+        "detected": 647,
+        "capped": 278,
+        "proposed": 981
+      },
+      "RF": {
+        "positives": 1200,
+        "detected": 617,
+        "capped": 254,
+        "proposed": 925
+      },
+      "MLP": {
+        "positives": 1200,
+        "detected": 444,
+        "capped": 0,
+        "proposed": 477
+      }
+    },
+    "C_UDP": {
+      "DT": {
+        "positives": 1200,
+        "detected": 805,
+        "capped": 91,
+        "proposed": 1017
+      },
+      "RF": {
+        "positives": 1200,
+        "detected": 785,
+        "capped": 28,
+        "proposed": 933
+      },
+      "MLP": {
+        "positives": 1200,
+        "detected": 533,
+        "capped": 0,
+        "proposed": 585
+      }
+    },
+    "C_DNS": {
+      "DT": {
+        "positives": 1200,
+        "detected": 896,
+        "capped": 229,
+        "proposed": 1131
+      },
+      "RF": {
+        "positives": 1200,
+        "detected": 875,
+        "capped": 163,
+        "proposed": 1044
+      },
+      "MLP": {
+        "positives": 1200,
+        "detected": 628,
+        "capped": 0,
+        "proposed": 628
+      }
+    }
+  },
+  "scale_joint": {
+    "1000": {
+      "comparisons": 15,
+      "mismatches": 0
+    },
+    "10000": {
+      "comparisons": 15,
+      "mismatches": 0
+    },
+    "100000": {
+      "comparisons": 15,
+      "mismatches": 0
+    },
+    "1000000": {
+      "comparisons": 15,
+      "mismatches": 0
+    },
+    "10000000": {
+      "comparisons": 15,
+      "mismatches": 0
+    }
+  },
+  "mixed_near_threshold_replay": {
+    "C_ARP": {
+      "traces": 48,
+      "windows": 288,
+      "r_transitions": 53,
+      "r_flaps": 0,
+      "mlp_transitions": 21,
+      "mlp_flaps": 0,
+      "r_attacks": 65,
+      "mlp_attacks": 57,
+      "positives": 144,
+      "r_benign_attacks": 63,
+      "mlp_benign_attacks": 56
+    },
+    "C_ICMP": {
+      "traces": 44,
+      "windows": 264,
+      "r_transitions": 52,
+      "r_flaps": 0,
+      "mlp_transitions": 19,
+      "mlp_flaps": 0,
+      "r_attacks": 51,
+      "mlp_attacks": 45,
+      "positives": 132,
+      "r_benign_attacks": 47,
+      "mlp_benign_attacks": 41
+    },
+    "C_TCP": {
+      "traces": 24,
+      "windows": 144,
+      "r_transitions": 15,
+      "r_flaps": 0,
+      "mlp_transitions": 1,
+      "mlp_flaps": 0,
+      "r_attacks": 3,
+      "mlp_attacks": 3,
+      "positives": 72,
+      "r_benign_attacks": 2,
+      "mlp_benign_attacks": 2
+    },
+    "C_UDP": {
+      "traces": 41,
+      "windows": 246,
+      "r_transitions": 53,
+      "r_flaps": 0,
+      "mlp_transitions": 17,
+      "mlp_flaps": 0,
+      "r_attacks": 61,
+      "mlp_attacks": 47,
+      "positives": 123,
+      "r_benign_attacks": 59,
+      "mlp_benign_attacks": 41
+    },
+    "C_DNS": {
+      "traces": 38,
+      "windows": 228,
+      "r_transitions": 21,
+      "r_flaps": 0,
+      "mlp_transitions": 15,
+      "mlp_flaps": 0,
+      "r_attacks": 44,
+      "mlp_attacks": 44,
+      "positives": 114,
+      "r_benign_attacks": 40,
+      "mlp_benign_attacks": 40
+    }
+  },
+  "bank_sha": "e2a7a372663584e1",
+  "training_seed": 42,
+  "dataset_sha256": {
+    "golden_vectors.json": "c56027e06718fd5cfde246af8bb28021fe984ee0438f7273b62d86c83016f571",
+    "holdout.jsonl.gz": "4408fa515edda1a54072fb58f59c223cc838931f902eada57be3bc3cf258fd2b",
+    "train.jsonl.gz": "808325ee7dd8615e0d19a50f1e0f8f7a57ecd041b157cc59a54b0bf3e005973d",
+    "validation.jsonl.gz": "398668fd966f8c19327e292396490ed70a8457a6314a00066605803efb2f681c"
+  },
+  "calibration": [
+    "train benign",
+    "validation benign",
+    "golden worst-case benign"
+  ],
+  "benign_radius_q14": [
+    0,
+    0,
+    164,
+    164,
+    0,
+    0,
+    164,
+    164,
+    16,
+    0,
+    0,
+    164,
+    164
+  ],
+  "mlp_selection": {
+    "ARP": {
+      "hidden": 16,
+      "alpha": 0.002,
+      "seed": null,
+      "hard_benign_weight": 5,
+      "attack_weight": 2,
+      "method": "envelope_margin_refit",
+      "output_gain": 1.0590221949307974,
+      "margin_shift_q14": 24966,
+      "validation_detected": 462,
+      "validation_proposed": 478,
+      "validation_positives": 900,
+      "validation_raw_suspect": 0
+    },
+    "ICMP": {
+      "hidden": 12,
+      "alpha": 0.002,
+      "seed": null,
+      "hard_benign_weight": 5,
+      "attack_weight": 2,
+      "method": "envelope_margin_refit",
+      "output_gain": 1.0,
+      "margin_shift_q14": 31175,
+      "validation_detected": 441,
+      "validation_proposed": 453,
+      "validation_positives": 900,
+      "validation_raw_suspect": 0
+    },
+    "TCP": {
+      "hidden": 12,
+      "alpha": 0.002,
+      "seed": 42,
+      "hard_benign_weight": 5,
+      "attack_weight": 2,
+      "method": "margin_refit",
+      "output_gain": 1.0,
+      "margin_shift_q14": 24481,
+      "validation_detected": 382,
+      "validation_proposed": 401,
+      "validation_positives": 900,
+      "validation_raw_suspect": 0
+    },
+    "UDP": {
+      "hidden": 8,
+      "alpha": 0.002,
+      "seed": null,
+      "hard_benign_weight": 2,
+      "attack_weight": 2,
+      "method": "envelope_margin_refit",
+      "output_gain": 1.0,
+      "margin_shift_q14": 41111,
+      "validation_detected": 418,
+      "validation_proposed": 446,
+      "validation_positives": 900,
+      "validation_raw_suspect": 0
+    },
+    "DNS": {
+      "hidden": 16,
+      "alpha": 0.002,
+      "seed": null,
+      "hard_benign_weight": 2,
+      "attack_weight": 2,
+      "method": "envelope_margin_refit",
+      "output_gain": 1.3643527048267392,
+      "margin_shift_q14": 30532,
+      "validation_detected": 471,
+      "validation_proposed": 471,
+      "validation_positives": 900,
+      "validation_raw_suspect": 0
+    }
+  }
+}

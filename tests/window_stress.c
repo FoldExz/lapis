@@ -79,9 +79,17 @@ int main(int argc, char **argv)
 	/* flush: producers are stopped, so one more rotate+sum collects whatever the last epoch still holds */
 	__u64 n3 = mono(); assert(ph_rotate(ts, c, n3) == 0); assert(ph_sum(ts, c, n3 + c->settle_ns) == 0); counted += ts->off_total;
 	unsigned long long total = 0; for (unsigned i = 0; i < NT; i++) total += sent[i];
-	long long lost = (long long)total - (long long)counted;
+	unsigned long long unpinned = 0;
+	for (unsigned i = 0; i < NT; i++) {
+		const struct why_s *why = bpf_map_lookup_percpu_elem(&why_cnt, &z, i);
+		assert(why);
+		unpinned += why->c[C_N * W_N + W_FAILOPEN_CAS];
+	}
+	long long lost = (long long)total - (long long)counted - (long long)unpinned;
+	double failopen_pct = total ? 100.0 * (double)unpinned / (double)total : 0;
 
-	printf("settle=%lluus producers=%u windows=%llu invalid_windows=%llu sent=%llu counted=%llu lost=%lld (%.6f%%)\n",
-	       settle_us, NT, windows, invalid, total, counted, lost, total ? 100.0 * (double)lost / (double)total : 0.0);
-	return lost != 0;
+	printf("settle=%lluus producers=%u windows=%llu invalid_windows=%llu sent=%llu counted=%llu "
+	       "unpinned_failopen=%llu (%.6f%%) exact_lost=%lld\n",
+	       settle_us, NT, windows, invalid, total, counted, unpinned, failopen_pct, lost);
+	return lost != 0 || failopen_pct >= 0.01;
 }

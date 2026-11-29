@@ -52,7 +52,7 @@ static __u64 publish_cfg(struct bpf_object *obj, const struct lapis_cfg *cfg,
 	cfg_prepare_slices(&b.cfg);
 	__u32 target = tx.state ? lapis_staging_slot(&tx) : 0;
 	struct lapis_policy_maps policy = {
-		.blocks = mfd(obj, "blocked"), .proof = mfd(obj, "proof_bud"),
+		.blocks = mfd(obj, "blocked"), .proof = LAPIS_COMPAT_PROOF_MAP ? mfd(obj, "proof_bud") : -1,
 		.unverified = mfd(obj, "unv_bud"), .verified = mfd(obj, "ver_bud"), .prefix = mfd(obj, "pfx_bud"),
 		.mode = mfd(obj, "mode_map"), .budgets = mfd(obj, "glob_bud"), .ncpu = ncpu,
 		.tcp_cps = mfd(obj, "tcp_cps_tat"),
