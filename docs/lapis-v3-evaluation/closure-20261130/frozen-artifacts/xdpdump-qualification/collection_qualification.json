@@ -1,0 +1,71 @@
+{
+  "method": "native-xdp-fentry",
+  "scope": {
+    "interfaces": [
+      {
+        "ifname": "ens18",
+        "ifindex": 2
+      },
+      {
+        "ifname": "ens20",
+        "ifindex": 4
+      }
+    ],
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3"
+  },
+  "arms": {
+    "lapis-dt": {
+      "path": "lapis-dt-outcome.json",
+      "sha256": "64df1baeddcaca31ddaf333879507035b1e11f526252242779386c223a23d13b"
+    },
+    "lapis-mlp": {
+      "path": "lapis-mlp-outcome.json",
+      "sha256": "8533b75fb27af9e7aa0ad3800fb054cc48277d39eda0de3c5b26ce71160c2efb"
+    },
+    "lapis-prop-dt": {
+      "path": "lapis-prop-dt-outcome.json",
+      "sha256": "96ca519c527c5e1b746877b0ca5f962426469127d13a3fd9776de4262a201c50"
+    },
+    "lapis-prop-mlp": {
+      "path": "lapis-prop-mlp-outcome.json",
+      "sha256": "99b6c673f489365b91a48636bad544cfcab1a9c99f92920132bcd325681d92ed"
+    },
+    "lapis-prop-rf": {
+      "path": "lapis-prop-rf-outcome.json",
+      "sha256": "7b41f684d95417c4e655b1afb2b75cb8865daaae0515893deb958bcc9234a515"
+    },
+    "lapis-r": {
+      "path": "lapis-r-outcome.json",
+      "sha256": "d9cc8de3e57e31ce8bc4b5ffda6a461106c6f69e6a9e4a539726fa8e2f56959c"
+    },
+    "lapis-r-observer": {
+      "path": "lapis-r-observer-outcome.json",
+      "sha256": "70f6cb0af4e79a0d0f65af2d7c4099f5eac8fa161f387af290f3c7b6ce3ad92b"
+    },
+    "lapis-rf": {
+      "path": "lapis-rf-outcome.json",
+      "sha256": "4dd8078275514f2dee9dd5b159ad568d21a9c7a5a3038353c121d66bbce0d8b2"
+    },
+    "lapis-v3-shadow": {
+      "path": "lapis-v3-shadow-outcome.json",
+      "sha256": "7fd1db48e0f81244f72bbc0fb1bec4fdd5fff9dacdf5251814d9b09f45d4aef5"
+    },
+    "nftables": {
+      "path": "nftables-outcome.json",
+      "sha256": "426bc381d9db7b36a0533379a36117deb167ce8ec21ba970bb4f7895015a3bc7"
+    },
+    "none": {
+      "path": "none-outcome.json",
+      "sha256": "e88cfad4ad228222fea2264fae1eb02f1f899d8863bf8c7748d090646671a68c"
+    },
+    "snort3": {
+      "path": "snort3-outcome.json",
+      "sha256": "f9b3a8e13971dbb1884bfbb07be4411a0540569d0597e204f94e6e1ca3f857d7"
+    },
+    "suricata": {
+      "path": "suricata-outcome.json",
+      "sha256": "5a9f4ee6496f5df2316ee69c2c44675f9072e1812f72c2ee36bcc2a3523a40a3"
+    }
+  }
+}

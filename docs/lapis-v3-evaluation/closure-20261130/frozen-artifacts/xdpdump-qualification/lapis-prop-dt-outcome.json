@@ -1,0 +1,14 @@
+{
+  "arm": "lapis-prop-dt",
+  "pre_verdict": true,
+  "target_load_validated": true,
+  "capture_lost": 0,
+  "raw_run": {
+    "path": "lapis-prop-dt-raw_run.json",
+    "sha256": "a095f52fca20b3e2c1f648f6f36fefae30fbe269da92ea5bdce3621b21a5f257"
+  },
+  "overhead_comparison": {
+    "path": "lapis-prop-dt-overhead.json",
+    "sha256": "8db7590ff529b688bec57c2cf6495df5037ad06abab5d7a48483320f0b2b1e78"
+  }
+}

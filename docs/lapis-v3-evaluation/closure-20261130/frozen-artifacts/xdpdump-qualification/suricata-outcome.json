@@ -1,0 +1,14 @@
+{
+  "arm": "suricata",
+  "pre_verdict": true,
+  "target_load_validated": true,
+  "capture_lost": 0,
+  "raw_run": {
+    "path": "suricata-raw_run.json",
+    "sha256": "1e1b03fdca3753991d49e16e705c05b2dfa66723668a1cff80f883f97b12b9de"
+  },
+  "overhead_comparison": {
+    "path": "suricata-overhead.json",
+    "sha256": "775f0cc9ab46115dfdf7e3d7ec3160a44de75ee763797b25d7371b9f05d133ea"
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "state": "frozen",
+  "services": {
+    "udp": {
+      "port": 9000,
+      "binary": "/home/fxz/ddos-next-01/build/datagram"
+    },
+    "dns": {
+      "port": 53,
+      "binary": "/home/fxz/ddos-next-01/build/datagram"
+    },
+    "http": {
+      "port": 8080,
+      "path": "/small.bin",
+      "bytes": 1024,
+      "binary": "/home/fxz/ddos-next-01/server.py"
+    },
+    "icmp": {
+      "kernel_icmp_echo": true
+    },
+    "arp": {
+      "gateway_ip": "192.168.10.2",
+      "outside_iface": "ens18"
+    }
+  },
+  "deployed": [
+    {
+      "path": "node3-deployed/cert.pem",
+      "sha256": "4d63fb3ffff8e4e1a00beec43a4589b2577c76baf10448a907615f0a752f06e6",
+      "remote_path": "/home/fxz/benign-lab-v2/cert.pem"
+    },
+    {
+      "path": "node3-deployed/datagram",
+      "sha256": "fd203de6f38191ac33a7da7e76592f299044880b0590075432a998cf8aff15b7",
+      "remote_path": "/home/fxz/ddos-next-01/build/datagram"
+    },
+    {
+      "path": "node3-deployed/server.py",
+      "sha256": "85a29e88ba889a703ec14a232cc34205032b7876c81454dd2630ce2f6d2b6ad8",
+      "remote_path": "/home/fxz/ddos-next-01/server.py"
+    }
+  ],
+  "probe_contract": {
+    "services": [
+      "udp",
+      "dns",
+      "http",
+      "icmp",
+      "arp"
+    ],
+    "schedule": "periodic per-second slots in warmup, sustain, recovery",
+    "expected_http_bytes": 1024,
+    "http_path": "/small.bin"
+  },
+  "observed_processes": [
+    "755 /usr/bin/python3 /home/fxz/ddos-next-01/server.py --cert /home/fxz/benign-lab-v2/cert.pem --key /home/fxz/benign-lab-v2/key.pem --state /home/fxz/ddos-next-01/server-state",
+    "797 /home/fxz/ddos-next-01/build/datagram udp 192.168.20.3 9000 /home/fxz/ddos-next-01/server-state/udp.json",
+    "798 /home/fxz/ddos-next-01/build/datagram dns 192.168.20.3 53 /home/fxz/ddos-next-01/server-state/dns.json",
+    "1334 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+    "9744 sshd: fxz [priv]",
+    "9801 sshd: fxz@notty"
+  ]
+}

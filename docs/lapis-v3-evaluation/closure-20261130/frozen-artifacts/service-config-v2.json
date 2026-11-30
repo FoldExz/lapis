@@ -46,7 +46,7 @@
     },
     {
       "path": "node3-deployed/cert.pem",
-      "sha256": "3a92c83fe2210a88f7353d5bd81fd428473ea8b1970fb778344ee38b5e755d35",
+      "sha256": "4d63fb3ffff8e4e1a00beec43a4589b2577c76baf10448a907615f0a752f06e6",
       "remote_path": "/home/fxz/benign-lab-v2/cert.pem"
     }
   ],

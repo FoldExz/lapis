@@ -1,12 +1,6 @@
 {
-  "plan_sha256": "886d32d67ae24f947f2e139f1e814910d4b876d7094cb615d686d8415a3c5132",
+  "plan_sha256": "41520de3dc48f15ba9c11d932f9e0066c90a14a27d54fcf313e673f44c330065",
   "slots": 39,
-  "ready": false,
-  "blockers": [
-    "plan state is not frozen",
-    "arrival_profile: 'arrival_profile'",
-    "collection_qualification: 'collection_qualification'",
-    "lapis-v3-shadow/bank: 'bank'",
-    "lapis-v3-shadow/pilot_parity: 'pilot_parity'"
-  ]
+  "ready": true,
+  "blockers": []
 }

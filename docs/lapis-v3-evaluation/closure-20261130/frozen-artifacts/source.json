@@ -36,11 +36,11 @@
     },
     {
       "path": "../../../../eval_suite/v3_benign_v2_collector.py",
-      "sha256": "fffe3af087cac4e600a5c0bad6e4713ce023104d808e42f3fe60d62fa66a5e66"
+      "sha256": "3f0b47987f82d6fcad866196bc1adf611a6de1db7761f6e65467862a85ef31b7"
     },
     {
       "path": "../../../../eval_suite/v3_campaign_evidence.py",
-      "sha256": "dfb34e5868ea4e87da55b1fd0d66d9d3bd66333a445c89322eb337134c214326"
+      "sha256": "ad9ef0f8579bb1f26401fee15ee83e6a58b899277df09164361aa0c90f092f9c"
     },
     {
       "path": "../../../../eval_suite/v3_capture_evidence.py",

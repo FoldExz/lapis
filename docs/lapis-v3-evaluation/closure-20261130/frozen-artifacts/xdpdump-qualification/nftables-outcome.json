@@ -1,0 +1,14 @@
+{
+  "arm": "nftables",
+  "pre_verdict": true,
+  "target_load_validated": true,
+  "capture_lost": 0,
+  "raw_run": {
+    "path": "nftables-raw_run.json",
+    "sha256": "882070a7081774cfb0885701d59500b58c3a115f3877fad12b290cd9397be21c"
+  },
+  "overhead_comparison": {
+    "path": "nftables-overhead.json",
+    "sha256": "bc8ed4f837b4cc8dfc2abbcf2bd85b1f92cc9e46fecee072893aaea6d2557752"
+  }
+}

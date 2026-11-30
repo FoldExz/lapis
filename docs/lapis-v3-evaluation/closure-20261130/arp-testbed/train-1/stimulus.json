@@ -1,0 +1,23 @@
+{
+  "campaign": "train-1",
+  "direction": "ingress",
+  "scope": {
+    "outside_if": 2,
+    "inside_if": 4,
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3",
+    "peer_ip": "192.168.10.100",
+    "peer_mac": "bc:24:11:81:19:8b",
+    "l3_rate": 20
+  },
+  "ingress_sha256": "e4764a58a7f9a3ab9f4cb61952f292d459d5b32a6ef43099acdc87bf9524451c",
+  "intervals": [
+    {
+      "start_ns": 38430645067219,
+      "end_ns": 38456646536727,
+      "frames": [
+        "5207ccb1454f354c7f454e5fcc54cf8ae7e1da2476cb6778b4ad37e5b082a374"
+      ]
+    }
+  ]
+}

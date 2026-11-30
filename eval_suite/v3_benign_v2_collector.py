@@ -408,6 +408,7 @@ def collect_run(
     clock_groups["wall"].append([wall_before])
 
     observer_flag = arm == "lapis-r-observer"
+    shadow_flag = arm == "lapis-v3-shadow"
     is_baseline = arm == "none"
     if is_baseline and probe_object is None:
         probe_object = REPO / "tools/xdp-tools/lib/libxdp/tests/xdp_pass.o"
@@ -432,18 +433,25 @@ def collect_run(
                 attached_pass[iface] = True
             daemon_argv = ["xdp_pass", str(probe_object)]
         else:
+            # Choose v3 mode flag
+            if observer_flag:
+                v3_mode_flag = "--v3-observe"
+            elif shadow_flag:
+                v3_mode_flag = "--v3-shadow"
+            else:
+                v3_mode_flag = "--v3-off"
             daemon_argv = [
                 "sudo", "-n", str(build / "lapis_run"),
                 str(build / "lapis.bpf.o"), OUTSIDE, INSIDE,
                 str(state / "events.jsonl"), "--require-native", "--model", "r", "--enforce",
-                "--v3-observe" if observer_flag else "--v3-off",
+                v3_mode_flag,
                 "--window-ms", "1000", "--seconds", str(total_s + 14),
                 "--control-socket", str(state / "lapis.sock"),
                 "--config", str(state / "lapis.conf"),
                 "--audit", str(state / "audit.jsonl"),
                 "--tc-lease", str(state / "tc-lease"),
             ]
-            if observer_flag:
+            if observer_flag or shadow_flag:
                 daemon_argv += ["--v3-arp-peer", CLIENT_IP, CLIENT_MAC, "--v3-udp-echo-port", "9000"]
             daemon = start_proc(daemon_argv, "daemon.log")
             deadline = now() + 12 * NS

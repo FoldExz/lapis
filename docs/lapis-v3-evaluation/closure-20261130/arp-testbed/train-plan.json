@@ -1,0 +1,241 @@
+{
+  "scope": {
+    "outside_if": 2,
+    "inside_if": 4,
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3",
+    "peer_ip": "192.168.10.100",
+    "peer_mac": "bc:24:11:81:19:8b",
+    "l3_rate": 20
+  },
+  "sessions": [
+    {
+      "campaign": "train-1",
+      "split": "train",
+      "events": "train-1/events-windowed.jsonl",
+      "ingress": {
+        "pcap": "train-1/ingress.pcap",
+        "sha256": "e4764a58a7f9a3ab9f4cb61952f292d459d5b32a6ef43099acdc87bf9524451c",
+        "kernel_drops": 0,
+        "start_mono_ns": 38401729323055,
+        "end_mono_ns": 38480113793838
+      },
+      "reverse": {
+        "pcap": "train-1/reverse.pcap",
+        "sha256": "76c114957a27b10532891286f1faff1120134f4f58b2ed265cd8a48662c5f43e",
+        "kernel_drops": 0,
+        "start_mono_ns": 38401729509872,
+        "end_mono_ns": 38480113793838
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 100000,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 38407643847834,
+          "end_ns": 38429645029394,
+          "label": 0
+        },
+        {
+          "start_ns": 38430645067219,
+          "end_ns": 38456646536727,
+          "label": 1
+        }
+      ],
+      "capture_evidence": {
+        "directory": "train-1",
+        "sha256": {
+          "collection.json": "07a151e859dfa4c00d16bae9123b4bb347a48879478daebcf5d1cc66c61a5139",
+          "commands.jsonl": "e29b62575aae8a8aff497d8b5fd90cad1b43d8dc9027069ef1e5c083d140ebb8",
+          "links-active.json": "3294be22111644f63ce605b4592f1f7146c3a0d2890e713243b93ed6c161df1c",
+          "events.jsonl": "e249ba7d465c3aed69db7da0e18df906876e74717d2e25dd51c983d6200dfb1b",
+          "lapis.conf": "91aadc872493f56b198c784e46038e5c80be72321b25322e323b1f21692cfb39",
+          "ingress.log": "0277d15034133091113f076ced7651a8654d6a48f519a6665c71c637a8bbb165",
+          "reverse.log": "f47c22e1e6bcab2f32f5f1f18cb1c15946d8b0402dde337fbb65a532cb1f21f2",
+          "forwarded.log": "2eca80153f6729b4c7a7e3ec5edb489d8fb7465ff79f2a59618764e8ae3bf7b3",
+          "forwarded.pcap": "6317bc3068c811a55d5ad628fec0b132ce73e73e8fe78378caa2712bc9f3d407"
+        }
+      },
+      "stimulus": {
+        "path": "train-1/stimulus.json",
+        "sha256": "5f910f7642a0768b7062a771615493f719851359d4605b857296688f53cd2938"
+      }
+    },
+    {
+      "campaign": "train-2",
+      "split": "train",
+      "events": "train-2/events-windowed.jsonl",
+      "ingress": {
+        "pcap": "train-2/ingress.pcap",
+        "sha256": "a5b9c4102ddf1fac830b2a96c0a4f300030ed74910eec8d49fa969309629f93a",
+        "kernel_drops": 0,
+        "start_mono_ns": 38501548066087,
+        "end_mono_ns": 38580113089897
+      },
+      "reverse": {
+        "pcap": "train-2/reverse.pcap",
+        "sha256": "8c93f95976355ebb780e6fa98b27e70e60176597e7fb1ec40d904cad0b03d8c7",
+        "kernel_drops": 0,
+        "start_mono_ns": 38501548250879,
+        "end_mono_ns": 38580113089897
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 100000,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 38507450003564,
+          "end_ns": 38529451991724,
+          "label": 0
+        },
+        {
+          "start_ns": 38530452010775,
+          "end_ns": 38556454557136,
+          "label": 1
+        }
+      ],
+      "capture_evidence": {
+        "directory": "train-2",
+        "sha256": {
+          "collection.json": "62deee7f86e6cf692f1cb428cd716fe7381fff6acd6f2a34a6151a08d6f1ce5a",
+          "commands.jsonl": "d11254466ea1dccb8e609bdb53bb7ef57407bb39b8f6656f62abda2ddfcfb826",
+          "links-active.json": "6ca9cedf39d44d73b029d5f59d695c4c81cf311d507caf34e9898628e57343d0",
+          "events.jsonl": "74b06ee404d3fca0f5f0ca91d1e407f95352327934eb2324f214686856e53495",
+          "lapis.conf": "eb321ca76ad2105d57640cd109315f5f285a0bea75c3e413ff7fa653cbf745ae",
+          "ingress.log": "b44807c58fef98c7c1c07fda190bcfa55fda63699d938c4c4384060093fb5c01",
+          "reverse.log": "f0aeb90b62067a5b7ed6c43b95c46ef6cfe8c42b3bc2bbdbe5afaeb989f43c92",
+          "forwarded.log": "744746a447ef8da6cdfaa503d2ca4a4f8ed122f84b766e67a82952eb684ff583",
+          "forwarded.pcap": "a72c76fa8453eb02da8cc296afcd3bf8aec4e609b68e862892c7d4e27ed59078"
+        }
+      },
+      "stimulus": {
+        "path": "train-2/stimulus.json",
+        "sha256": "68d506a53990f62a9e8ccda1e12f0821fe1584f715b72332a0ac3ef6ad71d30e"
+      }
+    },
+    {
+      "campaign": "cal-1",
+      "split": "calibration",
+      "events": "cal-1/events-windowed.jsonl",
+      "ingress": {
+        "pcap": "cal-1/ingress.pcap",
+        "sha256": "d43405d4f5f68050f7d07009d3a07ac067e7fa89e8bbe183ea4e921b06be08e8",
+        "kernel_drops": 0,
+        "start_mono_ns": 38601350910315,
+        "end_mono_ns": 38680113358493
+      },
+      "reverse": {
+        "pcap": "cal-1/reverse.pcap",
+        "sha256": "e77b8eae1e761df278658549fc6686f3ccf9b9bc536043df50632a1bc4423ce8",
+        "kernel_drops": 0,
+        "start_mono_ns": 38601351164340,
+        "end_mono_ns": 38680113358493
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 100000,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 38607258751375,
+          "end_ns": 38629261698067,
+          "label": 0
+        },
+        {
+          "start_ns": 38630262006174,
+          "end_ns": 38656265775540,
+          "label": 1
+        }
+      ],
+      "capture_evidence": {
+        "directory": "cal-1",
+        "sha256": {
+          "collection.json": "d4636512555e0167c2b88d4179e4495c505aefac1c57dab3806cfa2f438598eb",
+          "commands.jsonl": "bb7deae1cd4bd1f64b41de48b443352f85ad603c2b545bdcd3bb8565d411ca62",
+          "links-active.json": "eb9b5c9aa5d147e3767c9c9f2ab1f0a87d9066017267b52e93a1cae6fffe60f6",
+          "events.jsonl": "bacd0216fcf997a4766127bb7df559f7d9761f8d52e9fd1227d46ba4331f663f",
+          "lapis.conf": "91c4f01cef95b2bdf7e29e05d1befe5e14440589a4847af3a893ac3a9e4dc5e3",
+          "ingress.log": "3c0cfdfb12c94a3ba29e0fee8ccf5bb814f062b22fc4321728522798c901c099",
+          "reverse.log": "0ad2e4ae76fbaf8e1df310f84ed7dc730c93ea870ace58c55172eddad805086b",
+          "forwarded.log": "20ba4a71ba231d551236031ddeb93eb5a27b95ac65aaed5be949c37960b05285",
+          "forwarded.pcap": "b2602d84ac63308f485e6b7530a2538d1b11055de9a3ecf9208cd5b4c5339b12"
+        }
+      },
+      "stimulus": {
+        "path": "cal-1/stimulus.json",
+        "sha256": "0c5d5400f38b917566880e499acf5084490417a5c09b51191cbd745624dc5f3c"
+      }
+    },
+    {
+      "campaign": "cal-2",
+      "split": "calibration",
+      "events": "cal-2/events-windowed.jsonl",
+      "ingress": {
+        "pcap": "cal-2/ingress.pcap",
+        "sha256": "2520cd1603efe3866d873534ff979c0b2eee2d71cc273f76458a07bd9e463cbe",
+        "kernel_drops": 0,
+        "start_mono_ns": 38701234716601,
+        "end_mono_ns": 38780113776232
+      },
+      "reverse": {
+        "pcap": "cal-2/reverse.pcap",
+        "sha256": "4571acf382914bbcd1d02ef9cafccf7f86debc26b73f28c7ae553927b4f4820a",
+        "kernel_drops": 0,
+        "start_mono_ns": 38701234922816,
+        "end_mono_ns": 38780113776232
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 100000,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 38707150302565,
+          "end_ns": 38729152282105,
+          "label": 0
+        },
+        {
+          "start_ns": 38730152366867,
+          "end_ns": 38756154333799,
+          "label": 1
+        }
+      ],
+      "capture_evidence": {
+        "directory": "cal-2",
+        "sha256": {
+          "collection.json": "57aaeb01e9fdea26a4580e1fd8e04d57a5dc369d235ea8cdb007c33fdc6facb9",
+          "commands.jsonl": "6923c94aab344b7f87311fad1a058dccb539aabea51b673d1b51fbc4dd357885",
+          "links-active.json": "eb23915362486daf9810d283fc2b7579f61aadd53e3799e173b394468690ad20",
+          "events.jsonl": "a336fdec0de45e0f0f1b6248129b346f333d381bdd1b0c61d6d45bcfa03e8e92",
+          "lapis.conf": "d5a43a0f8eb6e22223125cd9ee030fa1e5f1bc3121ae24d6fde517b36f53874f",
+          "ingress.log": "1d1112a33a087b7341e0ee1ba107b69c5122775fb53815c2d7af40048703cb93",
+          "reverse.log": "3bbac3358c4bdd6090e589d3012e89970cf11fd8cf0c56082beb16712bb272a8",
+          "forwarded.log": "b253116d976b5f8a96422bd8837761aaeb68ba92639bddb7bcd2cd6ec1d83611",
+          "forwarded.pcap": "f069d7e65805e382e90576642a0efb8da46179efcc1bb97cb6d59a918a68aa10"
+        }
+      },
+      "stimulus": {
+        "path": "cal-2/stimulus.json",
+        "sha256": "9489bda6519e27603d0e1a01e97dca82ae1d49940ddbb3fd98aa61d0b8d82ed7"
+      }
+    }
+  ],
+  "min_packets": 1,
+  "min_burst_packets": 1,
+  "min_transactions": 1,
+  "max_calibration_false_alarm": {
+    "suspect": 0.05,
+    "attack": 0.01
+  },
+  "provenance": "testbed"
+}

@@ -1,0 +1,70 @@
+{
+  "scope": {
+    "outside_if": 2,
+    "inside_if": 4,
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3",
+    "peer_ip": "192.168.10.100",
+    "peer_mac": "bc:24:11:81:19:8b",
+    "l3_rate": 20
+  },
+  "bank_sha256": "d7a70c8fd0d395c275a9cbb8e01f0990f302c1b4c7d71c125e0f5d721c04eb20",
+  "sessions": [
+    {
+      "campaign": "holdout-1",
+      "split": "holdout",
+      "events": "holdout-1/events-windowed.jsonl",
+      "ingress": {
+        "pcap": "holdout-1/ingress.pcap",
+        "sha256": "f70ba22e88245cfeecaf73fb8c7d58765e828af37cb5dc68efc159f63b30cb4a",
+        "kernel_drops": 0,
+        "start_mono_ns": 38985860443832,
+        "end_mono_ns": 39064113682227
+      },
+      "reverse": {
+        "pcap": "holdout-1/reverse.pcap",
+        "sha256": "d6d0c5ccd4661d3f0c0be0ea854511f6560c5a8bd21bc387f1ffceca59591083",
+        "kernel_drops": 0,
+        "start_mono_ns": 38985860625747,
+        "end_mono_ns": 39064113682227
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 100000,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 38992770327995,
+          "end_ns": 39013774824891,
+          "label": 0
+        },
+        {
+          "start_ns": 39014775113358,
+          "end_ns": 39040779377436,
+          "label": 1
+        }
+      ],
+      "capture_evidence": {
+        "directory": "holdout-1",
+        "sha256": {
+          "collection.json": "4dfd44651e74d64a862b24e2dbb678b97d0a5a6ff433a26077a00a63914d8d65",
+          "commands.jsonl": "57311b2fcc34096fd565265fc337a87910b90c605a598b2bf5ca1c97982f9d06",
+          "links-active.json": "bc6c3848aca5f93bff4b1f625d6d7f9239f0431ac76c8c0d502c84deb74aa1df",
+          "events.jsonl": "ea7684492016ce8b2b9ce2a31a2e8e895d3fce6b0fb94e863e113a8d28ecf82b",
+          "lapis.conf": "a922827f1fe823c6103cc1f87d8290ede15031cbb5eaff1d58636557d025b0ba",
+          "ingress.log": "b878c596bc1823708020cfbc42c6f2b005bbc49e61a82c3ee5d406d4540a2137",
+          "reverse.log": "198a0e2fa31e764289d6b10e0913a85530cba0dafa419c57a1207e12a0be8e09",
+          "forwarded.log": "c9ac7b1270345dbf8213cacf7ad2c46047e8b6f054ffa519945d01aa2df072d7",
+          "forwarded.pcap": "f3f6ca4755affe921e92f5375622fb9d6c9040bc87fe6010946e2e3c4203be33"
+        }
+      },
+      "stimulus": {
+        "path": "holdout-1/stimulus.json",
+        "sha256": "bd1819ea7196f749ca00723b8cd8a80be363fc52c3c4dfe45dca79f9d49e4211"
+      }
+    }
+  ],
+  "provenance": "testbed"
+}

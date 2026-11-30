@@ -1,0 +1,23 @@
+{
+  "campaign": "holdout-1",
+  "direction": "ingress",
+  "scope": {
+    "outside_if": 2,
+    "inside_if": 4,
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3",
+    "peer_ip": "192.168.10.100",
+    "peer_mac": "bc:24:11:81:19:8b",
+    "l3_rate": 20
+  },
+  "ingress_sha256": "f70ba22e88245cfeecaf73fb8c7d58765e828af37cb5dc68efc159f63b30cb4a",
+  "intervals": [
+    {
+      "start_ns": 39014775113358,
+      "end_ns": 39040779377436,
+      "frames": [
+        "5207ccb1454f354c7f454e5fcc54cf8ae7e1da2476cb6778b4ad37e5b082a374"
+      ]
+    }
+  ]
+}

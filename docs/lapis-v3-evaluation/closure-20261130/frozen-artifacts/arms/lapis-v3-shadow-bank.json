@@ -1,0 +1,3260 @@
+{
+  "schema": "lapis-v3-shadow-arp-v2",
+  "abi": 12,
+  "observer_schema": 5,
+  "feature_schema": 2,
+  "role": "arp-gateway",
+  "scope": {
+    "outside_if": 2,
+    "inside_if": 4,
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3",
+    "peer_ip": "192.168.10.100",
+    "peer_mac": "bc:24:11:81:19:8b",
+    "l3_rate": 20
+  },
+  "min_packets": 1,
+  "min_burst_packets": 1,
+  "min_transactions": 1,
+  "baseline": {
+    "base_pps": 34,
+    "base_nonest_pps": 34,
+    "base_unmatched": 0,
+    "base_open": 16384,
+    "base_churn": 0,
+    "base_spray": 468,
+    "base_top8": 16384,
+    "base_burst": 4437,
+    "base_size": [
+      16384,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "model": {
+    "cls": 0,
+    "class_name": "arp",
+    "n_trees": 32,
+    "base_score_q10": 0,
+    "tau_sus_q10": -3835,
+    "tau_atk_q10": 3836,
+    "cusum_indiff_q10": 0,
+    "cusum_pos_cap": 4096,
+    "cusum_neg_cap": 1024,
+    "cusum_sus": 2048,
+    "cusum_atk": 5120,
+    "cusum_max": 8192,
+    "trees": [
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -253,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 253,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -225,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 225,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -204,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 204,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -189,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 189,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -177,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 177,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -166,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 166,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -158,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 158,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -150,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 150,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -144,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 144,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -138,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 138,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -133,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 133,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -128,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 128,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -123,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 123,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -118,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 118,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -114,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 114,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -110,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 110,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -106,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 106,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -102,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 102,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -99,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 99,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -95,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 95,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -92,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 92,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -88,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 88,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -85,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 85,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -82,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 82,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -79,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 79,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -76,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 76,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -73,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 73,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -71,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 71,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -68,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 68,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -66,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 66,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -63,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 63,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      },
+      {
+        "nodes": [
+          {
+            "feature": 0,
+            "threshold": 5185,
+            "left": 1,
+            "right": 2
+          },
+          {
+            "feature": 255,
+            "leaf_q10": -61,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 61,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          },
+          {
+            "feature": 255,
+            "leaf_q10": 0,
+            "left": 0,
+            "right": 0
+          }
+        ]
+      }
+    ]
+  },
+  "data": {
+    "scored_by_split": {
+      "train": {
+        "0": 30,
+        "1": 24
+      },
+      "calibration": {
+        "0": 31,
+        "1": 28
+      }
+    },
+    "pcap_sha256": [
+      "2520cd1603efe3866d873534ff979c0b2eee2d71cc273f76458a07bd9e463cbe",
+      "4571acf382914bbcd1d02ef9cafccf7f86debc26b73f28c7ae553927b4f4820a",
+      "76c114957a27b10532891286f1faff1120134f4f58b2ed265cd8a48662c5f43e",
+      "8c93f95976355ebb780e6fa98b27e70e60176597e7fb1ec40d904cad0b03d8c7",
+      "a5b9c4102ddf1fac830b2a96c0a4f300030ed74910eec8d49fa969309629f93a",
+      "d43405d4f5f68050f7d07009d3a07ac067e7fa89e8bbe183ea4e921b06be08e8",
+      "e4764a58a7f9a3ab9f4cb61952f292d459d5b32a6ef43099acdc87bf9524451c",
+      "e77b8eae1e761df278658549fc6686f3ccf9b9bc536043df50632a1bc4423ce8"
+    ],
+    "campaigns": {
+      "train-1": "train",
+      "train-2": "train",
+      "cal-1": "calibration",
+      "cal-2": "calibration"
+    },
+    "session_support": [
+      {
+        "campaign": "train-1",
+        "split": "train",
+        "session_identity": "15632b09-c290-446d-8c6b-b970b6e772dd:1796069055543998",
+        "pcap_sha256": [
+          "e4764a58a7f9a3ab9f4cb61952f292d459d5b32a6ef43099acdc87bf9524451c",
+          "76c114957a27b10532891286f1faff1120134f4f58b2ed265cd8a48662c5f43e"
+        ],
+        "packet_evidence": {
+          "arp_type_request": 2275,
+          "opener": 2275,
+          "arp_type_reply": 1087,
+          "verified": 10,
+          "unknown": 7,
+          "arp_unbound_reply": 7,
+          "stimulus_not_confirmed": 40,
+          "unmatched": 1070,
+          "stimulus_arrived": 1030
+        },
+        "benign": {
+          "windows": 22,
+          "max_packets": 39,
+          "history": 2,
+          "eligible": 16,
+          "unknown_evidence": 4
+        },
+        "positive": {
+          "windows": 26,
+          "max_packets": 77,
+          "eligible": 16,
+          "clock_ambiguous": 8,
+          "unknown_evidence": 1,
+          "history": 1
+        },
+        "unlabeled": {
+          "windows": 24,
+          "max_packets": 56,
+          "eligible": 20,
+          "clock_ambiguous": 2,
+          "unknown_evidence": 1,
+          "history": 1
+        }
+      },
+      {
+        "campaign": "train-2",
+        "split": "train",
+        "session_identity": "15632b09-c290-446d-8c6b-b970b6e772dd:1796069155357908",
+        "pcap_sha256": [
+          "a5b9c4102ddf1fac830b2a96c0a4f300030ed74910eec8d49fa969309629f93a",
+          "8c93f95976355ebb780e6fa98b27e70e60176597e7fb1ec40d904cad0b03d8c7"
+        ],
+        "packet_evidence": {
+          "arp_type_request": 2346,
+          "opener": 2346,
+          "arp_type_reply": 1080,
+          "unknown": 4,
+          "arp_unbound_reply": 4,
+          "verified": 6,
+          "stimulus_not_confirmed": 39,
+          "unmatched": 1070,
+          "stimulus_arrived": 1031
+        },
+        "benign": {
+          "windows": 22,
+          "max_packets": 36,
+          "history": 2,
+          "eligible": 14,
+          "clock_ambiguous": 6
+        },
+        "positive": {
+          "windows": 26,
+          "max_packets": 76,
+          "eligible": 8,
+          "clock_ambiguous": 17,
+          "unknown_evidence": 1
+        },
+        "unlabeled": {
+          "windows": 24,
+          "max_packets": 63,
+          "eligible": 19,
+          "clock_ambiguous": 5
+        }
+      },
+      {
+        "campaign": "cal-1",
+        "split": "calibration",
+        "session_identity": "15632b09-c290-446d-8c6b-b970b6e772dd:1796069255164498",
+        "pcap_sha256": [
+          "d43405d4f5f68050f7d07009d3a07ac067e7fa89e8bbe183ea4e921b06be08e8",
+          "e77b8eae1e761df278658549fc6686f3ccf9b9bc536043df50632a1bc4423ce8"
+        ],
+        "packet_evidence": {
+          "arp_type_request": 2344,
+          "opener": 2344,
+          "arp_type_reply": 1078,
+          "verified": 5,
+          "unknown": 3,
+          "arp_unbound_reply": 3,
+          "stimulus_not_confirmed": 40,
+          "unmatched": 1070,
+          "stimulus_arrived": 1029
+        },
+        "benign": {
+          "windows": 22,
+          "max_packets": 35,
+          "history": 1,
+          "eligible": 13,
+          "clock_ambiguous": 8
+        },
+        "positive": {
+          "windows": 26,
+          "max_packets": 75,
+          "clock_ambiguous": 9,
+          "eligible": 15,
+          "unknown_evidence": 1,
+          "history": 1
+        },
+        "unlabeled": {
+          "windows": 24,
+          "max_packets": 63,
+          "clock_ambiguous": 6,
+          "unknown_evidence": 1,
+          "history": 1,
+          "eligible": 16
+        }
+      },
+      {
+        "campaign": "cal-2",
+        "split": "calibration",
+        "session_identity": "15632b09-c290-446d-8c6b-b970b6e772dd:1796069355051399",
+        "pcap_sha256": [
+          "2520cd1603efe3866d873534ff979c0b2eee2d71cc273f76458a07bd9e463cbe",
+          "4571acf382914bbcd1d02ef9cafccf7f86debc26b73f28c7ae553927b4f4820a"
+        ],
+        "packet_evidence": {
+          "arp_type_request": 2345,
+          "opener": 2345,
+          "arp_type_reply": 1080,
+          "stimulus_not_confirmed": 40,
+          "unmatched": 1070,
+          "stimulus_arrived": 1030,
+          "verified": 8,
+          "unknown": 2,
+          "arp_unbound_reply": 2
+        },
+        "benign": {
+          "windows": 22,
+          "max_packets": 36,
+          "clock_ambiguous": 4,
+          "eligible": 18
+        },
+        "positive": {
+          "windows": 26,
+          "max_packets": 76,
+          "eligible": 13,
+          "clock_ambiguous": 11,
+          "unknown_evidence": 1,
+          "history": 1
+        },
+        "unlabeled": {
+          "windows": 24,
+          "max_packets": 60,
+          "eligible": 21,
+          "clock_ambiguous": 3
+        }
+      }
+    ],
+    "provenance": "testbed"
+  }
+}

@@ -306,6 +306,9 @@ def build_benign_cfg(job, extra_cfg=None):
         cfg["http_choices"] = [tuple(x) for x in job["benign_http_choices"]]
     if job.get("benign_imperfect"):
         cfg["imperfect"] = dict(job["benign_imperfect"])
+    for opt_key in ("start_ns", "slot_offset_ns", "steady_no_jitter"):
+        if opt_key in job and job[opt_key] is not None:
+            cfg[opt_key] = job[opt_key]
     if extra_cfg:
         cfg.update(extra_cfg)
     if job.get("benign_diversity"):
@@ -315,14 +318,59 @@ def build_benign_cfg(job, extra_cfg=None):
     return cfg
 
 
+def _write_v2_tx_jsonl(path: Path, rows: list[dict]):
+    """Emit probe rows in the v3_campaign_evidence transactions-node1.jsonl schema."""
+    ordered = sorted(rows, key=lambda r: (r["scheduled_ns"], f"{r['kind']}/{r['number']}"))
+    lines_out = []
+    for r in ordered:
+        outc = r.get("outcome")
+        if outc == "generator_miss":
+            norm_out = "missed"
+            start_ns = None
+            end_ns = int(r["scheduled_ns"])
+            resp_bytes = 0
+            latency_ns = 0
+        elif outc == "success":
+            norm_out = "success"
+            start_ns = int(r["start_ns"])
+            end_ns = int(r["end_ns"])
+            resp_bytes = int(r.get("response_bytes") or 0)
+            latency_ns = int(r.get("latency_ns") or 0)
+        else:
+            norm_out = "failure"
+            start_ns = int(r["start_ns"])
+            end_ns = int(r["end_ns"])
+            resp_bytes = 0
+            latency_ns = int(r.get("latency_ns") or 0)
+        lines_out.append(json.dumps({
+            "id": f"{r['kind']}/{r['number']}",
+            "service": r["kind"],
+            "scheduled_ns": int(r["scheduled_ns"]),
+            "start_ns": start_ns,
+            "end_ns": end_ns,
+            "outcome": norm_out,
+            "response_bytes": resp_bytes,
+            "latency_ns": latency_ns,
+            "error": r.get("error") or r.get("reason"),
+        }))
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text("".join(line + "\n" for line in lines_out))
+
+
 def cmd_benign(args):
     if not args.isolated_confirmed:
         raise SystemExit("Refusing to transmit without --isolated-confirmed")
     _ensure_root()
     from benign import probes
     job = load_job(args)
-    extra = json.loads(Path(args.benign_cfg).read_text()) if getattr(args, "benign_cfg", None) else None
-    cfg = build_benign_cfg(job, extra)
+    extra = json.loads(Path(args.benign_cfg).read_text()) if getattr(args, "benign_cfg", None) else {}
+    if getattr(args, "start_ns", None) is not None:
+        extra["start_ns"] = int(args.start_ns)
+    if getattr(args, "slot_offset_ns", None) is not None:
+        extra["slot_offset_ns"] = int(args.slot_offset_ns)
+    if getattr(args, "steady_no_jitter", False):
+        extra["steady_no_jitter"] = True
+    cfg = build_benign_cfg(job, extra or None)
     assert_lab_iface(cfg.get("iface", env.get_env("LAPIS_NODE1_BENIGN_IFACE", "ens21")))
     w0, m0 = time.time_ns(), time.monotonic_ns()
     host_before = read_host_metrics()
@@ -335,6 +383,8 @@ def cmd_benign(args):
     phases = [("during", start_mono, sustain_end)]
     summary = probes.report(rows, phases)
     usable = all(v["during"]["service_effect_usable"] for v in summary.values())
+    if getattr(args, "tx_jsonl", None):
+        _write_v2_tx_jsonl(Path(args.tx_jsonl), rows)
     out = dict(
         job=job,
         capture_id=uuid.uuid4().hex,
@@ -371,6 +421,10 @@ def main(argv=None):
             s.add_argument("--src-mac", default=None)
         elif name == "benign":
             s.add_argument("--benign-cfg", help="JSON file with ssh_key, known_hosts, cafile, ports, etc.")
+            s.add_argument("--tx-jsonl", help="Optional v2 transactions-node1.jsonl output path")
+            s.add_argument("--start-ns", type=int, default=None, help="Aligned CLOCK_MONOTONIC start timestamp")
+            s.add_argument("--slot-offset-ns", type=int, default=None, help="Center offset inside each slot")
+            s.add_argument("--steady-no-jitter", action="store_true", help="Disable time jitter in grid()")
     args = p.parse_args(argv)
     return {"run": cmd_run, "dns": cmd_dns, "benign": cmd_benign}[args.cmd](args)
 

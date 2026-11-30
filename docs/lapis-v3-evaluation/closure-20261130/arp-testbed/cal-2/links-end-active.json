@@ -1,0 +1,102 @@
+{
+  "ens18": {
+    "ifindex": 2,
+    "ifname": "ens18",
+    "flags": [
+      "BROADCAST",
+      "MULTICAST",
+      "UP",
+      "LOWER_UP"
+    ],
+    "mtu": 1500,
+    "xdp": {
+      "mode": 1,
+      "prog": {
+        "id": 998
+      },
+      "attached": [
+        {
+          "mode": 1,
+          "prog": {
+            "id": 998
+          }
+        }
+      ]
+    },
+    "qdisc": "fq_codel",
+    "operstate": "UP",
+    "linkmode": "DEFAULT",
+    "group": "default",
+    "txqlen": 1000,
+    "link_type": "ether",
+    "address": "bc:24:11:62:80:25",
+    "broadcast": "ff:ff:ff:ff:ff:ff",
+    "promiscuity": 0,
+    "allmulti": 0,
+    "min_mtu": 68,
+    "max_mtu": 9000,
+    "inet6_addr_gen_mode": "eui64",
+    "num_tx_queues": 1,
+    "num_rx_queues": 1,
+    "gso_max_size": 65536,
+    "gso_max_segs": 65535,
+    "tso_max_size": 65536,
+    "tso_max_segs": 65535,
+    "gro_max_size": 65536,
+    "parentbus": "virtio",
+    "parentdev": "virtio2",
+    "altnames": [
+      "enp0s18"
+    ]
+  },
+  "ens20": {
+    "ifindex": 4,
+    "ifname": "ens20",
+    "flags": [
+      "BROADCAST",
+      "MULTICAST",
+      "UP",
+      "LOWER_UP"
+    ],
+    "mtu": 1500,
+    "xdp": {
+      "mode": 1,
+      "prog": {
+        "id": 998
+      },
+      "attached": [
+        {
+          "mode": 1,
+          "prog": {
+            "id": 998
+          }
+        }
+      ]
+    },
+    "qdisc": "fq_codel",
+    "operstate": "UP",
+    "linkmode": "DEFAULT",
+    "group": "default",
+    "txqlen": 1000,
+    "link_type": "ether",
+    "address": "bc:24:11:0d:a6:a6",
+    "broadcast": "ff:ff:ff:ff:ff:ff",
+    "promiscuity": 0,
+    "allmulti": 0,
+    "min_mtu": 68,
+    "max_mtu": 9000,
+    "inet6_addr_gen_mode": "eui64",
+    "num_tx_queues": 1,
+    "num_rx_queues": 1,
+    "gso_max_size": 65536,
+    "gso_max_segs": 65535,
+    "tso_max_size": 65536,
+    "tso_max_segs": 65535,
+    "gro_max_size": 65536,
+    "parentbus": "virtio",
+    "parentdev": "virtio4",
+    "altnames": [
+      "enp0s20"
+    ]
+  }
+}

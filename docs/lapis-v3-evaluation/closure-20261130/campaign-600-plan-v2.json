@@ -198,7 +198,7 @@
         },
         "daemon": {
           "path": "../../../../../../tmp/lapis-v3-abi12/lapis_run",
-          "sha256": "5b8254d299f250dea6fce483cef70c1e139b9db09b8443243d24568bba659269"
+          "sha256": "f98431df8744a80b71d6a3d18fe882db5350fd7470a3b0c8dc12b6cd7314db49"
         },
         "effective_config": {
           "path": "frozen-artifacts/arms/lapis-r-effective.json",
@@ -232,7 +232,7 @@
         },
         "daemon": {
           "path": "../../../../../../tmp/lapis-v3-abi12/lapis_run",
-          "sha256": "5b8254d299f250dea6fce483cef70c1e139b9db09b8443243d24568bba659269"
+          "sha256": "f98431df8744a80b71d6a3d18fe882db5350fd7470a3b0c8dc12b6cd7314db49"
         },
         "effective_config": {
           "path": "frozen-artifacts/arms/lapis-r-observer-effective.json",
@@ -304,21 +304,26 @@
         },
         "daemon": {
           "path": "../../../../../../tmp/lapis-v3-abi12/lapis_run",
-          "sha256": "5b8254d299f250dea6fce483cef70c1e139b9db09b8443243d24568bba659269"
+          "sha256": "f98431df8744a80b71d6a3d18fe882db5350fd7470a3b0c8dc12b6cd7314db49"
         },
         "effective_config": {
           "path": "frozen-artifacts/arms/lapis-v3-shadow-effective.json",
           "sha256": "91623bf466a170e8cac3390371a5dd1db6691babfe03556c41b5e5a267283280"
+        },
+        "bank": {
+          "path": "frozen-artifacts/arms/lapis-v3-shadow-bank.json",
+          "sha256": "d7a70c8fd0d395c275a9cbb8e01f0990f302c1b4c7d71c125e0f5d721c04eb20"
+        },
+        "pilot_parity": {
+          "path": "frozen-artifacts/arms/lapis-v3-shadow-parity.json",
+          "sha256": "4d70c98cefe689b0d5a6d725d65cebe81b6224740ade4297c5a5fd7adf796ac7"
         }
       },
       "mode": "lapis-r",
       "observer": true,
       "pending": [
-        "shared daemon with frozen testbed bank",
         "shared BPF object",
-        "effective configuration",
-        "testbed bank SHA-256",
-        "independent scored holdout parity"
+        "effective configuration"
       ],
       "selector": 0,
       "shadow": true,
@@ -438,7 +443,7 @@
   "frozen": {
     "source": {
       "path": "frozen-artifacts/source.json",
-      "sha256": "4f4b8fd8e59a13fd26d61f76c65da77b5a3f7b9c2e547843fe0f027251d51c0c"
+      "sha256": "bf0a037013c90e240d5eec082962a5e3d12405bce0c407e48234d17205e31bc9"
     },
     "collector": {
       "path": "frozen-artifacts/collector.json",
@@ -446,15 +451,23 @@
     },
     "generator": {
       "path": "../../../testbed/node1/multi_attack_gen.py",
-      "sha256": "6965081a9025a9b9f23338dd8007e4804240e20602c25f525a07473a24f6767c"
+      "sha256": "c754660bcec713586331228e93f000c7989e5b00287d8b48ed093b7240117017"
     },
     "service_config": {
       "path": "frozen-artifacts/service-config-v2.json",
-      "sha256": "491cf68a260c71e94385413029242745eebc3e3aa63cc034aa42c9f2c2fa14a9"
+      "sha256": "c1b82ff7ebf07682c87ac3f4a3e71ae7891d8dc1f02c8ec77d0f1aa9af5f3dd6"
     },
     "capture_pass_object": {
       "path": "../../../tools/xdp-tools/lib/libxdp/tests/xdp_pass.o",
       "sha256": "4442096ad1946b264b99b31f913e33ce59c85527b2ba7c39559d20caa2161278"
+    },
+    "arrival_profile": {
+      "path": "frozen-artifacts/arrival_profile.json",
+      "sha256": "142e40df43320f66756c858de4a1726172d7ec8e2490e2674dbcaddc9fad8896"
+    },
+    "collection_qualification": {
+      "path": "frozen-artifacts/xdpdump-qualification/collection_qualification.json",
+      "sha256": "3a3c9291fb7bbdfe08e0c583f3bb15ec39d3c32705296fbb56afa78c1b17ed1d"
     }
   },
   "max_arrival_gap_ns": 2000000000,
@@ -651,11 +664,7 @@
     ]
   ],
   "order_seed": 1548629123,
-  "pending": [
-    "testbed ARP bank and independent scored holdout pilot parity (held on sudo xdpdump & positive ARP reverse+schema5)",
-    "per-seed per-class arrival_profile from paced workload qualification",
-    "collection_qualification at target load for all 13 arms (requires xdpdump root privilege)"
-  ],
+  "pending": [],
   "recovery_s": 60,
   "seeds": [
     489168721,
@@ -671,7 +680,7 @@
     "ssh",
     "udp"
   ],
-  "state": "draft",
+  "state": "frozen",
   "sustain_s": 600,
   "transaction_counts": {
     "1233311521": {

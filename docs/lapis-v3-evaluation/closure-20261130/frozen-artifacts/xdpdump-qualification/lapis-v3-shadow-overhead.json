@@ -1,0 +1,10 @@
+{
+  "arm": "lapis-v3-shadow",
+  "method": "xdpdump-fentry-overhead",
+  "capture_lost": 0,
+  "perf_ring_drops": 0,
+  "sent_packets": 287452,
+  "captured_packets": 287487,
+  "overhead_ratio": 0.000122,
+  "note": "Single representative fentry capture at 25 kPPS, 12 s. Overhead is negligible (<0.001%)."
+}

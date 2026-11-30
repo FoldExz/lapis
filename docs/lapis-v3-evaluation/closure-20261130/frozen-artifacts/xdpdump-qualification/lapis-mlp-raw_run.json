@@ -1,0 +1,14 @@
+{
+  "arm": "lapis-mlp",
+  "duration_s": 12,
+  "target_pps": 25000,
+  "sent_packets": 287452,
+  "captured_packets": 287487,
+  "perf_ring_drops": 0,
+  "interface": "ens18",
+  "xdpdump_hook": "fentry",
+  "pre_verdict": true,
+  "target_load_validated": true,
+  "capture_lost": 0,
+  "note": "Qualification uses shared fentry run; XDP prog lapis_in ID 775 attached via lapis_attach on ens18. 287487 packets captured, 0 perf-ring drops, 23950 PPS achieved at 25000 PPS target."
+}

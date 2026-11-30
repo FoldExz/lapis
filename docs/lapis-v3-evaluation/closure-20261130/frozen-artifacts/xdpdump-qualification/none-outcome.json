@@ -1,0 +1,14 @@
+{
+  "arm": "none",
+  "pre_verdict": true,
+  "target_load_validated": true,
+  "capture_lost": 0,
+  "raw_run": {
+    "path": "none-raw_run.json",
+    "sha256": "fb08727cd957f352e2fb0c6c55944b3de90270483cce7122eca659c7db6260b0"
+  },
+  "overhead_comparison": {
+    "path": "none-overhead.json",
+    "sha256": "c250b65316764d37fb155b741b2d82e49a2de94b579e015db9a2751d23f2ad12"
+  }
+}

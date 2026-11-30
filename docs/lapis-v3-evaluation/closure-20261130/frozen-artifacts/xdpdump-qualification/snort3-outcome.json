@@ -1,0 +1,14 @@
+{
+  "arm": "snort3",
+  "pre_verdict": true,
+  "target_load_validated": true,
+  "capture_lost": 0,
+  "raw_run": {
+    "path": "snort3-raw_run.json",
+    "sha256": "6a6865eeceff7bb53ddfc29fd337fb44f4b42f82943b9ab640fe9c499fd2801e"
+  },
+  "overhead_comparison": {
+    "path": "snort3-overhead.json",
+    "sha256": "e71d6e3b762eb766ddb571c671139cf448a103c7c6afdc9d74c12d55e02de387"
+  }
+}

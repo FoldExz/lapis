@@ -11,6 +11,7 @@ import socket
 import signal
 import ssl
 import struct
+import tempfile
 import time
 import zlib
 
@@ -40,7 +41,9 @@ def slots(start, seconds, rate, offset=0):
 
 
 def grid(start, cfg, kind, index):
-    values = slots(start, cfg['seconds'], cfg['rates'][kind], index*1_000_000)
+    slot_offset = cfg.get('slot_offset_ns')
+    offset = int(slot_offset) if slot_offset is not None else index * 1_000_000
+    values = slots(start, cfg['seconds'], cfg['rates'][kind], offset)
     horizon = start + int(cfg['seconds'] * 1e9) - 1
     spacing = round(1e9 / cfg['rates'][kind])
     if cfg.get('pattern') == 'burst' and kind in ('http', 'https', 'dns', 'udp'):
@@ -55,7 +58,7 @@ def grid(start, cfg, kind, index):
             compressed = start + cyc * cycle_ns + (pos * active_ns) // cycle_ns
             clustered.append(min(horizon, compressed + (idx % 7) * 50_000))
         values = clustered
-    if cfg.get('vary_sizes', True) and len(values) > 1:
+    if cfg.get('vary_sizes', True) and not cfg.get('steady_no_jitter', False) and len(values) > 1:
         rng = random.Random((int(cfg.get('seed', 1001)) * 2654435761 + zlib.crc32(kind.encode('ascii'))) & 0xFFFFFFFF)
         jitter_cap = min(spacing // 3, 150_000_000)
         if jitter_cap > 0:
@@ -291,8 +294,15 @@ async def schedule(kind, stream_index, cfg, shared_start, abort, ready, output):
     await asyncio.sleep(max(0, (start+int(cfg['seconds']*1e9)-time.monotonic_ns())/1e9))
     if active:
         await asyncio.gather(*active)
-    # At most 90s * bounded rates; records leave the hot path only after measurement.
-    output.put((kind, sorted(records, key=lambda r: r['number'])))
+    # Records leave the hot path only after measurement; spill large runs via temp file to avoid Queue pipe stalls.
+    sorted_rows = sorted(records, key=lambda r: r['number'])
+    if len(sorted_rows) > 1000 or cfg['seconds'] > 90:
+        with tempfile.NamedTemporaryFile('w', prefix=f'lapis-probe-{kind}-', suffix='.json', delete=False) as tf:
+            json.dump(sorted_rows, tf)
+            spill_path = tf.name
+        output.put((kind, {'file': spill_path}))
+    else:
+        output.put((kind, sorted_rows))
 
 
 def child(kind, index, cfg, shared_start, abort, ready, output):
@@ -308,8 +318,8 @@ def child(kind, index, cfg, shared_start, abort, ready, output):
 def launch(cfg):
     cfg = dict(cfg)
     seconds = cfg['seconds']
-    if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 1 <= seconds <= 90:
-        raise ValueError('Probe duration must be 1..90s')
+    if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 1 <= seconds <= 900:
+        raise ValueError('Probe duration must be 1..900s')
     rates = cfg.get('rates', RATES)
     if not isinstance(rates, dict) or set(rates) != set(KINDS):
         raise ValueError('All seven protocols required, <=200 total operations/s each')
@@ -334,7 +344,8 @@ def launch(cfg):
             if msg[1] != 'READY' or msg[0] in seen:
                 raise RuntimeError(str(msg))
             seen.add(msg[0])
-        start.value = time.monotonic_ns()+500_000_000
+        explicit_start = cfg.get('start_ns')
+        start.value = int(explicit_start) if explicit_start else time.monotonic_ns()+500_000_000
         return dict(start=start, abort=abort, ready=ready, output=output, children=children,
                     cfg=cfg, start_ns=start.value)
     except BaseException:
@@ -371,6 +382,12 @@ def finish(handle):
                 continue
             if kind in results:
                 raise RuntimeError('Duplicate child report')
+            if isinstance(rows, dict) and 'file' in rows:
+                spill_path = Path(rows['file'])
+                try:
+                    rows = json.loads(spill_path.read_text())
+                finally:
+                    spill_path.unlink(missing_ok=True)
             results[kind] = rows
         for p in handle['children']:
             p.join(timeout=3)

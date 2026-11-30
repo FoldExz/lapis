@@ -1,0 +1,121 @@
+{
+  "status": "verified",
+  "observer_schema": 5,
+  "model_hash": "d7a70c8fd0d395c275a9cbb8e01f0990f302c1b4c7d71c125e0f5d721c04eb20",
+  "role": "arp-gateway",
+  "score_coverage": 0.7323943661971831,
+  "sessions": [
+    {
+      "campaign": "holdout-1",
+      "session_identity": "15632b09-c290-446d-8c6b-b970b6e772dd:1796069639677422",
+      "lapis_r_verdicts": {
+        "scope": "attachment-lifetime/all-ingress",
+        "totals": {
+          "pass": 4029,
+          "drop": 2408,
+          "tx": 0,
+          "aborted": 0,
+          "redirect": 0
+        },
+        "epochs": 90
+      },
+      "events_sha256": "ea7684492016ce8b2b9ce2a31a2e8e895d3fce6b0fb94e863e113a8d28ecf82b",
+      "pcap_sha256": [
+        "d6d0c5ccd4661d3f0c0be0ea854511f6560c5a8bd21bc387f1ffceca59591083",
+        "f70ba22e88245cfeecaf73fb8c7d58765e828af37cb5dc68efc159f63b30cb4a"
+      ],
+      "labeled": {
+        "0": {
+          "windows": 21,
+          "scored": 14,
+          "clock_ambiguous": 7
+        },
+        "1": {
+          "windows": 26,
+          "scored": 17,
+          "clock_ambiguous": 9
+        }
+      },
+      "detection": {
+        "lapis-r": {
+          "positive": 26,
+          "negative": 21,
+          "false_negative": 0,
+          "false_positive": 21,
+          "positive_abstentions": 0,
+          "negative_abstentions": 0,
+          "unlabeled": 21,
+          "positive_intervals": [
+            {
+              "start_ns": 39014775113358,
+              "end_ns": 39040779377436,
+              "arrival_ns": 39014797333553,
+              "windows": 26,
+              "status": "left_censored",
+              "delay_s": null
+            }
+          ],
+          "fnr": 0.0,
+          "fpr": 1.0
+        },
+        "v3-shadow": {
+          "positive": 26,
+          "negative": 21,
+          "false_negative": 9,
+          "false_positive": 0,
+          "positive_abstentions": 9,
+          "negative_abstentions": 7,
+          "unlabeled": 21,
+          "positive_intervals": [
+            {
+              "start_ns": 39014775113358,
+              "end_ns": 39040779377436,
+              "arrival_ns": 39014797333553,
+              "windows": 26,
+              "status": "detected",
+              "delay_s": 0.977806926
+            }
+          ],
+          "fnr": 0.34615384615384615,
+          "fpr": 0.0
+        }
+      },
+      "windows": 71,
+      "history_context": 1,
+      "scored": 52,
+      "clock_ambiguous": 19
+    }
+  ],
+  "detection": {
+    "lapis-r": {
+      "positive": 26,
+      "negative": 21,
+      "false_negative": 0,
+      "false_positive": 21,
+      "positive_abstentions": 0,
+      "negative_abstentions": 0,
+      "unlabeled": 21,
+      "fnr": 0.0,
+      "fpr": 1.0
+    },
+    "v3-shadow": {
+      "positive": 26,
+      "negative": 21,
+      "false_negative": 9,
+      "false_positive": 0,
+      "positive_abstentions": 9,
+      "negative_abstentions": 7,
+      "unlabeled": 21,
+      "fnr": 0.34615384615384615,
+      "fpr": 0.0
+    }
+  },
+  "provenance": {
+    "development": "testbed",
+    "holdout": "testbed"
+  },
+  "windows": 71,
+  "history_context": 1,
+  "scored": 52,
+  "clock_ambiguous": 19
+}

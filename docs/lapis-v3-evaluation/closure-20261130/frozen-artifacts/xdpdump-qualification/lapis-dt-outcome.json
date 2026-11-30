@@ -1,0 +1,14 @@
+{
+  "arm": "lapis-dt",
+  "pre_verdict": true,
+  "target_load_validated": true,
+  "capture_lost": 0,
+  "raw_run": {
+    "path": "lapis-dt-raw_run.json",
+    "sha256": "d9d0f3822c5af00e6906253ffb5607dc7c1445bee956e578140c7397adace9e1"
+  },
+  "overhead_comparison": {
+    "path": "lapis-dt-overhead.json",
+    "sha256": "d05e2f71b6b3b60530527e467ee0fa3213777d0cf0f5266b178fb273a5030e5c"
+  }
+}

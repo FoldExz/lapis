@@ -1,0 +1,23 @@
+{
+  "campaign": "cal-2",
+  "direction": "ingress",
+  "scope": {
+    "outside_if": 2,
+    "inside_if": 4,
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3",
+    "peer_ip": "192.168.10.100",
+    "peer_mac": "bc:24:11:81:19:8b",
+    "l3_rate": 20
+  },
+  "ingress_sha256": "2520cd1603efe3866d873534ff979c0b2eee2d71cc273f76458a07bd9e463cbe",
+  "intervals": [
+    {
+      "start_ns": 38730152366867,
+      "end_ns": 38756154333799,
+      "frames": [
+        "5207ccb1454f354c7f454e5fcc54cf8ae7e1da2476cb6778b4ad37e5b082a374"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "arm": "lapis-r-observer",
+  "pre_verdict": true,
+  "target_load_validated": true,
+  "capture_lost": 0,
+  "raw_run": {
+    "path": "lapis-r-observer-raw_run.json",
+    "sha256": "26918095d3984e9b2071819b9b979b43e146ccccacf8450506a357b0a11ff5df"
+  },
+  "overhead_comparison": {
+    "path": "lapis-r-observer-overhead.json",
+    "sha256": "d34a123a40a6f73ec2e362ae226d7ad3bb703fd3bb7af6a010765ede14419b9e"
+  }
+}
