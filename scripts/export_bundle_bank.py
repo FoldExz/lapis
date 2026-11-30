@@ -2,6 +2,8 @@
 """Translate canonical structured JSON model metadata into ABI 10 bank data with full DAG/Q14 validation."""
 
 import argparse
+import hashlib
+import ipaddress
 import json
 from pathlib import Path
 import struct
@@ -178,36 +180,140 @@ def render_prop_mlp_c(mlp: dict) -> str:
 def validate_v3_bank(v3_path: Path) -> list[dict]:
     data = json.loads(resolve_json_path(v3_path).read_text())
     models = data.get("v3_gbdt", [])
-    if not data.get("ready", True) or len(models) != C_N:
+    if type(data.get("abi")) is not int or data["abi"] != 12 or data.get("schema") != "lapis-ml-v3-gbdt-v1":
+        raise ValueError(f"{v3_path}: unsupported experimental v3 bank schema")
+    if data.get("ready") is not True or len(models) != C_N:
         raise ValueError(f"{v3_path}: expected {C_N} v3_gbdt models")
     validated = []
     for cls, m in enumerate(models):
-        if int(m["cls"]) != cls:
+        if type(m.get("cls")) is not int or m["cls"] != cls:
             raise ValueError(f"{v3_path}: expected cls={cls}, got {m['cls']}")
-        trees = m["trees"]
-        n_trees = int(m.get("n_trees", len(trees)))
-        if n_trees != len(trees) or not 1 <= n_trees <= V3_GBDT_MAX_TREES:
-            raise ValueError(f"{v3_path}[{cls}]: invalid n_trees {n_trees}")
-        for t_idx, t in enumerate(trees):
-            nodes = t["nodes"]
-            if not 1 <= len(nodes) <= V3_GBDT_MAX_NODES:
-                raise ValueError(f"{v3_path}[{cls}].tree[{t_idx}]: bad node count {len(nodes)}")
-            for idx, n in enumerate(nodes):
-                feat = int(n["feature"])
-                left = int(n["left"])
-                right = int(n["right"])
-                if feat == ML_LEAF:
-                    leaf = int(n["leaf_q10"])
-                    if left != 0 or right != 0 or not (-32768 <= leaf <= 32767):
-                        raise ValueError(f"{v3_path}[{cls}].tree[{t_idx}][{idx}]: bad leaf")
-                else:
-                    thr = int(n["threshold"])
-                    if not (0 <= feat < V3_N_FEATS) or not (0 <= thr <= 65535):
-                        raise ValueError(f"{v3_path}[{cls}].tree[{t_idx}][{idx}]: bad split")
-                    if left <= idx or right <= idx or left >= len(nodes) or right >= len(nodes):
-                        raise ValueError(f"{v3_path}[{cls}].tree[{t_idx}][{idx}]: invalid DAG edge")
+        limit = 1 << 24
+        fields = ("base_score_q10", "tau_sus_q10", "tau_atk_q10", "cusum_indiff_q10",
+                  "cusum_pos_cap", "cusum_neg_cap", "cusum_sus", "cusum_atk", "cusum_max")
+        for field in fields:
+            if type(m.get(field)) is not int or not -limit <= m[field] <= limit:
+                raise ValueError(f"{v3_path}[{cls}]: invalid {field}")
+        if (m["tau_sus_q10"] > m["tau_atk_q10"] or m["cusum_pos_cap"] < 0 or m["cusum_neg_cap"] < 0
+                or not 0 < m["cusum_sus"] <= m["cusum_atk"] <= m["cusum_max"]):
+            raise ValueError(f"{v3_path}[{cls}]: invalid thresholds or CUSUM limits")
+        validate_v3_trees(m, f"{v3_path}[{cls}]")
         validated.append(m)
     return validated
+
+
+def validate_v3_trees(m: dict, ctx: str) -> None:
+    trees = m["trees"]
+    n_trees = m.get("n_trees")
+    if type(n_trees) is not int or n_trees != len(trees) or not 1 <= n_trees <= V3_GBDT_MAX_TREES:
+        raise ValueError(f"{ctx}: invalid n_trees {n_trees}")
+    for t_idx, t in enumerate(trees):
+        nodes = t["nodes"]
+        if not 1 <= len(nodes) <= V3_GBDT_MAX_NODES:
+            raise ValueError(f"{ctx}.tree[{t_idx}]: bad node count {len(nodes)}")
+        depths = [1] + [0] * (len(nodes) - 1)
+        for idx, n in enumerate(nodes):
+            feat, left, right = (n.get(field) for field in ("feature", "left", "right"))
+            if any(type(value) is not int for value in (feat, left, right)):
+                raise ValueError(f"{ctx}.tree[{t_idx}][{idx}]: non-integer node")
+            if depths[idx] > 4:
+                raise ValueError(f"{ctx}.tree[{t_idx}][{idx}]: too deep")
+            if feat == ML_LEAF:
+                leaf = n.get("leaf_q10")
+                if left != 0 or right != 0 or type(leaf) is not int or not -32768 <= leaf <= 32767:
+                    raise ValueError(f"{ctx}.tree[{t_idx}][{idx}]: bad leaf")
+            else:
+                thr = n.get("threshold")
+                if not 0 <= feat < V3_N_FEATS or type(thr) is not int or not 0 <= thr <= 16384:
+                    raise ValueError(f"{ctx}.tree[{t_idx}][{idx}]: bad split")
+                if left <= idx or right <= idx or left >= len(nodes) or right >= len(nodes):
+                    raise ValueError(f"{ctx}.tree[{t_idx}][{idx}]: invalid DAG edge")
+                if depths[idx]:
+                    depths[left] = max(depths[left], depths[idx] + 1)
+                    depths[right] = max(depths[right], depths[idx] + 1)
+
+
+def validate_v3_monotone(tree: dict) -> None:
+    """Check monotonicity on the integer domain, including quantized splits."""
+    leaves = []
+    nodes = tree["nodes"]
+
+    def visit(idx, lower, upper):
+        node = nodes[idx]
+        feature = node["feature"]
+        if feature == ML_LEAF:
+            leaves.append((lower, upper, node["leaf_q10"]))
+            return
+        split = node["threshold"]
+        for child, lo, hi in (
+            (node["left"], lower[feature], min(upper[feature], split)),
+            (node["right"], max(lower[feature], split + 1), upper[feature]),
+        ):
+            if lo <= hi:
+                visit(child, lower[:feature] + [lo] + lower[feature + 1:],
+                      upper[:feature] + [hi] + upper[feature + 1:])
+
+    visit(0, [0] * V3_N_FEATS, [16384] * V3_N_FEATS)
+    for low, high, value in leaves:
+        for other_low, other_high, other_value in leaves:
+            if value <= other_value:
+                continue
+            if any(low[f] <= other_high[f] and all(
+                    low[j] <= other_high[j] and other_low[j] <= high[j]
+                    for j in range(V3_N_FEATS) if j != f) for f in range(V3_N_FEATS)):
+                raise ValueError("v3 shadow tree is not nondecreasing on the Q14 domain")
+
+
+def load_v3_shadow(path: Path) -> dict:
+    raw = path.read_bytes()
+    data = json.loads(raw)
+    if (data.get("schema") != "lapis-v3-shadow-arp-v2" or data.get("abi") != 12
+            or data.get("observer_schema") != 5 or data.get("feature_schema") != 2
+            or data.get("role") != "arp-gateway"):
+        raise ValueError("expected the ABI 12 ARP gateway shadow bank")
+    scope, baseline, model = (data[key] for key in ("scope", "baseline", "model"))
+
+    def bounded(container, key, lo, hi):
+        value = container[key]
+        if type(value) is not int or not lo <= value <= hi:
+            raise ValueError(f"invalid v3 shadow {key}")
+        return value
+
+    bank = {key: bounded(scope, key, 1, 0xffffffff) for key in ("outside_if", "inside_if", "l3_rate")}
+    if bank["outside_if"] == bank["inside_if"] or bank["l3_rate"] < 2:
+        raise ValueError("invalid v3 shadow interfaces or L3 rate")
+    for key in ("gateway_ip", "protected_ip", "peer_ip"):
+        ip = ipaddress.IPv4Address(scope[key])
+        if ip.is_unspecified or ip.is_multicast:
+            raise ValueError(f"invalid v3 shadow {key}")
+        bank[key] = int(ip)
+    if bank["gateway_ip"] == bank["peer_ip"]:
+        raise ValueError("v3 shadow peer must differ from gateway")
+    mac = bytes.fromhex(scope["peer_mac"].replace(":", ""))
+    if len(mac) != 6 or not any(mac) or mac[0] & 1:
+        raise ValueError("invalid v3 shadow peer MAC")
+    bank["peer_mac"] = int.from_bytes(mac, "big")
+    for key in ("min_packets", "min_burst_packets", "min_transactions"):
+        bank[key] = bounded(data, key, 1, 0xffffffff)
+    for key in ("base_pps", "base_nonest_pps"):
+        bank[key] = bounded(baseline, key, 0, 0xffffffff)
+    for key in ("base_unmatched", "base_open", "base_churn", "base_spray", "base_top8", "base_burst"):
+        bank[key] = bounded(baseline, key, 0, 16384)
+    size = baseline["base_size"]
+    if len(size) != 8 or any(type(v) is not int or not 0 <= v <= 16384 for v in size) or sum(size) != 16384:
+        raise ValueError("invalid v3 shadow histogram")
+    bank["base_size"] = size
+    bounded(model, "cls", 0, 0)
+    for key in ("base_score_q10", "tau_sus_q10", "tau_atk_q10"):
+        bounded(model, key, -(1 << 24), 1 << 24)
+    if model["tau_sus_q10"] >= model["tau_atk_q10"]:
+        raise ValueError("unordered v3 shadow thresholds")
+    validate_v3_trees(model, str(path))
+    for tree in model["trees"]:
+        validate_v3_monotone(tree)
+    bank["model"] = model
+    bank["model_hash"] = list(hashlib.sha256(raw).digest())
+    return bank
 
 
 def render_v3_gbdt_c(m: dict) -> str:
@@ -223,14 +329,13 @@ def render_v3_gbdt_c(m: dict) -> str:
                     f"{{{{.threshold = {int(n['threshold'])}}}, {feat}, {int(n['left'])}, {int(n['right'])}}}"
                 )
         tree_strs.append("{.nodes = {" + ", ".join(node_strs) + "}}")
+    cusum = ("cusum_indiff_q10", "cusum_pos_cap", "cusum_neg_cap", "cusum_sus", "cusum_atk", "cusum_max")
     return (
         f"{{.cls = {int(m['cls'])}, .n_trees = {int(m['n_trees'])}, "
         f".base_score_q10 = {int(m['base_score_q10'])}, "
         f".tau_sus_q10 = {int(m['tau_sus_q10'])}, .tau_atk_q10 = {int(m['tau_atk_q10'])}, "
-        f".cusum_indiff_q10 = {int(m['cusum_indiff_q10'])}, "
-        f".cusum_pos_cap = {int(m['cusum_pos_cap'])}, .cusum_neg_cap = {int(m['cusum_neg_cap'])}, "
-        f".cusum_sus = {int(m['cusum_sus'])}, .cusum_atk = {int(m['cusum_atk'])}, "
-        f".cusum_max = {int(m['cusum_max'])}, .trees = " + c_array(tree_strs) + "}"
+        + "".join(f".{key} = {m[key]}, " for key in cusum if key in m)
+        + ".trees = " + c_array(tree_strs) + "}"
     )
 
 
@@ -301,7 +406,8 @@ def load_and_validate(pc_path: Path, prop_path: Path | None) -> tuple[dict, dict
     return pc_validated, prop_validated
 
 
-def generate_header(pc_validated: dict, prop_validated: dict | None, name="lapis_default_ml", v3_validated: list[dict] | None = None) -> str:
+def generate_header(pc_validated: dict, prop_validated: dict | None, name="lapis_default_ml",
+                    v3_validated: list[dict] | None = None, v3_shadow: dict | None = None) -> str:
     lines = [
         "/* Generated from canonical structured JSON model metadata. */",
         f"static const struct lapis_ml_bank {name} = {{",
@@ -329,6 +435,24 @@ def generate_header(pc_validated: dict, prop_validated: dict | None, name="lapis
         for cls, m in enumerate(v3_validated):
             lines.append(f"[{cls}] = " + render_v3_gbdt_c(m) + ",")
         lines.append("},")
+    if v3_shadow is not None:
+        lines.extend([".v3_shadow = {", ".observer_schema = 5, .feature_schema = 2, .role = 1,"])
+        params = []
+        for key, value in v3_shadow.items():
+            if key == "model":
+                rendered = render_v3_gbdt_c(value)
+            elif isinstance(value, list):
+                rendered = c_array(value)
+            elif key in ("peer_ip", "gateway_ip", "protected_ip"):
+                rendered = f"(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ ? __builtin_bswap32({value}U) : {value}U)"
+            else:
+                rendered = f"{value}ULL" if key == "peer_mac" else str(value)
+            entry = f".{key} = {rendered},"
+            if key == "l3_rate" or key.startswith(("base_", "min_")):
+                params.append(entry)
+            else:
+                lines.append(entry)
+        lines.extend([".params = {", *params, "},", "},"])
     lines.append("};\n")
     return "\n".join(lines)
 
@@ -382,13 +506,17 @@ def main():
     parser.add_argument("proposal", type=Path, nargs="?")
     parser.add_argument("output", type=Path)
     parser.add_argument("--v3", type=Path, default=None, help="Optional ABI 12 Mono-GBDT JSON bank input")
+    parser.add_argument("--v3-shadow", type=Path, help="Scoped ABI 12 ARP gateway shadow bank")
     parser.add_argument("--export-json", type=Path, default=None, help="Optional combined canonical JSON bank output")
     parser.add_argument("--export-binary", type=Path, default=None, help="Optional raw binary lapis_ml_bank output")
     args = parser.parse_args()
 
     pc_validated, prop_validated = load_and_validate(args.pc, args.proposal)
     v3_validated = validate_v3_bank(args.v3) if args.v3 else None
-    args.output.write_text(generate_header(pc_validated, prop_validated, v3_validated=v3_validated))
+    v3_shadow = load_v3_shadow(args.v3_shadow) if args.v3_shadow else None
+    if args.v3_shadow and args.export_binary:
+        parser.error("--v3-shadow requires the ABI 12 generated header")
+    args.output.write_text(generate_header(pc_validated, prop_validated, v3_validated=v3_validated, v3_shadow=v3_shadow))
     if args.export_json:
         combined = {"schema": "lapis-ml-bank-v10", "per_class": pc_validated["per_class"]}
         if prop_validated:

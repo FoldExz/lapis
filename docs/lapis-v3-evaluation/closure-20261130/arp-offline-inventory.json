@@ -1,0 +1,152 @@
+{
+  "total_archive_capture_manifests": 768,
+  "with_reverse_pcap": 0,
+  "with_schema5_events": 0,
+  "arp_capture_manifests": 78,
+  "arp_with_arrival_report": 39,
+  "arp_with_reverse_pcap": 0,
+  "arp_with_schema5_events": 0,
+  "arp_complete_for_schema5": 0,
+  "sample_arp_sessions": [
+    {
+      "dir": "runs-new-1001/lapis-1001-arp-r1/calibrate",
+      "profile": "arp",
+      "phase": "calibrate",
+      "xdp_attached": {
+        "ens18": false,
+        "ens20": false
+      },
+      "has_ingress_pcap": true,
+      "has_reverse_pcap": false,
+      "has_egress_pcap": true,
+      "has_arrival_report": true,
+      "has_schema5_events": false
+    },
+    {
+      "dir": "runs-new-1001/lapis-1001-arp-r1/lapis",
+      "profile": "arp",
+      "phase": "lapis",
+      "xdp_attached": {
+        "ens18": true,
+        "ens20": true
+      },
+      "has_ingress_pcap": true,
+      "has_reverse_pcap": false,
+      "has_egress_pcap": true,
+      "has_arrival_report": false,
+      "has_schema5_events": false
+    },
+    {
+      "dir": "runs-new-1001/lapis-1001-arppulse-r1/calibrate",
+      "profile": "arp",
+      "phase": "calibrate",
+      "xdp_attached": {
+        "ens18": false,
+        "ens20": false
+      },
+      "has_ingress_pcap": true,
+      "has_reverse_pcap": false,
+      "has_egress_pcap": true,
+      "has_arrival_report": true,
+      "has_schema5_events": false
+    },
+    {
+      "dir": "runs-new-1001/lapis-1001-arppulse-r1/lapis",
+      "profile": "arp",
+      "phase": "lapis",
+      "xdp_attached": {
+        "ens18": true,
+        "ens20": true
+      },
+      "has_ingress_pcap": true,
+      "has_reverse_pcap": false,
+      "has_egress_pcap": true,
+      "has_arrival_report": false,
+      "has_schema5_events": false
+    },
+    {
+      "dir": "runs-new-1001/lapis-1001-arpreply-r1/calibrate",
+      "profile": "arp",
+      "phase": "calibrate",
+      "xdp_attached": {
+        "ens18": false,
+        "ens20": false
+      },
+      "has_ingress_pcap": true,
+      "has_reverse_pcap": false,
+      "has_egress_pcap": true,
+      "has_arrival_report": true,
+      "has_schema5_events": false
+    },
+    {
+      "dir": "runs-new-1001/lapis-1001-arpreply-r1/lapis",
+      "profile": "arp",
+      "phase": "lapis",
+      "xdp_attached": {
+        "ens18": true,
+        "ens20": true
+      },
+      "has_ingress_pcap": true,
+      "has_reverse_pcap": false,
+      "has_egress_pcap": true,
+      "has_arrival_report": false,
+      "has_schema5_events": false
+    },
+    {
+      "dir": "runs-new-1001/lapis-1001-arpspoof-r1/calibrate",
+      "profile": "arp",
+      "phase": "calibrate",
+      "xdp_attached": {
+        "ens18": false,
+        "ens20": false
+      },
+      "has_ingress_pcap": true,
+      "has_reverse_pcap": false,
+      "has_egress_pcap": true,
+      "has_arrival_report": true,
+      "has_schema5_events": false
+    },
+    {
+      "dir": "runs-new-1001/lapis-1001-arpspoof-r1/lapis",
+      "profile": "arp",
+      "phase": "lapis",
+      "xdp_attached": {
+        "ens18": true,
+        "ens20": true
+      },
+      "has_ingress_pcap": true,
+      "has_reverse_pcap": false,
+      "has_egress_pcap": true,
+      "has_arrival_report": false,
+      "has_schema5_events": false
+    },
+    {
+      "dir": "runs-new-1001/lapis-1001-arpsteady-r1/calibrate",
+      "profile": "arp",
+      "phase": "calibrate",
+      "xdp_attached": {
+        "ens18": false,
+        "ens20": false
+      },
+      "has_ingress_pcap": true,
+      "has_reverse_pcap": false,
+      "has_egress_pcap": true,
+      "has_arrival_report": true,
+      "has_schema5_events": false
+    },
+    {
+      "dir": "runs-new-1001/lapis-1001-arpsteady-r1/lapis",
+      "profile": "arp",
+      "phase": "lapis",
+      "xdp_attached": {
+        "ens18": true,
+        "ens20": true
+      },
+      "has_ingress_pcap": true,
+      "has_reverse_pcap": false,
+      "has_egress_pcap": true,
+      "has_arrival_report": false,
+      "has_schema5_events": false
+    }
+  ]
+}

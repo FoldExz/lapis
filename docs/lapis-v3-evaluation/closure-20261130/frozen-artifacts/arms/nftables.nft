@@ -1,0 +1,24 @@
+table inet lapis_bench {
+    set flood_syn { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }
+    set flood_udp { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }
+    set flood_icmp { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }
+    set flood_dns_amp { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }
+
+    chain forward {
+        type filter hook forward priority filter; policy accept;
+        iifname != "ens18" accept
+        ip daddr != 192.168.20.3 accept
+
+        # SYN flood protection: allow normal TCP handshake bursts, drop high-rate SYN floods per source
+        tcp flags & (fin|syn|rst|ack) == syn add @flood_syn { ip saddr limit rate over 50/second burst 100 packets } counter drop comment "drop_syn"
+        # Non-SYN invalid TCP flag combinations without established state
+        ct state invalid counter drop comment "drop_ct_invalid"
+
+        # UDP flood & DNS amplification protection (keep moderate benign UDP/DNS bursts intact)
+        udp sport 53 add @flood_dns_amp { ip saddr limit rate over 40/second burst 60 packets } counter drop comment "drop_dns_amp"
+        udp sport != 53 udp dport != 53 add @flood_udp { ip saddr limit rate over 100/second burst 200 packets } counter drop comment "drop_udp"
+
+        # ICMP echo flood protection
+        icmp type echo-request add @flood_icmp { ip saddr limit rate over 20/second burst 40 packets } counter drop comment "drop_icmp"
+    }
+}

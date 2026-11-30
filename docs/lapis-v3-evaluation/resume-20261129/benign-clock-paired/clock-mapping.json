@@ -1,0 +1,32 @@
+{
+  "node1": {
+    "offset_ns": 4313767091,
+    "bound_ns": 479668,
+    "offset_range_ns": [
+      4313287424,
+      4314246759
+    ]
+  },
+  "node3": {
+    "offset_ns": -8957843289,
+    "bound_ns": 427787,
+    "offset_range_ns": [
+      -8958271075,
+      -8957415502
+    ]
+  },
+  "wall": {
+    "offset_ns": 1795937676977829050,
+    "bound_ns": 1261,
+    "offset_range_ns": [
+      1795937676977827789,
+      1795937676977830311
+    ]
+  },
+  "xdp": {
+    "offset_ns": 0,
+    "event_boundary_exclusion_ns": 100000,
+    "method": "same Linux monotonic clock, timestamp at XDP function entry"
+  },
+  "raw_sha256": "d61c0ace84bf593862036bd321b81b237bb8bb7300327f4c8ddecc164dcae61a"
+}

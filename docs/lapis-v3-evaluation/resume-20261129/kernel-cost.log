@@ -1,0 +1,5 @@
+Running LAPIS kernel checks
+{"execution":"BPF_PROG_TEST_RUN","arm":"lapis-r","windows":128,"observer_cpus":1,"arp_packets_per_window":2,"fixture_bank":false,"trees":32,"scored":0,"mean_decide_ns":4388.0}
+{"execution":"BPF_PROG_TEST_RUN","arm":"lapis-r-observer","windows":128,"observer_cpus":1,"arp_packets_per_window":2,"fixture_bank":false,"trees":32,"scored":0,"mean_decide_ns":11429.0}
+{"execution":"BPF_PROG_TEST_RUN","arm":"lapis-v3-shadow","windows":128,"observer_cpus":1,"arp_packets_per_window":2,"fixture_bank":false,"trees":32,"scored":128,"mean_decide_ns":14171.2}
+3 checks passed, 0 failed

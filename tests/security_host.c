@@ -137,6 +137,16 @@ static long bpf_timer_start(struct bpf_timer *t,__u64 n,__u64 f)
 }
 static long bpf_timer_cancel(struct bpf_timer *t){(void)t;scheduled=NULL;return 0;}
 static long bpf_xdp_adjust_tail(struct xdp_md *x,int d){x->data_end+=d;return 0;}
+static long bpf_xdp_load_bytes(struct xdp_md *x, __u32 offset, void *buffer, __u32 len)
+{
+	if (x->data_end < x->data)
+		return -EINVAL;
+	__u32 frame_len = x->data_end - x->data;
+	if (offset > frame_len || len > frame_len - offset)
+		return -EINVAL;
+	memcpy(buffer, (const void *)(uintptr_t)(x->data + offset), len);
+	return 0;
+}
 static __u64 bpf_xdp_get_buff_len(struct xdp_md *x) { return x->data_end - x->data; }
 static __u32 bpf_get_smp_processor_id(void) { return cpu; }
 static long bpf_skb_pull_data(struct __sk_buff *skb,__u32 len){(void)skb;(void)len;return -EINVAL;}

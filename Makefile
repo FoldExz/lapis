@@ -56,10 +56,17 @@ $(PROFILE_STAMP): FORCE | $(OUT)
 ifeq ($(ABI),12)
 V3_MODEL_JSON = models/models_v3.json
 V3_BANK_FLAG = --v3 $(V3_MODEL_JSON)
+V3_SHADOW_STAMP = $(OUT)/.v3-shadow-bank
+ifneq ($(strip $(V3_SHADOW_JSON)),)
+V3_BANK_FLAG += --v3-shadow "$(V3_SHADOW_JSON)"
+endif
+$(V3_SHADOW_STAMP): FORCE | $(OUT)
+	@printf '%s\n' '$(V3_SHADOW_JSON)' > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
 endif
 
 BANK = $(OUT)/lapis_ml_defaults.h
-$(BANK): scripts/export_bundle_bank.py $(PC_MODELS_DIR)/models.h $(PC_MODELS_DIR)/models.json $(PROPOSAL_HEADER) $(V3_MODEL_JSON) $(PROFILE_STAMP) | $(OUT)
+$(BANK): scripts/export_bundle_bank.py $(PC_MODELS_DIR)/models.h $(PC_MODELS_DIR)/models.json $(PROPOSAL_HEADER) $(V3_MODEL_JSON) $(V3_SHADOW_JSON) $(V3_SHADOW_STAMP) $(PROFILE_STAMP) | $(OUT)
 	python3 $< $(PC_MODELS_DIR)/models.json $(PROPOSAL_HEADER) $@.tmp $(V3_BANK_FLAG)
 	mv $@.tmp $@
 
@@ -71,7 +78,7 @@ $(OUT)/prim_test: tests/prim_test.c $(HDRS) | $(OUT)
 	$(CC) $(HOSTFLAGS) $< -o $@
 $(OUT)/loader: user/loader.c $(HDRS) | $(OUT)
 	$(CC) $(HOSTFLAGS) $< -o $@ -lbpf -lelf -lz
-$(OUT)/kern_test: tests/kern_test.c tests/kt.h tests/frames.h $(HDRS) $(BANK) | $(OUT)
+$(OUT)/kern_test: tests/kern_test.c tests/kt.h tests/frames.h tests/v3_capture_fixture.h tests/v3_shadow_fixture.h $(HDRS) $(BANK) | $(OUT)
 	$(CC) $(HOSTFLAGS) -Wno-missing-field-initializers $< -o $@ -lbpf -lelf -lz
 ifeq ($(PC_MODELS_DIR),models)
 KERNEL_PARITY = $(OUT)/parity_vectors_e13.txt
@@ -100,6 +107,23 @@ $(OUT)/xdp_bench: tests/xdp_bench.c tests/frames.h $(HDRS) $(BANK) | $(OUT)
 
 $(OUT)/lapis_attach: user/lapis_attach.c $(HDRS) $(BANK) | $(OUT)
 	$(CC) $(HOSTFLAGS) -Wno-missing-field-initializers $< -o $@ -lbpf -lelf -lz
+
+.PHONY: bench-v3-shadow bench-v3-shadow-kernel
+ifeq ($(ABI),12)
+$(OUT)/v3_shadow_bench: tests/v3_shadow_bench.c tests/v3_shadow_fixture.h $(HDRS) $(BANK) | $(OUT)
+	$(CC) $(HOSTFLAGS) -Wno-missing-field-initializers $< -o $@
+
+bench-v3-shadow: $(OUT)/v3_shadow_bench
+	$(OUT)/v3_shadow_bench
+
+bench-v3-shadow-kernel: bpf $(OUT)/kern_test
+	$(KERN_TEST_RUNNER) $(OUT)/kern_test $(OUT)/lapis.test.bpf.o --v3-capture-only
+	$(KERN_TEST_RUNNER) $(OUT)/kern_test $(OUT)/lapis.test.bpf.o --v3-shadow-bench
+else
+bench-v3-shadow bench-v3-shadow-kernel:
+	@echo "v3 shadow benchmarks require ABI=12" >&2
+	@exit 2
+endif
 
 DAEMON_SRCS = user/daemon_state.c user/acl_blocks.c user/cfg_store.c user/telemetry.c user/async_log.c user/netif_xdp.c user/ctl_server.c user/local_scope.c user/egress.c user/confirm_probe.c user/storage_paths.c
 DAEMON_HDRS = user/daemon_state.h user/acl_blocks.h user/cfg_store.h user/telemetry.h user/async_log.h user/netif_xdp.h user/ctl_server.h user/lapis_control.h user/local_scope.h user/egress.h user/confirm_probe.h user/storage_paths.h

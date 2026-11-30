@@ -1,0 +1,5 @@
+sudo: a password is required
+    761 fxz      python3         /usr/bin/python3 /home/fxz/ddos-next-01/server.py --cert /home/fxz/benign-lab-v2/cert.pem --key /home/fxz/benign-lab-v2/key.pem --state /home/fxz/ddos-next-01/server-state
+    841 fxz      python3         /usr/bin/python3 -c from multiprocessing.resource_tracker import main;main(3)
+    842 fxz      python3         /usr/bin/python3 -c from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=4, pipe_handle=6) --multiprocessing-fork
+    843 fxz      python3         /usr/bin/python3 -c from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=4, pipe_handle=8) --multiprocessing-fork

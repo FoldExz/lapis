@@ -39,7 +39,7 @@
 #define LAPIS_MODEL_MAX 7
 #define LAPIS_MODEL_NAMES "r|dt|rf|mlp|prop-dt|prop-rf|prop-mlp"
 #define LAPIS_PIN_DIR LAPIS_PIN_BASE
-#define LAPIS_MODEL_RECORD_SCHEMA 0x76335f3132676231ULL
+#define LAPIS_MODEL_RECORD_SCHEMA 0x76335f3132677331ULL
 #else
 #define LAPIS_MODEL_MAX 6
 #define LAPIS_MODEL_NAMES "r|dt|rf|mlp|prop-dt|prop-rf|prop-mlp"
@@ -52,7 +52,7 @@
 #define LAPIS_MODEL_MAX 7
 #define LAPIS_MODEL_NAMES "r|dt|rf|mlp"
 #define LAPIS_PIN_DIR LAPIS_PIN_BASE "-production"
-#define LAPIS_MODEL_RECORD_SCHEMA 0x76335f3132676232ULL
+#define LAPIS_MODEL_RECORD_SCHEMA 0x76335f3132677332ULL
 #else
 #define LAPIS_MODEL_MAX 3
 #define LAPIS_MODEL_NAMES "r|dt|rf|mlp"
@@ -133,6 +133,10 @@ enum why {
 #define F_HOST_DNAT       (1U << 8)
 #define F_IPV6_GUARD_L4   (1U << 9)
 #define F_IPV6_MULTICAST  (1U << 10)
+#if LAPIS_ABI == 12
+#define F_V3_OBSERVE     (1U << 11)  /* v3 observer, no effect on admission */
+#define F_V3_SHADOW      (1U << 12)  /* score observation while LAPIS-R holds the verdict */
+#endif
 
 enum lapis_topology { TOPOLOGY_INLINE, TOPOLOGY_HOST };
 
@@ -180,6 +184,15 @@ struct acl_rule {
 #define LAPIS_MAX_SERVICES 256
 struct service_rule { __u64 key; __u32 role, pad; };
 
+#if LAPIS_ABI == 12
+struct lapis_v3_service_scope {
+	__u64 arp_peer_mac; /* mac64(), on the untagged outside segment */
+	__u32 arp_peer_ip;  /* network byte order */
+	__u16 udp_echo_port;
+	__u16 pad;
+};
+#endif
+
 struct lapis_cfg {
 	__u32 abi, flags;
 	__u64 window_ns, settle_ns;
@@ -219,6 +232,9 @@ struct lapis_cfg {
 	struct lapis_mgmt mgmt;
 	__u32 tcp_cps_count;
 	struct lapis_tcp_cps tcp_cps[LAPIS_TCP_CPS_RULES];
+#if LAPIS_ABI == 12
+	struct lapis_v3_service_scope v3_scope;
+#endif
 };
 
 static __inline __attribute__((always_inline)) __u64 lapis_cps_key(__u32 dst, __u32 port)
@@ -302,6 +318,7 @@ struct lapis_ml_bank {
 #if LAPIS_ABI == 12
 	__u32 v3_ready, v3_pad;
 	struct v3_gbdt_model v3_gbdt[C_N];
+	struct v3_shadow_bank v3_shadow;
 #endif
 };
 struct lapis_gen_bundle {
@@ -340,7 +357,7 @@ static __inline __attribute__((always_inline)) __u64 lapis_tx_route(__u64 gen, _
 
 /* Bump the layout salt for semantic changes that preserve sizes and offsets. */
 #if LAPIS_ABI == 12
-#define LAPIS_ABI12_SCHEMA_SALT (0x5633ULL ^ ((__u64)sizeof(struct pc_bank) << 20) ^ ((__u64)sizeof(struct mode_s) << 36))
+#define LAPIS_ABI12_SCHEMA_SALT (0x563305ULL ^ ((__u64)sizeof(struct pc_bank) << 20) ^ ((__u64)sizeof(struct mode_s) << 36))
 #else
 #define LAPIS_ABI12_SCHEMA_SALT 0ULL
 #endif
@@ -488,18 +505,13 @@ struct pc_bank {
 };
 #define HLL_M 1024
 struct hll_reg { __u8 r[HLL_M]; };
-#if LAPIS_ABI == 12
-struct ss_bank {
-	struct v3_es_entry ways[V3_ES_SETS * V3_ES_WAYS];
-	__u32 neg[V3_ES_SETS];
-};
-_Static_assert(sizeof(struct pc_bank) % 8 == 0, "ABI 12 pc_bank alignment");
-_Static_assert(sizeof(struct ss_bank) % 8 == 0, "ABI 12 ss_bank alignment");
-#else
 #define SS_SETS 32
 #define SS_WAYS 4
 struct ss_ent  { __u64 key; __u32 cnt; __u32 err; };
 struct ss_bank { struct ss_ent e[SS_SETS * SS_WAYS]; };
+#if LAPIS_ABI == 12
+_Static_assert(sizeof(struct pc_bank) % 8 == 0, "ABI 12 pc_bank alignment");
+_Static_assert(sizeof(struct ss_bank) % 8 == 0, "ABI 12 ss_bank alignment");
 #endif
 
 struct why_s { __u64 c[(C_N + 1) * W_N]; };              /* reason counters, index cls*W_N+why, cls==C_N: none */
@@ -615,11 +627,7 @@ struct lapis_event {
 };
 
 /* periodic path state (timer is the only writer) */
-#if LAPIS_ABI == 12
-#define CAND_N  1024
-#else
 #define CAND_N  512
-#endif
 struct cand_ent  { __u64 key; __u32 est; __u32 err; };    /* key = ((cls+1)<<56)|id, est = summed sketch count */
 
 struct cagg {                                              /* one window, one class, summed over CPUs */

@@ -1,0 +1,37 @@
+{
+  "method": "native-xdp-fentry",
+  "original_inputs": {
+    "path": "../resume-20261129/candidate-collector.json",
+    "sha256": "3b05a045cefdefb26ad865aa325db37e4f6ef05a4d8a3742d645abc22412c17a"
+  },
+  "validator": {
+    "path": "../../../eval_suite/v3_capture_evidence.py",
+    "sha256": "8442fd463a8947e9cdc2972c468e893c8185345508d38d88b37e6f44e70dea12"
+  },
+  "live_pass_probe": {
+    "path": "probe-native-pass.py",
+    "sha256": "abf010c087733183361064fba7f8a182c3b55b784848f0f74f96103c3c4c5a12"
+  },
+  "benign_captures": {
+    "lapis-r-observer": {
+      "path": "benign-native/observer-parity.json",
+      "sha256": "0195bb0f16b94c2a27bbd14f039549af38966de2b7b240d1277170aef1ef9d98"
+    },
+    "none": {
+      "path": "benign-none-retry/native-pass-validity.json",
+      "sha256": "833ab1a76ffa9f7af69e3e2667efd29461c01ddf4cad9c19a61dfc0fc074c117"
+    },
+    "nftables": {
+      "path": "benign-nftables/capture/native-pass-validity.json",
+      "sha256": "0678fd596a10e605e9d8f7a6d19f0c372e3da940c82645c304de6a4af77a4ee6"
+    },
+    "suricata": {
+      "path": "benign-suricata/capture/native-pass-validity.json",
+      "sha256": "f6dce31d2e0a17c65e101a84c41ca3cfb58e6460df3214c05f2ce73a8186cb57"
+    },
+    "snort3": {
+      "path": "benign-snort3/capture/native-pass-validity.json",
+      "sha256": "417035677326a3a235e27fbb9b46acccf427559332a439f4a84d942d596aad87"
+    }
+  }
+}

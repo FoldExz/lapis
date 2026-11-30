@@ -1,0 +1,13 @@
+{
+  "arm": "lapis-prop-dt",
+  "selector": 4,
+  "v3_observe": false,
+  "v3_shadow": false,
+  "enforce": 1,
+  "window_ms": 1000,
+  "mode": "model-enforcement",
+  "xdp": [
+    "native",
+    "native"
+  ]
+}

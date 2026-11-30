@@ -1,0 +1,78 @@
+{
+  "capture": {
+    "ingress": {
+      "pcap": "ingress.pcap",
+      "sha256": "bec4ba53990393080a138f037af0a15bf965892f4fcd0e529bc90cf6fd4ebdc6",
+      "kernel_drops": 0,
+      "start_mono_ns": 41680730432783,
+      "end_mono_ns": 41683062724909,
+      "capture_packets": 80,
+      "first_mono_ns": 41680938392525,
+      "last_mono_ns": 41690846719421,
+      "ifname": "ens18",
+      "ifindex": 2,
+      "program_id": 5285,
+      "function": "xdp_pass",
+      "hook": "native-xdp-fentry"
+    },
+    "reverse": {
+      "pcap": "reverse.pcap",
+      "sha256": "ca404eb9e57e6a56a9b3cae3f531b2cf00151fd98d1f36502f079167d290d324",
+      "kernel_drops": 0,
+      "start_mono_ns": 41680730698588,
+      "end_mono_ns": 41683062724909,
+      "capture_packets": 8,
+      "first_mono_ns": 41681247603150,
+      "last_mono_ns": 41683022549239,
+      "ifname": "ens20",
+      "ifindex": 4,
+      "program_id": 5290,
+      "function": "xdp_pass",
+      "hook": "native-xdp-fentry"
+    },
+    "forwarded": {
+      "pcap": "forwarded.pcap",
+      "sha256": "62b3e934d84d8c898f1451365264f8e0078ec9ec94fefcded448646ea14e70c4",
+      "kernel_drops": 0,
+      "start_mono_ns": 41680730811182,
+      "end_mono_ns": 41683062724909,
+      "capture_packets": 8,
+      "first_mono_ns": 41681247260873,
+      "last_mono_ns": 41683022063223,
+      "ifname": "ens20",
+      "ifindex": 4,
+      "hook": "inside-tx"
+    }
+  },
+  "clocks": {
+    "node1": {
+      "offset_ns": 4309117655,
+      "bound_ns": 388865,
+      "offset_range_ns": [
+        4308728790,
+        4309506520
+      ]
+    },
+    "node3": {
+      "offset_ns": -8967395028,
+      "bound_ns": 367693,
+      "offset_range_ns": [
+        -8967762721,
+        -8967027335
+      ]
+    },
+    "wall": {
+      "offset_ns": 1795937676977829197,
+      "bound_ns": 1299,
+      "offset_range_ns": [
+        1795937676977827899,
+        1795937676977830496
+      ]
+    },
+    "xdp": {
+      "offset_ns": 0,
+      "bound_ns": 100000
+    }
+  },
+  "collection_sha256": "9b7afa8af8225049e8b2e4f4b40dedcb8e4e084feb799e63b5e3bd065dbe65da"
+}

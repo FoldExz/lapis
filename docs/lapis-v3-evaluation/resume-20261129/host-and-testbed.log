@@ -1,0 +1,106 @@
+python3 -m unittest discover -s testbed/tests -p "test_*.py" -v
+/tmp/lapis-v3-campaign-check/protocol_state_host
+DNS hash collision must not earn MATCH: PASS
+correct response still matches: PASS
+same response replay cannot renew proof: PASS
+DNS expiry boundary is exclusive: PASS
+partial question must use unmatched pool: PASS
+unsolicited host ACK must not mint flow: PASS
+expired flow must not revive from ACK: PASS
+DNS update failure is counted: PASS
+failed DNS insertion grants no proof: PASS
+handshake insertion failure is counted: PASS
+concurrent DNS replay consumes proof once: PASS
+missing DNS state degrades to unmatched: PASS
+DNS mismatch dimensions preserve correct proof: PASS
+second valid handshake creates its own flow: PASS
+second flow does not reset source grant: PASS
+all event reservation failures counted: PASS
+ML Hard Safety Gate blocks benign 10G TCP/QUIC/DNS M_ATTACK and flapping: PASS
+protocol_state_host: 17 groups, 0 failed assertions (helper emulation only)
+/tmp/lapis-v3-campaign-check/control_plane_host /tmp/lapis-v3-campaign-check/lapis.bpf.o
+control_plane_host: tests/control_plane_host.c:1783: main: Assertion `iface_check_ethernet("lo", reason, sizeof(reason)) && strstr(reason, "loopback")' failed.
+ui/lapis_webui.py + ui/lapis_ui/: syntax OK
+python3 -m unittest -v tests/test_webui.py
+make: *** [Makefile:145: protocol-host] Aborted (core dumped)
+make: *** Waiting for unfinished jobs....
+test_activate_baseline_nftables_always_cleans_up_on_error (test_eval_suite.EvalSuiteTests.test_activate_baseline_nftables_always_cleans_up_on_error) ... setUpClass (tests.test_webui.TestLapisWebUI) ... ERROR
+test_confirmed_standby_remains_distinct_from_unavailable (tests.test_webui.TestTelemetryFiles.test_confirmed_standby_remains_distinct_from_unavailable) ... ok
+test_probe_freshness_boundary_future_clock_and_recovery (tests.test_webui.TestTelemetryFiles.test_probe_freshness_boundary_future_clock_and_recovery) ... ok
+test_all_engines_include_dt_and_proposal (test_eval_suite.EvalSuiteTests.test_all_engines_include_dt_and_proposal) ... ok
+test_baseline_renderers_produce_valid_isolated_configs (test_eval_suite.EvalSuiteTests.test_baseline_renderers_produce_valid_isolated_configs) ... ok
+test_compare_baselines_dry_run_and_tools_check (test_eval_suite.EvalSuiteTests.test_compare_baselines_dry_run_and_tools_check) ... {"run_id": "lapis-7-control-lapis-rf-r1", "engine": "lapis-rf", "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+ok
+test_probe_reader_caps_bytes_read_after_open (tests.test_webui.TestTelemetryFiles.test_probe_reader_caps_bytes_read_after_open) ... {"run_id": "lapis-7-control-nftables", "engine": "nftables", "profile": "control", "status": "DRY_RUN", "compare": null}
+ok
+test_cooldown_and_recovery_flags (test_eval_suite.EvalSuiteTests.test_cooldown_and_recovery_flags) ... ok
+test_telemetry_readers_skip_out_of_range_numbers (tests.test_webui.TestTelemetryFiles.test_telemetry_readers_skip_out_of_range_numbers) ... ok
+test_telemetry_symlinks_require_explicit_configuration (tests.test_webui.TestTelemetryFiles.test_telemetry_symlinks_require_explicit_configuration) ... ok
+test_unavailable_control_does_not_claim_daemon_or_xdp_stopped (tests.test_webui.TestTelemetryFiles.test_unavailable_control_does_not_claim_daemon_or_xdp_stopped) ... ok
+
+======================================================================
+ERROR: setUpClass (tests.test_webui.TestLapisWebUI)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/fxz/lapis/tests/test_webui.py", line 240, in setUpClass
+    cls.daemon.start()
+  File "/home/fxz/lapis/tests/test_webui.py", line 183, in start
+    self._srv.bind(self.sock_path)
+PermissionError: [Errno 1] Operation not permitted
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.006s
+
+FAILED (errors=1)
+ok
+test_ids_alert_log_drop_vs_would_drop (test_eval_suite.EvalSuiteTests.test_ids_alert_log_drop_vs_would_drop) ... ok
+test_ids_alert_log_summary (test_eval_suite.EvalSuiteTests.test_ids_alert_log_summary) ... ok
+test_multi_attack_repeats_p99_and_node3_delta (test_eval_suite.EvalSuiteTests.test_multi_attack_repeats_p99_and_node3_delta) ... ok
+test_netem_commands_and_guaranteed_cleanup (test_eval_suite.EvalSuiteTests.test_netem_commands_and_guaranteed_cleanup) ... ok
+test_p2_completion_and_wire_accounting (test_eval_suite.EvalSuiteTests.test_p2_completion_and_wire_accounting) ... ok
+test_p2_scenario_gates_reject_missing_evidence (test_eval_suite.EvalSuiteTests.test_p2_scenario_gates_reject_missing_evidence) ... ok
+test_prune_pcaps_and_resume_helpers (test_eval_suite.EvalSuiteTests.test_prune_pcaps_and_resume_helpers) ... ok
+test_snort2_dry_run_command (test_eval_suite.EvalSuiteTests.test_snort2_dry_run_command) ... make: *** [Makefile:221: webui-check] Error 1
+{"run_id": "lapis-7-control-snort", "engine": "snort", "profile": "control", "status": "DRY_RUN", "compare": null}
+ok
+test_summarize_enforce_aggregates_ttm_benign_and_cpu (test_eval_suite.EvalSuiteTests.test_summarize_enforce_aggregates_ttm_benign_and_cpu) ... ok
+test_sweep_runner_dry_run_window_and_netem (test_eval_suite.EvalSuiteTests.test_sweep_runner_dry_run_window_and_netem) ... {"run_id": "lapis-7-control-r-w500ms-r1", "engine": null, "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+{"run_id": "lapis-7-control-mlp-w500ms-r1", "engine": null, "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+{"run_id": "lapis-7-control-r-w2000ms-r1", "engine": null, "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+{"run_id": "lapis-7-control-mlp-w2000ms-r1", "engine": null, "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+{"run_id": "lapis-7-control-netem-baseline-r1", "engine": null, "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+{"run_id": "lapis-7-control-netem-cross_continent-r1", "engine": null, "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+ok
+test_xdpfw_config_empty_benign_and_zero_timestamp_ttm_fixes (test_eval_suite.EvalSuiteTests.test_xdpfw_config_empty_benign_and_zero_timestamp_ttm_fixes) ... ok
+test_zero_polling_host_metrics_and_delta (test_eval_suite.EvalSuiteTests.test_zero_polling_host_metrics_and_delta) ... ok
+test_abi10_campaign_evidence_and_dataset (test_evidence_regressions.EvidenceRegressionTests.test_abi10_campaign_evidence_and_dataset) ... ok
+test_all_regression_groups (test_evidence_regressions.EvidenceRegressionTests.test_all_regression_groups) ... ok
+test_parity_artifact_rejects_incomplete_or_out_of_range_vectors (test_evidence_regressions.EvidenceRegressionTests.test_parity_artifact_rejects_incomplete_or_out_of_range_vectors) ... ok
+test_pcap_reader_preserves_precision_and_rejects_partial_evidence (test_evidence_regressions.EvidenceRegressionTests.test_pcap_reader_preserves_precision_and_rejects_partial_evidence) ... ok
+test_recovered_logging_loss_invalidates_experiment (test_evidence_regressions.EvidenceRegressionTests.test_recovered_logging_loss_invalidates_experiment) ... ok
+test_clock_failure_blocks_arrival_proof (test_lapis_controller.ControllerTests.test_clock_failure_blocks_arrival_proof) ... ok
+test_config_env_provides_defaults_without_cli_flags (test_lapis_controller.ControllerTests.test_config_env_provides_defaults_without_cli_flags) ... ok
+test_config_rejects_shell_metacharacters (test_lapis_controller.ControllerTests.test_config_rejects_shell_metacharacters) ... ok
+test_control_arm_transmits_nothing_by_default_and_benign_when_enabled (test_lapis_controller.ControllerTests.test_control_arm_transmits_nothing_by_default_and_benign_when_enabled) ... ok
+test_dns_arm_is_partial_by_default_and_pass_when_verify_dns_enabled (test_lapis_controller.ControllerTests.test_dns_arm_is_partial_by_default_and_pass_when_verify_dns_enabled) ... ok
+test_dry_run_reports_dry_run_and_writes_nothing (test_lapis_controller.ControllerTests.test_dry_run_reports_dry_run_and_writes_nothing) ... ok
+test_evidence_directory_is_never_reused (test_lapis_controller.ControllerTests.test_evidence_directory_is_never_reused) ... ok
+test_fail_fast_data_quality_gates (test_lapis_controller.ControllerTests.test_fail_fast_data_quality_gates) ... ok
+test_fail_fast_stops_campaign_after_lapis_failure (test_lapis_controller.ControllerTests.test_fail_fast_stops_campaign_after_lapis_failure) ... FAIL-FAST: stopping campaign after t-j1-r1 (lapis_started=True, lapis_exit=2)
+ok
+test_failed_arrival_verification_is_fail (test_lapis_controller.ControllerTests.test_failed_arrival_verification_is_fail) ... ok
+test_failed_compare_is_fail (test_lapis_controller.ControllerTests.test_failed_compare_is_fail) ... ok
+test_invalid_lapis_log_is_fail (test_lapis_controller.ControllerTests.test_invalid_lapis_log_is_fail) ... ok
+test_lapis_command_passes_model_and_window_ms (test_lapis_controller.ControllerTests.test_lapis_command_passes_model_and_window_ms) ... ok
+test_lapis_nonzero_exit_is_fail (test_lapis_controller.ControllerTests.test_lapis_nonzero_exit_is_fail) ... ok
+test_lapis_that_never_starts_sends_no_lapis_pass_traffic (test_lapis_controller.ControllerTests.test_lapis_that_never_starts_sends_no_lapis_pass_traffic) ... ok
+test_late_slots_make_stimulus_incomplete (test_lapis_controller.ControllerTests.test_late_slots_make_stimulus_incomplete) ... ok
+test_missing_node3_counters_is_fail (test_lapis_controller.ControllerTests.test_missing_node3_counters_is_fail) ... ok
+test_node1_nonzero_exit_is_fail (test_lapis_controller.ControllerTests.test_node1_nonzero_exit_is_fail) ... ok
+test_real_plan_every_job_maps_to_a_node1_command (test_lapis_controller.ControllerTests.test_real_plan_every_job_maps_to_a_node1_command) ... ok
+test_run_requires_isolation_confirmation (test_lapis_controller.ControllerTests.test_run_requires_isolation_confirmation) ... ok
+test_stimulus_job_passes_with_full_evidence (test_lapis_controller.ControllerTests.test_stimulus_job_passes_with_full_evidence) ... ok
+test_summarize_impact_computes_cpu_util_delta (test_lapis_controller.ControllerTests.test_summarize_impact_computes_cpu_util_delta) ... ok
+test_validate_cfg_rejects_leading_dash_option_injection (test_lapis_controller.ControllerTests.test_validate_cfg_rejects_leading_dash_option_injection) ... ok
+test_with_benign_runs_concurrently_on_stimulus_and_records_impact (test_lapis_controller.ControllerTests.test_with_benign_runs_concurrently_on_stimulus_and_records_impact) ... ok
+test_all_seven_fixes_and_abi8_extensions (test_lapis_generator.LapisGeneratorTests.test_all_seven_fixes_and_abi8_extensions) ... 

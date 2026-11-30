@@ -1337,11 +1337,13 @@ static void t_security_regress(void)
  free(sl);env_free(e);
 }
 
-static void drive_phase(struct env *e, unsigned ph, __u64 now)
+static __u32 drive_phase(struct env *e, unsigned ph, __u64 now)
 {
  __u32 z=0;struct frame f={0};f.n=64;f.b[14]=ph;
  if (bpf_map_update_elem(e->m_now,&z,&now,BPF_ANY)) { perror("phase clock");exit(2); }
- run_prog(e,"t_phase",&f);
+ __u32 duration;
+ run_prog_timed(e,"t_phase",&f,&duration);
+ return duration;
 }
 
 struct window_evidence {
@@ -1456,6 +1458,389 @@ static void t_e13_shadow_window(void)
 	ring_buffer__free(reader);
 	env_free(e);
 }
+
+#if LAPIS_ABI == 12
+#include "lapis_v3.h"
+#include "v3_capture_fixture.h"
+#include "v3_shadow_fixture.h"
+
+static void t_v3_score_fixture(struct env *e)
+{
+	char why[128];
+	struct lapis_cfg invalid = e->cfg;
+	invalid.v3_scope.udp_echo_port = 53;
+	CHECK(!cfg_check(&e->cfg, why, sizeof(why)) && cfg_check(&invalid, why, sizeof(why)) < 0,
+	      "v3 accepts the configured service scope and keeps DNS outside UDP echo");
+	invalid = e->cfg;
+	invalid.v3_scope.arp_peer_mac |= 1ULL << 40;
+	CHECK(cfg_check(&invalid, why, sizeof(why)) < 0, "v3 rejects a multicast peer MAC");
+	struct lapis_ml_bank bank = lapis_default_ml;
+	CHECK(!cfg_check_ml_bank(&bank), "the frozen v3 bank satisfies kernel input bounds");
+	bank.v3_gbdt[C_TCP].base_score_q10 = INT32_MAX;
+	CHECK(cfg_check_ml_bank(&bank) < 0, "reject margin accumulator overflow risk");
+	bank = lapis_default_ml;
+	bank.v3_gbdt[C_TCP].cusum_pos_cap = INT32_MAX;
+	CHECK(cfg_check_ml_bank(&bank) < 0, "reject CUSUM accumulator overflow risk");
+	struct v3_score_fixture fixture = {};
+	fixture.obs = (struct v3_obs) {
+		.cls = C_TCP, .valid = 1, .dt_ns = L_NS, .off_pkts = 200, .off_struct_ok = 180,
+		.off_ver_pre = 80, .off_opener = 50, .off_unver_req = 50,
+		.rev_synack_tx = 20, .hs_ack_matched = 4, .floor_pps = 30, .l3_rate = 100,
+		.uniq = 20, .new_src = 12, .unv_top8 = 15, .szh = {120, 80}, .sub_unv = {60, 60},
+	};
+	fixture.baseline = (struct v3_baseline_state) {
+		.base_pps = 60, .base_unv_pps = 30, .ncold = 10, .prev_nv_rate = 25, .dist_init_mask = 15,
+	};
+	__u16 expected[16] = {};
+	struct v3_feat_aux aux = {};
+	v3_feat_calc(&fixture.obs, &fixture.baseline, expected, &aux);
+	__s32 margin = v3_gbdt_predict(&lapis_default_ml.v3_gbdt[C_TCP], expected);
+	__u32 zero = 0;
+	int fd = mapfd(e->o, "test_v3_io");
+	struct frame f = {.n = 64};
+	CHECK(!bpf_map_update_elem(fd, &zero, &fixture, BPF_ANY) &&
+	      run_prog(e, "t_v3_score", &f) == XDP_PASS_ &&
+	      !bpf_map_lookup_elem(fd, &zero, &fixture), "kernel runs v3 score fixture");
+	CHECK(!memcmp(expected, fixture.features, sizeof(expected)) && fixture.margin == margin,
+	      "v3 Q14 vector and Q10 margin match C host");
+	fixture.obs.valid = 0;
+	CHECK(!bpf_map_update_elem(fd, &zero, &fixture, BPF_ANY) &&
+	      run_prog(e, "t_v3_score", &f) == XDP_ABORTED, "v3 rejects invalid fixture evidence");
+}
+
+struct v3_capture_seen {
+	struct v3_capture_event arp, icmp, udp, dns, tcp;
+	unsigned count;
+	FILE *fixture_events;
+};
+
+static int collect_v3_capture(void *context, void *data, size_t size)
+{
+	struct v3_capture_seen *seen = context;
+	const struct v3_capture_event *e = data;
+	if (size != sizeof(*e) || e->type != EV_V3_CAPTURE) return 0;
+	if (seen->fixture_events) v3_fixture_event(seen->fixture_events, e);
+	seen->count++;
+	if (e->cls == C_ARP) seen->arp = *e;
+	if (e->cls == C_ICMP) seen->icmp = *e;
+	if (e->cls == C_UDP) seen->udp = *e;
+	if (e->cls == C_DNS) seen->dns = *e;
+	if (e->cls == C_TCP) seen->tcp = *e;
+	return 0;
+}
+
+static __u32 v3_capture_phase(struct env *e, __u64 end)
+{
+	drive_phase(e, PH_ROTATE, end);
+	drive_phase(e, PH_SUM, end + e->cfg.settle_ns);
+	return drive_phase(e, PH_DECIDE, end + e->cfg.settle_ns);
+}
+
+static void v3_fixture_bind(struct v3_shadow_bank *bank, struct lapis_cfg *cfg)
+{
+	bank->outside_if = cfg->outside_if;
+	bank->inside_if = cfg->inside_if;
+	bank->gateway_ip = cfg->gateway_ip;
+	bank->protected_ip = cfg->protected_ip;
+	bank->peer_ip = S(100);
+	bank->peer_mac = 0x020000000101ULL;
+	cfg->v3_scope.arp_peer_ip = bank->peer_ip;
+	cfg->v3_scope.arp_peer_mac = bank->peer_mac;
+}
+
+static void t_v3_capture(const char *fixture_dir)
+{
+	struct env *e = env_new(OBJ, F_ENFORCE, 0);
+	struct frame request, reply;
+	f_icmp(&request, S(100), PROT, 8, 0, 1, MAC_N1);
+	f_icmp(&reply, PROT, S(100), 0, 0, 1, MAC_N1);
+	struct v3_capture_seen seen = {};
+	struct ring_buffer *reader = ring_buffer__new(mapfd(e->o, "v3_events"), collect_v3_capture, &seen, NULL);
+	struct ring_buffer *rule_events = ring_buffer__new(e->m_events, collect_v3_capture, &seen, NULL);
+	if (!reader || !rule_events) exit(2);
+	env_epoch(e, 1, T0);
+	int request_rule = run(e, &request, OUT_IF, T0 + 1);
+	int reply_rule = run(e, &reply, IN_IF, T0 + 2);
+	v3_capture_phase(e, T0 + L_NS);
+	CHECK(ring_buffer__consume(reader) == 0 && ring_buffer__consume(rule_events) >= C_N && !seen.count,
+	      "v3 capture is opt-in and uses its own ring");
+
+	e->cfg.flags |= F_V3_OBSERVE;
+	e->cfg.v3_scope = (struct lapis_v3_service_scope){
+		.arp_peer_ip = S(100), .arp_peer_mac = 0x020000000101ULL, .udp_echo_port = 9000,
+	};
+	env_cfg_write(e);
+	v3_capture_phase(e, T0 + 2 * L_NS);
+	CHECK(ring_buffer__consume(reader) >= C_N && seen.count == C_N &&
+	      (seen.icmp.quality & V3_CAPTURE_LOSS), "first capture starts conservatively");
+	seen.count = 0;
+	struct v3_fixture_out fixture = {};
+	v3_fixture_begin(&fixture, fixture_dir, T0 + 2 * L_NS);
+	seen.fixture_events = fixture.events;
+	CHECK(v3_fixture_run(&fixture, e, &request, OUT_IF, T0 + 2 * L_NS + 1) == request_rule &&
+	      v3_fixture_run(&fixture, e, &reply, IN_IF, T0 + 2 * L_NS + 2) == reply_rule, "v3 capture preserves both verdicts");
+	struct frame query, answer, other;
+	const unsigned char question[] = {1, 'a', 0}, wrong[] = {1, 'b', 0};
+	f_dns(&query, PROT, S(100), 40000, 53, 101, 0, question, sizeof(question), MAC_N1);
+	f_dns(&answer, S(100), PROT, 53, 40000, 101, 1, question, sizeof(question), MAC_N1);
+	f_dns(&other, S(100), PROT, 53, 40000, 101, 1, wrong, sizeof(wrong), MAC_N1);
+	v3_fixture_run(&fixture, e, &query, IN_IF, T0 + 2 * L_NS + 3);
+	v3_fixture_run(&fixture, e, &answer, OUT_IF, T0 + 2 * L_NS + 2); /* observer cannot use a future query */
+	v3_fixture_run(&fixture, e, &other, OUT_IF, T0 + 2 * L_NS + 4);
+	v3_fixture_run(&fixture, e, &answer, OUT_IF, T0 + 2 * L_NS + 5);
+	v3_fixture_run(&fixture, e, &query, IN_IF, T0 + 2 * L_NS + 6); /* duplicate query must not reopen consumed proof */
+	v3_fixture_run(&fixture, e, &answer, OUT_IF, T0 + 2 * L_NS + 7);
+	struct frame synack, ack, bad_ack, echo_request, echo_reply;
+	f_tcp(&synack, PROT, S(100), 443, 40001, 0x12, 300, 901, MAC_N1);
+	f_tcp(&ack, S(100), PROT, 40001, 443, 0x10, 901, 301, MAC_N1);
+	f_tcp(&bad_ack, S(100), PROT, 40001, 443, 0x10, 902, 301, MAC_N1);
+	v3_fixture_run(&fixture, e, &synack, IN_IF, T0 + 2 * L_NS + 8);
+	v3_fixture_run(&fixture, e, &bad_ack, OUT_IF, T0 + 2 * L_NS + 9);
+	v3_fixture_run(&fixture, e, &ack, OUT_IF, T0 + 2 * L_NS + 10);
+	v3_fixture_run(&fixture, e, &ack, OUT_IF, T0 + 2 * L_NS + 11);
+	f_icmp(&echo_request, PROT, S(100), 8, 0, 20, MAC_N1);
+	f_icmp(&echo_reply, S(100), PROT, 0, 0, 20, MAC_N1);
+	v3_fixture_run(&fixture, e, &echo_request, IN_IF, T0 + 2 * L_NS + 12);
+	v3_fixture_run(&fixture, e, &echo_reply, OUT_IF, T0 + 2 * L_NS + 13);
+	v3_fixture_run(&fixture, e, &echo_reply, OUT_IF, T0 + 2 * L_NS + 14);
+	struct frame arp, probe, tagged_arp, unbound_arp;
+	f_arp(&arp, 2, MAC_N1, MAC_N1, S(100), e->cfg.gateway_ip);
+	f_arp(&probe, 1, MAC_N1, MAC_N1, 0, e->cfg.gateway_ip);
+	f_arp(&unbound_arp, 2, MAC_N3, MAC_N3, S(100), e->cfg.gateway_ip);
+	tagged_arp = arp;
+	f_vlan(&tagged_arp, 0x8100, 7);
+	v3_fixture_run(&fixture, e, &arp, OUT_IF, T0 + 2 * L_NS + 15);
+	v3_fixture_run(&fixture, e, &probe, OUT_IF, T0 + 2 * L_NS + 16);
+	v3_fixture_run(&fixture, e, &tagged_arp, OUT_IF, T0 + 2 * L_NS + 17);
+	v3_fixture_run(&fixture, e, &unbound_arp, OUT_IF, T0 + 2 * L_NS + 18);
+
+	struct frame udp_request, udp_response, udp_wrong, udp_large;
+	f_udp(&udp_request, S(100), PROT, 40002, 9000, V3_UDP_ECHO_MAX, MAC_N1);
+	f_udp(&udp_response, PROT, S(100), 9000, 40002, V3_UDP_ECHO_MAX, MAC_N3);
+	f_udp(&udp_large, S(100), PROT, 40002, 9000, V3_UDP_ECHO_MAX + 1, MAC_N1);
+	udp_request.b[udp_request.n - 1] = udp_response.b[udp_response.n - 1] = 0xa5;
+	udp_wrong = udp_response;
+	udp_wrong.b[udp_wrong.n - 1] = 0x5a;
+	v3_fixture_run(&fixture, e, &udp_response, IN_IF, T0 + 2 * L_NS + 19);
+	v3_fixture_run(&fixture, e, &udp_request, OUT_IF, T0 + 2 * L_NS + 20);
+	v3_fixture_run(&fixture, e, &udp_wrong, IN_IF, T0 + 2 * L_NS + 21);
+	v3_fixture_run(&fixture, e, &udp_response, IN_IF, T0 + 2 * L_NS + 22);
+	v3_fixture_run(&fixture, e, &udp_response, IN_IF, T0 + 2 * L_NS + 23);
+	v3_fixture_run(&fixture, e, &udp_large, OUT_IF, T0 + 2 * L_NS + 24);
+	v3_capture_phase(e, T0 + 3 * L_NS);
+	CHECK(ring_buffer__consume(reader) >= C_N && seen.count == C_N, "one v3 record per class");
+	v3_fixture_end(&fixture, T0 + 3 * L_NS);
+	seen.fixture_events = NULL;
+	CHECK(seen.icmp.abi == 12 && seen.icmp.schema == V3_CAPTURE_SCHEMA &&
+	      seen.icmp.epoch == 3 && seen.icmp.start_ns == T0 + 2 * L_NS &&
+	      seen.icmp.end_ns == T0 + 3 * L_NS && !seen.icmp.quality,
+	      "capture epoch and generation complete (quality=%u)", seen.icmp.quality);
+	CHECK(seen.icmp.ingress.packets == 3 && seen.icmp.ingress.opener == 1 &&
+	      seen.icmp.ingress.echo_request == 1 && seen.icmp.ingress.size[0] == 3 &&
+	      seen.icmp.ingress.verified == 1 && seen.icmp.ingress.unknown == 1 &&
+	      seen.icmp.reverse.packets == 2 && seen.icmp.reverse.echo_reply == 1 &&
+	      seen.icmp.reverse.unknown == 1, "v3 records independent ingress and reverse evidence");
+	CHECK(!seen.dns.quality && seen.dns.ingress.packets == 4 && seen.dns.ingress.verified == 1 &&
+	      seen.dns.ingress.unknown == 3 && seen.dns.reverse.dns_query == 2,
+	      "v3 DNS accepts one exact, causal reply across duplicates");
+	CHECK(!seen.tcp.quality && seen.tcp.ingress.verified == 1 && seen.tcp.ingress.unknown == 2 &&
+	      seen.tcp.reverse.synack == 1, "v3 TCP requires both sequence numbers and consumes one ACK");
+	CHECK(!seen.arp.quality && seen.arp.ingress.packets == 3 && seen.arp.ingress.verified == 1 &&
+	      seen.arp.ingress.arp_acd == 1 && seen.arp.ingress.outside_scope == 1 &&
+	      seen.arp.ingress.unmatched == 1 && seen.arp.ingress.opener == 1 &&
+	      !seen.arp.ingress.unknown && !seen.arp.reverse.packets,
+	      "v3 ARP accounts for binding mismatch, ACD and tagged traffic independently");
+	CHECK(!seen.udp.quality && seen.udp.ingress.packets == 2 && seen.udp.ingress.opener == 1 &&
+	      seen.udp.ingress.udp_echo_outside_scope == 1 && seen.udp.reverse.packets == 4 &&
+	      seen.udp.reverse.verified == 1 && seen.udp.reverse.unknown == 3 &&
+	      !seen.udp.ingress.context_errors && !seen.udp.reverse.context_errors,
+	      "v3 UDP matches exact payload up to its limit and rejects early or repeated responses");
+	CHECK(seen.icmp.sources == 1 && seen.icmp.top8_nonverified == 2 &&
+	      !seen.icmp.new_sources_valid && seen.icmp.ingress.sub_nonverified[0] == 2 &&
+	      seen.tcp.ingress.port_mask == (1ULL << (mix64(443) & 63)),
+	      "v3 reduces source, destination port and subwindow counters exactly");
+
+	seen.count = 0;
+	struct frame new_source;
+	f_icmp(&new_source, S(101), PROT, 8, 0, 1, MAC_N1);
+	run(e, &new_source, OUT_IF, T0 + 3 * L_NS + 1);
+	run(e, &request, OUT_IF, T0 + 3 * L_NS + L_NS / 16);
+	v3_capture_phase(e, T0 + 4 * L_NS);
+	CHECK(ring_buffer__consume(reader) == C_N && !seen.icmp.quality && seen.icmp.sources == 2 &&
+	      seen.icmp.top8_nonverified == 2 && seen.icmp.new_sources_valid && seen.icmp.new_sources == 1 &&
+	      seen.icmp.ingress.sub_nonverified[0] == 1 && seen.icmp.ingress.sub_nonverified[1] == 1,
+	      "v3 compares only contiguous exact source windows and respects the slot boundary");
+
+	__u32 zero = 0;
+	__u64 loss = 1;
+	int fd = mapfd(e->o, "v3_loss");
+	CHECK(!bpf_map_update_elem(fd, &zero, &loss, BPF_ANY), "inject capture loss");
+	seen.count = 0;
+	v3_capture_phase(e, T0 + 5 * L_NS);
+	CHECK(ring_buffer__consume(reader) >= C_N && seen.count == C_N &&
+	      (seen.icmp.quality & V3_CAPTURE_LOSS), "partial capture reported as loss");
+
+	/* A delayed observer writer must not defer the LAPIS-R timer. */
+	__u32 (*pins)[2] = calloc(e->ncpu, sizeof(*pins));
+	if (!pins) exit(2);
+	pins[0][0] = 1;
+	__u32 reverse_dir = 1;
+	int pin_fd = mapfd(e->o, "v3_pins");
+	CHECK(!bpf_map_update_elem(pin_fd, &reverse_dir, pins, BPF_ANY), "hold retired observer writer");
+	seen.count = 0;
+	v3_capture_phase(e, T0 + 6 * L_NS);
+	CHECK(ring_buffer__consume(reader) == C_N && seen.count == C_N && seen.icmp.epoch == 6 &&
+	      (seen.icmp.quality & V3_CAPTURE_BUSY) && (seen.icmp.quality & V3_CAPTURE_LOSS),
+	      "observer loss and busy writer reported without delaying rule window");
+	unsigned captures = seen.count;
+	CHECK(ring_buffer__consume(rule_events) >= 4 * C_N && seen.count == captures,
+	      "optional records never enter the LAPIS-R ring");
+	pins[0][0] = 0;
+	CHECK(!bpf_map_update_elem(pin_fd, &reverse_dir, pins, BPF_ANY), "release observer writer");
+	free(pins);
+
+	seen.count = 0;
+	__u32 subnet = ip4("192.168.10.0");
+	for (unsigned i = 0; i <= V3_CAPTURE_SRC_SLOTS; i++) {
+		struct frame many;
+		f_icmp(&many, subnet | htonl(30 + i), PROT, 8, 0, 1, MAC_N1);
+		run(e, &many, OUT_IF, T0 + 6 * L_NS + i);
+	}
+	v3_capture_phase(e, T0 + 7 * L_NS);
+	int consumed = ring_buffer__consume(reader);
+	CHECK(consumed == C_N && seen.count == C_N &&
+	      (seen.icmp.quality & V3_CAPTURE_SOURCES) && seen.icmp.ingress.packets == V3_CAPTURE_SRC_SLOTS + 1 &&
+	      !seen.icmp.new_sources_valid,
+	      "source overflow (records=%d count=%u epoch=%llu quality=%u packets=%llu valid=%u)",
+	      consumed, seen.count, (unsigned long long)seen.icmp.epoch, seen.icmp.quality,
+	      (unsigned long long)seen.icmp.ingress.packets, seen.icmp.new_sources_valid);
+	t_v3_score_fixture(e);
+	ring_buffer__free(rule_events);
+	ring_buffer__free(reader);
+	env_free(e);
+}
+
+static void t_v3_shadow(void)
+{
+	struct env *e = env_new(OBJ, F_ENFORCE, 0);
+	struct v3_capture_seen seen = {};
+	struct ring_buffer *reader = ring_buffer__new(mapfd(e->o, "v3_events"), collect_v3_capture, &seen, NULL);
+	struct ring_buffer *rules = ring_buffer__new(e->m_events, collect_v3_capture, &seen, NULL);
+	if (!reader || !rules) exit(2);
+	struct frame bound, mismatch, opener, unknown;
+	__u32 peer = S(100);
+	f_arp(&bound, 2, MAC_N1, MAC_N1, peer, e->cfg.gateway_ip);
+	f_arp(&mismatch, 2, MAC_N3, MAC_N3, peer, e->cfg.gateway_ip);
+	f_arp(&opener, 1, MAC_N3, MAC_N3, S(101), e->cfg.gateway_ip);
+	f_arp(&unknown, 2, MAC_N3, MAC_N3, S(101), e->cfg.gateway_ip);
+	int rule_verdict = run(e, &bound, OUT_IF, T0 - 7 * L_NS);
+
+	struct lapis_ml_bank ml = lapis_default_ml;
+	ml.v3_shadow = v3_fixture_bank;
+	v3_fixture_bind(&ml.v3_shadow, &e->cfg);
+	e->cfg.flags |= F_V3_OBSERVE | F_V3_SHADOW;
+	CHECK(!cfg_check_ml_bank(&ml) && !cfg_check_v3_deployment(&e->cfg, &ml),
+	      "matching v3 bank passes deployment validation");
+	ml.v3_shadow.params.l3_rate++;
+	CHECK(cfg_check_v3_deployment(&e->cfg, &ml), "mismatched v3 scope cannot be deployed");
+	ml.v3_shadow.params.l3_rate--;
+	env_cfg_write_ml(e, &ml);
+	/* The rule-only packet used the first bank before the generation swap. */
+	env_epoch(e, 2, T0);
+
+	for (unsigned i = 0; i < 7; i++) {
+		__u64 start = T0 + i * L_NS;
+		if (i != 3)
+			CHECK(run(e, &bound, OUT_IF, start + 1) == rule_verdict, "shadow keeps LAPIS-R reply verdict");
+		if (i == 2) {
+			run(e, &mismatch, OUT_IF, start + 2);
+			run(e, &opener, OUT_IF, start + L_NS / 16);
+		}
+		if (i == 4) run(e, &unknown, OUT_IF, start + 2);
+		v3_capture_phase(e, start + L_NS);
+		CHECK(ring_buffer__consume(reader) == C_N && ring_buffer__consume(rules) >= C_N,
+		      "observer and rule records produced for epoch %u", i + 1);
+		static const unsigned status[] = {
+			V3_SHADOW_CAPTURE, V3_SHADOW_HISTORY, V3_SHADOW_SCORED, V3_SHADOW_NO_TRAFFIC,
+			V3_SHADOW_UNKNOWN, V3_SHADOW_HISTORY, V3_SHADOW_SCORED,
+		};
+		CHECK(seen.arp.shadow_status == status[i] && seen.arp.effective_mode < M_N,
+		      "shadow status for epoch %u (%u vs %u)", i + 1, seen.arp.shadow_status, status[i]);
+		if (status[i] == V3_SHADOW_SCORED) {
+			struct v3_capture_event host = seen.arp;
+			memset(host.q14, 0, sizeof(host.q14));
+			__u64 rate = 0;
+			CHECK(v3_shadow_evaluate(&host, &ml.v3_shadow, &rate) &&
+			      !memcmp(host.q14, seen.arp.q14, sizeof(host.q14)) &&
+			      host.shadow_mode == seen.arp.shadow_mode && host.margin_q10 == seen.arp.margin_q10,
+			      "kernel and C host match all 14 Q14 features and Q10 margin");
+			CHECK(seen.arp.shadow_mode == (i == 2 ? M_ATTACK : M_NORMAL) &&
+			      seen.arp.transactions == (i == 2 ? 2 : 1) &&
+			      seen.arp.failed_transactions == (i == 2),
+			      "known binding outcome is reflected in the shadow mode");
+		}
+	}
+	ring_buffer__free(rules);
+	ring_buffer__free(reader);
+	env_free(e);
+}
+
+static void bench_v3_shadow(void)
+{
+	static const char *const arms[] = {"lapis-r", "lapis-r-observer", "lapis-v3-shadow"};
+	enum { WARMUP = 16, WINDOWS = 128 };
+	struct env *e = env_new(OBJ, F_ENFORCE, 0);
+	struct v3_capture_seen seen = {};
+	struct ring_buffer *reader = ring_buffer__new(mapfd(e->o, "v3_events"), collect_v3_capture, &seen, NULL);
+	struct ring_buffer *rules = ring_buffer__new(e->m_events, collect_v3_capture, &seen, NULL);
+	if (!reader || !rules) exit(2);
+	struct lapis_ml_bank ml = lapis_default_ml;
+	int fixture = !ml.v3_shadow.role;
+	struct v3_shadow_bank fixture_scope = v3_fixture_bank;
+	v3_fixture_bind(&fixture_scope, &e->cfg);
+	if (fixture) ml.v3_shadow = fixture_scope;
+	if (!v3_shadow_scope_matches(&e->cfg, &ml.v3_shadow) ||
+	    ml.v3_shadow.params.min_packets > 2 || ml.v3_shadow.params.min_burst_packets > 1 ||
+	    ml.v3_shadow.params.min_transactions > 2) {
+		fputs("kernel microbenchmark bank must match the fixture scope and its two packets per epoch\n", stderr);
+		exit(2);
+	}
+	struct frame bound, mismatch;
+	f_arp(&bound, 2, MAC_N1, MAC_N1, S(100), e->cfg.gateway_ip);
+	f_arp(&mismatch, 2, MAC_N3, MAC_N3, S(100), e->cfg.gateway_ip);
+
+	for (unsigned arm = 0; arm < sizeof(arms) / sizeof(*arms); arm++) {
+		if (arm == 1) e->cfg.flags |= F_V3_OBSERVE;
+		if (arm == 2) e->cfg.flags |= F_V3_SHADOW;
+		env_cfg_write_ml(e, &ml);
+		__u64 start = T0 + arm * (WARMUP + WINDOWS) * L_NS;
+		env_epoch(e, 1 + arm * (WARMUP + WINDOWS), start);
+		__u64 total_ns = 0;
+		unsigned scored = 0, passed = 0;
+		for (unsigned i = 0; i < WARMUP + WINDOWS; i++, start += L_NS) {
+			int verdict = run(e, &bound, OUT_IF, start + 1);
+			run(e, &mismatch, OUT_IF, start + 2);
+			__u32 duration = v3_capture_phase(e, start + L_NS);
+			int count = ring_buffer__consume(reader);
+			if (count != (arm ? C_N : 0) || ring_buffer__consume(rules) < C_N) exit(2);
+			if (i < WARMUP) continue;
+			total_ns += duration;
+			passed += verdict == XDP_PASS_;
+			scored += arm && seen.arp.shadow_status == V3_SHADOW_SCORED;
+		}
+		CHECK(scored == (arm == 2 ? WINDOWS : 0) && passed == WINDOWS,
+		      "benchmark arm scores and reply verdicts match the configured mode");
+		printf("{\"execution\":\"BPF_PROG_TEST_RUN\",\"arm\":\"%s\",\"windows\":%u,"
+		       "\"observer_cpus\":%u,\"arp_packets_per_window\":2,\"fixture_bank\":%s,"
+		       "\"trees\":%u,\"scored\":%u,\"mean_decide_ns\":%.1f}\n",
+		       arms[arm], WINDOWS, e->cfg.ncpu, fixture ? "true" : "false", ml.v3_shadow.model.n_trees,
+		       scored, (double)total_ns / WINDOWS);
+	}
+	ring_buffer__free(rules);
+	ring_buffer__free(reader);
+	env_free(e);
+}
+#endif
 
 static void t_overload(void)
 {
@@ -2419,6 +2804,20 @@ int main(int argc, char **argv)
 	if (sched_setaffinity(0, sizeof(one), &one)) { perror("sched_setaffinity"); return 2; }
 	puts("Running LAPIS kernel checks");
 	fflush(stdout);
+#if LAPIS_ABI == 12
+	if (argc == 3 && !strcmp(argv[2], "--v3-shadow-bench")) {
+		bench_v3_shadow();
+		printf("%d checks passed, %d failed\n", g_pass, g_fail);
+		return g_fail ? 1 : 0;
+	}
+	if ((argc == 3 || argc == 4) && !strcmp(argv[2], "--v3-capture-only")) {
+		t_parser();
+		t_v3_capture(argc == 4 ? argv[3] : NULL);
+		t_v3_shadow();
+		printf("%d checks passed, %d failed\n", g_pass, g_fail);
+		return g_fail ? 1 : 0;
+	}
+#endif
 	if (argc == 4 && !strcmp(argv[2], "--e13-parity-only")) {
 		t_bundle_parity(argv[3]);
 		printf("%d checks passed, %d failed\n", g_pass, g_fail);
@@ -2450,6 +2849,10 @@ int main(int argc, char **argv)
 	t_host_hooks();
 	t_window_evidence();
 	t_e13_shadow_window();
+#if LAPIS_ABI == 12
+	t_v3_capture(NULL);
+	t_v3_shadow();
+#endif
 	t_overload(); t_management(); t_tcp_cps(); t_udp_fragment_admission();
 	printf("%d checks passed, %d failed\n", g_pass, g_fail);
 	return g_fail ? 1 : 0;

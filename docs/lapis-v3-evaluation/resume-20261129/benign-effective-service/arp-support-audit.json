@@ -1,0 +1,18 @@
+[
+  {
+    "campaign": "benign-effective-service",
+    "split": "train",
+    "pcap_sha256": [
+      "ce6343adcd120ad495ddfd2903573d93b675bae43215a2f5e744566fa1400d33",
+      "508860363c1a9aecc4766658b45259dad4461a2e4b0f1164752eb8fb02f5f2b2"
+    ],
+    "benign": {
+      "windows": 32,
+      "max_packets": 2,
+      "no_traffic": 31,
+      "unknown_evidence": 1
+    },
+    "positive": {},
+    "unlabeled": {}
+  }
+]

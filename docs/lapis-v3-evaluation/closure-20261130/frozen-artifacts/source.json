@@ -1,0 +1,151 @@
+{
+  "revision": "da145f230cbbafb0772f148b04306bdfb127de25",
+  "worktree": "dirty",
+  "worktree_files": [
+    {
+      "path": "../../../../Makefile",
+      "sha256": "99643f446f8efbfbc641a44cc8b55ee531b2fa262401b0ad818d8b7d808526ab"
+    },
+    {
+      "path": "../../../../bpf/lapis.bpf.c",
+      "sha256": "60c1396ee69b6a09114117980accb6971249691cb4b87476114107ba1bde4f23"
+    },
+    {
+      "path": "../../../../bpf/maps.h",
+      "sha256": "d456d891512faf2c106353243a46b3caeb9ce719f425a8867d3adb0340139878"
+    },
+    {
+      "path": "../../../../bpf/pktpath.h",
+      "sha256": "8a2bd9381a86afc310a34541f49799ef3956fbe99f387b966a12cbdca6b968f9"
+    },
+    {
+      "path": "../../../../bpf/timer.h",
+      "sha256": "095b67c899f89207d1eb92def9d999f856368f989e80e6eb4f1d2f3b0939141c"
+    },
+    {
+      "path": "../../../../bpf/v3_capture.h",
+      "sha256": "6924da668f76457081052e980a79b034fc6601eda719c3776d493813530e9364"
+    },
+    {
+      "path": "../../../../bpf/v3_capture_timer.h",
+      "sha256": "3e46de94809f51b9cee4fafb680f9a854b3436ba016ee5f08a8b19c9980b7a13"
+    },
+    {
+      "path": "../../../../eval_suite/audit_multi_attack_archive.py",
+      "sha256": "276582ad338ad5a8476af93240fd1ed16ef85fd5bbb6f8094f8f2346fef7e4b8"
+    },
+    {
+      "path": "../../../../eval_suite/v3_benign_v2_collector.py",
+      "sha256": "fffe3af087cac4e600a5c0bad6e4713ce023104d808e42f3fe60d62fa66a5e66"
+    },
+    {
+      "path": "../../../../eval_suite/v3_campaign_evidence.py",
+      "sha256": "dfb34e5868ea4e87da55b1fd0d66d9d3bd66333a445c89322eb337134c214326"
+    },
+    {
+      "path": "../../../../eval_suite/v3_capture_evidence.py",
+      "sha256": "8442fd463a8947e9cdc2972c468e893c8185345508d38d88b37e6f44e70dea12"
+    },
+    {
+      "path": "../../../../eval_suite/v3_shadow_evidence.py",
+      "sha256": "4190a4c141a7f684a51f45904346eb9ed468bc93a020e6383454df0ca7e8c85a"
+    },
+    {
+      "path": "../../../../include/lapis.h",
+      "sha256": "67ea092c9706df03c779477a4839b95c474482c9ef8ba3b4d983348f349e255e"
+    },
+    {
+      "path": "../../../../include/lapis_cfg.h",
+      "sha256": "604371733bdc1861b8d26459a5e192e45710b0097258b68af674c6bc0c4b5595"
+    },
+    {
+      "path": "../../../../include/lapis_parse.h",
+      "sha256": "ec2324dbbb27b065e7769847ae9f6f588c707ba26276e2d7c7dd06f67252a6d4"
+    },
+    {
+      "path": "../../../../include/lapis_v3.h",
+      "sha256": "828fc3691d7f303c6cbc86a681a51b795bab7ac2b5de081a1382c7262af4afc5"
+    },
+    {
+      "path": "../../../../include/lapis_v3_shadow.h",
+      "sha256": "69098cf3c6d44e8fae78987d8388f1d42450a610638a4856fb342d24d88fdaea"
+    },
+    {
+      "path": "../../../../include/lapis_v3_types.h",
+      "sha256": "cf1ce316616c3acf127d594597c6ce37ef0650bed92793a313d963b2db5a101f"
+    },
+    {
+      "path": "../../../../ml_lapis/v3/README.md",
+      "sha256": "ac58c41ed5e20ce5e6ec5d2e07642dfa1f54e622d7980b2e3c320883d1b01b29"
+    },
+    {
+      "path": "../../../../ml_lapis/v3/compare_capture_v3.py",
+      "sha256": "9e9c2e698aea5f9e537825548a8c47a36997244ba12eb15a37641483bb3d9fcc"
+    },
+    {
+      "path": "../../../../ml_lapis/v3/evaluate_pcap_v3.py",
+      "sha256": "25d20b7876658f841ae33eee2f960104f0c3c7e675cecc537ebf9b85ed77300f"
+    },
+    {
+      "path": "../../../../ml_lapis/v3/shadow_arp.py",
+      "sha256": "61e2fb04a05f434e4591adeef41ce6b0e4968ccb7025c44dfe982ac353361f68"
+    },
+    {
+      "path": "../../../../ml_lapis/v3/v3_corpus.py",
+      "sha256": "4d1c65ae105bec67bcc8a0773e39eebb56617b8ee8653a69c7eb8d4f64c543ea"
+    },
+    {
+      "path": "../../../../scripts/export_bundle_bank.py",
+      "sha256": "34cbb8df7b8a3b19b10850a7096861a961621c00b3e00a8f4c2e95d676b50860"
+    },
+    {
+      "path": "../../../../tests/kern_test.c",
+      "sha256": "fb4caa847dc0b57034f15d93b9039c968e970ba06c54577322c9f48bd0394f2c"
+    },
+    {
+      "path": "../../../../tests/kt.h",
+      "sha256": "74478a23702171ad84bd512809871f94a27ccd5539cefdef15d177476e9a0d86"
+    },
+    {
+      "path": "../../../../tests/mock/bpf/bpf_helpers.h",
+      "sha256": "ab2dabaec216cb0fd48ef2dea0cf6a72549af6c58a2757484df4ff9b352130de"
+    },
+    {
+      "path": "../../../../tests/security_host.c",
+      "sha256": "e6ed152f32ff88f27a439215ff798200a899a1fb5a462fadffff4157d365b7bd"
+    },
+    {
+      "path": "../../../../tests/test_v3_evidence.py",
+      "sha256": "4e692460c2001a82ac66449b577f10cc74cbe53f7cd0ab0d171edb14221c3051"
+    },
+    {
+      "path": "../../../../tests/v3_capture_fixture.h",
+      "sha256": "5eb86e5941d8d768a0459b882c9b0af8a18424cae005187322486c45f3b7ac58"
+    },
+    {
+      "path": "../../../../tests/v3_shadow_bench.c",
+      "sha256": "47d697f9858d5c3f40dc8f4614911c20025988c7f4f9841c545b64f157a18e91"
+    },
+    {
+      "path": "../../../../tests/v3_shadow_fixture.h",
+      "sha256": "18a6d73c8cf3c1a76b57851c170ca26c06cc32ed705caf51fdb8f62e87aecb72"
+    },
+    {
+      "path": "../../../../user/cfg_store.c",
+      "sha256": "0f3c14835fdc8cd91921f28be19c51fd97376ccacb2939eb3590c691eaba548c"
+    },
+    {
+      "path": "../../../../user/lapis_run.c",
+      "sha256": "cfa4b0be92e3ab6fe9ed9579fc1433b66a0b48f73479aacdbf6c38a5591aabb2"
+    },
+    {
+      "path": "../../../../user/netif_xdp.c",
+      "sha256": "331a980ec3d5e0edb2b18e75acbf903a92536f00c76213d5de0ef13a1ba4276f"
+    },
+    {
+      "path": "../../../../user/telemetry.c",
+      "sha256": "b7365991bbab9fa326c68f902df269290648dac07544c4ec2dba689d262b7ff6"
+    }
+  ],
+  "format3_model_revision": "ac69f155487b8034ce2d5653c5f85c8aea79d9a7"
+}

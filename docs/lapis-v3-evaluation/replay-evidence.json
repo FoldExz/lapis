@@ -1,0 +1,92 @@
+{
+  "schema5_kernel_fixture": {
+    "method": [
+      "python3",
+      "ml_lapis/v3/compare_capture_v3.py",
+      "--events",
+      "/tmp/lapis-v3-shadow-pcap-final/events.jsonl",
+      "--ingress",
+      "/tmp/lapis-v3-shadow-pcap-final/ingress.pcap",
+      "--reverse",
+      "/tmp/lapis-v3-shadow-pcap-final/reverse.pcap",
+      "--protected-ip",
+      "192.168.20.3",
+      "--gateway-ip",
+      "192.168.10.2",
+      "--arp-peer",
+      "192.168.10.100",
+      "02:00:00:00:01:01",
+      "--udp-echo-port",
+      "9000",
+      "--pcap-minus-mono-ns",
+      "0",
+      "--clock-bound-ns",
+      "0"
+    ],
+    "sha256": {
+      "/tmp/lapis-v3-shadow-pcap-final/events.jsonl": "ff5f43380a44b69d414c49cfb57e115cf8c18b3312247f8b744ab2cb494bc69e",
+      "/tmp/lapis-v3-shadow-pcap-final/ingress.pcap": "a512db35515abe3595979cfaa3526f81bd092cb5d30601b68cc7cca1106e33bf",
+      "/tmp/lapis-v3-shadow-pcap-final/reverse.pcap": "c545d255db5585fc6c2cd76510a375ba9914be4481cc09302665ff27efaad509"
+    },
+    "result": {
+      "schema": 5,
+      "generation": 2,
+      "class_directions_checked": 10,
+      "packets_checked": {
+        "ingress": 15,
+        "reverse": 9
+      },
+      "service_matches": {
+        "arp_binding": 1,
+        "udp_echo": 1
+      },
+      "clock_ambiguous_epochs": [],
+      "mismatches": []
+    }
+  },
+  "schema4_benign_testbed_archive": {
+    "method": [
+      "python3",
+      "ml_lapis/v3/compare_capture_v3.py",
+      "--events",
+      "/tmp/lapis-v3-benign-overlap.jsonl",
+      "--ingress",
+      "/tmp/lapis-v3-benign-t4lv5jw_/ingress.pcap",
+      "--reverse",
+      "/tmp/lapis-v3-benign-t4lv5jw_/reverse.pcap",
+      "--protected-ip",
+      "192.168.20.3",
+      "--gateway-ip",
+      "192.168.10.2",
+      "--arp-peer",
+      "192.168.10.100",
+      "bc:24:11:81:19:8b",
+      "--udp-echo-port",
+      "9000",
+      "--pcap-minus-mono-ns",
+      "1795937676977828424",
+      "--clock-bound-ns",
+      "2000"
+    ],
+    "sha256": {
+      "/tmp/lapis-v3-benign-overlap.jsonl": "737a7fb3b7729dd7d8be56c17912c7cde284c600d77d37624c34c675899e230c",
+      "/tmp/lapis-v3-benign-t4lv5jw_/ingress.pcap": "3f44ed3a3a476577c8c0cabb40c5a234e9e6d0993eca61945d83c2c54f8321af",
+      "/tmp/lapis-v3-benign-t4lv5jw_/reverse.pcap": "a6bac03aec48b174693d77fa85a4404817f96d7698974743f7af6ee966e671a9"
+    },
+    "result": {
+      "schema": 4,
+      "generation": 1795972654226062,
+      "class_directions_checked": 170,
+      "packets_checked": {
+        "ingress": 317,
+        "reverse": 318
+      },
+      "service_matches": {
+        "arp_binding": 0,
+        "udp_echo": 135
+      },
+      "clock_ambiguous_epochs": [],
+      "mismatches": []
+    }
+  }
+}

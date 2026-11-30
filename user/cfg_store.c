@@ -230,6 +230,12 @@ int save_config_to(const char *path, const struct lapis_cfg *c,
 	        !!(c->flags & F_DROP_UNSUP));
 	fprintf(f, "strict_sockets=%u\nhost_dnat=%u\nipv6_guard=%u\nipv6_multicast=%u\n", !!(c->flags & F_STRICT_SOCKETS),
 	        !!(c->flags & F_HOST_DNAT), !!(c->flags & F_IPV6_GUARD_L4), !!(c->flags & F_IPV6_MULTICAST));
+#if LAPIS_ABI == 12
+	fprintf(f, "v3_observe=%u\n", !!(c->flags & F_V3_OBSERVE));
+	fprintf(f, "v3_shadow=%u\n", !!(c->flags & F_V3_SHADOW));
+	fprintf(f, "v3_scope=%u,%llu,%u\n", c->v3_scope.arp_peer_ip,
+	        (unsigned long long)c->v3_scope.arp_peer_mac, c->v3_scope.udp_echo_port);
+#endif
 	fprintf(f, "ttl_ver_s=%u\nblock0_s=%u\nblockmax_s=%u\nprobation_s=%u\n",
 	        c->ttl_ver_s, c->block0_s, c->blockmax_s, c->probation_s);
 	fprintf(f, "flow_idle_s=%u\nsettle_ms=%llu\nescalate_windows=%u\nhh_mult=%u\n",
@@ -442,10 +448,25 @@ static int config_field(struct lapis_cfg *c, struct ctl_svc *services, __u64 *re
                         struct rev_meta *meta, const char *key, char *value)
 {
 	if (!strcmp(key, "storage_format") || !strcmp(key, "record_crc32")) return -EINVAL;
+#if LAPIS_ABI == 12
+	if (!strcmp(key, "v3_scope")) {
+		__u64 fields[3];
+		if (config_u64_fields(value, fields, 3, UINT64_MAX) || fields[0] > UINT32_MAX ||
+		    fields[1] > 0xffffffffffffULL || fields[2] > UINT16_MAX) return -EINVAL;
+		c->v3_scope = (struct lapis_v3_service_scope){
+			.arp_peer_ip = (__u32)fields[0], .arp_peer_mac = fields[1], .udp_echo_port = (__u16)fields[2],
+		};
+		return 0;
+	}
+#endif
 	const struct { const char *name; __u32 flag; } flags[] = {
 		{"challenge", F_CHALLENGE}, {"udp_defdrop", F_UDP_DEFDROP}, {"drop_unsup", F_DROP_UNSUP},
 		{"strict_sockets", F_STRICT_SOCKETS}, {"host_dnat", F_HOST_DNAT},
 		{"ipv6_guard", F_IPV6_GUARD_L4}, {"ipv6_multicast", F_IPV6_MULTICAST},
+#if LAPIS_ABI == 12
+		{"v3_observe", F_V3_OBSERVE},
+		{"v3_shadow", F_V3_SHADOW},
+#endif
 	};
 	for (size_t i = 0; i < sizeof(flags) / sizeof(*flags); i++) {
 		if (strcmp(key, flags[i].name)) continue;
@@ -1943,6 +1964,11 @@ int import_ml_bank_file(const char *path, char *why, size_t n)
 		snprintf(why, n, "unrecognized ML file format or incompatible model record schema");
 		return -1;
 	}
+#if LAPIS_ABI == 12
+	/* The scoped model is installed by the build with its artifact digest.
+	 * E13/proposal imports cannot replace or relabel it. */
+	imported.v3_shadow = lapis_default_ml.v3_shadow;
+#endif
 	if (cfg_check_ml_bank(&imported)) {
 		snprintf(why, n, "ML bank failed DAG or Q14 bounds validation");
 		return -1;
@@ -2057,7 +2083,11 @@ static int prepare_bundle(struct lapis_gen_bundle *b, __u64 gen, const struct la
 	for (unsigned i = 0; i < LAPIS_CTL_MAX_SERVICES; i++)
 		if (services[i].used && cfg_add_service(&b->cfg, &services[i].key, services[i].ent.role))
 			return -1;
-	return load_model_revision(model_gen, &b->ml);
+	if (load_model_revision(model_gen, &b->ml)) return -1;
+#if LAPIS_ABI == 12
+	if (cfg_check_v3_deployment(&b->cfg, &b->ml)) return -1;
+#endif
+	return 0;
 }
 
 int generation_command(enum lapis_admin_cmd cmd, const struct lapis_admin_tx *req)
@@ -2257,6 +2287,9 @@ static void *write_commit_journal(void *unused)
 					rc = -1;
 			commit_writer.bundle.ml = commit_writer.staged_ml;
 			if (!rc) rc = cfg_check_ml_bank(&commit_writer.bundle.ml);
+#if LAPIS_ABI == 12
+			if (!rc) rc = cfg_check_v3_deployment(&commit_writer.bundle.cfg, &commit_writer.bundle.ml);
+#endif
 		} else {
 			rc = prepare_bundle(&commit_writer.bundle, gen, &commit_writer.cfg,
 			                    commit_writer.services, commit_writer.model_gen);
@@ -2532,7 +2565,11 @@ int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 	if (tx.state != TX_CONFIRMED && tx.state != TX_EXPIRED) return -1;
 	__u32 slot = lapis_active_slot(&tx);
 	__u64 gen = tx.state == TX_EXPIRED ? tx.fallback_gen_id : tx.active_gen_id;
-	if (lapis_bundle_read(bundle_fd, slot, &b) || b.gen_id != gen || cfg_check_ml_bank(&b.ml))
+	if (lapis_bundle_read(bundle_fd, slot, &b) || b.gen_id != gen || cfg_check_ml_bank(&b.ml)
+#if LAPIS_ABI == 12
+	    || cfg_check_v3_deployment(&b.cfg, &b.ml)
+#endif
+	)
 		return -1;
 	int blocks = lapis_slot_open(policy_maps.blocks, slot);
 	if (blocks < 0) return -1;

@@ -1,0 +1,110 @@
+{
+  "status": "verified",
+  "observer_schema": 5,
+  "model_hash": "e24aac788f1e9ff8cf0336ba91b0167c2928630213ce389aa6692fa8b63c06c9",
+  "role": "arp-gateway",
+  "score_coverage": 0.9523809523809523,
+  "sessions": [
+    {
+      "campaign": "syn-holdout-0",
+      "session_identity": null,
+      "lapis_r_verdicts": null,
+      "events_sha256": "63cd500170f014479674e98fbad887b062b122ed3b00bc501cea177fe1e3e161",
+      "pcap_sha256": [
+        "a968c648359ce5aefb0e0cd81d5f10ba10ca9091bdc1a1699295782aa69bee6c",
+        "c7691a0a79345b618923bebc70d8de17aa126a421d0565181e88c1eeb687da24"
+      ],
+      "labeled": {
+        "0": {
+          "windows": 20,
+          "scored": 20
+        },
+        "1": {
+          "windows": 21,
+          "scored": 20,
+          "no_traffic": 1
+        }
+      },
+      "detection": {
+        "lapis-r": {
+          "positive": 21,
+          "negative": 20,
+          "false_negative": 21,
+          "false_positive": 0,
+          "positive_abstentions": 0,
+          "negative_abstentions": 0,
+          "unlabeled": 1,
+          "positive_intervals": [
+            {
+              "start_ns": 521000000000,
+              "end_ns": 542000000000,
+              "arrival_ns": 521000000000,
+              "windows": 21,
+              "status": "missed",
+              "delay_s": null
+            }
+          ],
+          "fnr": 1.0,
+          "fpr": 0.0
+        },
+        "v3-shadow": {
+          "positive": 21,
+          "negative": 20,
+          "false_negative": 1,
+          "false_positive": 0,
+          "positive_abstentions": 1,
+          "negative_abstentions": 0,
+          "unlabeled": 1,
+          "positive_intervals": [
+            {
+              "start_ns": 521000000000,
+              "end_ns": 542000000000,
+              "arrival_ns": 521000000000,
+              "windows": 21,
+              "status": "detected",
+              "delay_s": 1.0
+            }
+          ],
+          "fnr": 0.047619047619047616,
+          "fpr": 0.0
+        }
+      },
+      "windows": 42,
+      "history": 1,
+      "scored": 40,
+      "no_traffic": 1
+    }
+  ],
+  "detection": {
+    "lapis-r": {
+      "positive": 21,
+      "negative": 20,
+      "false_negative": 21,
+      "false_positive": 0,
+      "positive_abstentions": 0,
+      "negative_abstentions": 0,
+      "unlabeled": 1,
+      "fnr": 1.0,
+      "fpr": 0.0
+    },
+    "v3-shadow": {
+      "positive": 21,
+      "negative": 20,
+      "false_negative": 1,
+      "false_positive": 0,
+      "positive_abstentions": 1,
+      "negative_abstentions": 0,
+      "unlabeled": 1,
+      "fnr": 0.047619047619047616,
+      "fpr": 0.0
+    }
+  },
+  "provenance": {
+    "development": "synthetic",
+    "holdout": "synthetic"
+  },
+  "windows": 42,
+  "history": 1,
+  "scored": 40,
+  "no_traffic": 1
+}

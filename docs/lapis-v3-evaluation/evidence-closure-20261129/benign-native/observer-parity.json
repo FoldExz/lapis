@@ -1,0 +1,15 @@
+{
+  "schema": 5,
+  "generation": 1795978802377181,
+  "class_directions_checked": 320,
+  "packets_checked": {
+    "ingress": 298,
+    "reverse": 596
+  },
+  "service_matches": {
+    "arp_binding": 0,
+    "udp_echo": 32
+  },
+  "clock_ambiguous_epochs": [],
+  "mismatches": []
+}

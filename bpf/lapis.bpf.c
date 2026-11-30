@@ -254,6 +254,25 @@ SEC("xdp") int lapis_admin(struct xdp_md *ctx)
 }
 
 #ifdef LAPIS_TEST
+#if LAPIS_ABI == 12
+#include "lapis_v3.h"
+
+SEC("xdp") int t_v3_score(struct xdp_md *ctx)
+{
+	(void)ctx;
+	__u32 zero = 0;
+	struct v3_score_fixture *io = bpf_map_lookup_elem(&test_v3_io, &zero);
+	struct bundle_view view = {};
+	const struct lapis_gen_bundle *bundle = bundle_select(L_BOOT(), &view);
+	if (!io || !bundle || !bundle->ml.v3_ready || !io->obs.valid) return XDP_ABORTED;
+	__u32 cls = io->obs.cls;
+	if (cls >= C_N) return XDP_ABORTED;
+	v3_feat_calc(&io->obs, &io->baseline, io->features, &io->aux);
+	io->margin = v3_gbdt_predict(&bundle->ml.v3_gbdt[cls], io->features);
+	return XDP_PASS;
+}
+#endif
+
 /* Parser parity: the exact same lapis_parse_frame() is compiled for the host and compared. */
 SEC("xdp") int t_parse(struct xdp_md *ctx)
 {

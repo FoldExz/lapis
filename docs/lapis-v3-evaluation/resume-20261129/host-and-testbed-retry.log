@@ -1,0 +1,418 @@
+python3 -m unittest discover -s testbed/tests -p "test_*.py" -v
+/tmp/lapis-v3-campaign-check/protocol_state_host
+ui/lapis_webui.py + ui/lapis_ui/: syntax OK
+python3 -m unittest -v tests/test_webui.py
+DNS hash collision must not earn MATCH: PASS
+correct response still matches: PASS
+same response replay cannot renew proof: PASS
+DNS expiry boundary is exclusive: PASS
+partial question must use unmatched pool: PASS
+unsolicited host ACK must not mint flow: PASS
+expired flow must not revive from ACK: PASS
+DNS update failure is counted: PASS
+failed DNS insertion grants no proof: PASS
+handshake insertion failure is counted: PASS
+concurrent DNS replay consumes proof once: PASS
+missing DNS state degrades to unmatched: PASS
+DNS mismatch dimensions preserve correct proof: PASS
+second valid handshake creates its own flow: PASS
+second flow does not reset source grant: PASS
+all event reservation failures counted: PASS
+ML Hard Safety Gate blocks benign 10G TCP/QUIC/DNS M_ATTACK and flapping: PASS
+protocol_state_host: 17 groups, 0 failed assertions (helper emulation only)
+/tmp/lapis-v3-campaign-check/control_plane_host /tmp/lapis-v3-campaign-check/lapis.bpf.o
+detach failed on ifindex 11: Input/output error
+test_activate_baseline_nftables_always_cleans_up_on_error (test_eval_suite.EvalSuiteTests.test_activate_baseline_nftables_always_cleans_up_on_error) ... ok
+test_all_engines_include_dt_and_proposal (test_eval_suite.EvalSuiteTests.test_all_engines_include_dt_and_proposal) ... ok
+test_baseline_renderers_produce_valid_isolated_configs (test_eval_suite.EvalSuiteTests.test_baseline_renderers_produce_valid_isolated_configs) ... ok
+test_compare_baselines_dry_run_and_tools_check (test_eval_suite.EvalSuiteTests.test_compare_baselines_dry_run_and_tools_check) ... {"run_id": "lapis-7-control-lapis-rf-r1", "engine": "lapis-rf", "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+{"run_id": "lapis-7-control-nftables", "engine": "nftables", "profile": "control", "status": "DRY_RUN", "compare": null}
+ok
+test_cooldown_and_recovery_flags (test_eval_suite.EvalSuiteTests.test_cooldown_and_recovery_flags) ... test_attach_mode_validation (tests.test_webui.TestLapisWebUI.test_attach_mode_validation) ... ok
+test_block_subnet_preview_normalizes_before_mutating (tests.test_webui.TestLapisWebUI.test_block_subnet_preview_normalizes_before_mutating) ... ok
+test_commit_preparation_status_and_scoped_cancellation (tests.test_webui.TestLapisWebUI.test_commit_preparation_status_and_scoped_cancellation) ... ok
+test_config_advertises_production_model_limit (tests.test_webui.TestLapisWebUI.test_config_advertises_production_model_limit) ... ok
+test_config_persistence_error_rejects_malformed_diagnostics (tests.test_webui.TestLapisWebUI.test_config_persistence_error_rejects_malformed_diagnostics) ... ok
+test_config_persistence_error_survives_free_capacity (tests.test_webui.TestLapisWebUI.test_config_persistence_error_survives_free_capacity) ... ok
+test_ids_alert_log_drop_vs_would_drop (test_eval_suite.EvalSuiteTests.test_ids_alert_log_drop_vs_would_drop) ... ok
+test_confirmation_probe_is_explicit_and_authenticated (tests.test_webui.TestLapisWebUI.test_confirmation_probe_is_explicit_and_authenticated) ... ok
+test_ids_alert_log_summary (test_eval_suite.EvalSuiteTests.test_ids_alert_log_summary) ... ok
+test_multi_attack_repeats_p99_and_node3_delta (test_eval_suite.EvalSuiteTests.test_multi_attack_repeats_p99_and_node3_delta) ... ok
+test_netem_commands_and_guaranteed_cleanup (test_eval_suite.EvalSuiteTests.test_netem_commands_and_guaranteed_cleanup) ... ok
+test_p2_completion_and_wire_accounting (test_eval_suite.EvalSuiteTests.test_p2_completion_and_wire_accounting) ... ok
+test_p2_scenario_gates_reject_missing_evidence (test_eval_suite.EvalSuiteTests.test_p2_scenario_gates_reject_missing_evidence) ... ok
+test_csrf_and_payload_cap (tests.test_webui.TestLapisWebUI.test_csrf_and_payload_cap) ... ok
+test_prune_pcaps_and_resume_helpers (test_eval_suite.EvalSuiteTests.test_prune_pcaps_and_resume_helpers) ... ok
+test_delete_revision_requires_auth_and_guard (tests.test_webui.TestLapisWebUI.test_delete_revision_requires_auth_and_guard) ... ok
+test_snort2_dry_run_command (test_eval_suite.EvalSuiteTests.test_snort2_dry_run_command) ... ok
+test_destination_port_blocks_keep_scope (tests.test_webui.TestLapisWebUI.test_destination_port_blocks_keep_scope) ... ok
+test_detach_root_error_points_to_cli (tests.test_webui.TestLapisWebUI.test_detach_root_error_points_to_cli) ... ok
+test_grafana_history_only_grants_frame_origin_to_authenticated_app (tests.test_webui.TestLapisWebUI.test_grafana_history_only_grants_frame_origin_to_authenticated_app) ... ok
+test_grafana_rejects_invalid_urls_and_credentials (tests.test_webui.TestLapisWebUI.test_grafana_rejects_invalid_urls_and_credentials) ... ok
+test_health_and_rss (tests.test_webui.TestLapisWebUI.test_health_and_rss) ... ok
+test_host_topology_attach_and_service_probe_snapshot (tests.test_webui.TestLapisWebUI.test_host_topology_attach_and_service_probe_snapshot) ... ok
+test_incomplete_or_invalid_http_body_does_not_dispatch_command (tests.test_webui.TestLapisWebUI.test_incomplete_or_invalid_http_body_does_not_dispatch_command) ... {"run_id": "lapis-7-control-snort", "engine": "snort", "profile": "control", "status": "DRY_RUN", "compare": null}
+ok
+test_summarize_enforce_aggregates_ttm_benign_and_cpu (test_eval_suite.EvalSuiteTests.test_summarize_enforce_aggregates_ttm_benign_and_cpu) ... ok
+test_ingress_rules_make_the_match_explicit (tests.test_webui.TestLapisWebUI.test_ingress_rules_make_the_match_explicit) ... ok
+test_sweep_runner_dry_run_window_and_netem (test_eval_suite.EvalSuiteTests.test_sweep_runner_dry_run_window_and_netem) ... {"run_id": "lapis-7-control-r-w500ms-r1", "engine": null, "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+{"run_id": "lapis-7-control-mlp-w500ms-r1", "engine": null, "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+{"run_id": "lapis-7-control-r-w2000ms-r1", "engine": null, "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+{"run_id": "lapis-7-control-mlp-w2000ms-r1", "engine": null, "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+ok
+test_live_events_endpoint_json_and_sse (tests.test_webui.TestLapisWebUI.test_live_events_endpoint_json_and_sse) ... {"run_id": "lapis-7-control-netem-baseline-r1", "engine": null, "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+{"run_id": "lapis-7-control-netem-cross_continent-r1", "engine": null, "profile": "control", "status": "DRY_RUN", "compare": "not_applicable"}
+ok
+test_xdpfw_config_empty_benign_and_zero_timestamp_ttm_fixes (test_eval_suite.EvalSuiteTests.test_xdpfw_config_empty_benign_and_zero_timestamp_ttm_fixes) ... ok
+test_login_logout_flow (tests.test_webui.TestLapisWebUI.test_login_logout_flow) ... ok
+test_zero_polling_host_metrics_and_delta (test_eval_suite.EvalSuiteTests.test_zero_polling_host_metrics_and_delta) ... ok
+test_login_throttle_runs_before_worker_with_proxy_headers (tests.test_webui.TestLapisWebUI.test_login_throttle_runs_before_worker_with_proxy_headers) ... ok
+test_login_uses_one_scrypt_for_known_and_unknown_user (tests.test_webui.TestLapisWebUI.test_login_uses_one_scrypt_for_known_and_unknown_user) ... ok
+test_multi_port_intervals_normalize_before_applying (tests.test_webui.TestLapisWebUI.test_multi_port_intervals_normalize_before_applying) ... ok
+test_abi10_campaign_evidence_and_dataset (test_evidence_regressions.EvidenceRegressionTests.test_abi10_campaign_evidence_and_dataset) ... ok
+test_all_regression_groups (test_evidence_regressions.EvidenceRegressionTests.test_all_regression_groups) ... ok
+test_native_history_endpoint (tests.test_webui.TestLapisWebUI.test_native_history_endpoint) ... ok
+test_offline_daemon_never_crashes (tests.test_webui.TestLapisWebUI.test_offline_daemon_never_crashes) ... ok
+test_password_login_and_throttling (tests.test_webui.TestLapisWebUI.test_password_login_and_throttling) ... ok
+test_parity_artifact_rejects_incomplete_or_out_of_range_vectors (test_evidence_regressions.EvidenceRegressionTests.test_parity_artifact_rejects_incomplete_or_out_of_range_vectors) ... ok
+test_pcap_reader_preserves_precision_and_rejects_partial_evidence (test_evidence_regressions.EvidenceRegressionTests.test_pcap_reader_preserves_precision_and_rejects_partial_evidence) ... ok
+test_recovered_logging_loss_invalidates_experiment (test_evidence_regressions.EvidenceRegressionTests.test_recovered_logging_loss_invalidates_experiment) ... ok
+test_clock_failure_blocks_arrival_proof (test_lapis_controller.ControllerTests.test_clock_failure_blocks_arrival_proof) ... ok
+test_config_env_provides_defaults_without_cli_flags (test_lapis_controller.ControllerTests.test_config_env_provides_defaults_without_cli_flags) ... ok
+test_config_rejects_shell_metacharacters (test_lapis_controller.ControllerTests.test_config_rejects_shell_metacharacters) ... ok
+test_control_arm_transmits_nothing_by_default_and_benign_when_enabled (test_lapis_controller.ControllerTests.test_control_arm_transmits_nothing_by_default_and_benign_when_enabled) ... ok
+test_dns_arm_is_partial_by_default_and_pass_when_verify_dns_enabled (test_lapis_controller.ControllerTests.test_dns_arm_is_partial_by_default_and_pass_when_verify_dns_enabled) ... ok
+test_dry_run_reports_dry_run_and_writes_nothing (test_lapis_controller.ControllerTests.test_dry_run_reports_dry_run_and_writes_nothing) ... ok
+test_evidence_directory_is_never_reused (test_lapis_controller.ControllerTests.test_evidence_directory_is_never_reused) ... ok
+test_fail_fast_data_quality_gates (test_lapis_controller.ControllerTests.test_fail_fast_data_quality_gates) ... ok
+test_fail_fast_stops_campaign_after_lapis_failure (test_lapis_controller.ControllerTests.test_fail_fast_stops_campaign_after_lapis_failure) ... FAIL-FAST: stopping campaign after t-j1-r1 (lapis_started=True, lapis_exit=2)
+ok
+test_failed_arrival_verification_is_fail (test_lapis_controller.ControllerTests.test_failed_arrival_verification_is_fail) ... ok
+test_failed_compare_is_fail (test_lapis_controller.ControllerTests.test_failed_compare_is_fail) ... ok
+test_invalid_lapis_log_is_fail (test_lapis_controller.ControllerTests.test_invalid_lapis_log_is_fail) ... ok
+test_lapis_command_passes_model_and_window_ms (test_lapis_controller.ControllerTests.test_lapis_command_passes_model_and_window_ms) ... ok
+test_lapis_nonzero_exit_is_fail (test_lapis_controller.ControllerTests.test_lapis_nonzero_exit_is_fail) ... ok
+test_lapis_that_never_starts_sends_no_lapis_pass_traffic (test_lapis_controller.ControllerTests.test_lapis_that_never_starts_sends_no_lapis_pass_traffic) ... ok
+test_late_slots_make_stimulus_incomplete (test_lapis_controller.ControllerTests.test_late_slots_make_stimulus_incomplete) ... ok
+test_missing_node3_counters_is_fail (test_lapis_controller.ControllerTests.test_missing_node3_counters_is_fail) ... ok
+test_node1_nonzero_exit_is_fail (test_lapis_controller.ControllerTests.test_node1_nonzero_exit_is_fail) ... ok
+test_real_plan_every_job_maps_to_a_node1_command (test_lapis_controller.ControllerTests.test_real_plan_every_job_maps_to_a_node1_command) ... ok
+test_run_requires_isolation_confirmation (test_lapis_controller.ControllerTests.test_run_requires_isolation_confirmation) ... ok
+test_stimulus_job_passes_with_full_evidence (test_lapis_controller.ControllerTests.test_stimulus_job_passes_with_full_evidence) ... ok
+test_query_token_does_not_log_in (tests.test_webui.TestLapisWebUI.test_query_token_does_not_log_in) ... ok
+test_rbac_observer_vs_operator_and_actor_propagation (tests.test_webui.TestLapisWebUI.test_rbac_observer_vs_operator_and_actor_propagation) ... ok
+test_summarize_impact_computes_cpu_util_delta (test_lapis_controller.ControllerTests.test_summarize_impact_computes_cpu_util_delta) ... ok
+test_validate_cfg_rejects_leading_dash_option_injection (test_lapis_controller.ControllerTests.test_validate_cfg_rejects_leading_dash_option_injection) ... ok
+test_with_benign_runs_concurrently_on_stimulus_and_records_impact (test_lapis_controller.ControllerTests.test_with_benign_runs_concurrently_on_stimulus_and_records_impact) ... ok
+test_all_seven_fixes_and_abi8_extensions (test_lapis_generator.LapisGeneratorTests.test_all_seven_fixes_and_abi8_extensions) ... ok
+test_e13_cv_rejects_one_arm_per_label_and_absent_classes (test_lapis_generator.LapisGeneratorTests.test_e13_cv_rejects_one_arm_per_label_and_absent_classes) ... ok
+test_probe_late_reply_does_not_desync_or_abort (test_lapis_generator.LapisGeneratorTests.test_probe_late_reply_does_not_desync_or_abort)
+One late/timed-out reply in the UDP buffer must fail only that query, not poison subsequent TXIDs. ... ok
+test_arp_reply_is_unicast_to_gateway_mac (test_node_programs.Node1.test_arp_reply_is_unicast_to_gateway_mac) ... ok
+test_events_are_time_ordered (test_node_programs.Node1.test_events_are_time_ordered) ... ok
+test_every_arm_matches_schedule_and_checksums (test_node_programs.Node1.test_every_arm_matches_schedule_and_checksums) ... ok
+test_responsive_layout_and_mobile_invariants (tests.test_webui.TestLapisWebUI.test_responsive_layout_and_mobile_invariants) ... ok
+test_review_and_guarded_stage_commit (tests.test_webui.TestLapisWebUI.test_review_and_guarded_stage_commit) ... ok
+test_secure_cookie_and_origin (tests.test_webui.TestLapisWebUI.test_secure_cookie_and_origin) ... ok
+test_session_quota_never_evicts_operator (tests.test_webui.TestLapisWebUI.test_session_quota_never_evicts_operator) ... ok
+test_snapshot_config_and_set_commands (tests.test_webui.TestLapisWebUI.test_snapshot_config_and_set_commands) ... ok
+test_static_es_modules_and_import_graph (tests.test_webui.TestLapisWebUI.test_static_es_modules_and_import_graph) ... ok
+test_storage_parser_rejects_invalid_metrics_and_strips_paths (tests.test_webui.TestLapisWebUI.test_storage_parser_rejects_invalid_metrics_and_strips_paths) ... ok
+test_storage_queue_metrics_are_bounded_and_preserved (tests.test_webui.TestLapisWebUI.test_storage_queue_metrics_are_bounded_and_preserved) ... ok
+test_storage_status_degrades_and_recovers_without_losing_counters (tests.test_webui.TestLapisWebUI.test_storage_status_degrades_and_recovers_without_losing_counters) ... ok
+test_trusted_serve_logins_use_separate_throttle_and_inflight_keys (tests.test_webui.TestLapisWebUI.test_trusted_serve_logins_use_separate_throttle_and_inflight_keys) ... ok
+test_unauth_login_page_and_csp3_headers (tests.test_webui.TestLapisWebUI.test_unauth_login_page_and_csp3_headers) ... ok
+test_confirmed_standby_remains_distinct_from_unavailable (tests.test_webui.TestTelemetryFiles.test_confirmed_standby_remains_distinct_from_unavailable) ... ok
+test_probe_freshness_boundary_future_clock_and_recovery (tests.test_webui.TestTelemetryFiles.test_probe_freshness_boundary_future_clock_and_recovery) ... ok
+test_probe_reader_caps_bytes_read_after_open (tests.test_webui.TestTelemetryFiles.test_probe_reader_caps_bytes_read_after_open) ... ok
+test_telemetry_readers_skip_out_of_range_numbers (tests.test_webui.TestTelemetryFiles.test_telemetry_readers_skip_out_of_range_numbers) ... ok
+test_telemetry_symlinks_require_explicit_configuration (tests.test_webui.TestTelemetryFiles.test_telemetry_symlinks_require_explicit_configuration) ... ok
+test_unavailable_control_does_not_claim_daemon_or_xdp_stopped (tests.test_webui.TestTelemetryFiles.test_unavailable_control_does_not_claim_daemon_or_xdp_stopped) ... ok
+
+----------------------------------------------------------------------
+Ran 44 tests in 3.466s
+
+OK
+python3 -m unittest -v tests/test_history_epochs.py
+test_changed_boot_id_resets_even_when_uptime_increased (tests.test_history_epochs.HistoryEpochTests.test_changed_boot_id_resets_even_when_uptime_increased) ... ok
+test_first_boot_id_discards_unidentifiable_legacy_samples (tests.test_history_epochs.HistoryEpochTests.test_first_boot_id_discards_unidentifiable_legacy_samples) ... ok
+test_legacy_start_does_not_invent_a_new_boot_id (tests.test_history_epochs.HistoryEpochTests.test_legacy_start_does_not_invent_a_new_boot_id) ... ok
+test_malformed_boot_id_is_not_identity_and_keeps_clock_fallback (tests.test_history_epochs.HistoryEpochTests.test_malformed_boot_id_is_not_identity_and_keeps_clock_fallback) ... ok
+test_malformed_lower_timestamp_does_not_discard_history (tests.test_history_epochs.HistoryEpochTests.test_malformed_lower_timestamp_does_not_discard_history) ... ok
+test_reboot_discards_old_clock_domain_and_old_incidents (tests.test_history_epochs.HistoryEpochTests.test_reboot_discards_old_clock_domain_and_old_incidents) ... ok
+test_reboot_start_without_samples_does_not_relabel_old_data (tests.test_history_epochs.HistoryEpochTests.test_reboot_start_without_samples_does_not_relabel_old_data) ... ok
+test_same_boot_id_preserves_history_and_shutdown_delta (tests.test_history_epochs.HistoryEpochTests.test_same_boot_id_preserves_history_and_shutdown_delta) ... ok
+test_same_boot_restart_preserves_history_and_marks_gap (tests.test_history_epochs.HistoryEpochTests.test_same_boot_restart_preserves_history_and_marks_gap) ... ok
+test_shutdown_epoch_zero_is_a_delta_not_a_reboot (tests.test_history_epochs.HistoryEpochTests.test_shutdown_epoch_zero_is_a_delta_not_a_reboot) ... ok
+test_tail_rotation_without_start_marker_and_bounded_downsampling (tests.test_history_epochs.HistoryEpochTests.test_tail_rotation_without_start_marker_and_bounded_downsampling) ... ok
+test_valid_clock_reset_without_start_marker (tests.test_history_epochs.HistoryEpochTests.test_valid_clock_reset_without_start_marker) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.026s
+
+OK
+python3 -m unittest -v tests/test_local_launcher.py
+make: Nothing to be done for 'webui-check'.
+test_local_service_uses_own_recoverable_pin_namespace (tests.test_local_launcher.LocalLauncherTests.test_local_service_uses_own_recoverable_pin_namespace) ... ok
+test_override_is_one_literal_argument (tests.test_local_launcher.LocalLauncherTests.test_override_is_one_literal_argument) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.075s
+
+OK
+LAPIS_TEST_OUT=/tmp/lapis-v3-campaign-check python3 -m unittest -v tests/test_storage_paths.py
+test_append_mode_cannot_mix_log_and_policy (tests.test_storage_paths.StoragePathStartupTests.test_append_mode_cannot_mix_log_and_policy) ... ok
+test_exact_collisions (tests.test_storage_paths.StoragePathStartupTests.test_exact_collisions) ... ok
+test_generated_config_namespaces (tests.test_storage_paths.StoragePathStartupTests.test_generated_config_namespaces) ... ok
+test_history_symlink_and_pin_directory (tests.test_storage_paths.StoragePathStartupTests.test_history_symlink_and_pin_directory) ... ok
+test_inode_aliases_and_parent_aliases (tests.test_storage_paths.StoragePathStartupTests.test_inode_aliases_and_parent_aliases) ... ok
+test_log_and_archive_collisions (tests.test_storage_paths.StoragePathStartupTests.test_log_and_archive_collisions) ... ok
+test_object_and_lock_collisions (tests.test_storage_paths.StoragePathStartupTests.test_object_and_lock_collisions) ... ok
+test_object_cannot_be_a_rotation_destination (tests.test_storage_paths.StoragePathStartupTests.test_object_cannot_be_a_rotation_destination) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.124s
+
+OK
+/tmp/lapis-v3-campaign-check/storage_paths_test
+storage_paths_test: PASS (aliases, namespace boundaries, absent parents, no mutation)
+/tmp/lapis-v3-campaign-check/prim_test
+contention conforming total=10 (expected 10)
+prim_test OK
+python3 tests/test_prim.py
+.Config integrity: 111 truncated records rejected
+Control plane host regression passed
+...ok
+test_generated_pcap_verifies_and_loss_is_detected (test_node_programs.Node1.test_generated_pcap_verifies_and_loss_is_detected) ... ......
+----------------------------------------------------------------------
+Ran 10 tests in 1.977s
+
+OK
+/tmp/lapis-v3-campaign-check/security_host
+security_host: 78928 checks passed (helper emulation; NOT BPF verifier validation)
+/tmp/lapis-v3-campaign-check/async_log_test
+async_log_test: PASS (bounded queues, FIFO, audit isolation and reserve, overflow, disk loss, reopen and shutdown deadline)
+ok
+test_phase_symmetry_and_flash_benign_rates (test_node_programs.Node1.test_phase_symmetry_and_flash_benign_rates) ... ok
+test_refuses_bad_jobs_and_sources (test_node_programs.Node1.test_refuses_bad_jobs_and_sources) ... ok
+test_send_error_counts_and_short_send (test_node_programs.Node1.test_send_error_counts_and_short_send) ... ok
+test_virtual_clock_sends_on_grid (test_node_programs.Node1.test_virtual_clock_sends_on_grid) ... ok
+test_clock_offset (test_node_programs.Node2.test_clock_offset) ... ok
+test_compare_and_verify_guards (test_node_programs.Node2.test_compare_and_verify_guards) ... ok
+test_record_rules (test_node_programs.Node2.test_record_rules) ... ok
+test_xdp_attached_detection (test_node_programs.Node2.test_xdp_attached_detection) ... ok
+test_dns_matches_probe_expectation (test_node_programs.Node3.test_dns_matches_probe_expectation) ... ok
+test_live_services_and_counters (test_node_programs.Node3.test_live_services_and_counters) ... ok
+test_abi8_numeric_health_and_scope (test_reflector_and_evidence_lifecycle.EvidenceTests.test_abi8_numeric_health_and_scope) ... ok
+test_bad_counter_type_returns_invalid_not_keyerror (test_reflector_and_evidence_lifecycle.EvidenceTests.test_bad_counter_type_returns_invalid_not_keyerror) ... ok
+test_capture_waits_for_ready_and_reaps_timeout (test_reflector_and_evidence_lifecycle.EvidenceTests.test_capture_waits_for_ready_and_reaps_timeout) ... ok
+test_concatenated_runs_rejected (test_reflector_and_evidence_lifecycle.EvidenceTests.test_concatenated_runs_rejected) ... ok
+test_counter_delta_does_not_claim_workload_identity (test_reflector_and_evidence_lifecycle.EvidenceTests.test_counter_delta_does_not_claim_workload_identity) ... ok
+test_snaplen_truncation_rejected (test_reflector_and_evidence_lifecycle.EvidenceTests.test_snaplen_truncation_rejected) ... ok
+test_source_overlap_rejected (test_reflector_and_evidence_lifecycle.EvidenceTests.test_source_overlap_rejected) ... ok
+test_truncated_tcp_icmp_rejected (test_reflector_and_evidence_lifecycle.EvidenceTests.test_truncated_tcp_icmp_rejected) ... ok
+test_crash_gap_refuses_unowned_namespace (test_reflector_and_evidence_lifecycle.LifecycleTests.test_crash_gap_refuses_unowned_namespace) ... ok
+test_every_setup_command_failure_rolls_back (test_reflector_and_evidence_lifecycle.LifecycleTests.test_every_setup_command_failure_rolls_back) ... ok
+test_foreign_rule_and_route_are_preserved (test_reflector_and_evidence_lifecycle.LifecycleTests.test_foreign_rule_and_route_are_preserved) ... ok
+test_forwarding_disabled_has_no_side_effects (test_reflector_and_evidence_lifecycle.LifecycleTests.test_forwarding_disabled_has_no_side_effects) ... ok
+test_legacy_state_never_mutates (test_reflector_and_evidence_lifecycle.LifecycleTests.test_legacy_state_never_mutates) ... ok
+test_lock_serializes_setup_and_remove (test_reflector_and_evidence_lifecycle.LifecycleTests.test_lock_serializes_setup_and_remove) ... ok
+test_namespace_replacement_is_not_deleted (test_reflector_and_evidence_lifecycle.LifecycleTests.test_namespace_replacement_is_not_deleted) ... ok
+test_rule_applied_then_error_is_removed (test_reflector_and_evidence_lifecycle.LifecycleTests.test_rule_applied_then_error_is_removed) ... ok
+test_stale_boot_never_mutates (test_reflector_and_evidence_lifecycle.LifecycleTests.test_stale_boot_never_mutates) ... ok
+test_stop_failure_retains_journal_and_namespaces (test_reflector_and_evidence_lifecycle.LifecycleTests.test_stop_failure_retains_journal_and_namespaces) ... ok
+test_success_and_repeated_cleanup (test_reflector_and_evidence_lifecycle.LifecycleTests.test_success_and_repeated_cleanup) ... ok
+test_p99_reports_the_99th_successful_observation (test_release_gates.ProbeReportTests.test_p99_reports_the_99th_successful_observation) ... ok
+test_capacity_requires_sampling_and_reserved_admission (test_release_gates.ReleaseEvidenceTests.test_capacity_requires_sampling_and_reserved_admission) ... ok
+test_capacity_uses_each_interval_and_each_service (test_release_gates.ReleaseEvidenceTests.test_capacity_uses_each_interval_and_each_service) ... ok
+test_complete_artifacts_for_profile_d (test_release_gates.ReleaseEvidenceTests.test_complete_artifacts_for_profile_d) ... ok
+test_flash_rejects_repackaged_and_overlapping_captures (test_release_gates.ReleaseEvidenceTests.test_flash_rejects_repackaged_and_overlapping_captures) ... ok
+test_missing_and_mismatched_evidence (test_release_gates.ReleaseEvidenceTests.test_missing_and_mismatched_evidence) ... ok
+test_release_requires_600_seconds_and_inline_native_evidence (test_release_gates.ReleaseEvidenceTests.test_release_requires_600_seconds_and_inline_native_evidence) ... ok
+test_sample_units_and_ci (test_release_gates.ReleaseEvidenceTests.test_sample_units_and_ci) ... ok
+test_soak_rejects_same_duration_outside_sustain_and_aligns_clocks (test_release_gates.ReleaseEvidenceTests.test_soak_rejects_same_duration_outside_sustain_and_aligns_clocks) ... ok
+test_soak_rejects_sparse_probe_timestamps (test_release_gates.ReleaseEvidenceTests.test_soak_rejects_sparse_probe_timestamps) ... ok
+test_freezes_on_missing_class_stale_gen_and_loss (test_release_gates.ShadowProfileTests.test_freezes_on_missing_class_stale_gen_and_loss) ... ok
+test_recovered_log_losses_freeze_recommendations (test_release_gates.ShadowProfileTests.test_recovered_log_losses_freeze_recommendations) ... ok
+test_uses_pre_s4_rate_and_bounds (test_release_gates.ShadowProfileTests.test_uses_pre_s4_rate_and_bounds) ... ok
+test_all_41_arms_identical_to_a9843dd (test_supplemental_determinism.SupplementalDeterminismTest.test_all_41_arms_identical_to_a9843dd) ... ok
+test_baseline_36_arms_identical_to_5c36d70 (test_supplemental_determinism.SupplementalDeterminismTest.test_baseline_36_arms_identical_to_5c36d70) ... ok
+test_benign_cohorts_span_prefixes (test_supplemental_determinism.SupplementalDeterminismTest.test_benign_cohorts_span_prefixes) ... ok
+test_benign_imperfect_warmup_never_misses (test_supplemental_determinism.SupplementalDeterminismTest.test_benign_imperfect_warmup_never_misses) ... ok
+test_challenge_arms_valid_and_ramped (test_supplemental_determinism.SupplementalDeterminismTest.test_challenge_arms_valid_and_ramped) ... ok
+test_schedule_and_cv_arms (test_supplemental_determinism.SupplementalDeterminismTest.test_schedule_and_cv_arms) ... ok
+test_supplemental_arms_valid_and_isolated (test_supplemental_determinism.SupplementalDeterminismTest.test_supplemental_arms_valid_and_isolated) ... ok
+test_defaults_reach_children_without_mutating_caller (test_validation.ValidationTests.test_defaults_reach_children_without_mutating_caller) ... ok
+test_icmp_and_arp_inflight_limit_scales_with_rate (test_validation.ValidationTests.test_icmp_and_arp_inflight_limit_scales_with_rate) ... ok
+test_invalid_values_never_spawn (test_validation.ValidationTests.test_invalid_values_never_spawn) ... ok
+
+----------------------------------------------------------------------
+Ran 105 tests in 46.837s
+
+OK
+{
+  "abi": 7,
+  "native_xdp": true,
+  "enforce": false,
+  "verdict_conserved": true,
+  "no_unexpected_redirect": true,
+  "health_ok": true,
+  "start_valid": true,
+  "abi_events_valid": true,
+  "unknown_events": [],
+  "stop_valid": true,
+  "event_order_valid": true,
+  "evidence_valid": true,
+  "counter_scope": "attachment_all_ingress",
+  "workload_attribution_proven": false,
+  "total_window_records": 5,
+  "valid_window_records": 5,
+  "invalid_window_records": 0,
+  "verdict_totals": {
+    "rx": 10,
+    "pass": 10,
+    "drop": 0,
+    "tx": 0,
+    "aborted": 0,
+    "redirect": 0,
+    "challenge_tx": 0,
+    "challenge_ok": 0
+  },
+  "class_totals": {
+    "arp": {
+      "valid_windows": 1,
+      "off_pkts": 10,
+      "off_unver": 2,
+      "would_drop": 0,
+      "max_mode": 0,
+      "attack_windows": 0,
+      "suspect_windows": 0
+    },
+    "icmp": {
+      "valid_windows": 1,
+      "off_pkts": 10,
+      "off_unver": 2,
+      "would_drop": 0,
+      "max_mode": 0,
+      "attack_windows": 0,
+      "suspect_windows": 0
+    },
+    "tcp": {
+      "valid_windows": 1,
+      "off_pkts": 10,
+      "off_unver": 2,
+      "would_drop": 0,
+      "max_mode": 0,
+      "attack_windows": 0,
+      "suspect_windows": 0
+    },
+    "udp": {
+      "valid_windows": 1,
+      "off_pkts": 10,
+      "off_unver": 2,
+      "would_drop": 0,
+      "max_mode": 0,
+      "attack_windows": 0,
+      "suspect_windows": 0
+    },
+    "dns": {
+      "valid_windows": 1,
+      "off_pkts": 10,
+      "off_unver": 2,
+      "would_drop": 0,
+      "max_mode": 0,
+      "attack_windows": 0,
+      "suspect_windows": 0
+    }
+  },
+  "mode_transitions": 0,
+  "block_events": 0
+}
+{
+  "abi": 7,
+  "native_xdp": true,
+  "enforce": false,
+  "verdict_conserved": false,
+  "no_unexpected_redirect": true,
+  "health_ok": false,
+  "start_valid": true,
+  "abi_events_valid": true,
+  "unknown_events": [],
+  "stop_valid": false,
+  "event_order_valid": false,
+  "evidence_valid": false,
+  "counter_scope": "attachment_all_ingress",
+  "workload_attribution_proven": false,
+  "total_window_records": 0,
+  "valid_window_records": 0,
+  "invalid_window_records": 0,
+  "verdict_totals": {
+    "rx": 0,
+    "pass": 0,
+    "drop": 0,
+    "tx": 0,
+    "aborted": 0,
+    "redirect": 0,
+    "challenge_tx": 0,
+    "challenge_ok": 0
+  },
+  "class_totals": {
+    "arp": {
+      "valid_windows": 0,
+      "off_pkts": 0,
+      "off_unver": 0,
+      "would_drop": 0,
+      "max_mode": 0,
+      "attack_windows": 0,
+      "suspect_windows": 0
+    },
+    "icmp": {
+      "valid_windows": 0,
+      "off_pkts": 0,
+      "off_unver": 0,
+      "would_drop": 0,
+      "max_mode": 0,
+      "attack_windows": 0,
+      "suspect_windows": 0
+    },
+    "tcp": {
+      "valid_windows": 0,
+      "off_pkts": 0,
+      "off_unver": 0,
+      "would_drop": 0,
+      "max_mode": 0,
+      "attack_windows": 0,
+      "suspect_windows": 0
+    },
+    "udp": {
+      "valid_windows": 0,
+      "off_pkts": 0,
+      "off_unver": 0,
+      "would_drop": 0,
+      "max_mode": 0,
+      "attack_windows": 0,
+      "suspect_windows": 0
+    },
+    "dns": {
+      "valid_windows": 0,
+      "off_pkts": 0,
+      "off_unver": 0,
+      "would_drop": 0,
+      "max_mode": 0,
+      "attack_windows": 0,
+      "suspect_windows": 0
+    }
+  },
+  "mode_transitions": 0,
+  "block_events": 0
+}
+{"id": "t-j1", "run_id": "t-j1-r1", "status": "FAIL", "arrival_proof": "PASS", "compare": "PASS", "lapis_log_valid": true}
+DRY: scp -q -o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto -o ControlPath=/tmp/lapis-ssh-%C -o ControlPersist=60 -- n3:/run/node3.json /tmp/tmpmu1i5cjb/run/calibrate-node3-before.json
+DRY: /usr/bin/python3 /home/fxz/lapis/testbed/node2/node2_recorder.py record --run-dir /tmp/tmpmu1i5cjb/run/calibrate --ingress ens18 --egress ens20 --profile syn --seconds 14 --phase calibrate --include-benign
+DRY: ssh -o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto -o ControlPath=/tmp/lapis-ssh-%C -o ControlPersist=60 -- n1 'python3 /opt/node1/node1_gen.py benign --job /tmp/job.json --out /tmp/job.json.calibrate.benign.json --isolated-confirmed'
+DRY: ssh -o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto -o ControlPath=/tmp/lapis-ssh-%C -o ControlPersist=60 -- n3 'python3 /opt/node1/reflector.py probe --seconds 10 --rate 10 --seed 1001'
+DRY: ssh -o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto -o ControlPath=/tmp/lapis-ssh-%C -o ControlPersist=60 -- n1 'python3 /opt/node1/node1_gen.py run --job /tmp/job.json --out /tmp/job.json.calibrate.out.json --isolated-confirmed --iface ens18 --dst-mac bc:24:11:62:80:25'
+DRY: scp -q -o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto -o ControlPath=/tmp/lapis-ssh-%C -o ControlPersist=60 -- n1:/tmp/job.json.calibrate.out.json /tmp/tmpmu1i5cjb/run/calibrate-client.json
+DRY: scp -q -o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto -o ControlPath=/tmp/lapis-ssh-%C -o ControlPersist=60 -- n1:/tmp/job.json.calibrate.benign.json /tmp/tmpmu1i5cjb/run/calibrate-benign.json
+DRY: scp -q -o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto -o ControlPath=/tmp/lapis-ssh-%C -o ControlPersist=60 -- n3:/run/node3.json /tmp/tmpmu1i5cjb/run/calibrate-node3-after.json
+{"planned": 39540, "captured": 39540, "in_time": 39540, "off_schedule": 0, "status": "PASS"}

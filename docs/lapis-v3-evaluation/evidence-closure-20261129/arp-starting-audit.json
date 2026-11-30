@@ -1,0 +1,51 @@
+[
+  {
+    "campaign": "benign-bpf-clock",
+    "split": "train",
+    "pcap_sha256": [
+      "c52471651f0cc42c75b263417816c114a89abec874cb087c7740db1fe9aff93e",
+      "f0c9a66e024ae2689a41a9af970258b8695bbcb95668f24eaa8ddd6bd325f704"
+    ],
+    "benign": {
+      "windows": 33,
+      "max_packets": 1,
+      "no_traffic": 32,
+      "eligible": 1
+    },
+    "positive": {},
+    "unlabeled": {}
+  },
+  {
+    "campaign": "benign-effective-service",
+    "split": "train",
+    "pcap_sha256": [
+      "ce6343adcd120ad495ddfd2903573d93b675bae43215a2f5e744566fa1400d33",
+      "508860363c1a9aecc4766658b45259dad4461a2e4b0f1164752eb8fb02f5f2b2"
+    ],
+    "benign": {
+      "windows": 32,
+      "max_packets": 2,
+      "no_traffic": 31,
+      "unknown_evidence": 1
+    },
+    "positive": {},
+    "unlabeled": {}
+  },
+  {
+    "campaign": "benign-clock-paired",
+    "split": "train",
+    "pcap_sha256": [
+      "252d877e12af218034775193196eb45738951fc4051425fecffda1c191d6f129",
+      "b482d011e3dbb48623bebf1603d008441c9633c766ebd4328f11731c505d8e08"
+    ],
+    "benign": {
+      "windows": 32,
+      "max_packets": 1,
+      "history": 1,
+      "eligible": 1,
+      "no_traffic": 30
+    },
+    "positive": {},
+    "unlabeled": {}
+  }
+]

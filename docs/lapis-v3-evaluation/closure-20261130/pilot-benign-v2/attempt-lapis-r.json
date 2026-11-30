@@ -1,0 +1,103 @@
+{
+  "plan_sha256": "1d67ea3da3ae56ebc1b2ebe6a305ea49d19a2c94729d8096a16d213c25cd233d",
+  "slot": 1,
+  "seed": 101,
+  "arm": "lapis-r",
+  "frozen_sha256": {
+    "source": "2ea5b3fa787f78d01e889323d807f02504970654213ff9cf470ab5a6ef42ba9b",
+    "collector": "324ae6dbe750c5b1b0ac9818ddd2a4f71d382fd5967acd9858e1f1eb5ba28a3e",
+    "generator": "6965081a9025a9b9f23338dd8007e4804240e20602c25f525a07473a24f6767c",
+    "service_config": "6384a7ace74ac0b2cfdcc1740e3ec98b710bc1be35b216aa9b81e596c04b898f",
+    "arrival_profile": "f4c7d013825faece84188b023dcc964d123a15aa4a22aae44f29948a0ddbf113",
+    "capture_pass_object": "4442096ad1946b264b99b31f913e33ce59c85527b2ba7c39559d20caa2161278"
+  },
+  "arm_sha256": {
+    "effective_config": "6a54f226952d8cd123b4509c551a23b16507abc568ca6532de4fd84093a09283",
+    "bpf_object": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc",
+    "daemon": "5b8254d299f250dea6fce483cef70c1e139b9db09b8443243d24568bba659269"
+  },
+  "warmup_start_ns": 9980001004278,
+  "sustain_start_ns": 9985004847777,
+  "sustain_end_ns": 10005008886533,
+  "recovery_end_ns": 10010012747973,
+  "evidence": {
+    "samples": {
+      "path": "lapis-r/samples.jsonl",
+      "sha256": "edce3ed49a5fb1cc1e3e5957af78795220087108795ba361822a0abe99f27170"
+    },
+    "clock": {
+      "path": "lapis-r/clock.json",
+      "sha256": "2c3a5b8123dfd007d8f8bdef7bf9ffde1ed92458bc1705831d32e75141d8d205"
+    },
+    "transactions": {
+      "path": "lapis-r/transactions.jsonl",
+      "sha256": "68826158be0cb1699674c5fbc50cfafcd39e194893a96a79beb6cf5dee03441f"
+    },
+    "events": {
+      "path": "lapis-r/events.jsonl",
+      "sha256": "2af826317f52e3e640e8f93de9fc9b99e14ab9a00584e3426af5826919d3217e"
+    }
+  },
+  "capture": {
+    "directory": "lapis-r",
+    "sha256": {
+      "collection.json": "df4c027a46f4bebbe489cbfc33e5c35bb983d564b6958d7c8cdb7ab78a767e33",
+      "commands.jsonl": "3312b4c8a565d3c8baf316134e90d83b820cb2f24d62675f570f31f934d3e1c9",
+      "links-active.json": "ae29c3e10718dbfb7e727dcd759e3698c100fc841ff8f1731e06423c80f5d912",
+      "links-end-active.json": "ae29c3e10718dbfb7e727dcd759e3698c100fc841ff8f1731e06423c80f5d912",
+      "ingress.log": "7322700231299c7a571dd8e9b05cc8a61abcf36a52e771c422d979fa044d8ede",
+      "reverse.log": "f6babb1afd4ccb9219d2d189a9f31a02e7c57d9ca59e7ea2f1e78a4293c6a1b7",
+      "forwarded.log": "13fa48bff2d0c37ae0213d4be0a30382be13e1cce678eec3ef4e140ac8111f43",
+      "ingress.pcap": "0f5e2a3cc12f67c95120803fa2afb3a9fef7a165a5b73ce9516739267441e9f3",
+      "reverse.pcap": "34fbb9a6d59a689b0e0a94de57bf4cac6c65aac7e222c3121fc0b876fe9b3c03",
+      "forwarded.pcap": "c5549f7eab46d1398f10fdac1486654e568abe9a9ebb68d31cf4f7d2ec7c7111",
+      "node2-counters.jsonl": "b43b0d344b97444890f3e0f1a42374822855da799b93a03266b39167e86cc820",
+      "node3-cpu.jsonl": "f54f707be7a4cc7784784afcdafd6a5a1f2aa19d88604efaf917db35f22aff13",
+      "transactions-node1.jsonl": "0fdfd327c59580a459d946207041ac5803c810100c935823ddc0d815c6504635",
+      "node2-addresses-before.json": "51ba5078b495f898cc27dc084de87dd25a9f0c2d43f7bb7847d339a82110537f",
+      "node2-addresses-after.json": "51ba5078b495f898cc27dc084de87dd25a9f0c2d43f7bb7847d339a82110537f"
+    }
+  },
+  "effective": {
+    "before": {
+      "service_config": {
+        "path": "lapis-r/effective/before/service_config.json",
+        "sha256": "6384a7ace74ac0b2cfdcc1740e3ec98b710bc1be35b216aa9b81e596c04b898f"
+      },
+      "arm": {
+        "effective_config": {
+          "path": "lapis-r/effective/before/effective_config.json",
+          "sha256": "6a54f226952d8cd123b4509c551a23b16507abc568ca6532de4fd84093a09283"
+        },
+        "bpf_object": {
+          "path": "../../../../../../../tmp/lapis-v3-abi12/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "../../../../../../../tmp/lapis-v3-abi12/lapis_run",
+          "sha256": "5b8254d299f250dea6fce483cef70c1e139b9db09b8443243d24568bba659269"
+        }
+      }
+    },
+    "after": {
+      "service_config": {
+        "path": "lapis-r/effective/after/service_config.json",
+        "sha256": "6384a7ace74ac0b2cfdcc1740e3ec98b710bc1be35b216aa9b81e596c04b898f"
+      },
+      "arm": {
+        "effective_config": {
+          "path": "lapis-r/effective/after/effective_config.json",
+          "sha256": "6a54f226952d8cd123b4509c551a23b16507abc568ca6532de4fd84093a09283"
+        },
+        "bpf_object": {
+          "path": "../../../../../../../tmp/lapis-v3-abi12/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "../../../../../../../tmp/lapis-v3-abi12/lapis_run",
+          "sha256": "5b8254d299f250dea6fce483cef70c1e139b9db09b8443243d24568bba659269"
+        }
+      }
+    }
+  }
+}

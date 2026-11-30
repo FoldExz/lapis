@@ -52,7 +52,64 @@ MAP(pcb,   BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct pc_bank, 2);
 MAP(hll,   BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct hll_reg, 2 * C_N);
 MAP(ss,    BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct ss_bank, 2);
 #if LAPIS_ABI == 12
-MAP(rev_pcb, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct v3_rev_bank, 2);
+struct v3_capture_source { __u64 id, packets, nonverified; };
+struct v3_sources {
+	struct v3_capture_source entries[V3_CAPTURE_SRC_SLOTS];
+};
+struct v3_capture_bucket {
+	__u64 generation, start_ns;
+	__u32 epoch, mixed, source_loss, pad;
+	struct v3_capture_counts counts;
+	struct v3_sources sources;
+};
+struct v3_capture_pins { __u32 active[2]; };
+struct v3_source_history {
+	__u64 generation, end_ns, nonest_pps;
+	__u32 epoch, valid;
+	struct v3_sources sources;
+};
+struct v3_capture_timer {
+	__u64 loss, generation, capture_drops, previous_capture_drops;
+	__u32 started, loss_changed, epoch, pad;
+	struct v3_capture_event merged;
+	struct v3_shadow_params shadow_params;
+	struct v3_sources sources;
+	struct v3_source_history history[C_N];
+};
+MAP(v3_ingress, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct v3_capture_bucket, 2 * C_N);
+MAP(v3_reverse, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct v3_capture_bucket, 2 * C_N);
+MAP(v3_pins, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct v3_capture_pins, 2);
+MAP(v3_loss, BPF_MAP_TYPE_ARRAY, __u32, __u64, 1);
+MAP(v3_timer, BPF_MAP_TYPE_ARRAY, __u32, struct v3_capture_timer, 1);
+struct v3_dns_key {
+	__u64 generation;
+	struct dnsq_key dns;
+	__u32 pad;
+};
+MAP(v3_dns, BPF_MAP_TYPE_LRU_HASH, struct v3_dns_key, __u64, 16384);
+struct v3_tcp_key {
+	__u64 generation;
+	__u32 client, server, client_next, server_next;
+	__u16 client_port, server_port;
+	__u32 pad;
+};
+struct v3_echo_key {
+	__u64 generation;
+	__u32 client, server;
+	__u16 id, seq;
+	__u32 pad;
+};
+MAP(v3_tcp_ctx, BPF_MAP_TYPE_LRU_HASH, struct v3_tcp_key, __u64, 16384);
+MAP(v3_echo_ctx, BPF_MAP_TYPE_LRU_HASH, struct v3_echo_key, __u64, 4096);
+struct v3_udp_echo_key {
+	__u64 generation;
+	__u32 client, server;
+	__u16 client_port, server_port, len, pad;
+	__u8 payload[V3_UDP_ECHO_MAX];
+};
+MAP(v3_udp_echo_ctx, BPF_MAP_TYPE_LRU_HASH, struct v3_udp_echo_key, __u64, 1024);
+MAP(v3_udp_echo_key, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct v3_udp_echo_key, 1);
+struct { __uint(type, BPF_MAP_TYPE_RINGBUF); __uint(max_entries, 1 << 17); } v3_events SEC(".maps");
 #endif
 MAP(why_cnt, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct why_s, 1);
 /* One slot per XDP action (0 aborted, 1 drop, 2 pass, 3 tx, 4 redirect), counted at the single exit of lapis_in. */
@@ -173,6 +230,9 @@ struct events_map { __uint(type, BPF_MAP_TYPE_RINGBUF); __uint(max_entries, 1 <<
 MAP(test_now, BPF_MAP_TYPE_ARRAY, __u32, __u64, 1);
 MAP(test_if,  BPF_MAP_TYPE_ARRAY, __u32, __u32, 1);
 MAP(test_io,  BPF_MAP_TYPE_ARRAY, __u32, struct test_io, 1);
+#if LAPIS_ABI == 12
+MAP(test_v3_io, BPF_MAP_TYPE_ARRAY, __u32, struct v3_score_fixture, 1);
+#endif
 static __always_inline __u64 L_NOW(void)
 { __u32 z = 0; __u64 *v = bpf_map_lookup_elem(&test_now, &z); return v ? *v : 0; }
 #define L_BOOT() L_NOW()

@@ -1,0 +1,39 @@
+{
+  "start": {
+    "abi": 12,
+    "t": 40367.454,
+    "ev": "start",
+    "boot_id": "95534afc-1260-4f08-a727-9611b5340a17",
+    "out": "ens18",
+    "in": "ens20",
+    "enforce": 1,
+    "cpus": 2,
+    "counter_scope": "attachment_all_ingress",
+    "xdp": [
+      "native",
+      "native"
+    ],
+    "v3_observe": false,
+    "v3_shadow": false,
+    "configured_generation": 1795978044359356,
+    "configured_models": [
+      1,
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  "windows": 75,
+  "valid": {
+    "1": 75
+  },
+  "selectors": {
+    "0": 75
+  },
+  "format": {
+    "5": 75
+  },
+  "nonzero_format5_scores": 0,
+  "validation_error": "E13 format 5 telemetry contains no shadow predictions"
+}

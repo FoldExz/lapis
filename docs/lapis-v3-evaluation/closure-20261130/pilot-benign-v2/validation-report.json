@@ -1,0 +1,3063 @@
+{
+  "plan_sha256": "1d67ea3da3ae56ebc1b2ebe6a305ea49d19a2c94729d8096a16d213c25cd233d",
+  "order": [
+    [
+      101,
+      "none"
+    ],
+    [
+      101,
+      "lapis-r"
+    ]
+  ],
+  "attempts": [
+    {
+      "path": "docs/lapis-v3-evaluation/closure-20261130/pilot-benign-v2/attempt-none.json",
+      "slot": 0,
+      "seed": 101,
+      "arm": "none",
+      "status": "valid",
+      "offered_per_s": {
+        "offered_arp_packets": 5.148971063605858,
+        "offered_arp_bytes": 306.2388032587329,
+        "offered_icmp_packets": 0.9998002065254094,
+        "offered_icmp_bytes": 97.98042023949012,
+        "offered_tcp_packets": 6.3487313114363495,
+        "offered_tcp_bytes": 505.9988845225097,
+        "offered_udp_packets": 0.9998002065254094,
+        "offered_udp_bytes": 57.98841197847374,
+        "offered_dns_packets": 0.9998002065254094,
+        "offered_dns_bytes": 69.98601445677866
+      },
+      "offered_error_per_s": {
+        "offered_arp_packets": 0.0,
+        "offered_arp_bytes": 0.0,
+        "offered_icmp_packets": 0.0,
+        "offered_icmp_bytes": 0.0,
+        "offered_tcp_packets": 0.0,
+        "offered_tcp_bytes": 0.0,
+        "offered_udp_packets": 0.0,
+        "offered_udp_bytes": 0.0,
+        "offered_dns_packets": 0.0,
+        "offered_dns_bytes": 0.0
+      },
+      "chronology": [
+        1796040585958140448,
+        1796040615969865244
+      ],
+      "metrics": {
+        "forwarded_packets": 187,
+        "forwarded_bytes": 14642,
+        "nic_rx_drops": 0,
+        "softnet_drops": 0,
+        "softnet_squeezes": 0,
+        "n2_cpu_pct": 5.917071410100506,
+        "n2_softirq_pct": 0.3274113864382433,
+        "n3_cpu_pct": 0.7280812459189023,
+        "forwarded_packets_s": 9.348131931012578,
+        "forwarded_bytes_s": 731.9537311972522,
+        "udp.success": 20,
+        "udp.success_rate": 1.0,
+        "udp.goodput_bytes_s": 15.99680330440655,
+        "udp.p95_ms": 2.852211,
+        "udp.p99_ms": 2.895769,
+        "udp.recovery_first_success_s": 0.344718969,
+        "dns.success": 20,
+        "dns.success_rate": 1.0,
+        "dns.goodput_bytes_s": 43.991209087118015,
+        "dns.p95_ms": 2.5303,
+        "dns.p99_ms": 3.080762,
+        "dns.recovery_first_success_s": 0.345754183,
+        "http.success": 20,
+        "http.success_rate": 1.0,
+        "http.goodput_bytes_s": 1023.7954114820192,
+        "http.p95_ms": 3.970113,
+        "http.p99_ms": 5.679125,
+        "http.recovery_first_success_s": 0.345566555,
+        "icmp.success": 20,
+        "icmp.success_rate": 1.0,
+        "icmp.goodput_bytes_s": 55.98881156542292,
+        "icmp.p95_ms": 5.864414,
+        "icmp.p99_ms": 6.912331,
+        "icmp.recovery_first_success_s": 0.348015976,
+        "arp.success": 100,
+        "arp.success_rate": 1.0,
+        "arp.goodput_bytes_s": 0.0,
+        "arp.p95_ms": 16.535052,
+        "arp.p99_ms": 19.369855,
+        "arp.recovery_first_success_s": 0.154445722
+      },
+      "samples": {
+        "warmup": {
+          "offered_arp_packets": 24,
+          "offered_arp_bytes": 1440,
+          "offered_icmp_packets": 5,
+          "offered_icmp_bytes": 490,
+          "offered_tcp_packets": 30,
+          "offered_tcp_bytes": 2415,
+          "offered_udp_packets": 5,
+          "offered_udp_bytes": 290,
+          "offered_dns_packets": 5,
+          "offered_dns_bytes": 350,
+          "forwarded_packets": 45,
+          "forwarded_bytes": 3545,
+          "nic_rx_drops": 0,
+          "softnet_drops": 0,
+          "softnet_squeezes": 0,
+          "n2_cpu_pct": 4.52694533562573,
+          "n2_softirq_pct": 0.19980896227588274,
+          "n3_cpu_pct": 0.6963333099905256,
+          "no_arrival_buckets_max_ns": 0
+        },
+        "sustain": {
+          "offered_arp_packets": 103,
+          "offered_arp_bytes": 6126,
+          "offered_icmp_packets": 20,
+          "offered_icmp_bytes": 1960,
+          "offered_tcp_packets": 127,
+          "offered_tcp_bytes": 10122,
+          "offered_udp_packets": 20,
+          "offered_udp_bytes": 1160,
+          "offered_dns_packets": 20,
+          "offered_dns_bytes": 1400,
+          "forwarded_packets": 187,
+          "forwarded_bytes": 14642,
+          "nic_rx_drops": 0,
+          "softnet_drops": 0,
+          "softnet_squeezes": 0,
+          "n2_cpu_pct": 5.917071410100506,
+          "n2_softirq_pct": 0.3274113864382433,
+          "n3_cpu_pct": 0.7280812459189023,
+          "no_arrival_buckets_max_ns": 0
+        },
+        "recovery": {
+          "offered_arp_packets": 26,
+          "offered_arp_bytes": 1560,
+          "offered_icmp_packets": 5,
+          "offered_icmp_bytes": 490,
+          "offered_tcp_packets": 31,
+          "offered_tcp_bytes": 2481,
+          "offered_udp_packets": 5,
+          "offered_udp_bytes": 290,
+          "offered_dns_packets": 5,
+          "offered_dns_bytes": 350,
+          "forwarded_packets": 46,
+          "forwarded_bytes": 3611,
+          "nic_rx_drops": 0,
+          "softnet_drops": 0,
+          "softnet_squeezes": 0,
+          "n2_cpu_pct": 4.726735192735427,
+          "n2_softirq_pct": 0.20088905788095848,
+          "n3_cpu_pct": 0.708364308697051,
+          "no_arrival_buckets_max_ns": 0
+        }
+      },
+      "transactions": {
+        "warmup": {
+          "udp": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000333550,
+            "goodput_bytes_s": 15.987412116024021,
+            "p95_ms": 3.647147,
+            "p99_ms": 3.647147,
+            "first_success_s": 0.354515277
+          },
+          "dns": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000615924,
+            "goodput_bytes_s": 43.965383319066056,
+            "p95_ms": 3.800045,
+            "p99_ms": 3.800045,
+            "first_success_s": 0.354711103
+          },
+          "http": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000304110,
+            "goodput_bytes_s": 1023.1943754255374,
+            "p95_ms": 4.943664,
+            "p99_ms": 4.943664,
+            "first_success_s": 0.35588879
+          },
+          "icmp": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000466227,
+            "goodput_bytes_s": 55.95594240608407,
+            "p95_ms": 6.723103,
+            "p99_ms": 6.723103,
+            "first_success_s": 0.354873339
+          },
+          "arp": {
+            "scheduled": 24,
+            "success": 24,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 350640142,
+            "max_attempted_gap_ns": 350761797,
+            "goodput_bytes_s": 0.0,
+            "p95_ms": 22.120618,
+            "p99_ms": 24.923654,
+            "first_success_s": 0.364436998
+          }
+        },
+        "sustain": {
+          "udp": {
+            "scheduled": 20,
+            "success": 20,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1001386392,
+            "goodput_bytes_s": 15.99680330440655,
+            "p95_ms": 2.852211,
+            "p99_ms": 2.895769,
+            "first_success_s": 0.349932475
+          },
+          "dns": {
+            "scheduled": 20,
+            "success": 20,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1001195804,
+            "goodput_bytes_s": 43.991209087118015,
+            "p95_ms": 2.5303,
+            "p99_ms": 3.080762,
+            "first_success_s": 0.350014265
+          },
+          "http": {
+            "scheduled": 20,
+            "success": 20,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1001360977,
+            "goodput_bytes_s": 1023.7954114820192,
+            "p95_ms": 3.970113,
+            "p99_ms": 5.679125,
+            "first_success_s": 0.350516284
+          },
+          "icmp": {
+            "scheduled": 20,
+            "success": 20,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1001098607,
+            "goodput_bytes_s": 55.98881156542292,
+            "p95_ms": 5.864414,
+            "p99_ms": 6.912331,
+            "first_success_s": 0.352009972
+          },
+          "arp": {
+            "scheduled": 100,
+            "success": 100,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 200000000,
+            "max_attempted_gap_ns": 201671113,
+            "goodput_bytes_s": 0.0,
+            "p95_ms": 16.535052,
+            "p99_ms": 19.369855,
+            "first_success_s": 0.158396052
+          }
+        },
+        "recovery": {
+          "udp": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000997671,
+            "goodput_bytes_s": 15.987876978043847,
+            "p95_ms": 2.341068,
+            "p99_ms": 2.341068,
+            "first_success_s": 0.344718969
+          },
+          "dns": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000366249,
+            "goodput_bytes_s": 43.96666168962058,
+            "p95_ms": 2.467825,
+            "p99_ms": 2.467825,
+            "first_success_s": 0.345754183
+          },
+          "http": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000337453,
+            "goodput_bytes_s": 1023.2241265948062,
+            "p95_ms": 3.635814,
+            "p99_ms": 3.635814,
+            "first_success_s": 0.345566555
+          },
+          "icmp": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000235946,
+            "goodput_bytes_s": 55.957569423153465,
+            "p95_ms": 5.449697,
+            "p99_ms": 5.449697,
+            "first_success_s": 0.348015976
+          },
+          "arp": {
+            "scheduled": 26,
+            "success": 26,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 200000000,
+            "max_attempted_gap_ns": 201135623,
+            "goodput_bytes_s": 0.0,
+            "p95_ms": 15.639768,
+            "p99_ms": 23.078095,
+            "first_success_s": 0.154445722
+          }
+        }
+      },
+      "engine": {
+        "engine": "none",
+        "mode": "baseline",
+        "confirmed": true
+      },
+      "raw_evidence": {
+        "hooks": {
+          "ingress": {
+            "pcap": "ingress.pcap",
+            "sha256": "fbfe723b8fff2cd5332a5772f6eacea0e477eedd53ec97548bdfd199d19a73cd",
+            "kernel_drops": 0,
+            "start_mono_ns": 9929958832215,
+            "end_mono_ns": 9962113713590,
+            "capture_packets": 445,
+            "first_mono_ns": 9930747758899,
+            "last_mono_ns": 9969757673549,
+            "ifname": "ens18",
+            "ifindex": 2,
+            "program_id": 677,
+            "function": "xdp_pass",
+            "hook": "native-xdp-fentry"
+          },
+          "reverse": {
+            "pcap": "reverse.pcap",
+            "sha256": "7cd5b574f08fab07da214c036663458888dbec51aa9e5da84fad9f5afbed5dfc",
+            "kernel_drops": 0,
+            "start_mono_ns": 9929959165801,
+            "end_mono_ns": 9962113713590,
+            "capture_packets": 242,
+            "first_mono_ns": 9932353702139,
+            "last_mono_ns": 9961356628720,
+            "ifname": "ens20",
+            "ifindex": 4,
+            "program_id": 682,
+            "function": "xdp_pass",
+            "hook": "native-xdp-fentry"
+          },
+          "forwarded": {
+            "pcap": "forwarded.pcap",
+            "sha256": "cd8290808fdb27598593e671adf804f094ec3dad027eb71b3d9da0cc9b88e97e",
+            "kernel_drops": 0,
+            "start_mono_ns": 9929959329175,
+            "end_mono_ns": 9962113713590,
+            "capture_packets": 280,
+            "first_mono_ns": 9932353395437,
+            "last_mono_ns": 9961356518609,
+            "ifname": "ens20",
+            "ifindex": 4,
+            "hook": "inside-tx"
+          }
+        },
+        "clocks": {
+          "node1": {
+            "offset_ns": -9122170486,
+            "bound_ns": 5991853,
+            "offset_range_ns": [
+              -9128162338,
+              -9116178633
+            ],
+            "exchanges": 11,
+            "drift_guard_ns": 4000000
+          },
+          "node3": {
+            "offset_ns": 5027934379,
+            "bound_ns": 4664875,
+            "offset_range_ns": [
+              5023269504,
+              5032599254
+            ],
+            "exchanges": 11,
+            "drift_guard_ns": 4000000
+          },
+          "wall": {
+            "offset_ns": 1796030653957206152,
+            "bound_ns": 4000648,
+            "offset_range_ns": [
+              1796030653953205505,
+              1796030653961206800
+            ],
+            "exchanges": 11,
+            "drift_guard_ns": 4000000
+          },
+          "xdp": {
+            "offset_ns": 0,
+            "bound_ns": 100000
+          }
+        },
+        "phase_packet_counts": {
+          "totals": [
+            {
+              "offered_udp_packets": 5,
+              "offered_udp_bytes": 290,
+              "offered_dns_packets": 5,
+              "offered_dns_bytes": 350,
+              "offered_icmp_packets": 5,
+              "offered_icmp_bytes": 490,
+              "offered_tcp_packets": 30,
+              "offered_tcp_bytes": 2415,
+              "offered_arp_packets": 24,
+              "offered_arp_bytes": 1440,
+              "forwarded_packets": 45,
+              "forwarded_bytes": 3545
+            },
+            {
+              "offered_arp_packets": 103,
+              "offered_arp_bytes": 6126,
+              "offered_tcp_packets": 127,
+              "offered_tcp_bytes": 10122,
+              "offered_udp_packets": 20,
+              "offered_udp_bytes": 1160,
+              "offered_dns_packets": 20,
+              "offered_dns_bytes": 1400,
+              "offered_icmp_packets": 20,
+              "offered_icmp_bytes": 1960,
+              "forwarded_packets": 187,
+              "forwarded_bytes": 14642
+            },
+            {
+              "offered_arp_packets": 26,
+              "offered_arp_bytes": 1560,
+              "offered_tcp_packets": 31,
+              "offered_tcp_bytes": 2481,
+              "offered_udp_packets": 5,
+              "offered_udp_bytes": 290,
+              "offered_dns_packets": 5,
+              "offered_dns_bytes": 350,
+              "offered_icmp_packets": 5,
+              "offered_icmp_bytes": 490,
+              "forwarded_packets": 46,
+              "forwarded_bytes": 3611
+            }
+          ],
+          "max_boundary_error": [
+            {},
+            {},
+            {}
+          ],
+          "excluded": {
+            "forwarded_other": 2
+          }
+        },
+        "nic_softnet_deltas": [
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 13,
+                "tx_packets": 12,
+                "rx_bytes": 949,
+                "tx_bytes": 1905,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              151,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 14,
+                "rx_bytes": 1161,
+                "tx_bytes": 2113,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              144,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              128,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              150,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 21,
+                "rx_bytes": 1161,
+                "tx_bytes": 3207,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              166,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 14,
+                "rx_bytes": 1051,
+                "tx_bytes": 1989,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 9,
+                "tx_packets": 10,
+                "rx_bytes": 1779,
+                "tx_bytes": 751,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              466,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              162,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 14,
+                "rx_bytes": 1161,
+                "tx_bytes": 2113,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              180,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 19,
+                "rx_bytes": 1009,
+                "tx_bytes": 2903,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              437,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              153,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 16,
+                "tx_packets": 14,
+                "rx_bytes": 1227,
+                "tx_bytes": 2113,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              182,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              130,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 22,
+                "rx_bytes": 1009,
+                "tx_bytes": 3305,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              161,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 16,
+                "tx_packets": 15,
+                "rx_bytes": 1203,
+                "tx_bytes": 2155,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              131,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 13,
+                "rx_bytes": 1075,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              150,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 13,
+                "rx_bytes": 1075,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              137,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 16,
+                "tx_packets": 20,
+                "rx_bytes": 1227,
+                "tx_bytes": 3069,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              160,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              133,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 13,
+                "rx_bytes": 1075,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              140,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 16,
+                "tx_packets": 15,
+                "rx_bytes": 1203,
+                "tx_bytes": 2155,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              148,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 19,
+                "rx_bytes": 1009,
+                "tx_bytes": 2903,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              153,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 13,
+                "rx_bytes": 1075,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              144,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 16,
+                "tx_packets": 14,
+                "rx_bytes": 1227,
+                "tx_bytes": 2113,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              139,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              140,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 19,
+                "rx_bytes": 1009,
+                "tx_bytes": 2903,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              148,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 16,
+                "tx_packets": 14,
+                "rx_bytes": 1227,
+                "tx_bytes": 2113,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              142,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 9,
+                "tx_packets": 10,
+                "rx_bytes": 1779,
+                "tx_bytes": 751,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              141,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              149,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 20,
+                "rx_bytes": 1161,
+                "tx_bytes": 3069,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              165,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 26,
+                "rx_bytes": 1069,
+                "tx_bytes": 3725,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              162,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "docs/lapis-v3-evaluation/closure-20261130/pilot-benign-v2/attempt-lapis-r.json",
+      "slot": 1,
+      "seed": 101,
+      "arm": "lapis-r",
+      "status": "valid",
+      "offered_per_s": {
+        "offered_arp_packets": 5.098970325150274,
+        "offered_arp_bytes": 304.1385829236693,
+        "offered_icmp_packets": 0.999798102970642,
+        "offered_icmp_bytes": 97.9802140911229,
+        "offered_tcp_packets": 6.248738143566512,
+        "offered_tcp_bytes": 499.39915243383564,
+        "offered_udp_packets": 0.999798102970642,
+        "offered_udp_bytes": 57.98828997229723,
+        "offered_dns_packets": 0.999798102970642,
+        "offered_dns_bytes": 69.98586720794493
+      },
+      "offered_error_per_s": {
+        "offered_arp_packets": 0.0,
+        "offered_arp_bytes": 0.0,
+        "offered_icmp_packets": 0.0,
+        "offered_icmp_bytes": 0.0,
+        "offered_tcp_packets": 0.0,
+        "offered_tcp_bytes": 0.0,
+        "offered_udp_packets": 0.0,
+        "offered_udp_bytes": 0.0,
+        "offered_dns_packets": 0.0,
+        "offered_dns_bytes": 0.0
+      },
+      "chronology": [
+        1796040633958210285,
+        1796040663969953980
+      ],
+      "metrics": {
+        "forwarded_packets": 185,
+        "forwarded_bytes": 14510,
+        "nic_rx_drops": 0,
+        "softnet_drops": 0,
+        "softnet_squeezes": 0,
+        "n2_cpu_pct": 4.723266301220081,
+        "n2_softirq_pct": 0.2264663705573377,
+        "n3_cpu_pct": 0.7460603885809826,
+        "forwarded_packets_s": 9.248132452478439,
+        "forwarded_bytes_s": 725.3535237052007,
+        "udp.success": 20,
+        "udp.success_rate": 1.0,
+        "udp.goodput_bytes_s": 15.996769647530272,
+        "udp.p95_ms": 2.613147,
+        "udp.p99_ms": 2.803958,
+        "udp.recovery_first_success_s": 0.346518104,
+        "dns.success": 20,
+        "dns.success_rate": 1.0,
+        "dns.goodput_bytes_s": 43.99111653070825,
+        "dns.p95_ms": 3.328145,
+        "dns.p99_ms": 3.58759,
+        "dns.recovery_first_success_s": 0.345109595,
+        "http.success": 20,
+        "http.success_rate": 1.0,
+        "http.goodput_bytes_s": 1023.7932574419374,
+        "http.p95_ms": 3.864626,
+        "http.p99_ms": 4.294434,
+        "http.recovery_first_success_s": 0.346410638,
+        "icmp.success": 20,
+        "icmp.success_rate": 1.0,
+        "icmp.goodput_bytes_s": 55.98869376635595,
+        "icmp.p95_ms": 4.972405,
+        "icmp.p99_ms": 5.717069,
+        "icmp.recovery_first_success_s": 0.348711048,
+        "arp.success": 100,
+        "arp.success_rate": 1.0,
+        "arp.goodput_bytes_s": 0.0,
+        "arp.p95_ms": 16.851637,
+        "arp.p99_ms": 22.496283,
+        "arp.recovery_first_success_s": 0.154909009
+      },
+      "samples": {
+        "warmup": {
+          "offered_arp_packets": 24,
+          "offered_arp_bytes": 1440,
+          "offered_icmp_packets": 5,
+          "offered_icmp_bytes": 490,
+          "offered_tcp_packets": 31,
+          "offered_tcp_bytes": 2481,
+          "offered_udp_packets": 5,
+          "offered_udp_bytes": 290,
+          "offered_dns_packets": 5,
+          "offered_dns_bytes": 350,
+          "forwarded_packets": 46,
+          "forwarded_bytes": 3611,
+          "nic_rx_drops": 0,
+          "softnet_drops": 0,
+          "softnet_squeezes": 0,
+          "n2_cpu_pct": 3.946654002572911,
+          "n2_softirq_pct": 0.20276429454896053,
+          "n3_cpu_pct": 0.7094653032075432,
+          "no_arrival_buckets_max_ns": 0
+        },
+        "sustain": {
+          "offered_arp_packets": 102,
+          "offered_arp_bytes": 6084,
+          "offered_icmp_packets": 20,
+          "offered_icmp_bytes": 1960,
+          "offered_tcp_packets": 125,
+          "offered_tcp_bytes": 9990,
+          "offered_udp_packets": 20,
+          "offered_udp_bytes": 1160,
+          "offered_dns_packets": 20,
+          "offered_dns_bytes": 1400,
+          "forwarded_packets": 185,
+          "forwarded_bytes": 14510,
+          "nic_rx_drops": 0,
+          "softnet_drops": 0,
+          "softnet_squeezes": 0,
+          "n2_cpu_pct": 4.723266301220081,
+          "n2_softirq_pct": 0.2264663705573377,
+          "n3_cpu_pct": 0.7460603885809826,
+          "no_arrival_buckets_max_ns": 0
+        },
+        "recovery": {
+          "offered_arp_packets": 26,
+          "offered_arp_bytes": 1560,
+          "offered_icmp_packets": 5,
+          "offered_icmp_bytes": 490,
+          "offered_tcp_packets": 31,
+          "offered_tcp_bytes": 2481,
+          "offered_udp_packets": 5,
+          "offered_udp_bytes": 290,
+          "offered_dns_packets": 5,
+          "offered_dns_bytes": 350,
+          "forwarded_packets": 46,
+          "forwarded_bytes": 3611,
+          "nic_rx_drops": 0,
+          "softnet_drops": 0,
+          "softnet_squeezes": 0,
+          "n2_cpu_pct": 5.045255867613031,
+          "n2_softirq_pct": 0.3022500020663374,
+          "n3_cpu_pct": 0.5994577298498762,
+          "no_arrival_buckets_max_ns": 0
+        }
+      },
+      "transactions": {
+        "warmup": {
+          "udp": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000321679,
+            "goodput_bytes_s": 15.987710250328114,
+            "p95_ms": 3.808945,
+            "p99_ms": 3.808945,
+            "first_success_s": 0.355241197
+          },
+          "dns": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000729561,
+            "goodput_bytes_s": 43.96620318840231,
+            "p95_ms": 3.595215,
+            "p99_ms": 3.595215,
+            "first_success_s": 0.355187683
+          },
+          "http": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000164379,
+            "goodput_bytes_s": 1023.2134560209993,
+            "p95_ms": 5.815624,
+            "p99_ms": 5.815624,
+            "first_success_s": 0.356879454
+          },
+          "icmp": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000156846,
+            "goodput_bytes_s": 55.9569858761484,
+            "p95_ms": 4.0226,
+            "p99_ms": 4.0226,
+            "first_success_s": 0.355511531
+          },
+          "arp": {
+            "scheduled": 24,
+            "success": 24,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 350805058,
+            "max_attempted_gap_ns": 351643956,
+            "goodput_bytes_s": 0.0,
+            "p95_ms": 19.61553,
+            "p99_ms": 27.862399,
+            "first_success_s": 0.365813968
+          }
+        },
+        "sustain": {
+          "udp": {
+            "scheduled": 20,
+            "success": 20,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000647443,
+            "goodput_bytes_s": 15.996769647530272,
+            "p95_ms": 2.613147,
+            "p99_ms": 2.803958,
+            "first_success_s": 0.349096568
+          },
+          "dns": {
+            "scheduled": 20,
+            "success": 20,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000868256,
+            "goodput_bytes_s": 43.99111653070825,
+            "p95_ms": 3.328145,
+            "p99_ms": 3.58759,
+            "first_success_s": 0.35000428
+          },
+          "http": {
+            "scheduled": 20,
+            "success": 20,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1001218986,
+            "goodput_bytes_s": 1023.7932574419374,
+            "p95_ms": 3.864626,
+            "p99_ms": 4.294434,
+            "first_success_s": 0.350220367
+          },
+          "icmp": {
+            "scheduled": 20,
+            "success": 20,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1001172636,
+            "goodput_bytes_s": 55.98869376635595,
+            "p95_ms": 4.972405,
+            "p99_ms": 5.717069,
+            "first_success_s": 0.350666302
+          },
+          "arp": {
+            "scheduled": 100,
+            "success": 100,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 200000000,
+            "max_attempted_gap_ns": 201186851,
+            "goodput_bytes_s": 0.0,
+            "p95_ms": 16.851637,
+            "p99_ms": 22.496283,
+            "first_success_s": 0.158935393
+          }
+        },
+        "recovery": {
+          "udp": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000806220,
+            "goodput_bytes_s": 15.987652927495931,
+            "p95_ms": 3.003422,
+            "p99_ms": 3.003422,
+            "first_success_s": 0.346518104
+          },
+          "dns": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000571356,
+            "goodput_bytes_s": 43.96604555061381,
+            "p95_ms": 2.062169,
+            "p99_ms": 2.062169,
+            "first_success_s": 0.345109595
+          },
+          "http": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1000361093,
+            "goodput_bytes_s": 1023.2097873597396,
+            "p95_ms": 3.319397,
+            "p99_ms": 3.319397,
+            "first_success_s": 0.346410638
+          },
+          "icmp": {
+            "scheduled": 5,
+            "success": 5,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 1000000000,
+            "max_attempted_gap_ns": 1001072094,
+            "goodput_bytes_s": 55.95678524623576,
+            "p95_ms": 5.04519,
+            "p99_ms": 5.04519,
+            "first_success_s": 0.348711048
+          },
+          "arp": {
+            "scheduled": 26,
+            "success": 26,
+            "success_rate": 1.0,
+            "missed": 0,
+            "max_scheduled_gap_ns": 200000000,
+            "max_attempted_gap_ns": 201604306,
+            "goodput_bytes_s": 0.0,
+            "p95_ms": 15.94483,
+            "p99_ms": 24.839686,
+            "first_success_s": 0.154909009
+          }
+        }
+      },
+      "engine": {
+        "arm": "lapis-r",
+        "role": "arp-gateway",
+        "model_hash": null,
+        "duration_s": 20.004038756,
+        "model": {
+          "decision_mode": "lapis-r",
+          "selectors": {
+            "0": 105
+          },
+          "format5_scores": 0
+        },
+        "xdp": [
+          "native",
+          "native"
+        ],
+        "windows": {
+          "target_windows": 19
+        },
+        "score_coverage": null,
+        "e13_arp_score_coverage": null,
+        "detection": {
+          "lapis-r": {
+            "positive": 0,
+            "negative": 0,
+            "false_negative": 0,
+            "false_positive": 0,
+            "positive_abstentions": 0,
+            "negative_abstentions": 0,
+            "unlabeled": 19,
+            "positive_intervals": [],
+            "fnr": null,
+            "fpr": null
+          }
+        }
+      },
+      "raw_evidence": {
+        "hooks": {
+          "ingress": {
+            "pcap": "ingress.pcap",
+            "sha256": "0f5e2a3cc12f67c95120803fa2afb3a9fef7a165a5b73ce9516739267441e9f3",
+            "kernel_drops": 0,
+            "start_mono_ns": 9977575225400,
+            "end_mono_ns": 10010113847979,
+            "capture_packets": 445,
+            "first_mono_ns": 9977884602885,
+            "last_mono_ns": 10017766228883,
+            "ifname": "ens18",
+            "ifindex": 2,
+            "program_id": 699,
+            "function": "lapis_in",
+            "hook": "native-xdp-fentry"
+          },
+          "reverse": {
+            "pcap": "reverse.pcap",
+            "sha256": "34fbb9a6d59a689b0e0a94de57bf4cac6c65aac7e222c3121fc0b876fe9b3c03",
+            "kernel_drops": 0,
+            "start_mono_ns": 9977575415648,
+            "end_mono_ns": 10010113847979,
+            "capture_packets": 242,
+            "first_mono_ns": 9980352905435,
+            "last_mono_ns": 10009357117451,
+            "ifname": "ens20",
+            "ifindex": 4,
+            "program_id": 699,
+            "function": "lapis_in",
+            "hook": "native-xdp-fentry"
+          },
+          "forwarded": {
+            "pcap": "forwarded.pcap",
+            "sha256": "c5549f7eab46d1398f10fdac1486654e568abe9a9ebb68d31cf4f7d2ec7c7111",
+            "kernel_drops": 0,
+            "start_mono_ns": 9977575488302,
+            "end_mono_ns": 10010113847979,
+            "capture_packets": 279,
+            "first_mono_ns": 9980352556633,
+            "last_mono_ns": 10009357037635,
+            "ifname": "ens20",
+            "ifindex": 4,
+            "hook": "inside-tx"
+          }
+        },
+        "clocks": {
+          "node1": {
+            "offset_ns": -9126700253,
+            "bound_ns": 6158545,
+            "offset_range_ns": [
+              -9132858797,
+              -9120541708
+            ],
+            "exchanges": 11,
+            "drift_guard_ns": 4000000
+          },
+          "node3": {
+            "offset_ns": 5028747069,
+            "bound_ns": 4701652,
+            "offset_range_ns": [
+              5024045418,
+              5033448721
+            ],
+            "exchanges": 11,
+            "drift_guard_ns": 4000000
+          },
+          "wall": {
+            "offset_ns": 1796030653957206007,
+            "bound_ns": 4000440,
+            "offset_range_ns": [
+              1796030653953205567,
+              1796030653961206447
+            ],
+            "exchanges": 11,
+            "drift_guard_ns": 4000000
+          },
+          "xdp": {
+            "offset_ns": 0,
+            "bound_ns": 100000
+          }
+        },
+        "phase_packet_counts": {
+          "totals": [
+            {
+              "offered_udp_packets": 5,
+              "offered_udp_bytes": 290,
+              "offered_dns_packets": 5,
+              "offered_dns_bytes": 350,
+              "offered_icmp_packets": 5,
+              "offered_icmp_bytes": 490,
+              "offered_tcp_packets": 31,
+              "offered_tcp_bytes": 2481,
+              "offered_arp_packets": 24,
+              "offered_arp_bytes": 1440,
+              "forwarded_packets": 46,
+              "forwarded_bytes": 3611
+            },
+            {
+              "offered_arp_packets": 102,
+              "offered_arp_bytes": 6084,
+              "offered_tcp_packets": 125,
+              "offered_tcp_bytes": 9990,
+              "offered_udp_packets": 20,
+              "offered_udp_bytes": 1160,
+              "offered_dns_packets": 20,
+              "offered_dns_bytes": 1400,
+              "offered_icmp_packets": 20,
+              "offered_icmp_bytes": 1960,
+              "forwarded_packets": 185,
+              "forwarded_bytes": 14510
+            },
+            {
+              "offered_arp_packets": 26,
+              "offered_arp_bytes": 1560,
+              "offered_tcp_packets": 31,
+              "offered_tcp_bytes": 2481,
+              "offered_dns_packets": 5,
+              "offered_dns_bytes": 350,
+              "offered_udp_packets": 5,
+              "offered_udp_bytes": 290,
+              "offered_icmp_packets": 5,
+              "offered_icmp_bytes": 490,
+              "forwarded_packets": 46,
+              "forwarded_bytes": 3611
+            }
+          ],
+          "max_boundary_error": [
+            {},
+            {},
+            {}
+          ],
+          "excluded": {
+            "forwarded_other": 2
+          }
+        },
+        "nic_softnet_deltas": [
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 13,
+                "tx_packets": 12,
+                "rx_bytes": 949,
+                "tx_bytes": 1905,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              133,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 14,
+                "rx_bytes": 1161,
+                "tx_bytes": 2113,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              149,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 13,
+                "rx_bytes": 1075,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              143,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              133,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 20,
+                "rx_bytes": 1161,
+                "tx_bytes": 3069,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              143,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 14,
+                "rx_bytes": 1051,
+                "tx_bytes": 1989,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 9,
+                "tx_packets": 10,
+                "rx_bytes": 1779,
+                "tx_bytes": 751,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              130,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 13,
+                "rx_bytes": 1075,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              134,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 14,
+                "rx_bytes": 1161,
+                "tx_bytes": 2113,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              130,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 19,
+                "rx_bytes": 1075,
+                "tx_bytes": 2903,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              161,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              146,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 14,
+                "rx_bytes": 1161,
+                "tx_bytes": 2113,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              107,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 13,
+                "rx_bytes": 1075,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              139,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 19,
+                "rx_bytes": 1009,
+                "tx_bytes": 2903,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              148,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 14,
+                "rx_bytes": 1161,
+                "tx_bytes": 2113,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              149,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 13,
+                "rx_bytes": 1075,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              144,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              136,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 16,
+                "tx_packets": 21,
+                "rx_bytes": 1203,
+                "tx_bytes": 3111,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              164,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              127,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 13,
+                "rx_bytes": 1075,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              143,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 14,
+                "rx_bytes": 1161,
+                "tx_bytes": 2113,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              137,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 19,
+                "rx_bytes": 1009,
+                "tx_bytes": 2903,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              153,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              137,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 14,
+                "rx_bytes": 1161,
+                "tx_bytes": 2113,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              143,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              154,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 19,
+                "rx_bytes": 1009,
+                "tx_bytes": 2903,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              135,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 14,
+                "rx_bytes": 1161,
+                "tx_bytes": 2113,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              125,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 9,
+                "tx_packets": 10,
+                "rx_bytes": 1779,
+                "tx_bytes": 751,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              133,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 14,
+                "tx_packets": 13,
+                "rx_bytes": 1009,
+                "tx_bytes": 1947,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              135,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 16,
+                "tx_packets": 20,
+                "rx_bytes": 1227,
+                "tx_bytes": 3069,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 10,
+                "rx_bytes": 1737,
+                "tx_bytes": 775,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              150,
+              0,
+              0
+            ]
+          },
+          {
+            "nic": {
+              "ens18": {
+                "rx_packets": 15,
+                "tx_packets": 27,
+                "rx_bytes": 1069,
+                "tx_bytes": 3863,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              },
+              "ens20": {
+                "rx_packets": 8,
+                "tx_packets": 9,
+                "rx_bytes": 1737,
+                "tx_bytes": 709,
+                "rx_dropped": 0,
+                "rx_missed_errors": 0,
+                "rx_errors": 0,
+                "tx_dropped": 0
+              }
+            },
+            "softnet": [
+              166,
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "seed": 101,
+      "reference": "lapis-r",
+      "arm": "none",
+      "status": "valid",
+      "offered_relative_delta": {
+        "offered_arp_packets": 0.009806046175432492,
+        "offered_arp_bytes": 0.006905471561267597,
+        "offered_icmp_packets": 2.10397955459613e-06,
+        "offered_icmp_bytes": 2.103979554693578e-06,
+        "offered_tcp_packets": 0.01600213764322756,
+        "offered_tcp_bytes": 0.013215344993098342,
+        "offered_udp_packets": 2.10397955459613e-06,
+        "offered_udp_bytes": 2.103979554653567e-06,
+        "offered_dns_packets": 2.10397955459613e-06,
+        "offered_dns_bytes": 2.103979554751593e-06
+      },
+      "arm_minus_reference": {
+        "forwarded_packets": 2,
+        "forwarded_bytes": 132,
+        "nic_rx_drops": 0,
+        "softnet_drops": 0,
+        "softnet_squeezes": 0,
+        "n2_cpu_pct": 1.1938051088804258,
+        "n2_softirq_pct": 0.1009450158809056,
+        "n3_cpu_pct": -0.017979142662080227,
+        "forwarded_packets_s": 0.09999947853413893,
+        "forwarded_bytes_s": 6.6002074920514815,
+        "udp.success": 0,
+        "udp.success_rate": 0.0,
+        "udp.goodput_bytes_s": 3.3656876277987635e-05,
+        "udp.p95_ms": 0.23906399999999994,
+        "udp.p99_ms": 0.09181099999999986,
+        "udp.recovery_first_success_s": -0.0017991350000000073,
+        "dns.success": 0,
+        "dns.success_rate": 0.0,
+        "dns.goodput_bytes_s": 9.25564097684628e-05,
+        "dns.p95_ms": -0.7978450000000001,
+        "dns.p99_ms": -0.5068280000000001,
+        "dns.recovery_first_success_s": 0.0006445880000000015,
+        "http.success": 0,
+        "http.success_rate": 0.0,
+        "http.goodput_bytes_s": 0.0021540400817912086,
+        "http.p95_ms": 0.10548700000000011,
+        "http.p99_ms": 1.3846910000000001,
+        "http.recovery_first_success_s": -0.0008440829999999955,
+        "icmp.success": 0,
+        "icmp.success_rate": 0.0,
+        "icmp.goodput_bytes_s": 0.00011779906697029219,
+        "icmp.p95_ms": 0.8920089999999998,
+        "icmp.p99_ms": 1.1952619999999996,
+        "icmp.recovery_first_success_s": -0.0006950720000000188,
+        "arp.success": 0,
+        "arp.success_rate": 0.0,
+        "arp.goodput_bytes_s": 0.0,
+        "arp.p95_ms": -0.3165849999999999,
+        "arp.p99_ms": -3.126427999999997,
+        "arp.recovery_first_success_s": -0.0004632869999999789,
+        "offered_arp_packets_s": 0.050000738455583615,
+        "offered_arp_bytes_s": 2.100220335063625,
+        "offered_icmp_packets_s": 2.103554767374227e-06,
+        "offered_icmp_bytes_s": 0.00020614836721222218,
+        "offered_tcp_packets_s": 0.09999316786983758,
+        "offered_tcp_bytes_s": 6.599732088674045,
+        "offered_udp_packets_s": 2.103554767374227e-06,
+        "offered_udp_bytes_s": 0.00012200617651103585,
+        "offered_dns_packets_s": 2.103554767374227e-06,
+        "offered_dns_bytes_s": 0.0001472488337270761
+      },
+      "reference_attempt": "docs/lapis-v3-evaluation/closure-20261130/pilot-benign-v2/attempt-lapis-r.json",
+      "arm_attempt": "docs/lapis-v3-evaluation/closure-20261130/pilot-benign-v2/attempt-none.json"
+    }
+  ],
+  "complete": true,
+  "aggregates": {
+    "none": {
+      "forwarded_packets": {
+        "n": 1,
+        "mean": 2,
+        "sd": null
+      },
+      "forwarded_bytes": {
+        "n": 1,
+        "mean": 132,
+        "sd": null
+      },
+      "nic_rx_drops": {
+        "n": 1,
+        "mean": 0,
+        "sd": null
+      },
+      "softnet_drops": {
+        "n": 1,
+        "mean": 0,
+        "sd": null
+      },
+      "softnet_squeezes": {
+        "n": 1,
+        "mean": 0,
+        "sd": null
+      },
+      "n2_cpu_pct": {
+        "n": 1,
+        "mean": 1.1938051088804258,
+        "sd": null
+      },
+      "n2_softirq_pct": {
+        "n": 1,
+        "mean": 0.1009450158809056,
+        "sd": null
+      },
+      "n3_cpu_pct": {
+        "n": 1,
+        "mean": -0.017979142662080227,
+        "sd": null
+      },
+      "forwarded_packets_s": {
+        "n": 1,
+        "mean": 0.09999947853413893,
+        "sd": null
+      },
+      "forwarded_bytes_s": {
+        "n": 1,
+        "mean": 6.6002074920514815,
+        "sd": null
+      },
+      "udp.success": {
+        "n": 1,
+        "mean": 0,
+        "sd": null
+      },
+      "udp.success_rate": {
+        "n": 1,
+        "mean": 0.0,
+        "sd": null
+      },
+      "udp.goodput_bytes_s": {
+        "n": 1,
+        "mean": 3.3656876277987635e-05,
+        "sd": null
+      },
+      "udp.p95_ms": {
+        "n": 1,
+        "mean": 0.23906399999999994,
+        "sd": null
+      },
+      "udp.p99_ms": {
+        "n": 1,
+        "mean": 0.09181099999999986,
+        "sd": null
+      },
+      "udp.recovery_first_success_s": {
+        "n": 1,
+        "mean": -0.0017991350000000073,
+        "sd": null
+      },
+      "dns.success": {
+        "n": 1,
+        "mean": 0,
+        "sd": null
+      },
+      "dns.success_rate": {
+        "n": 1,
+        "mean": 0.0,
+        "sd": null
+      },
+      "dns.goodput_bytes_s": {
+        "n": 1,
+        "mean": 9.25564097684628e-05,
+        "sd": null
+      },
+      "dns.p95_ms": {
+        "n": 1,
+        "mean": -0.7978450000000001,
+        "sd": null
+      },
+      "dns.p99_ms": {
+        "n": 1,
+        "mean": -0.5068280000000001,
+        "sd": null
+      },
+      "dns.recovery_first_success_s": {
+        "n": 1,
+        "mean": 0.0006445880000000015,
+        "sd": null
+      },
+      "http.success": {
+        "n": 1,
+        "mean": 0,
+        "sd": null
+      },
+      "http.success_rate": {
+        "n": 1,
+        "mean": 0.0,
+        "sd": null
+      },
+      "http.goodput_bytes_s": {
+        "n": 1,
+        "mean": 0.0021540400817912086,
+        "sd": null
+      },
+      "http.p95_ms": {
+        "n": 1,
+        "mean": 0.10548700000000011,
+        "sd": null
+      },
+      "http.p99_ms": {
+        "n": 1,
+        "mean": 1.3846910000000001,
+        "sd": null
+      },
+      "http.recovery_first_success_s": {
+        "n": 1,
+        "mean": -0.0008440829999999955,
+        "sd": null
+      },
+      "icmp.success": {
+        "n": 1,
+        "mean": 0,
+        "sd": null
+      },
+      "icmp.success_rate": {
+        "n": 1,
+        "mean": 0.0,
+        "sd": null
+      },
+      "icmp.goodput_bytes_s": {
+        "n": 1,
+        "mean": 0.00011779906697029219,
+        "sd": null
+      },
+      "icmp.p95_ms": {
+        "n": 1,
+        "mean": 0.8920089999999998,
+        "sd": null
+      },
+      "icmp.p99_ms": {
+        "n": 1,
+        "mean": 1.1952619999999996,
+        "sd": null
+      },
+      "icmp.recovery_first_success_s": {
+        "n": 1,
+        "mean": -0.0006950720000000188,
+        "sd": null
+      },
+      "arp.success": {
+        "n": 1,
+        "mean": 0,
+        "sd": null
+      },
+      "arp.success_rate": {
+        "n": 1,
+        "mean": 0.0,
+        "sd": null
+      },
+      "arp.goodput_bytes_s": {
+        "n": 1,
+        "mean": 0.0,
+        "sd": null
+      },
+      "arp.p95_ms": {
+        "n": 1,
+        "mean": -0.3165849999999999,
+        "sd": null
+      },
+      "arp.p99_ms": {
+        "n": 1,
+        "mean": -3.126427999999997,
+        "sd": null
+      },
+      "arp.recovery_first_success_s": {
+        "n": 1,
+        "mean": -0.0004632869999999789,
+        "sd": null
+      },
+      "offered_arp_packets_s": {
+        "n": 1,
+        "mean": 0.050000738455583615,
+        "sd": null
+      },
+      "offered_arp_bytes_s": {
+        "n": 1,
+        "mean": 2.100220335063625,
+        "sd": null
+      },
+      "offered_icmp_packets_s": {
+        "n": 1,
+        "mean": 2.103554767374227e-06,
+        "sd": null
+      },
+      "offered_icmp_bytes_s": {
+        "n": 1,
+        "mean": 0.00020614836721222218,
+        "sd": null
+      },
+      "offered_tcp_packets_s": {
+        "n": 1,
+        "mean": 0.09999316786983758,
+        "sd": null
+      },
+      "offered_tcp_bytes_s": {
+        "n": 1,
+        "mean": 6.599732088674045,
+        "sd": null
+      },
+      "offered_udp_packets_s": {
+        "n": 1,
+        "mean": 2.103554767374227e-06,
+        "sd": null
+      },
+      "offered_udp_bytes_s": {
+        "n": 1,
+        "mean": 0.00012200617651103585,
+        "sd": null
+      },
+      "offered_dns_packets_s": {
+        "n": 1,
+        "mean": 2.103554767374227e-06,
+        "sd": null
+      },
+      "offered_dns_bytes_s": {
+        "n": 1,
+        "mean": 0.0001472488337270761,
+        "sd": null
+      }
+    }
+  }
+}

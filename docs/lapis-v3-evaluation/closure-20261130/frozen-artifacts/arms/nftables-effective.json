@@ -1,0 +1,6 @@
+{
+  "arm": "nftables",
+  "hook": "forward",
+  "outside_if": "ens18",
+  "inside_if": "ens20"
+}

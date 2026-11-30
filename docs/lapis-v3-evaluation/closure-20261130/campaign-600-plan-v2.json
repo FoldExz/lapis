@@ -1,0 +1,786 @@
+{
+  "arms": {
+    "lapis-dt": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "../../../../../../tmp/lapis-v3-format3/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "../../../../../../tmp/lapis-v3-format3/lapis_run",
+          "sha256": "cc9b3580c89307c94ffc72f98a37e50b17205ff18b22a1f5508ae9b966ceab07"
+        },
+        "effective_config": {
+          "path": "frozen-artifacts/arms/lapis-dt-effective.json",
+          "sha256": "80c53561d02609af52d2d777ed215420551ba7bd8e70d08db4eba1826b32b836"
+        },
+        "e13_bank": {
+          "path": "../../../../../../tmp/lapis-v3-format3-models/models.json",
+          "sha256": "dc10376642aee005cff3a3ef8bc5dc957fbb8e84d9264d6cd6a4e46e973faf33"
+        }
+      },
+      "mode": "model-enforcement",
+      "observer": false,
+      "pending": [
+        "effective arm configuration",
+        "live event proof"
+      ],
+      "selector": 1,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ],
+      "effective": [
+        "bpf_object",
+        "daemon",
+        "e13_bank",
+        "effective_config"
+      ]
+    },
+    "lapis-mlp": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "../../../../../../tmp/lapis-v3-format3/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "../../../../../../tmp/lapis-v3-format3/lapis_run",
+          "sha256": "cc9b3580c89307c94ffc72f98a37e50b17205ff18b22a1f5508ae9b966ceab07"
+        },
+        "effective_config": {
+          "path": "frozen-artifacts/arms/lapis-mlp-effective.json",
+          "sha256": "2a9df1ef92d7d3cb37eb3af4d6418c1112d35caee8aa122ec3fe62aabee64bb0"
+        },
+        "e13_bank": {
+          "path": "../../../../../../tmp/lapis-v3-format3-models/models.json",
+          "sha256": "dc10376642aee005cff3a3ef8bc5dc957fbb8e84d9264d6cd6a4e46e973faf33"
+        }
+      },
+      "mode": "model-enforcement",
+      "observer": false,
+      "pending": [
+        "effective arm configuration",
+        "live event proof"
+      ],
+      "selector": 3,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ],
+      "effective": [
+        "bpf_object",
+        "daemon",
+        "e13_bank",
+        "effective_config"
+      ]
+    },
+    "lapis-prop-dt": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "../../../../../../tmp/lapis-v3-format3/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "../../../../../../tmp/lapis-v3-format3/lapis_run",
+          "sha256": "cc9b3580c89307c94ffc72f98a37e50b17205ff18b22a1f5508ae9b966ceab07"
+        },
+        "effective_config": {
+          "path": "frozen-artifacts/arms/lapis-prop-dt-effective.json",
+          "sha256": "03d0eafc626d6e3a334fa1d9a808417c5114890c82b05783040e702510c394f5"
+        },
+        "proposal_bank": {
+          "path": "../../../models/models_prop.json",
+          "sha256": "47b0b5eac92a437ffb52ae7128f674bcf3b45a715d207a13f6a2148c4f540899"
+        }
+      },
+      "mode": "model-enforcement",
+      "observer": false,
+      "pending": [
+        "effective arm configuration",
+        "live event proof"
+      ],
+      "selector": 4,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ],
+      "effective": [
+        "bpf_object",
+        "daemon",
+        "effective_config",
+        "proposal_bank"
+      ]
+    },
+    "lapis-prop-mlp": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "../../../../../../tmp/lapis-v3-format3/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "../../../../../../tmp/lapis-v3-format3/lapis_run",
+          "sha256": "cc9b3580c89307c94ffc72f98a37e50b17205ff18b22a1f5508ae9b966ceab07"
+        },
+        "effective_config": {
+          "path": "frozen-artifacts/arms/lapis-prop-mlp-effective.json",
+          "sha256": "6b18a934ab894cabb0f923050daa27ebb2e2aa7424517c75a4a9f2d4355f3821"
+        },
+        "proposal_bank": {
+          "path": "../../../models/models_prop.json",
+          "sha256": "47b0b5eac92a437ffb52ae7128f674bcf3b45a715d207a13f6a2148c4f540899"
+        }
+      },
+      "mode": "model-enforcement",
+      "observer": false,
+      "pending": [
+        "effective arm configuration",
+        "live event proof"
+      ],
+      "selector": 6,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ],
+      "effective": [
+        "bpf_object",
+        "daemon",
+        "effective_config",
+        "proposal_bank"
+      ]
+    },
+    "lapis-prop-rf": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "../../../../../../tmp/lapis-v3-format3/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "../../../../../../tmp/lapis-v3-format3/lapis_run",
+          "sha256": "cc9b3580c89307c94ffc72f98a37e50b17205ff18b22a1f5508ae9b966ceab07"
+        },
+        "effective_config": {
+          "path": "frozen-artifacts/arms/lapis-prop-rf-effective.json",
+          "sha256": "d3fa886315c90032e2fb2dced1c394cf5e71a99f961c9794630b75a4924462c9"
+        },
+        "proposal_bank": {
+          "path": "../../../models/models_prop.json",
+          "sha256": "47b0b5eac92a437ffb52ae7128f674bcf3b45a715d207a13f6a2148c4f540899"
+        }
+      },
+      "mode": "model-enforcement",
+      "observer": false,
+      "pending": [
+        "effective arm configuration",
+        "live event proof"
+      ],
+      "selector": 5,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ],
+      "effective": [
+        "bpf_object",
+        "daemon",
+        "effective_config",
+        "proposal_bank"
+      ]
+    },
+    "lapis-r": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "../../../../../../tmp/lapis-v3-abi12/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "../../../../../../tmp/lapis-v3-abi12/lapis_run",
+          "sha256": "5b8254d299f250dea6fce483cef70c1e139b9db09b8443243d24568bba659269"
+        },
+        "effective_config": {
+          "path": "frozen-artifacts/arms/lapis-r-effective.json",
+          "sha256": "ae9be0ec29b44783321997cab0cb83393a79da80e4ec79cc00148ebe56ebba82"
+        }
+      },
+      "mode": "lapis-r",
+      "observer": false,
+      "pending": [
+        "shared daemon with frozen testbed bank",
+        "shared BPF object",
+        "effective configuration"
+      ],
+      "selector": 0,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ],
+      "effective": [
+        "bpf_object",
+        "daemon",
+        "effective_config"
+      ]
+    },
+    "lapis-r-observer": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "../../../../../../tmp/lapis-v3-abi12/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "../../../../../../tmp/lapis-v3-abi12/lapis_run",
+          "sha256": "5b8254d299f250dea6fce483cef70c1e139b9db09b8443243d24568bba659269"
+        },
+        "effective_config": {
+          "path": "frozen-artifacts/arms/lapis-r-observer-effective.json",
+          "sha256": "dbf43ed85b242fb2001acf7a5a71301d153b9dddb0667af81e2fa0d7604ca585"
+        }
+      },
+      "mode": "lapis-r",
+      "observer": true,
+      "pending": [
+        "shared daemon with frozen testbed bank",
+        "shared BPF object",
+        "effective configuration"
+      ],
+      "selector": 0,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ],
+      "effective": [
+        "bpf_object",
+        "daemon",
+        "effective_config"
+      ]
+    },
+    "lapis-rf": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "../../../../../../tmp/lapis-v3-format3/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "../../../../../../tmp/lapis-v3-format3/lapis_run",
+          "sha256": "cc9b3580c89307c94ffc72f98a37e50b17205ff18b22a1f5508ae9b966ceab07"
+        },
+        "effective_config": {
+          "path": "frozen-artifacts/arms/lapis-rf-effective.json",
+          "sha256": "05f6ad58e8d839a80c26985dd366610697d2e18faddf9bcf4f8c73d95abb66f0"
+        },
+        "e13_bank": {
+          "path": "../../../../../../tmp/lapis-v3-format3-models/models.json",
+          "sha256": "dc10376642aee005cff3a3ef8bc5dc957fbb8e84d9264d6cd6a4e46e973faf33"
+        }
+      },
+      "mode": "model-enforcement",
+      "observer": false,
+      "pending": [
+        "effective arm configuration",
+        "live event proof"
+      ],
+      "selector": 2,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ],
+      "effective": [
+        "bpf_object",
+        "daemon",
+        "e13_bank",
+        "effective_config"
+      ]
+    },
+    "lapis-v3-shadow": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "../../../../../../tmp/lapis-v3-abi12/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "../../../../../../tmp/lapis-v3-abi12/lapis_run",
+          "sha256": "5b8254d299f250dea6fce483cef70c1e139b9db09b8443243d24568bba659269"
+        },
+        "effective_config": {
+          "path": "frozen-artifacts/arms/lapis-v3-shadow-effective.json",
+          "sha256": "91623bf466a170e8cac3390371a5dd1db6691babfe03556c41b5e5a267283280"
+        }
+      },
+      "mode": "lapis-r",
+      "observer": true,
+      "pending": [
+        "shared daemon with frozen testbed bank",
+        "shared BPF object",
+        "effective configuration",
+        "testbed bank SHA-256",
+        "independent scored holdout parity"
+      ],
+      "selector": 0,
+      "shadow": true,
+      "xdp": [
+        "native",
+        "native"
+      ],
+      "effective": [
+        "bank",
+        "bpf_object",
+        "daemon",
+        "effective_config"
+      ]
+    },
+    "nftables": {
+      "artifacts": {
+        "binary": {
+          "path": "../../../../../../usr/sbin/nft",
+          "sha256": "3f1c21553e62716ef1abfcf31f51ff94eb73ff4234a6653bac754a42f936d1c7"
+        },
+        "ruleset": {
+          "path": "frozen-artifacts/arms/nftables.nft",
+          "sha256": "5581be7f3d205c01100d15474c5adacf966bb155a5bb2496b4cbf76cd4866f96"
+        },
+        "effective_config": {
+          "path": "frozen-artifacts/arms/nftables-effective.json",
+          "sha256": "633b15df2d2cc5fd3f1c68f1b50039a8a3a189494f246b5881be3799f11f099b"
+        }
+      },
+      "mode": "enforce",
+      "pending": [
+        "effective ruleset and engine version",
+        "startup and end status evidence"
+      ],
+      "effective": [
+        "binary",
+        "effective_config",
+        "ruleset"
+      ]
+    },
+    "none": {
+      "artifacts": {
+        "effective_config": {
+          "path": "frozen-artifacts/arms/none-effective.json",
+          "sha256": "16806727c46d46b56497832ac97fb4ac2f636fb731623940bdd69166bce3a591"
+        }
+      },
+      "mode": "passthrough",
+      "pending": [
+        "effective ruleset and engine version",
+        "startup and end status evidence"
+      ],
+      "effective": [
+        "effective_config"
+      ]
+    },
+    "snort3": {
+      "artifacts": {
+        "binary": {
+          "path": "../../../../../../usr/local/bin/snort3",
+          "sha256": "ed2c3a3b070ff5d99aa380b16ce7bc59693ae873af0549a8c359adaca8b15780"
+        },
+        "ruleset": {
+          "path": "frozen-artifacts/arms/snort3-ips.rules",
+          "sha256": "38a7fccc978268aa22c2443c97d19439142d14a3d935f073264af80a253b9e4e"
+        },
+        "effective_config": {
+          "path": "frozen-artifacts/arms/snort3-effective.json",
+          "sha256": "a705fc76de31ac4beded6b5bd3e89ac6b91fbc34134feff7bc4eec5098ad1551"
+        }
+      },
+      "mode": "enforce",
+      "pending": [
+        "effective ruleset and engine version",
+        "startup and end status evidence"
+      ],
+      "effective": [
+        "binary",
+        "effective_config",
+        "ruleset"
+      ]
+    },
+    "suricata": {
+      "artifacts": {
+        "binary": {
+          "path": "../../../../../../usr/bin/suricata",
+          "sha256": "5adbb1e2cabdb8ac8fe45776489f785ce72daa5ca238442e577bcaba3982437e"
+        },
+        "ruleset": {
+          "path": "frozen-artifacts/arms/suricata-ips.rules",
+          "sha256": "38a7fccc978268aa22c2443c97d19439142d14a3d935f073264af80a253b9e4e"
+        },
+        "effective_config": {
+          "path": "frozen-artifacts/arms/suricata-effective.json",
+          "sha256": "469cca8024c236cf83180a59d35019e1084321d333e00915de6d368f21e802e3"
+        }
+      },
+      "mode": "enforce",
+      "pending": [
+        "effective ruleset and engine version",
+        "startup and end status evidence"
+      ],
+      "effective": [
+        "binary",
+        "effective_config",
+        "ruleset"
+      ]
+    }
+  },
+  "format5_diagnostic_only": {
+    "expected_decision_mode": "e13-format5-shadow",
+    "model": {
+      "path": "/home/fxz/lapis/models/models.json",
+      "sha256": "030f2c8ee488e0cb9aec607316ebd08bc8cf3e328e25278ee54254af22217e06"
+    }
+  },
+  "frozen": {
+    "source": {
+      "path": "frozen-artifacts/source.json",
+      "sha256": "4f4b8fd8e59a13fd26d61f76c65da77b5a3f7b9c2e547843fe0f027251d51c0c"
+    },
+    "collector": {
+      "path": "frozen-artifacts/collector.json",
+      "sha256": "3cfbe30c2d9049d5117c094a36ac340556a26bba07307e469832a91448786945"
+    },
+    "generator": {
+      "path": "../../../testbed/node1/multi_attack_gen.py",
+      "sha256": "6965081a9025a9b9f23338dd8007e4804240e20602c25f525a07473a24f6767c"
+    },
+    "service_config": {
+      "path": "frozen-artifacts/service-config-v2.json",
+      "sha256": "491cf68a260c71e94385413029242745eebc3e3aa63cc034aa42c9f2c2fa14a9"
+    },
+    "capture_pass_object": {
+      "path": "../../../tools/xdp-tools/lib/libxdp/tests/xdp_pass.o",
+      "sha256": "4442096ad1946b264b99b31f913e33ce59c85527b2ba7c39559d20caa2161278"
+    }
+  },
+  "max_arrival_gap_ns": 2000000000,
+  "max_clock_bound_ns": 50000000,
+  "max_phase_overrun_ns": 150000000,
+  "max_sample_ns": 1100000000,
+  "max_service_gap_ns": {
+    "arp": 2000000000,
+    "dns": 2000000000,
+    "http": 2000000000,
+    "https": 2000000000,
+    "icmp": 2000000000,
+    "ssh": 2000000000,
+    "udp": 2000000000
+  },
+  "offered_relative_tolerance": {
+    "arp": {
+      "packets": 0.05,
+      "bytes": 0.05
+    },
+    "icmp": {
+      "packets": 0.05,
+      "bytes": 0.05
+    },
+    "tcp": {
+      "packets": 0.05,
+      "bytes": 0.05
+    },
+    "udp": {
+      "packets": 0.05,
+      "bytes": 0.05
+    },
+    "dns": {
+      "packets": 0.05,
+      "bytes": 0.05
+    }
+  },
+  "order": [
+    [
+      489168721,
+      "suricata"
+    ],
+    [
+      489168721,
+      "lapis-rf"
+    ],
+    [
+      489168721,
+      "lapis-r"
+    ],
+    [
+      489168721,
+      "lapis-r-observer"
+    ],
+    [
+      489168721,
+      "none"
+    ],
+    [
+      489168721,
+      "snort3"
+    ],
+    [
+      489168721,
+      "lapis-prop-rf"
+    ],
+    [
+      489168721,
+      "lapis-mlp"
+    ],
+    [
+      489168721,
+      "lapis-dt"
+    ],
+    [
+      489168721,
+      "lapis-prop-dt"
+    ],
+    [
+      489168721,
+      "lapis-v3-shadow"
+    ],
+    [
+      489168721,
+      "lapis-prop-mlp"
+    ],
+    [
+      489168721,
+      "nftables"
+    ],
+    [
+      816221763,
+      "none"
+    ],
+    [
+      816221763,
+      "lapis-v3-shadow"
+    ],
+    [
+      816221763,
+      "nftables"
+    ],
+    [
+      816221763,
+      "lapis-r-observer"
+    ],
+    [
+      816221763,
+      "snort3"
+    ],
+    [
+      816221763,
+      "suricata"
+    ],
+    [
+      816221763,
+      "lapis-r"
+    ],
+    [
+      816221763,
+      "lapis-mlp"
+    ],
+    [
+      816221763,
+      "lapis-prop-mlp"
+    ],
+    [
+      816221763,
+      "lapis-prop-dt"
+    ],
+    [
+      816221763,
+      "lapis-prop-rf"
+    ],
+    [
+      816221763,
+      "lapis-dt"
+    ],
+    [
+      816221763,
+      "lapis-rf"
+    ],
+    [
+      1233311521,
+      "nftables"
+    ],
+    [
+      1233311521,
+      "lapis-prop-mlp"
+    ],
+    [
+      1233311521,
+      "lapis-mlp"
+    ],
+    [
+      1233311521,
+      "lapis-rf"
+    ],
+    [
+      1233311521,
+      "lapis-dt"
+    ],
+    [
+      1233311521,
+      "lapis-r"
+    ],
+    [
+      1233311521,
+      "suricata"
+    ],
+    [
+      1233311521,
+      "lapis-r-observer"
+    ],
+    [
+      1233311521,
+      "none"
+    ],
+    [
+      1233311521,
+      "lapis-prop-rf"
+    ],
+    [
+      1233311521,
+      "lapis-v3-shadow"
+    ],
+    [
+      1233311521,
+      "lapis-prop-dt"
+    ],
+    [
+      1233311521,
+      "snort3"
+    ]
+  ],
+  "order_seed": 1548629123,
+  "pending": [
+    "testbed ARP bank and independent scored holdout pilot parity (held on sudo xdpdump & positive ARP reverse+schema5)",
+    "per-seed per-class arrival_profile from paced workload qualification",
+    "collection_qualification at target load for all 13 arms (requires xdpdump root privilege)"
+  ],
+  "recovery_s": 60,
+  "seeds": [
+    489168721,
+    816221763,
+    1233311521
+  ],
+  "services": [
+    "arp",
+    "icmp",
+    "dns",
+    "http",
+    "https",
+    "ssh",
+    "udp"
+  ],
+  "state": "draft",
+  "sustain_s": 600,
+  "transaction_counts": {
+    "1233311521": {
+      "recovery": {
+        "arp": 60,
+        "dns": 60,
+        "http": 60,
+        "https": 60,
+        "icmp": 60,
+        "ssh": 60,
+        "udp": 60
+      },
+      "sustain": {
+        "arp": 600,
+        "dns": 600,
+        "http": 600,
+        "https": 600,
+        "icmp": 600,
+        "ssh": 600,
+        "udp": 600
+      },
+      "warmup": {
+        "arp": 30,
+        "dns": 30,
+        "http": 30,
+        "https": 30,
+        "icmp": 30,
+        "ssh": 30,
+        "udp": 30
+      }
+    },
+    "489168721": {
+      "recovery": {
+        "arp": 60,
+        "dns": 60,
+        "http": 60,
+        "https": 60,
+        "icmp": 60,
+        "ssh": 60,
+        "udp": 60
+      },
+      "sustain": {
+        "arp": 600,
+        "dns": 600,
+        "http": 600,
+        "https": 600,
+        "icmp": 600,
+        "ssh": 600,
+        "udp": 600
+      },
+      "warmup": {
+        "arp": 30,
+        "dns": 30,
+        "http": 30,
+        "https": 30,
+        "icmp": 30,
+        "ssh": 30,
+        "udp": 30
+      }
+    },
+    "816221763": {
+      "recovery": {
+        "arp": 60,
+        "dns": 60,
+        "http": 60,
+        "https": 60,
+        "icmp": 60,
+        "ssh": 60,
+        "udp": 60
+      },
+      "sustain": {
+        "arp": 600,
+        "dns": 600,
+        "http": 600,
+        "https": 600,
+        "icmp": 600,
+        "ssh": 600,
+        "udp": 600
+      },
+      "warmup": {
+        "arp": 30,
+        "dns": 30,
+        "http": 30,
+        "https": 30,
+        "icmp": 30,
+        "ssh": 30,
+        "udp": 30
+      }
+    }
+  },
+  "warmup_s": 30,
+  "schema": "lapis-v3-campaign-v2",
+  "clock_contract": {
+    "max_gap_ns": 20000000000,
+    "drift_ppm": 1000
+  },
+  "max_cpu_alignment_ns": 250000000,
+  "capture_scope": {
+    "interfaces": [
+      {
+        "ifname": "ens18",
+        "ifindex": 2
+      },
+      {
+        "ifname": "ens20",
+        "ifindex": 4
+      }
+    ],
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3"
+  }
+}

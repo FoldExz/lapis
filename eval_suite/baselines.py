@@ -465,7 +465,7 @@ def _read_stderr_tail(path, max_bytes=800):
 
 @contextmanager
 def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected_ip="192.168.20.3",
-                      ips_mode="nfq", queue_num=0, dry_run=False, hook="forward"):
+                      ips_mode="nfq", queue_num=0, dry_run=False, hook="forward", duration_s=None):
     """Context manager that starts a baseline inline/host engine cleanly and guarantees teardown on exit."""
     files = {} if dry_run else write_baseline_configs(
         engine, work_dir, outside_if, inside_if, protected_ip, ips_mode, queue_num, hook=hook
@@ -573,6 +573,8 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                         cmd += ["--daq-dir", cand]
                         break
             stderr_path = d / f"{engine}-stderr.txt"
+            if duration_s is not None and not dry_run:
+                cmd = ["/usr/bin/timeout", "-s", "TERM", str(max(1, int(round(duration_s)))), *cmd]
             proc = runner.popen(cmd, stderr_path=stderr_path)
             if proc is not None:
                 # Allow IPS engine to bind AF_PACKET / NFQ before loading NFQ redirect rule
@@ -610,11 +612,11 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
             try:
                 proc.terminate()
             except PermissionError:
-                if isinstance(pid, int) and pid > 0:
+                if duration_s is None and isinstance(pid, int) and pid > 0:
                     runner.run(["sudo", "-n", "pkill", "-TERM", "-P", str(pid)], timeout=10)
                     runner.run(["sudo", "-n", "kill", "-TERM", str(pid)], timeout=10)
             try:
-                proc.wait(timeout=15)
+                proc.wait(timeout=max(15, int(duration_s or 0) + 5))
             except subprocess.TimeoutExpired:
                 try:
                     proc.kill()

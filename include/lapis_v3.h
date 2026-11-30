@@ -25,7 +25,13 @@ static __inline__ __attribute__((always_inline)) __u32 v3_popcnt64(__u64 x)
 	return (__u32)((x * 0x0101010101010101ULL) >> 56);
 }
 
+#ifdef __BPF__
+/* Scalar-only global subprogram so the verifier checks the overflow loop
+ * once instead of traversing it at every feature and histogram bin. */
+__noinline __u32 v3_q14_ratio(__u64 a, __u64 b)
+#else
 static __inline__ __attribute__((always_inline)) __u32 v3_q14_ratio(__u64 a, __u64 b)
+#endif
 {
 	if (!b || !a) return 0;
 	if (a >= b) return V3_Q14_ONE;

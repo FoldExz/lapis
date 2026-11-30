@@ -1,0 +1,19 @@
+[
+  {
+    "campaign": "benign-clock-paired",
+    "split": "train",
+    "pcap_sha256": [
+      "252d877e12af218034775193196eb45738951fc4051425fecffda1c191d6f129",
+      "b482d011e3dbb48623bebf1603d008441c9633c766ebd4328f11731c505d8e08"
+    ],
+    "benign": {
+      "windows": 32,
+      "max_packets": 1,
+      "history": 1,
+      "eligible": 1,
+      "no_traffic": 30
+    },
+    "positive": {},
+    "unlabeled": {}
+  }
+]

@@ -30,6 +30,7 @@ static long mock_set_callback(struct bpf_timer *, int (*)(void *, __u32 *, void 
 static long bpf_timer_start(struct bpf_timer *, __u64, __u64);
 static long bpf_timer_cancel(struct bpf_timer *);
 static long bpf_xdp_adjust_tail(struct xdp_md *, int);
+static long bpf_xdp_load_bytes(struct xdp_md *, __u32, void *, __u32);
 static __u64 bpf_xdp_get_buff_len(struct xdp_md *);
 static __u32 bpf_get_smp_processor_id(void);
 static long bpf_skb_pull_data(struct __sk_buff *, __u32);

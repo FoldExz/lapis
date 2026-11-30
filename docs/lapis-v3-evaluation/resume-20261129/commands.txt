@@ -1,0 +1,46 @@
+Run from /home/fxz/lapis. Set evidence_dir=docs/lapis-v3-evaluation/resume-20261129.
+
+git status --short --branch
+git rev-parse HEAD
+git diff --exit-code -- testbed/node1/multi_attack_gen.py eval_suite/multi_attack_bench.py
+sha256sum testbed/node1/multi_attack_gen.py
+
+# Collector build, applied only in a scratch copy of xdp-tools.
+cp -a tools/xdp-tools /tmp/lapis-v3-resume-xdp-tools
+patch -d /tmp/lapis-v3-resume-xdp-tools -p1 < "$evidence_dir/xdpdump-monotonic.patch"
+make -C /tmp/lapis-v3-resume-xdp-tools/xdp-dump
+
+# Separate format-3 enforcement candidate.
+mkdir -p /tmp/lapis-v3-resume-format3-models
+git show ac69f15:models/models.json > /tmp/lapis-v3-resume-format3-models/models.json
+git show ac69f15:models/models.h > /tmp/lapis-v3-resume-format3-models/models.h
+make -j3 ABI=12 PROFILE=demo OUT=/tmp/lapis-v3-resume-format3 PC_MODELS_DIR=/tmp/lapis-v3-resume-format3-models all
+
+# The recorded demo fixture build embeds a synthetic bank and is used for kernel comparison and observe-only collection.
+make -j3 ABI=12 PROFILE=demo OUT=/tmp/lapis-v3-campaign-check V3_SHADOW_JSON=/tmp/lapis-v3-shadow-synthetic/bank.json all
+sudo -n /tmp/lapis-v3-campaign-check/kern_test /tmp/lapis-v3-campaign-check/lapis.test.bpf.o --v3-capture-only
+sudo -n /tmp/lapis-v3-campaign-check/kern_test /tmp/lapis-v3-campaign-check/lapis.test.bpf.o --v3-shadow-bench
+sudo -n /tmp/lapis-v3-campaign-check/kern_test /tmp/lapis-v3-campaign-check/lapis.test.bpf.o --e13-shadow-only
+python3 ml_lapis/v3/shadow_arp.py audit /tmp/lapis-v3-shadow-synthetic/train.json
+python3 -m unittest discover -s tests -p test_v3_evidence.py -v
+make test-host protocol-host test-testbed webui-check -j3 ABI=12 OUT=/tmp/lapis-v3-campaign-check V3_SHADOW_JSON=/tmp/lapis-v3-shadow-synthetic/bank.json
+
+# Run only on the dedicated testbed while its experimental interfaces are idle. Supply a new output path.
+python3 "$evidence_dir/collect-benign.py" "$evidence_dir/new-benign-attempt" /tmp/lapis-v3-campaign-check /tmp/lapis-v3-resume-xdp-tools/xdp-dump/xdpdump
+python3 "$evidence_dir/validate-benign.py" "$evidence_dir/new-benign-attempt"
+
+# The individual live argv appear in each attempt's commands.jsonl or config.json.
+python3 "$evidence_dir/check-e13-live.py" "$evidence_dir/new-format3-dt" /tmp/lapis-v3-resume-format3 --arm lapis-dt
+python3 "$evidence_dir/check-e13-live.py" "$evidence_dir/new-format5-dt" /tmp/lapis-v3-campaign-check --arm lapis-dt
+for arm in lapis-r lapis-r-observer lapis-rf lapis-mlp lapis-prop-dt lapis-prop-rf lapis-prop-mlp; do
+    python3 "$evidence_dir/check-e13-live.py" "$evidence_dir/new-mode-$arm" /tmp/lapis-v3-resume-format3 --arm "$arm" --seconds 8
+done
+
+# Use the recorded artifacts without running traffic.
+python3 "$evidence_dir/audit-archive-arp.py"
+python3 ml_lapis/v3/shadow_arp.py audit "$evidence_dir/arp-live-support-plan.json"
+python3 ml_lapis/v3/shadow_arp.py train "$evidence_dir/arp-live-support-plan.json" /tmp/lapis-v3-resume-live-bank.json
+python3 eval_suite/v3_campaign_evidence.py --historical-archive demo_dosen/03_multi_attack_10m
+python3 "$evidence_dir/prepare-plan.py"
+python3 eval_suite/v3_campaign_evidence.py --schedule-only "$evidence_dir/campaign-600-draft.json"
+python3 eval_suite/v3_campaign_evidence.py "$evidence_dir/campaign-600-draft.json"

@@ -1,0 +1,6 @@
+=== xdpdump direct ===
+This program must be run as root.
+EXIT=1
+=== xdpdump sudo -n ===
+sudo: a password is required
+EXIT=1

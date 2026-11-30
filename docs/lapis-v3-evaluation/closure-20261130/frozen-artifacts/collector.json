@@ -1,0 +1,15 @@
+{
+  "method": "native-xdp-fentry",
+  "validator": {
+    "path": "../../../eval_suite/v3_capture_evidence.py",
+    "sha256": "8442fd463a8947e9cdc2972c468e893c8185345508d38d88b37e6f44e70dea12"
+  },
+  "v2_collector": {
+    "path": "../../../eval_suite/v3_benign_v2_collector.py",
+    "sha256": "fffe3af087cac4e600a5c0bad6e4713ce023104d808e42f3fe60d62fa66a5e66"
+  },
+  "xdpdump_patch": {
+    "path": "../resume-20261129/xdpdump-monotonic.patch",
+    "sha256": "02bf299fb14c85c7d273501af8cba415976e360120abb01d43652727dd192b4e"
+  }
+}

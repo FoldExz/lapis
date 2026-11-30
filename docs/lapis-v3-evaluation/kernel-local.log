@@ -1,0 +1,11 @@
+clang-18 -DLAPIS_ENABLE_PROPOSAL=1 -DLAPIS_ABI=12 -O2 -g -Wall -Wextra -Werror -Wno-misleading-indentation -Wno-unused-function -target bpf -mcpu=v3 -D__TARGET_ARCH_x86 -Iinclude -Ibpf -I"models" -Imodels -I/usr/include/x86_64-linux-gnu -DLAPIS_TEST -c bpf/lapis.bpf.c -o /tmp/lapis-v3-campaign-check/lapis.test.bpf.o
+cc -DLAPIS_ENABLE_PROPOSAL=1 -DLAPIS_ABI=12 -O2 -g -Wall -Wextra -Werror -Wno-unknown-pragmas -Iinclude -I"models" -Imodels -I/tmp/lapis-v3-campaign-check -pthread -Wno-missing-field-initializers tests/kern_test.c -o /tmp/lapis-v3-campaign-check/kern_test -lbpf -lelf -lz
+sudo -n /tmp/lapis-v3-campaign-check/kern_test /tmp/lapis-v3-campaign-check/lapis.test.bpf.o --v3-capture-only
+Running LAPIS kernel checks
+57 checks passed, 0 failed
+sudo -n /tmp/lapis-v3-campaign-check/kern_test /tmp/lapis-v3-campaign-check/lapis.test.bpf.o --v3-shadow-bench
+Running LAPIS kernel checks
+{"execution":"BPF_PROG_TEST_RUN","arm":"lapis-r","windows":128,"observer_cpus":1,"arp_packets_per_window":2,"fixture_bank":false,"trees":32,"scored":0,"mean_decide_ns":4431.7}
+{"execution":"BPF_PROG_TEST_RUN","arm":"lapis-r-observer","windows":128,"observer_cpus":1,"arp_packets_per_window":2,"fixture_bank":false,"trees":32,"scored":0,"mean_decide_ns":11321.5}
+{"execution":"BPF_PROG_TEST_RUN","arm":"lapis-v3-shadow","windows":128,"observer_cpus":1,"arp_packets_per_window":2,"fixture_bank":false,"trees":32,"scored":128,"mean_decide_ns":12820.7}
+3 checks passed, 0 failed

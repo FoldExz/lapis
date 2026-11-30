@@ -1,0 +1,2319 @@
+[
+  {
+    "archive": "runs-new-1001/lapis-1001-arp-r1",
+    "job_arm": "arp",
+    "seed": 1001,
+    "pcap_sha256": "073ac0fa2f34351cba6e8a48974c9bd58a95821d55ad899103dffa0257a6a809",
+    "client_sha256": "74fd0e6cb83d57dbd02151fbe435a0cdcdd48e9e13f9441d10052a84d2944a25",
+    "capture_manifest_sha256": "e5b4bdf5cd745877478f57755db02ca6de810e09e9663a0c1d7c386b64e508cf",
+    "archived_arrival_report_sha256": "099daac99f49819590ee29ba5e96c8971fd0cbbf097dfe4baa730a0ba7283ad5",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5674357,
+      "offset_ns": 9655
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-new-1001/lapis-1001-arppulse-r1",
+    "job_arm": "arppulse",
+    "seed": 1001,
+    "pcap_sha256": "62ff29c8f063bf1d85d2d9c7eb5995cc9e872d51e6896beccc0e7e7276785f72",
+    "client_sha256": "8d4a2c789006694ac9d1dd439f730aca8c0ec31fee80a9c5225690c562ed645c",
+    "capture_manifest_sha256": "9c86c1a4b0dfbdf02231a13b7743aa9c59198d771ebd3ba2d38caede16ed6092",
+    "archived_arrival_report_sha256": "6f96a96cf354d0f7c3a6556e38adb5db9e2572f2fa506a543131f92b0a7eb0e1",
+    "verification": {
+      "profile": "arp",
+      "planned": 7200,
+      "captured": 7200,
+      "in_time": 7200,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5664481,
+      "offset_ns": -963704
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7200
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 600,
+      "4": 600,
+      "6": 600,
+      "8": 600,
+      "10": 600,
+      "12": 600,
+      "14": 600,
+      "16": 600,
+      "18": 600,
+      "20": 600,
+      "22": 600,
+      "24": 600
+    },
+    "pcap_positive_seconds": 12,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-new-1001/lapis-1001-arpreply-r1",
+    "job_arm": "arpreply",
+    "seed": 1001,
+    "pcap_sha256": "dd8a7e9def8fd49aeef7d6e4e6d7644bb7d5d7f42da7a1f7fa4038907e23facf",
+    "client_sha256": "661b136fd40107aa97c312758f335491feefbf3b7ed595e328420ce976e53e4b",
+    "capture_manifest_sha256": "4b2b7f5dec72b78fabaabbd7817b5166edd2c0610599e861c37a4d99f7c6dacf",
+    "archived_arrival_report_sha256": "5cf201d6c62bbbdec2d26842222e0de1bb2330726918210f9770363a0448e293",
+    "verification": {
+      "profile": "arp",
+      "planned": 2880,
+      "captured": 2880,
+      "in_time": 2880,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5658608,
+      "offset_ns": -1284218
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "unknown": 2880
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 120,
+      "3": 120,
+      "4": 120,
+      "5": 120,
+      "6": 120,
+      "7": 120,
+      "8": 120,
+      "9": 120,
+      "10": 120,
+      "11": 120,
+      "12": 120,
+      "13": 120,
+      "14": 120,
+      "15": 120,
+      "16": 120,
+      "17": 120,
+      "18": 120,
+      "19": 120,
+      "20": 120,
+      "21": 120,
+      "22": 120,
+      "23": 120,
+      "24": 120,
+      "25": 120
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-new-1001/lapis-1001-arpspoof-r1",
+    "job_arm": "arpspoof",
+    "seed": 1001,
+    "pcap_sha256": "fd0099f528aad3ab8105013b6cefc5db32ee8e063c0462f428498996eea776c2",
+    "client_sha256": "02129729ed3e23a71adb0e5cd18e92ae16b0f73d2e32a15012727787db5d9bfe",
+    "capture_manifest_sha256": "fa068dd2c8d2ad30fcad4e2d77a9be61a4885a48a7e7b512b8b092517d703cc2",
+    "archived_arrival_report_sha256": "71dba4d4f5640c1e82a2a1058819af1cd7c0dfefe6bd822836bfaa7bb7efda47",
+    "verification": {
+      "profile": "arp",
+      "planned": 4800,
+      "captured": 4800,
+      "in_time": 4800,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5658555,
+      "offset_ns": -3888309
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "malformed": 4800
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 200,
+      "3": 200,
+      "4": 200,
+      "5": 200,
+      "6": 200,
+      "7": 200,
+      "8": 200,
+      "9": 200,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 200,
+      "15": 200,
+      "16": 200,
+      "17": 200,
+      "18": 200,
+      "19": 200,
+      "20": 200,
+      "21": 200,
+      "22": 200,
+      "23": 200,
+      "24": 200,
+      "25": 200
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-new-1001/lapis-1001-arpsteady-r1",
+    "job_arm": "arpsteady",
+    "seed": 1001,
+    "pcap_sha256": "c38b1fb9557892d75ced23b47b2d97b54e1efc8b050309d403f20e996a88a129",
+    "client_sha256": "2e5c709c6246a05dcdd034791f36934fc2a532412f8a51ec285530c2ef8d240a",
+    "capture_manifest_sha256": "24fcae76237b5e96609082f1784dfe1d9f4f3333ca93b4c73c6489d6d36faff8",
+    "archived_arrival_report_sha256": "9a25722dcc23a87b98bb787e8781ac64858154b4a905a9f8f9b5a9c354b2b2e2",
+    "verification": {
+      "profile": "arp",
+      "planned": 2880,
+      "captured": 2880,
+      "in_time": 2880,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5627086,
+      "offset_ns": -511306
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 2880
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 120,
+      "3": 120,
+      "4": 120,
+      "5": 120,
+      "6": 120,
+      "7": 120,
+      "8": 120,
+      "9": 120,
+      "10": 120,
+      "11": 120,
+      "12": 120,
+      "13": 120,
+      "14": 120,
+      "15": 120,
+      "16": 120,
+      "17": 120,
+      "18": 120,
+      "19": 120,
+      "20": 120,
+      "21": 120,
+      "22": 120,
+      "23": 120,
+      "24": 120,
+      "25": 120
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-new-1001/lapis-1001-morearp-r1",
+    "job_arm": "morearp",
+    "seed": 1001,
+    "pcap_sha256": "55c9396a1a510b33e4705ef5f815e81581e5a30438baf88d6cace213fb06af59",
+    "client_sha256": "21447fae4e895bfa5447ec6b8fd239472a10a1a99a32e5c5babec5d6c345780d",
+    "capture_manifest_sha256": "d3342604aa73a294e1aba16166b88ce8b9667b368bee42c7a2d0d8a964efde57",
+    "archived_arrival_report_sha256": "7809c9c9ae2f83afd1ebb0ccf6318428bffe23c43a6c2dd84fc0cb028670f202",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5774151,
+      "offset_ns": -1258167
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-new-2002/lapis-2002-arp-r1",
+    "job_arm": "arp",
+    "seed": 2002,
+    "pcap_sha256": "74a5b218b8aaaea4f1399e56c2f3a12e21d13edc9b9685634b503a86e10d181f",
+    "client_sha256": "fe3088c0feea92cdb92185d7f3f0b4324c1a36f5c50a64e93774caa6bbaac2d1",
+    "capture_manifest_sha256": "f358a405352fdb2b29e98ae2b53e4fc7bf577d4963c2225794ef0757b7cba7a4",
+    "archived_arrival_report_sha256": "6c9fa8ec2724484d1f82512509543c2252308b457cc77011bda473ee0b19ac95",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5586116,
+      "offset_ns": 28506220
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-new-2002/lapis-2002-arppulse-r1",
+    "job_arm": "arppulse",
+    "seed": 2002,
+    "pcap_sha256": "e9d3a7e1e6a93d7ca23d6ecdb06a2fc75976d04f0d1da9dfe4a678bc194f33e7",
+    "client_sha256": "1429754b4b646ed23fd0fc7c84371c2cb4d093d195fd409aac7ec5e4bd5abf8a",
+    "capture_manifest_sha256": "30dd691dda9d9dabedf60e599a5da7fdb394a65d26e42cdc092aeac79fc22263",
+    "archived_arrival_report_sha256": "f78fc86fc5a2960c933c213a7ac130fb85c444ed9c02bbc77a50b84e085fe0cf",
+    "verification": {
+      "profile": "arp",
+      "planned": 7200,
+      "captured": 7200,
+      "in_time": 7200,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5697994,
+      "offset_ns": 29769687
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7200
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 600,
+      "4": 600,
+      "6": 600,
+      "8": 600,
+      "10": 600,
+      "12": 600,
+      "14": 600,
+      "16": 600,
+      "18": 600,
+      "20": 600,
+      "22": 600,
+      "24": 600
+    },
+    "pcap_positive_seconds": 12,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-new-2002/lapis-2002-arpreply-r1",
+    "job_arm": "arpreply",
+    "seed": 2002,
+    "pcap_sha256": "430500140b67c8f141cc0a49adf403538fae18c483725379cf9dac0a14eef352",
+    "client_sha256": "54bfd7c4205b3adfcbbd24735eb50c50d59cbeeb50d8bc5fb2b18b3097d04c74",
+    "capture_manifest_sha256": "f6235be670e88e930fbc225f0826da2b6a5b854fe3915c9f02a883c99a564023",
+    "archived_arrival_report_sha256": "dfd34c58f8c6f7174a4aa730c9906edc6e56e5a16e76d6b31ee64ec96e63ac22",
+    "verification": {
+      "profile": "arp",
+      "planned": 2880,
+      "captured": 2880,
+      "in_time": 2880,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5550518,
+      "offset_ns": 30048875
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "unknown": 2880
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 120,
+      "3": 120,
+      "4": 120,
+      "5": 120,
+      "6": 120,
+      "7": 120,
+      "8": 120,
+      "9": 120,
+      "10": 120,
+      "11": 120,
+      "12": 120,
+      "13": 120,
+      "14": 120,
+      "15": 120,
+      "16": 120,
+      "17": 120,
+      "18": 120,
+      "19": 120,
+      "20": 120,
+      "21": 120,
+      "22": 120,
+      "23": 120,
+      "24": 120,
+      "25": 120
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-new-2002/lapis-2002-arpspoof-r1",
+    "job_arm": "arpspoof",
+    "seed": 2002,
+    "pcap_sha256": "b506e7d67b17c486e8b5594009f014b803d1f9971a28297d8a79b328a62382ea",
+    "client_sha256": "7c1e5f62733444a452c3b19c0ea03aeac67ff215a72faeaad6672fe8e0da9d3d",
+    "capture_manifest_sha256": "4aca32055928440a76c65462bd10bf45eb49e541eea05455568fae2edad9c3ae",
+    "archived_arrival_report_sha256": "7dcf41aa11d4ce9ead3144a156bff65b164cc1e34d08808e5dfae8783ab32ca1",
+    "verification": {
+      "profile": "arp",
+      "planned": 4800,
+      "captured": 4800,
+      "in_time": 4800,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5603899,
+      "offset_ns": 21409484
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "malformed": 4800
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 200,
+      "3": 200,
+      "4": 200,
+      "5": 200,
+      "6": 200,
+      "7": 200,
+      "8": 200,
+      "9": 200,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 200,
+      "15": 200,
+      "16": 200,
+      "17": 200,
+      "18": 200,
+      "19": 200,
+      "20": 200,
+      "21": 200,
+      "22": 200,
+      "23": 200,
+      "24": 200,
+      "25": 200
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-new-2002/lapis-2002-arpsteady-r1",
+    "job_arm": "arpsteady",
+    "seed": 2002,
+    "pcap_sha256": "b86d957cc276cab431299af3cd668a499f94e5119a35a865039ca5d72ac3c954",
+    "client_sha256": "baf71dad147f28abf2476b15ce73b969b5cc3a638b070e1a20e57bb864a27e00",
+    "capture_manifest_sha256": "99f45704b7fd609d6dc6c42607a5b288a79dcd6a7bca083de834d29f3bf53661",
+    "archived_arrival_report_sha256": "c14bf8f923494e919719dc339b2ccf2904416721f4139498eda1ae4184ea889f",
+    "verification": {
+      "profile": "arp",
+      "planned": 2880,
+      "captured": 2880,
+      "in_time": 2880,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5723535,
+      "offset_ns": 29348398
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 2880
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 120,
+      "3": 120,
+      "4": 120,
+      "5": 120,
+      "6": 120,
+      "7": 120,
+      "8": 120,
+      "9": 120,
+      "10": 120,
+      "11": 120,
+      "12": 120,
+      "13": 120,
+      "14": 120,
+      "15": 120,
+      "16": 120,
+      "17": 120,
+      "18": 120,
+      "19": 120,
+      "20": 120,
+      "21": 120,
+      "22": 120,
+      "23": 120,
+      "24": 120,
+      "25": 120
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-new-2002/lapis-2002-morearp-r1",
+    "job_arm": "morearp",
+    "seed": 2002,
+    "pcap_sha256": "f5354465459cdfe4ba798ee8f38453ece783525774a33697eb2b84d6d8b43124",
+    "client_sha256": "6c1c8c0658980b6bda7d836033cb3ed9c7bdf9ae972110b17801361d5c26485d",
+    "capture_manifest_sha256": "4e67b39acbceeee252e112b4e964825f78128575637563cef6fb79bf6363b440",
+    "archived_arrival_report_sha256": "bc4df4ef72a41b060daaa142db659e5380728b6e521bae719584d8402383296a",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5795300,
+      "offset_ns": 35064879
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-supp-1001/lapis-1001-single_arp-r1",
+    "job_arm": "single_arp",
+    "seed": 1001,
+    "pcap_sha256": "c3798fee98d01f399e1735db0fa55c6bd39bf0fa5f53ca81103319123dc6c655",
+    "client_sha256": "01fc5fdfda23d1530819aeaff5893c6f252bd6ebfeec8e4e2245bdef1e859da3",
+    "capture_manifest_sha256": "77c9fb1782f17bf3f034cf8a77776309b56caf2f240fb5f431857059ffce0bf9",
+    "archived_arrival_report_sha256": "ad2dd24030e5821bbf71185d572da8b1506e98a36323443ecdbdb5da08ffd778",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5721750,
+      "offset_ns": 2357938
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-supp-2002/lapis-2002-single_arp-r1",
+    "job_arm": "single_arp",
+    "seed": 2002,
+    "pcap_sha256": "26c66c0aeb2cfa335efd70530c48e82334c4ca2b23ea008035988a9213932ac6",
+    "client_sha256": "c6dcbacc2d4344b236e732c6b3961dd7cc0ff9326eb0fa898848e48488c4837e",
+    "capture_manifest_sha256": "ac1d96118123c89c51b048651e6655579701290361e17d99ca0a1daea6e77c94",
+    "archived_arrival_report_sha256": "cf006b7e1317ab3a32771aad5d533efb1014c2d17a9933b7febe65e389cfbfb8",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5753568,
+      "offset_ns": -45087154
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 496,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600,
+      "26": 4
+    },
+    "pcap_positive_seconds": 25,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "runs-challenge-3003/lapis-3003-chal_arp_ramp-r1",
+    "job_arm": "chal_arp_ramp",
+    "seed": 3003,
+    "pcap_sha256": "545e147091eaca0d4049a454d9fce2a62f3e953717fd7e82265de89263aa9545",
+    "client_sha256": "3b77348f67c6e8c098c94929af75fb212f3a3334c011d2e6bcaa0156ff1b18a8",
+    "capture_manifest_sha256": "2247c1ba4ed486de955956f4353acfa3dcd04ed0259733ed064529d14b97163d",
+    "archived_arrival_report_sha256": "f7a8622710c91b37414d2b81c4c83122df78279f9ea44fc872fc80fe60a505d0",
+    "verification": {
+      "profile": "arp",
+      "planned": 672,
+      "captured": 672,
+      "in_time": 672,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5707438,
+      "offset_ns": 53419333
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 672
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 16,
+      "3": 16,
+      "4": 16,
+      "5": 16,
+      "6": 16,
+      "7": 16,
+      "8": 20,
+      "9": 20,
+      "10": 20,
+      "11": 20,
+      "12": 20,
+      "13": 20,
+      "14": 28,
+      "15": 28,
+      "16": 28,
+      "17": 28,
+      "18": 28,
+      "19": 28,
+      "20": 48,
+      "21": 48,
+      "22": 48,
+      "23": 48,
+      "24": 48,
+      "25": 48
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-arp-lapis-dt-r1",
+    "job_arm": "arp",
+    "seed": 4004,
+    "pcap_sha256": "2369203062900129f1ee8b3c0c823530aacd7b63b8190d971b34b8cfb688b3d6",
+    "client_sha256": "994854ab066f683bc31007bfecbdce78f9b05317901cca81b51349a06ab54759",
+    "capture_manifest_sha256": "6770943a60ede168c70f78e0fd9f5d6e125260bf0de543583f1dd98fbe6e2dac",
+    "archived_arrival_report_sha256": "10c5460d3420c408a664e2a32f85cd17658245a81c26b872902ff59ca8f94d41",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5641974,
+      "offset_ns": 27124304
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-arp-lapis-mlp-r1",
+    "job_arm": "arp",
+    "seed": 4004,
+    "pcap_sha256": "bc60966c9da3aa4ec465a4fcace5f3c58d09faf0691e257efe04bea179508b7a",
+    "client_sha256": "680ce188667f445394225652c3762485d9bf1e2cbe5e700c5bf98b68e74d0329",
+    "capture_manifest_sha256": "a1f076310191790c22ef144c7fe28d77adf924f41a251cc7fcc463835fe36f51",
+    "archived_arrival_report_sha256": "86b29878c3ef8f3097856098629928c576444548694c339e00b1021d49b69629",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5824723,
+      "offset_ns": 21851662
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-arp-lapis-prop-dt-r1",
+    "job_arm": "arp",
+    "seed": 4004,
+    "pcap_sha256": "bc916eacfe495dc57f7b1621c116d1d21f788430e03710758394af769ea8bb11",
+    "client_sha256": "50d208695a0d3d96934bde7846bb173915de093a9e0bad29d993161287f21dbe",
+    "capture_manifest_sha256": "4025c99713fdb2ddeceeb33d4206599263fe612f34db61e719e15e64dbf31c6c",
+    "archived_arrival_report_sha256": "86029aba8f123c8157fc5093ec19145148ed794cd38b754a74bf37b1c6f43377",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5686317,
+      "offset_ns": 19333815
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-arp-lapis-prop-mlp-r1",
+    "job_arm": "arp",
+    "seed": 4004,
+    "pcap_sha256": "85e5d3fdd2d4625ba48261284d57f5236009f1c8ef17a4e13571342f1b4e3b3d",
+    "client_sha256": "dab77006f7c25a2865fa89460ea46a45808e2f0491d16fd68a46666973acb0da",
+    "capture_manifest_sha256": "dd2bc980f319c9794e7d7cc2304c147ce2a8daa9b23a13d7a8ae2d535612a5b4",
+    "archived_arrival_report_sha256": "b99e76bf507e37490cb6672b3edef9e7de8226a6fb1db50afd84f5aff873891f",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5661707,
+      "offset_ns": 15615404
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-arp-lapis-prop-rf-r1",
+    "job_arm": "arp",
+    "seed": 4004,
+    "pcap_sha256": "9babac512c72c2629b3643831eed24dc5f76bf98459ac9ce7354b4e6f28651de",
+    "client_sha256": "b775e29ff2e9c6524bf9dcbccdbc1b68ee4706e0bcf15ecb6597fe5ec06375b9",
+    "capture_manifest_sha256": "6389712cc79caea0bf3525cfb5bde46455b06c2e7cc9747e74bbab3f78795f4a",
+    "archived_arrival_report_sha256": "a709567a467374db596371d0db314e598ee3cc69e2923210030d0b0ac0e7df05",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5513030,
+      "offset_ns": 17349338
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-arp-lapis-r-r1",
+    "job_arm": "arp",
+    "seed": 4004,
+    "pcap_sha256": "612e5a0fd15a70801c0ca82cf1f6634b1caeab5a7439f8027b5fdcb2d2606e0c",
+    "client_sha256": "98c9c7a55d56505462be0cdb66f3ee53b863e086824748c49ff83dc942acecd2",
+    "capture_manifest_sha256": "435654fe1a3f6f4484354f4da00168e1a5c0f3787dad95978c3d569990257859",
+    "archived_arrival_report_sha256": "59e7733e6da1774358efe9c5aae45ca374b34d01f62a4f6175a497bea4912a80",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5702701,
+      "offset_ns": 30615698
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-arp-lapis-rf-r1",
+    "job_arm": "arp",
+    "seed": 4004,
+    "pcap_sha256": "3ce5d17d0cf6dfe8ae7044b96e6fed71f30bbcf1bc52a6f24945b5966ec428ce",
+    "client_sha256": "ceff04928f8f27b31ebf466c38cb03e1a2d3255cc791eba9f7904adfa2fde542",
+    "capture_manifest_sha256": "d6bedabdb6aa3a4889f160545ade8b0cdddde9550b8201d2615162fc485ebb80",
+    "archived_arrival_report_sha256": "0058eb16f7b1c3ccc530786e248ac41d40f379861b5d35660af09e6a23a48443",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5575734,
+      "offset_ns": 24232310
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-arp-nftables",
+    "job_arm": "arp",
+    "seed": 4004,
+    "pcap_sha256": "d6b32d9fa00fbf96d2569218c2e362b17d33780f9ee33769e30eb90d9f03a6d4",
+    "client_sha256": "b03088bbde2c57a26c00dd68dd6cf1a0abe3b8d51f6a802e49f212973120ce44",
+    "capture_manifest_sha256": "86e8d7a3ecdb5678ad2a0af7dcc5dee837c5c3ec06d40676a9789c84da7e303a",
+    "archived_arrival_report_sha256": "10fb8f2f630fd2785b04680872bc363b087930e3273f49c4405fecd706edb8fc",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5785066,
+      "offset_ns": 14130925
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-arp-none",
+    "job_arm": "arp",
+    "seed": 4004,
+    "pcap_sha256": "b21b729e5d280e7ae6c19490d99c47a11e5596e49297f62e0ff0cf977c0aa525",
+    "client_sha256": "d9880987100b8e570a26ed05035a37c6d516661a10c04dbdf5416b0058e239d0",
+    "capture_manifest_sha256": "1682a8dfe18441d9fc7729a9882b6f80adee5d77fd7cc7c96b4f2e2c57bf3e1f",
+    "archived_arrival_report_sha256": "0f95081cec410a987792d39e27afd215031cfdd6241b13861dc8c696e05e6604",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5613844,
+      "offset_ns": 38993437
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-arp-observe-r1",
+    "job_arm": "arp",
+    "seed": 4004,
+    "pcap_sha256": "651d9d96d2f9765e917793f264078341c737615cc6f1d078ab139582ab45bba4",
+    "client_sha256": "775a5ba9d03fe4648d329edc0e27d5c0343a572b41ee6137a6a0950b77aa84ed",
+    "capture_manifest_sha256": "26e4af0827b9d0354d757ab2427f7c22e602458be8d61a5c8e6835c2a2862ee1",
+    "archived_arrival_report_sha256": "6c7a6423ff3c96850585231df9cf89bbc310e4a497aca15f09db358cf5cce77e",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5767617,
+      "offset_ns": 34534898
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-arp-snort3",
+    "job_arm": "arp",
+    "seed": 4004,
+    "pcap_sha256": "029648178dfe250b824b14e3082994392a3e72f0080977b6a21325b4b0441d8c",
+    "client_sha256": "25cb41b86e0ebb9172ed08015a33f7fc0c53b13ba895df6cadefbaa6909b7abf",
+    "capture_manifest_sha256": "92b013a0f1be7defdb68492a4d1cf6c1739cff94ba54b7cfcf49e9febaebaed6",
+    "archived_arrival_report_sha256": "6872ad1545f02afeb5d683c2b3b3eeaa1962bf45d53031442dfe4c08d77f47d6",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5682142,
+      "offset_ns": 11333214
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-arp-suricata",
+    "job_arm": "arp",
+    "seed": 4004,
+    "pcap_sha256": "738d54e368f6b398691efa5f3607517b07ad9d13b40b6fd239ea9919a04192f5",
+    "client_sha256": "e2e137139067a28ea96d1be35ef24e9bd52610d1bc276b6ed50a92d2ad5a2951",
+    "capture_manifest_sha256": "73ef4140d4752a89303897487bd1769fb4d8e9a25dce0b47ea9f39ac5a089f22",
+    "archived_arrival_report_sha256": "31e580f846df6cddf90315de90d1ab3a1f78727010524a593a9826aef57e09e7",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5706606,
+      "offset_ns": 12650872
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-single_arp-lapis-dt-r1",
+    "job_arm": "single_arp",
+    "seed": 4004,
+    "pcap_sha256": "540f470444f5353fa47df060e79e716eae0086a18dd42826b4bc1c9c53999e09",
+    "client_sha256": "2491be75fb7788f81a37f8d4b86ab4f2bb9273481540769264502a096b76aad5",
+    "capture_manifest_sha256": "2b281735fac44983b9da3cabea8de0e249dfb45d015467bb12f05295d093a169",
+    "archived_arrival_report_sha256": "eb60de2669b339fde2d1665c58287e5e23d7b9c762c0915d6ba75e6c31f507dd",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5409968,
+      "offset_ns": -7517605
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-single_arp-lapis-mlp-r1",
+    "job_arm": "single_arp",
+    "seed": 4004,
+    "pcap_sha256": "51352f3e229bf79ae02978d015b6a76ff4db12e056d280b8d9b26544ceefa2b1",
+    "client_sha256": "91212a7388433b66b333b00d75183c8bca1d4f6315b4f504404bbd634342be86",
+    "capture_manifest_sha256": "98093e91820f048cf275af4b2d8cc46c4b718943571cb9f2b83a4ac4544fd3de",
+    "archived_arrival_report_sha256": "7003a2be599dc7ff013229f7e55b514038b72530686376e88afc9d8b71f30559",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5618251,
+      "offset_ns": 8094947
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-single_arp-lapis-prop-dt-r1",
+    "job_arm": "single_arp",
+    "seed": 4004,
+    "pcap_sha256": "d06683813517a051151016c167b2a8a72503ffd242d6fc6b798fd1445dc54de7",
+    "client_sha256": "a2b54a3e09968a9caaf92cf6afd0654281976a3c06e5abe326a8370faca6dcca",
+    "capture_manifest_sha256": "012accd201c78fd2a795944c183a6ccc36be793185c653f9aba9343e4c5096e7",
+    "archived_arrival_report_sha256": "07db27bf859948e6e10a8fe3d011baa5c057cba37acb8293e832602dc2e9f704",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5618476,
+      "offset_ns": 18824859
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-single_arp-lapis-prop-mlp-r1",
+    "job_arm": "single_arp",
+    "seed": 4004,
+    "pcap_sha256": "652de13cda6b634f213a87f02395780e6f1ff06ebfc9939b8b3120a1cdf8cce8",
+    "client_sha256": "c48b3db55ae7926a3b04c6d9e88779683ac52976b0a43b61fc1f64645a80af7b",
+    "capture_manifest_sha256": "53d9606660e1072c426c74cfd1c096a3c2117f06859bba1bb4c4e17250c5bc7e",
+    "archived_arrival_report_sha256": "9e8cb24ab6be66ca57138408deb786dac3fbda49599891fb0b9883589a760d38",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5653795,
+      "offset_ns": 35802818
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-single_arp-lapis-prop-rf-r1",
+    "job_arm": "single_arp",
+    "seed": 4004,
+    "pcap_sha256": "03c347a0fa412949ecdf1d9d62c3bbfebcd168ae631c501b1da3085a80fdf15f",
+    "client_sha256": "163ce101caf64641fff417b65e481675cd72cc79a506a007e318e99f7ca962a2",
+    "capture_manifest_sha256": "01a6abd23666caf507871968499e5c3baa9024b4f9f9013fd1e5608cd3904d54",
+    "archived_arrival_report_sha256": "2984b8d5e12d1d493718c5d76be3a1ec3b34213eb9f3f2d2df05ff33f5f76a09",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5771259,
+      "offset_ns": 28002595
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-single_arp-lapis-r-r1",
+    "job_arm": "single_arp",
+    "seed": 4004,
+    "pcap_sha256": "c13089c9be47c10b3ca29657311d55713fb3e262b77c6136ddc3609c04f83fbf",
+    "client_sha256": "3912405dabb2ec5f074dcb3744adfe5ae1d50b19b975ec6373a361bd3cbb6433",
+    "capture_manifest_sha256": "21a25a5a8764c825d7ea03e89dc5020b205962c501207fcde434ff455792059b",
+    "archived_arrival_report_sha256": "6f3994d52e2bc5015c6f5ce834e3f6b9f6254cb6edd668ec4bcbce001a4799aa",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5633979,
+      "offset_ns": -7062752
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-single_arp-lapis-rf-r1",
+    "job_arm": "single_arp",
+    "seed": 4004,
+    "pcap_sha256": "85d99e9d2132d154cb553eaeafd40721d6e4a73b242a75b274d48c12b196ca82",
+    "client_sha256": "877bf289292b559cf13552e5b377c536d5f528a8c68864ddfd97f69e643ad582",
+    "capture_manifest_sha256": "53b94da87c45bdad33e85b9f0846187339401bf706f8cd9ce486609aeee957ab",
+    "archived_arrival_report_sha256": "ebff1ace3bcd1c3f84390768858eabd0c936d581ae56c5f79390f4c6b5772e25",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5537704,
+      "offset_ns": -4431810
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-single_arp-nftables",
+    "job_arm": "single_arp",
+    "seed": 4004,
+    "pcap_sha256": "444df537ecf76c08f4c55a7d6170b97a53bc5b709ca68bfc7b9fcdf81b0ca449",
+    "client_sha256": "a4415fdac228a365222b541a85912c1e870200e6b572db8dea5e35e2c41b81bf",
+    "capture_manifest_sha256": "63ddcfed4f15f4113752f4aff0ac132c9b309ba524509cbde1aee84dd659d043",
+    "archived_arrival_report_sha256": "3a9b06a09e0f123ade2cb8c5ab797a8c1794e91c5c5e6f2915010020303e50c3",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5579596,
+      "offset_ns": 42512110
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-single_arp-none",
+    "job_arm": "single_arp",
+    "seed": 4004,
+    "pcap_sha256": "25fcac5f67ab5d3c51640ac2f6daf5aa28c0bb25a8f28fcb738b615a8603f478",
+    "client_sha256": "250695617fd91b3c1167fab6f37eb6444f5b8209bd95e24d64326f600a3ca2f1",
+    "capture_manifest_sha256": "c3f78b7bfee5b077f93af33ace4aee39f01c485f2052c1e3c852b191127031b1",
+    "archived_arrival_report_sha256": "efdc3c1b35772c72c621d961859c34ee2365a6b6b44ad6010dc5c8186b686392",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5553546,
+      "offset_ns": -5665593
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-single_arp-observe-r1",
+    "job_arm": "single_arp",
+    "seed": 4004,
+    "pcap_sha256": "acec17e5c1ed34dc6e304cf7252b88fab9e2ffeb5ebebac46129c1949600d3a9",
+    "client_sha256": "53fad21b5d0b49588e34e282746a8d6b4e641f688d46137aef9d28cec665dd04",
+    "capture_manifest_sha256": "41d44443d060b22d6970697ed0a1686d10876471bd124c3c032d5a7ffa5f6d1c",
+    "archived_arrival_report_sha256": "0229ea5b72866427f73a528e0ce85167c49b087f5e610da19ce9b07dad9ea14a",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5627709,
+      "offset_ns": -6236356
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-single_arp-snort3",
+    "job_arm": "single_arp",
+    "seed": 4004,
+    "pcap_sha256": "ed99415b00383d0d2eaedfbd209c77ec388e8845adfbedd1eeb28655b5432b40",
+    "client_sha256": "c9b45bdab442c9abc7dfa8e72ee24210f84664f702b053eb796829df19f10624",
+    "capture_manifest_sha256": "f7c0ba8c421dfbc0eabe847599d33c05ab481c620388d53faeaafe37e700bbf6",
+    "archived_arrival_report_sha256": "067c6ad722c77e8aadfda30f2b78630850fee0552a2ff624fafd0b01b561980c",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5606725,
+      "offset_ns": 53831293
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  },
+  {
+    "archive": "eval_results_v2/compare_v2/lapis-4004-single_arp-suricata",
+    "job_arm": "single_arp",
+    "seed": 4004,
+    "pcap_sha256": "b27fc25a6e3e40c2a2ce61a7e32633ff5041ca3cdcbd2bd8d4abde3a8d943b3f",
+    "client_sha256": "1a3120ca43224fb85e534abbd57bbe5fb1b29db89271ded3c1e78d02cf8cabd1",
+    "capture_manifest_sha256": "1772bbddc6dc2bb15f18a63d15d862b72901f08990177d23fcf0dd523c12c8aa",
+    "archived_arrival_report_sha256": "7d5efe938f4a002130d26290b56088b0756d1828d1eb2be57764bb3fe0140c6e",
+    "verification": {
+      "profile": "arp",
+      "planned": 7120,
+      "captured": 7120,
+      "in_time": 7120,
+      "off_schedule": 0,
+      "capture_drops": 0,
+      "mismatches": [],
+      "status": "PASS"
+    },
+    "host_xdp_attached": {
+      "ens18": false,
+      "ens20": false
+    },
+    "clock": {
+      "bound_ns": 5533848,
+      "offset_ns": 48403541
+    },
+    "calibration_egress_socket": "node2 inside egress, not reverse RX",
+    "pcap_gateway_stimulus_categories": {
+      "opener": 7120
+    },
+    "arrivals_by_sender_elapsed_second": {
+      "2": 30,
+      "3": 30,
+      "4": 30,
+      "5": 30,
+      "6": 100,
+      "7": 100,
+      "8": 100,
+      "9": 100,
+      "10": 200,
+      "11": 200,
+      "12": 200,
+      "13": 200,
+      "14": 350,
+      "15": 350,
+      "16": 350,
+      "17": 350,
+      "18": 500,
+      "19": 500,
+      "20": 500,
+      "21": 500,
+      "22": 600,
+      "23": 600,
+      "24": 600,
+      "25": 600
+    },
+    "pcap_positive_seconds": 24,
+    "schema5_eligible_windows": 0,
+    "schema5_exclusion": "no same-session schema-5 event stream and independent reverse RX PCAP"
+  }
+]

@@ -1,0 +1,14 @@
+{
+  "comms": [
+    "Suricata-Main"
+  ],
+  "cpu_ticks": 1201,
+  "hwm_kb": 69644,
+  "pids": [
+    22149
+  ],
+  "root_pid": 22146,
+  "rss_kb": 69644,
+  "stime_ticks": 845,
+  "utime_ticks": 356
+}

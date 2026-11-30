@@ -1,0 +1,229 @@
+{
+  "status": "benign-diagnostic",
+  "capture_phase_ns": [
+    40416000598637,
+    40421000724796,
+    40445000994157,
+    40450000857064
+  ],
+  "node3_counter_alignment_bound_ns": 50006193,
+  "forwarded_scope": "192.168.10.100 to 192.168.20.3",
+  "excluded_forwarded_capture_packets": 350,
+  "samples": {
+    "warmup": {
+      "offered_arp_packets": 2,
+      "offered_arp_bytes": 84,
+      "offered_icmp_packets": 5,
+      "offered_icmp_bytes": 490,
+      "offered_tcp_packets": 33,
+      "offered_tcp_bytes": 2613,
+      "offered_udp_packets": 5,
+      "offered_udp_bytes": 315,
+      "offered_dns_packets": 5,
+      "offered_dns_bytes": 350,
+      "forwarded_packets": 48,
+      "forwarded_bytes": 3768,
+      "nic_rx_drops": 0,
+      "softnet_drops": 0,
+      "softnet_squeezes": 0,
+      "n2_cpu_pct": 5.549642801951048,
+      "n2_softirq_pct": 0.09999212671865707,
+      "n3_cpu_pct": 0.5960939328070062,
+      "no_arrival_buckets_max_ns": 0
+    },
+    "sustain": {
+      "offered_arp_packets": 0,
+      "offered_arp_bytes": 0,
+      "offered_icmp_packets": 24,
+      "offered_icmp_bytes": 2352,
+      "offered_tcp_packets": 151,
+      "offered_tcp_bytes": 12054,
+      "offered_udp_packets": 24,
+      "offered_udp_bytes": 1512,
+      "offered_dns_packets": 24,
+      "offered_dns_bytes": 1680,
+      "forwarded_packets": 223,
+      "forwarded_bytes": 17598,
+      "nic_rx_drops": 0,
+      "softnet_drops": 0,
+      "softnet_squeezes": 1,
+      "n2_cpu_pct": 5.3325416535953085,
+      "n2_softirq_pct": 0.16823295888721213,
+      "n3_cpu_pct": 0.7105969652901446,
+      "no_arrival_buckets_max_ns": 0
+    },
+    "recovery": {
+      "offered_arp_packets": 0,
+      "offered_arp_bytes": 0,
+      "offered_icmp_packets": 5,
+      "offered_icmp_bytes": 490,
+      "offered_tcp_packets": 34,
+      "offered_tcp_bytes": 2679,
+      "offered_udp_packets": 5,
+      "offered_udp_bytes": 315,
+      "offered_dns_packets": 5,
+      "offered_dns_bytes": 350,
+      "forwarded_packets": 49,
+      "forwarded_bytes": 3834,
+      "nic_rx_drops": 0,
+      "softnet_drops": 0,
+      "softnet_squeezes": 0,
+      "n2_cpu_pct": 7.389208559275211,
+      "n2_softirq_pct": 0.3035188589559974,
+      "n3_cpu_pct": 0.5931178910552033,
+      "no_arrival_buckets_max_ns": 0
+    }
+  },
+  "transactions": {
+    "warmup": {
+      "udp": {
+        "scheduled": 5,
+        "success": 5,
+        "success_rate": 1.0,
+        "missed": 0,
+        "max_scheduled_gap_ns": 1000000000,
+        "max_attempted_gap_ns": 1000277968,
+        "goodput_bytes_s": 20.999470145569184,
+        "p95_ms": 2.41631,
+        "p99_ms": 2.41631,
+        "first_success_s": 0.352424727
+      },
+      "dns": {
+        "scheduled": 5,
+        "success": 5,
+        "success_rate": 1.0,
+        "missed": 0,
+        "max_scheduled_gap_ns": 1000000000,
+        "max_attempted_gap_ns": 1000784613,
+        "goodput_bytes_s": 43.99888982881162,
+        "p95_ms": 4.774929,
+        "p99_ms": 4.774929,
+        "first_success_s": 0.356064934
+      },
+      "http": {
+        "scheduled": 5,
+        "success": 5,
+        "success_rate": 1.0,
+        "missed": 0,
+        "max_scheduled_gap_ns": 1000000000,
+        "max_attempted_gap_ns": 1000608748,
+        "goodput_bytes_s": 1023.9741632887068,
+        "p95_ms": 8.186251,
+        "p99_ms": 8.186251,
+        "first_success_s": 0.358354618
+      },
+      "icmp": {
+        "scheduled": 5,
+        "success": 5,
+        "success_rate": 1.0,
+        "missed": 0,
+        "max_scheduled_gap_ns": 1000000000,
+        "max_attempted_gap_ns": 1000231333,
+        "goodput_bytes_s": 55.99858705485115,
+        "p95_ms": 6.56344,
+        "p99_ms": 6.56344,
+        "first_success_s": 0.356272723
+      }
+    },
+    "sustain": {
+      "udp": {
+        "scheduled": 24,
+        "success": 24,
+        "success_rate": 1.0,
+        "missed": 0,
+        "max_scheduled_gap_ns": 1000000000,
+        "max_attempted_gap_ns": 1000674315,
+        "goodput_bytes_s": 20.999764311770218,
+        "p95_ms": 3.591478,
+        "p99_ms": 4.647986,
+        "first_success_s": 0.350891611
+      },
+      "dns": {
+        "scheduled": 24,
+        "success": 24,
+        "success_rate": 1.0,
+        "missed": 0,
+        "max_scheduled_gap_ns": 1000000000,
+        "max_attempted_gap_ns": 1000707055,
+        "goodput_bytes_s": 43.999506177042356,
+        "p95_ms": 3.712745,
+        "p99_ms": 4.580154,
+        "first_success_s": 0.35298213
+      },
+      "http": {
+        "scheduled": 24,
+        "success": 24,
+        "success_rate": 1.0,
+        "missed": 0,
+        "max_scheduled_gap_ns": 1000000000,
+        "max_attempted_gap_ns": 1001190765,
+        "goodput_bytes_s": 1023.9885073929858,
+        "p95_ms": 5.676765,
+        "p99_ms": 7.877068,
+        "first_success_s": 0.353227827
+      },
+      "icmp": {
+        "scheduled": 24,
+        "success": 24,
+        "success_rate": 1.0,
+        "missed": 0,
+        "max_scheduled_gap_ns": 1000000000,
+        "max_attempted_gap_ns": 1001291768,
+        "goodput_bytes_s": 55.99937149805391,
+        "p95_ms": 5.637534,
+        "p99_ms": 6.811762,
+        "first_success_s": 0.354778265
+      }
+    },
+    "recovery": {
+      "udp": {
+        "scheduled": 5,
+        "success": 5,
+        "success_rate": 1.0,
+        "missed": 0,
+        "max_scheduled_gap_ns": 1000000000,
+        "max_attempted_gap_ns": 1000601321,
+        "goodput_bytes_s": 21.000575806387808,
+        "p95_ms": 3.674793,
+        "p99_ms": 3.674793,
+        "first_success_s": 0.353104162
+      },
+      "dns": {
+        "scheduled": 5,
+        "success": 5,
+        "success_rate": 1.0,
+        "missed": 0,
+        "max_scheduled_gap_ns": 1000000000,
+        "max_attempted_gap_ns": 1000538648,
+        "goodput_bytes_s": 44.00120645147921,
+        "p95_ms": 4.53103,
+        "p99_ms": 4.53103,
+        "first_success_s": 0.353699046
+      },
+      "http": {
+        "scheduled": 5,
+        "success": 5,
+        "success_rate": 1.0,
+        "missed": 0,
+        "max_scheduled_gap_ns": 1000000000,
+        "max_attempted_gap_ns": 1000745706,
+        "goodput_bytes_s": 1024.0280774162434,
+        "p95_ms": 4.801117,
+        "p99_ms": 4.801117,
+        "first_success_s": 0.35364714
+      },
+      "icmp": {
+        "scheduled": 5,
+        "success": 5,
+        "success_rate": 1.0,
+        "missed": 0,
+        "max_scheduled_gap_ns": 1000000000,
+        "max_attempted_gap_ns": 1000599981,
+        "goodput_bytes_s": 56.00153548370081,
+        "p95_ms": 6.1812,
+        "p99_ms": 6.1812,
+        "first_success_s": 0.354025684
+      }
+    }
+  }
+}

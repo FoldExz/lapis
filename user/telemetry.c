@@ -898,9 +898,89 @@ void emit_verdict(unsigned long long epoch)
 	telemetry_flush(log_file);
 }
 
+#if LAPIS_ABI == 12
+static void print_v3_counts(FILE *stream, const struct v3_capture_counts *c)
+{
+	fprintf(stream, "{\"packets\":%llu,\"bytes\":%llu,\"malformed\":%llu,\"opener\":%llu,\"unknown\":%llu,"
+	        "\"verified\":%llu,\"context_errors\":%llu,"
+	        "\"first_ns\":%llu,\"last_ns\":%llu,\"synack\":%llu,\"rst\":%llu,\"dns_query\":%llu,"
+	        "\"echo_request\":%llu,\"echo_reply\":%llu,\"arp_acd\":%llu,\"arp_unbound_reply\":%llu,"
+	        "\"udp_echo_outside_scope\":%llu,\"unmatched\":%llu,\"outside_scope\":%llu,\"size\":[",
+	        (unsigned long long)c->packets, (unsigned long long)c->bytes,
+	        (unsigned long long)c->malformed, (unsigned long long)c->opener, (unsigned long long)c->unknown,
+	        (unsigned long long)c->verified, (unsigned long long)c->context_errors,
+	        (unsigned long long)c->first_ns, (unsigned long long)c->last_ns,
+	        (unsigned long long)c->synack, (unsigned long long)c->rst, (unsigned long long)c->dns_query,
+	        (unsigned long long)c->echo_request, (unsigned long long)c->echo_reply,
+	        (unsigned long long)c->arp_acd, (unsigned long long)c->arp_unbound_reply,
+	        (unsigned long long)c->udp_echo_outside_scope,
+	        (unsigned long long)c->unmatched, (unsigned long long)c->outside_scope);
+	for (unsigned i = 0; i < 8; i++) fprintf(stream, "%s%llu", i ? "," : "", (unsigned long long)c->size[i]);
+	fprintf(stream, "],\"port_mask\":%llu,\"sub_nonverified\":[", (unsigned long long)c->port_mask);
+	for (unsigned i = 0; i < 16; i++)
+		fprintf(stream, "%s%llu", i ? "," : "", (unsigned long long)c->sub_nonverified[i]);
+	fprintf(stream, "]}");
+}
+
+static void log_v3_capture(const struct v3_capture_event *e)
+{
+	static const char *const reasons[] = {
+		[V3_SHADOW_DISABLED] = "disabled", [V3_SHADOW_SCORED] = "",
+		[V3_SHADOW_OUTSIDE_ROLE] = "outside_role", [V3_SHADOW_BANK_MISMATCH] = "bank_mismatch",
+		[V3_SHADOW_CAPTURE] = "capture_quality", [V3_SHADOW_JITTER] = "epoch_jitter",
+		[V3_SHADOW_UNKNOWN] = "unknown_evidence", [V3_SHADOW_COUNTERS] = "counter_invariant",
+		[V3_SHADOW_HISTORY] = "history", [V3_SHADOW_NO_TRAFFIC] = "no_traffic",
+		[V3_SHADOW_SAMPLES] = "insufficient_samples",
+	};
+	if (e->schema != V3_CAPTURE_SCHEMA || e->cls >= C_N || !begin_record(log_file, 32)) return;
+	int scored = e->shadow_status == V3_SHADOW_SCORED;
+	const char *reason = e->shadow_status < sizeof(reasons) / sizeof(*reasons) ?
+	                     reasons[e->shadow_status] : "invalid_status";
+	fprintf(log_file, "{\"abi\":%u,\"ev\":\"v3_capture\",\"schema\":%u,\"cls\":%u,\"quality\":%u,"
+	        "\"score_eligible\":%s,\"scored\":%s,\"effective_mode\":%u,\"generation\":%llu,\"epoch\":%llu,"
+	        "\"start_ns\":%llu,\"end_ns\":%llu,\"capture_drops\":%llu,"
+	        "\"sources\":%llu,\"new_sources\":%llu,\"new_sources_valid\":%s,\"top8_nonverified\":%llu,\"ingress\":",
+	        e->abi, e->schema, e->cls, e->quality, scored ? "true" : "false",
+	        scored ? "true" : "false", e->effective_mode,
+	        (unsigned long long)e->generation, (unsigned long long)e->epoch,
+	        (unsigned long long)e->start_ns, (unsigned long long)e->end_ns,
+	        (unsigned long long)e->capture_drops, (unsigned long long)e->sources,
+	        (unsigned long long)e->new_sources, e->new_sources_valid ? "true" : "false",
+	        (unsigned long long)e->top8_nonverified);
+	print_v3_counts(log_file, &e->ingress);
+	fprintf(log_file, ",\"reverse\":");
+	print_v3_counts(log_file, &e->reverse);
+	if (!scored) fprintf(log_file, ",\"abstain_reason\":\"%s\"", reason);
+	if (e->role == V3_ROLE_ARP_GATEWAY) {
+		fprintf(log_file, ",\"role\":\"arp-gateway\",\"feature_schema\":%u,\"l3_rate\":%u,"
+		        "\"transactions\":%llu,\"failed_transactions\":%llu,\"prev_nonest_pps\":%llu,"
+		        "\"mode_source\":\"lapis-r\",\"rule_mode\":%u,\"valid_mask\":%u,\"model_hash\":\"",
+		        e->feature_schema, e->shadow_l3_rate, (unsigned long long)e->transactions,
+		        (unsigned long long)e->failed_transactions, (unsigned long long)e->prev_nonest_pps,
+		        e->effective_mode, e->valid_mask);
+		for (unsigned i = 0; i < sizeof(e->model_hash); i++) fprintf(log_file, "%02x", e->model_hash[i]);
+		fputc('"', log_file);
+	}
+	if (scored) {
+		fprintf(log_file, ",\"margin_q10\":%d,\"shadow_mode\":%u,\"q14\":[", e->margin_q10, e->shadow_mode);
+		for (unsigned i = 0; i < V3_N_FEATS; i++) fprintf(log_file, "%s%u", i ? "," : "", e->q14[i]);
+		fputc(']', log_file);
+	}
+	fprintf(log_file, "}\n");
+	telemetry_flush(log_file);
+}
+#endif
+
 int on_event(void *ctx, void *data, size_t len)
 {
 	(void)ctx;
+#if LAPIS_ABI == 12
+	if (len == sizeof(struct v3_capture_event)) {
+		const struct v3_capture_event *capture = data;
+		if (capture->abi == LAPIS_ABI && capture->type == EV_V3_CAPTURE) log_v3_capture(capture);
+		return 0;
+	}
+#endif
 	const struct lapis_event *e = data;
 	if (len < sizeof(*e) || e->abi != LAPIS_ABI) return 0;
 	if (e->type == EV_WINDOW && e->cls == 0) emit_verdict(e->epoch);   /* once per window, ahead of the per-class records */

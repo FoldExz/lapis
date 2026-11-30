@@ -1,0 +1,52 @@
+{
+  "scope": {
+    "outside_if": 2,
+    "inside_if": 4,
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3",
+    "peer_ip": "192.168.10.100",
+    "peer_mac": "bc:24:11:81:19:8b",
+    "l3_rate": 20
+  },
+  "bank_sha256": "e24aac788f1e9ff8cf0336ba91b0167c2928630213ce389aa6692fa8b63c06c9",
+  "sessions": [
+    {
+      "campaign": "syn-holdout-0",
+      "split": "holdout",
+      "events": "syn-holdout-0/events.jsonl",
+      "ingress": {
+        "pcap": "syn-holdout-0/ingress.pcap",
+        "sha256": "c7691a0a79345b618923bebc70d8de17aa126a421d0565181e88c1eeb687da24",
+        "kernel_drops": 0,
+        "start_mono_ns": 500000000000,
+        "end_mono_ns": 542000000000
+      },
+      "reverse": {
+        "pcap": "syn-holdout-0/reverse.pcap",
+        "sha256": "a968c648359ce5aefb0e0cd81d5f10ba10ca9091bdc1a1699295782aa69bee6c",
+        "kernel_drops": 0,
+        "start_mono_ns": 500000000000,
+        "end_mono_ns": 542000000000
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 0,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 501000000000,
+          "end_ns": 521000000000,
+          "label": 0
+        },
+        {
+          "start_ns": 521000000000,
+          "end_ns": 542000000000,
+          "label": 1
+        }
+      ]
+    }
+  ],
+  "provenance": "synthetic"
+}

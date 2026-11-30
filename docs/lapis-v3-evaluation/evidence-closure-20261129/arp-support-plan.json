@@ -1,0 +1,229 @@
+{
+  "scope": {
+    "outside_if": 2,
+    "inside_if": 4,
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3",
+    "peer_ip": "192.168.10.100",
+    "peer_mac": "bc:24:11:81:19:8b",
+    "l3_rate": 20
+  },
+  "sessions": [
+    {
+      "campaign": "benign-bpf-clock",
+      "split": "train",
+      "events": "../resume-20261129/benign-bpf-clock/events-overlap.jsonl",
+      "ingress": {
+        "pcap": "../resume-20261129/benign-bpf-clock/ingress.pcap",
+        "sha256": "c52471651f0cc42c75b263417816c114a89abec874cb087c7740db1fe9aff93e",
+        "kernel_drops": 0,
+        "start_mono_ns": 39954039036464,
+        "end_mono_ns": 39993001599257,
+        "capture_packets": 549,
+        "first_mono_ns": 39954047321113,
+        "last_mono_ns": 39995842223055
+      },
+      "reverse": {
+        "pcap": "../resume-20261129/benign-bpf-clock/reverse.pcap",
+        "sha256": "f0c9a66e024ae2689a41a9af970258b8695bbcb95668f24eaa8ddd6bd325f704",
+        "kernel_drops": 0,
+        "start_mono_ns": 39954039229969,
+        "end_mono_ns": 39993001599257,
+        "capture_packets": 865,
+        "first_mono_ns": 39954049041467,
+        "last_mono_ns": 39997898309882
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 100000,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 39959936585661,
+          "end_ns": 39992942357611,
+          "label": 0
+        }
+      ],
+      "capture_evidence": {
+        "directory": "../resume-20261129/benign-bpf-clock",
+        "sha256": {
+          "collection.json": "c388933ee7c503ceb7c335f72589824e07d9ddc919d3f4e29a99e9680ed9b9d6",
+          "commands.jsonl": "2be2e243b290d92c9b0aa9420c5d6c46372dbee270ffd3cb990a0718e63fa28c",
+          "links-active.json": "7aa576f545b4e577e2eaf382e45eaf1ec829ea1f0d6192410719b4d92804a235",
+          "events.jsonl": "16bbc91c1844ca2d0f99b4630dc7f1ae7170d270aa0ee39171e8254b71fa3519",
+          "lapis.conf": "ac5e4cd764d8a205c6f078ee8ba79cd60eb976a1cee347615f02025455eba0a2",
+          "ingress.log": "4d9e2dd1dce100140eb0c9a9e80dff442f258b2fb794788e0917c9d1278dff04",
+          "reverse.log": "b2f891f7be173e7a42b6b9fa5b358501ac21813410a4b5f0feaee2875cf22a68",
+          "forwarded.log": "bcedbb0d24d4d69564edfc925430a32134adea4c6d510bcfda700e3138cabb4d",
+          "forwarded.pcap": "f7d1311650d3f92b259cf90cb715a6c1e5fb22dc9e74460eeb15f7ecb18b61ba"
+        }
+      }
+    },
+    {
+      "campaign": "benign-effective-service",
+      "split": "train",
+      "events": "../resume-20261129/benign-effective-service/events-overlap.jsonl",
+      "ingress": {
+        "pcap": "../resume-20261129/benign-effective-service/ingress.pcap",
+        "sha256": "ce6343adcd120ad495ddfd2903573d93b675bae43215a2f5e744566fa1400d33",
+        "kernel_drops": 0,
+        "start_mono_ns": 40253932983463,
+        "end_mono_ns": 40292001730841,
+        "capture_packets": 621,
+        "first_mono_ns": 40253941548780,
+        "last_mono_ns": 40295789453115
+      },
+      "reverse": {
+        "pcap": "../resume-20261129/benign-effective-service/reverse.pcap",
+        "sha256": "508860363c1a9aecc4766658b45259dad4461a2e4b0f1164752eb8fb02f5f2b2",
+        "kernel_drops": 0,
+        "start_mono_ns": 40253933291166,
+        "end_mono_ns": 40292001730841,
+        "capture_packets": 868,
+        "first_mono_ns": 40253941487787,
+        "last_mono_ns": 40297877228575
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 100000,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 40259840707466,
+          "end_ns": 40291845668894,
+          "label": 0
+        }
+      ],
+      "capture_evidence": {
+        "directory": "../resume-20261129/benign-effective-service",
+        "sha256": {
+          "collection.json": "d0d46f34e3421c4f038045895d5f3e96798efe22a9e9f8ad5bec2801c0b40afe",
+          "commands.jsonl": "a53a6a28ee82b3ca7fd506ce6bd34d9a67d1caaca94dd555cc8fe4c58c08016a",
+          "links-active.json": "887244fd31c9fb63098d463be80de603ef481e59137007d45c6b74dd32728579",
+          "events.jsonl": "8b04e05d90495db56a9abcb4e2c1c05b28cbd9f65a0327eb5ffb2a34d5a1d20e",
+          "lapis.conf": "491503f49b56bd1fc42bc585c3b318bc092a835bf1e63ca962917cb0794b5775",
+          "ingress.log": "ccdaa20555e925a57eea56398476de33d5d7d6291af51bb01b90ff92f1ca8c06",
+          "reverse.log": "e514cbaf70eac148a436b68cbd0da4d2f37efe987a0e312bb7f612842f3529a7",
+          "forwarded.log": "1ab4b508fc0b6d9aa0652bbafb608902b6fbad30a9e18edd83dbf345a7da9d4b",
+          "forwarded.pcap": "105c52a96ee6d0bb7674bceaffcaed58d0364d839dd3c61e92844c08b0de5c01"
+        }
+      }
+    },
+    {
+      "campaign": "benign-clock-paired",
+      "split": "train",
+      "events": "../resume-20261129/benign-clock-paired/events-overlap.jsonl",
+      "ingress": {
+        "pcap": "../resume-20261129/benign-clock-paired/ingress.pcap",
+        "sha256": "252d877e12af218034775193196eb45738951fc4051425fecffda1c191d6f129",
+        "kernel_drops": 0,
+        "start_mono_ns": 40411825433747,
+        "end_mono_ns": 40450001678028,
+        "capture_packets": 532,
+        "first_mono_ns": 40411834393608,
+        "last_mono_ns": 40455723833849
+      },
+      "reverse": {
+        "pcap": "../resume-20261129/benign-clock-paired/reverse.pcap",
+        "sha256": "b482d011e3dbb48623bebf1603d008441c9633c766ebd4328f11731c505d8e08",
+        "kernel_drops": 0,
+        "start_mono_ns": 40411825610417,
+        "end_mono_ns": 40450001678028,
+        "capture_packets": 289,
+        "first_mono_ns": 40412160509133,
+        "last_mono_ns": 40454180567983
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 100000,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 40417723373275,
+          "end_ns": 40449727603311,
+          "label": 0
+        }
+      ],
+      "capture_evidence": {
+        "directory": "../resume-20261129/benign-clock-paired",
+        "sha256": {
+          "collection.json": "d61c0ace84bf593862036bd321b81b237bb8bb7300327f4c8ddecc164dcae61a",
+          "commands.jsonl": "f090067021f5e1e707bcd88bbc2aecd6a921b56de56c2eed1730e1210d642337",
+          "links-active.json": "645a15d6bd6a388fe655cae1b29af7bfcc131d65efed573f092d8c655037a87a",
+          "events.jsonl": "b1888d426b2213ea9580e0e712e705a94e7460af2324fbae42cff873be37882e",
+          "lapis.conf": "f621e9086f5f68dec4b3037f703b831e333ffda50a703671c11b7a5d743c2d49",
+          "ingress.log": "4f7c2818d714db3baa20f6826be865a0e4d15b0f1d64d3913a60a0d195a5238c",
+          "reverse.log": "f30e1fb694713d10a7198c69e7858f2b64959aa5d87476563147ea734666c736",
+          "forwarded.log": "94e3262607e4eab3e4e96e4085674c8893eb50fcfab3830f75e01249a4b46f31",
+          "forwarded.pcap": "5e0a4729e7038654d63a27a947d5a88aa57c22b5519c7ac1b0f8ffdf9d2d4f7f"
+        }
+      }
+    },
+    {
+      "campaign": "benign-native",
+      "split": "train",
+      "events": "benign-native/events-overlap.jsonl",
+      "ingress": {
+        "pcap": "benign-native/ingress.pcap",
+        "sha256": "c786dab218c9657ad6a0af6382e38b1b2e7b561b38a270356cb30971953f5d56",
+        "kernel_drops": 0,
+        "start_mono_ns": 41125557033789,
+        "end_mono_ns": 41164001848069,
+        "capture_packets": 526,
+        "first_mono_ns": 41125597298108,
+        "last_mono_ns": 41169485019329
+      },
+      "reverse": {
+        "pcap": "benign-native/reverse.pcap",
+        "sha256": "795e7391bfb3af29e69a47f3e14af3ed7e843b3f62e4ddea4dc464466ee20f38",
+        "kernel_drops": 0,
+        "start_mono_ns": 41125587507391,
+        "end_mono_ns": 41164001848069,
+        "capture_packets": 782,
+        "first_mono_ns": 41125601399396,
+        "last_mono_ns": 41169466528908
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 100000,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 41131447749279,
+          "end_ns": 41163453097677,
+          "label": 0
+        }
+      ],
+      "capture_evidence": {
+        "directory": "benign-native",
+        "sha256": {
+          "collection.json": "e6728d97c4c2405a84587f63b2d50c28baec51a13d92b7f2371b818274d8a4c3",
+          "commands.jsonl": "bafe0c687b9bf354d3adfdb3200847cfcb7c4b00b5d321399526e212f01dbdc9",
+          "links-active.json": "170790fcd44454762fe5b933b28521763e10491562249b3858d51fe126b7f59c",
+          "events.jsonl": "bc5cfa70767eb5b9343fa0fd94fbbb344bb80d28633bd2edf0e15c3e5d671ca1",
+          "lapis.conf": "fd65841b7ac474b39a4a464faa0782b15bacbd08857e52e129a88af014d45749",
+          "ingress.log": "64e79811bad8a58ea5d491918fa6a948858baf4c7bfd5d473f472fe46fb32886",
+          "reverse.log": "ee3ff2c753e4a7236694265ac4a436d4065336a17acedac894ec84c025298d97",
+          "forwarded.log": "0916cf2d0a24b96a09eec48212f26cf8da95232bfb979e544b0ccb9fe6dff353",
+          "forwarded.pcap": "965ccfe350dea5f18f8ebf54d744f4dc7bb3083cee2d2d448a857b7f0beaf76d"
+        }
+      }
+    }
+  ],
+  "min_packets": 1,
+  "min_burst_packets": 1,
+  "min_transactions": 1,
+  "max_calibration_false_alarm": {
+    "suspect": 0,
+    "attack": 0
+  },
+  "provenance": "testbed"
+}

@@ -1,0 +1,19 @@
+node3
+6.8.0-151-generic
+Python 3.12.3
+bash: line 1: rg: command not found
+Netid State  Recv-Q Send-Q                          Local Address:Port  Peer Address:PortProcess
+udp   UNCONN 0      0                                192.168.20.3:53         0.0.0.0:*          
+udp   UNCONN 0      0                                  127.0.0.54:53         0.0.0.0:*          
+udp   UNCONN 0      0                               127.0.0.53%lo:53         0.0.0.0:*          
+udp   UNCONN 0      0                                     0.0.0.0:41641      0.0.0.0:*          
+udp   UNCONN 0      0                                192.168.20.3:9000       0.0.0.0:*          
+udp   UNCONN 0      0                                        [::]:41641         [::]:*          
+tcp   LISTEN 0      4096                            127.0.0.53%lo:53         0.0.0.0:*          
+tcp   LISTEN 0      4096                 100.79.190.25%tailscale0:47129      0.0.0.0:*          
+tcp   LISTEN 0      4096                                  0.0.0.0:22         0.0.0.0:*          
+tcp   LISTEN 0      64                               192.168.20.3:8443       0.0.0.0:*          
+tcp   LISTEN 0      64                               192.168.20.3:8080       0.0.0.0:*          
+tcp   LISTEN 0      4096                               127.0.0.54:53         0.0.0.0:*          
+tcp   LISTEN 0      4096                                     [::]:22            [::]:*          
+tcp   LISTEN 0      4096   [fd7a:115c:a1e0::d131:be1a]%tailscale0:44281         [::]:*          

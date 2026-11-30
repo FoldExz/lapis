@@ -1,0 +1,9 @@
+85a29e88ba889a703ec14a232cc34205032b7876c81454dd2630ce2f6d2b6ad8  /home/fxz/ddos-next-01/server.py
+3a92c83fe2210a88f7353d5bd81fd428473ea8b1970fb778344ee38b5e755d35  /home/fxz/benign-lab-v2/cert.pem
+33:    def do_GET(self):
+35:        if self.path in ('/health', '/snapshot'):
+40:            requested = time.monotonic_ns() if self.path == '/snapshot' else 0
+57:        elif self.path in sizes:
+58:            body = b'B'*sizes[self.path]
+63:        self.send_header('Content-Length', str(len(body)))
+126:    p.add_argument('--bind', default='192.168.20.3', choices=['192.168.20.3', '127.0.0.1'])

@@ -93,6 +93,8 @@ static long win_scan_cb(__u32 cpu, void *vctx)
 	return 0;
 }
 
+#include "v3_capture_timer.h"
+
 /* ROTATE */
 static __noinline int ph_rotate(struct tstate *ts, const struct lapis_cfg *c, __u64 now)
 {
@@ -858,6 +860,9 @@ static __noinline int ph_decide(struct tstate *ts, const struct lapis_gen_bundle
 #endif
 	struct decide_ctx ctx = {.ts = ts, .bundle = b, .now = now};
 	bpf_loop(C_N, decide_cb, &ctx, 0);
+#if LAPIS_ABI == 12
+	if ((b->cfg.flags & (F_PASSIVE | F_V3_OBSERVE)) == F_V3_OBSERVE) v3_emit_capture(b);
+#endif
 	if (ts->valid) {
 		__u64 dt = ts->dt_ns ? ts->dt_ns : b->cfg.window_ns;
 		__u64 v6_pps = dt ? ts->v6_off_pkts * L_NS / dt : 0;

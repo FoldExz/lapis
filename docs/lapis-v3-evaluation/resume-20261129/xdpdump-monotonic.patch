@@ -1,0 +1,111 @@
+--- a/xdp-dump/xdpdump.c
++++ b/xdp-dump/xdpdump.c
+@@ -169,7 +169,6 @@
+ 	uint64_t                 missed_events;
+ 	uint64_t                 last_missed_events;
+ 	uint64_t                 captured_packets;
+-	uint64_t                 epoch_delta;
+ 	uint64_t                 packet_id;
+ 	uint64_t                 cpu_packet_id[MAX_CPUS];
+ 	struct dumpopt          *cfg;
+@@ -468,7 +467,7 @@
+ 		     ctx->xdp_progs->progs[prog_idx].rx_capture == RX_FLAG_FEXIT))
+ 			ctx->cpu_packet_id[cpu] = ++ctx->packet_id;
+ 
+-		ts = e->time + ctx->epoch_delta;
++		ts = e->metadata.mono_ns;
+ 
+ 		if (ctx->pcapng_dumper) {
+ 			struct xpcapng_epb_options_s options = {};
+@@ -498,7 +497,7 @@
+ 			struct pcap_pkthdr h;
+ 
+ 			h.ts.tv_sec = ts / 1000000000ULL;
+-			h.ts.tv_usec = ts % 1000000000ULL / 1000;
++			h.ts.tv_usec = ts % 1000000000ULL;
+ 			h.caplen = min(e->metadata.cap_len, ctx->cfg->snaplen);
+ 			h.len = e->metadata.pkt_len;
+ 			pcap_dump((u_char *) ctx->pcap_dumper, &h,
+@@ -561,33 +560,6 @@
+ }
+ 
+ /*****************************************************************************
+- * get_epoch_to_uptime_delta()
+- *****************************************************************************/
+-static int get_epoch_to_uptime_delta(uint64_t *delta)
+-{
+-	/* This function will calculate the rough delta between uptime
+-	 * seconds and the epoch time. This is not a precise delta as there is
+-	 * a delay between calling the two functions below (and time() being in
+-	 * seconds), but it's good enough to get a general offset. The delta
+-	 * between packets is still based on the timestamps from the trace
+-	 * infrastructure.
+-	 */
+-	struct timespec ts;
+-	uint64_t        uptime;
+-	uint64_t        epoch = time(NULL) * 1000000000ULL;
+-
+-	if (clock_gettime(CLOCK_MONOTONIC, &ts)) {
+-		pr_warn("ERROR: Failed to get CLOCK_MONOTONIC time: %s(%d)",
+-			strerror(errno), errno);
+-		return -errno;
+-	}
+-	uptime = ts.tv_sec * 1000000000ULL + ts.tv_nsec;
+-
+-	*delta = epoch - uptime;
+-	return 0;
+-}
+-
+-/*****************************************************************************
+  * capture_on_legacy_interface()
+  *****************************************************************************/
+ static bool capture_on_legacy_interface(struct dumpopt *cfg)
+@@ -1712,7 +1684,7 @@
+ 	if (cfg->pcap_file) {
+ 
+ 		if (cfg->use_pcap) {
+-			pcap = pcap_open_dead(DLT_EN10MB, cfg->snaplen);
++			pcap = pcap_open_dead_with_tstamp_precision(DLT_EN10MB, cfg->snaplen, PCAP_TSTAMP_PRECISION_NANO);
+ 			if (!pcap) {
+ 				pr_warn("ERROR: Can't open pcap dead handler!\n");
+ 				goto error_exit;
+@@ -1776,9 +1748,6 @@
+ 	perf_ctx.pcap_dumper = pcap_dumper;
+ 	perf_ctx.pcapng_dumper = pcapng_dumper;
+ 
+-	if (get_epoch_to_uptime_delta(&perf_ctx.epoch_delta))
+-		goto error_exit;
+-
+ 	/* Determine the perf wakeup_events value to use */
+ #ifdef HAVE_LIBBPF_PERF_BUFFER__CONSUME
+ 	if (cfg->pcap_file) {
+--- a/xdp-dump/xdpdump.h
++++ b/xdp-dump/xdpdump.h
+@@ -35,6 +35,7 @@
+ #define MDF_DIRECTION_FEXIT 1
+ 
+ struct pkt_trace_metadata {
++	__u64 mono_ns;
+ 	__u32 ifindex;
+ 	__u32 rx_queue;
+ 	__u16 pkt_len;
+--- a/xdp-dump/xdpdump_bpf.c
++++ b/xdp-dump/xdpdump_bpf.c
+@@ -70,6 +70,7 @@
+ 	    trace_cfg.capture_if_ifindex != xdp->rxq->dev->ifindex)
+ 		return;
+ 
++	metadata.mono_ns = bpf_ktime_get_ns();
+ 	metadata.prog_index = trace_cfg.capture_prog_index;
+ 	metadata.ifindex = xdp->rxq->dev->ifindex;
+ 	metadata.rx_queue = xdp->rxq->queue_index;
+--- a/xdp-dump/xdpdump_xdp.c
++++ b/xdp-dump/xdpdump_xdp.c
+@@ -45,6 +45,7 @@
+ 	    trace_cfg.capture_if_ifindex != xdp->ingress_ifindex)
+ 		return XDP_PASS;
+ 
++	metadata.mono_ns = bpf_ktime_get_ns();
+ 	metadata.prog_index = trace_cfg.capture_prog_index;
+ 	metadata.ifindex = xdp->ingress_ifindex;
+ 	metadata.rx_queue = xdp->rx_queue_index;

@@ -1,0 +1,140 @@
+{
+  "scope": "local defensive build, verifier and synthetic fixture",
+  "git_head": "da145f230cbbafb0772f148b04306bdfb127de25",
+  "git_dirty": true,
+  "source_sha256": {
+    "Makefile": "99643f446f8efbfbc641a44cc8b55ee531b2fa262401b0ad818d8b7d808526ab",
+    "bpf/lapis.bpf.c": "60c1396ee69b6a09114117980accb6971249691cb4b87476114107ba1bde4f23",
+    "bpf/maps.h": "d456d891512faf2c106353243a46b3caeb9ce719f425a8867d3adb0340139878",
+    "bpf/pktpath.h": "8a2bd9381a86afc310a34541f49799ef3956fbe99f387b966a12cbdca6b968f9",
+    "bpf/timer.h": "095b67c899f89207d1eb92def9d999f856368f989e80e6eb4f1d2f3b0939141c",
+    "bpf/v3_capture.h": "6924da668f76457081052e980a79b034fc6601eda719c3776d493813530e9364",
+    "bpf/v3_capture_timer.h": "3e46de94809f51b9cee4fafb680f9a854b3436ba016ee5f08a8b19c9980b7a13",
+    "docs/LAPIS-V3-EVALUATION.md": "e5cf41e797a08492612add13d4278c03e41481175fed68d020a64797b47c132c",
+    "docs/LAPIS-V3-INTEGRATION-DESIGN.md": "dce561d2f02b9ec1e0ed8f9a92e185c1f5a82c81b6e930235837ff9363d2d8e8",
+    "eval_suite/audit_multi_attack_archive.py": "276582ad338ad5a8476af93240fd1ed16ef85fd5bbb6f8094f8f2346fef7e4b8",
+    "eval_suite/v3_campaign_evidence.py": "7ae708c34a356097544d365bc6b9bef07c84a797b733c7120eac41d6d72ecc91",
+    "eval_suite/v3_shadow_evidence.py": "840dd4d400ff52ff845b551f2af5607eca7ddfe3798737927b6256106c789f3b",
+    "include/lapis.h": "67ea092c9706df03c779477a4839b95c474482c9ef8ba3b4d983348f349e255e",
+    "include/lapis_cfg.h": "604371733bdc1861b8d26459a5e192e45710b0097258b68af674c6bc0c4b5595",
+    "include/lapis_parse.h": "ec2324dbbb27b065e7769847ae9f6f588c707ba26276e2d7c7dd06f67252a6d4",
+    "include/lapis_v3.h": "828fc3691d7f303c6cbc86a681a51b795bab7ac2b5de081a1382c7262af4afc5",
+    "include/lapis_v3_shadow.h": "69098cf3c6d44e8fae78987d8388f1d42450a610638a4856fb342d24d88fdaea",
+    "include/lapis_v3_types.h": "cf1ce316616c3acf127d594597c6ce37ef0650bed92793a313d963b2db5a101f",
+    "ml_lapis/v3/README.md": "decfd648b12b1e4142e2f51635408f324ae5a06b8e8c9793763e3297fac19c34",
+    "ml_lapis/v3/compare_capture_v3.py": "41cd0a4a309de84dd30a67aefc610d39a1adce4e2d78abe93d010e3be6f3082a",
+    "ml_lapis/v3/evaluate_pcap_v3.py": "25d20b7876658f841ae33eee2f960104f0c3c7e675cecc537ebf9b85ed77300f",
+    "ml_lapis/v3/shadow_arp.py": "d20ff367aca842d58eee23f871909d4836e135837f6500d35b1e211edd8ccc14",
+    "ml_lapis/v3/v3_corpus.py": "4d1c65ae105bec67bcc8a0773e39eebb56617b8ee8653a69c7eb8d4f64c543ea",
+    "scripts/export_bundle_bank.py": "34cbb8df7b8a3b19b10850a7096861a961621c00b3e00a8f4c2e95d676b50860",
+    "tests/kern_test.c": "fb4caa847dc0b57034f15d93b9039c968e970ba06c54577322c9f48bd0394f2c",
+    "tests/kt.h": "74478a23702171ad84bd512809871f94a27ccd5539cefdef15d177476e9a0d86",
+    "tests/mock/bpf/bpf_helpers.h": "ab2dabaec216cb0fd48ef2dea0cf6a72549af6c58a2757484df4ff9b352130de",
+    "tests/security_host.c": "e6ed152f32ff88f27a439215ff798200a899a1fb5a462fadffff4157d365b7bd",
+    "tests/test_v3_evidence.py": "375eb08d5eeaa99aaf527db50b850323b4e5df1cff47556feab93fa75278321b",
+    "tests/v3_capture_fixture.h": "5eb86e5941d8d768a0459b882c9b0af8a18424cae005187322486c45f3b7ac58",
+    "tests/v3_shadow_bench.c": "47d697f9858d5c3f40dc8f4614911c20025988c7f4f9841c545b64f157a18e91",
+    "tests/v3_shadow_fixture.h": "18a6d73c8cf3c1a76b57851c170ca26c06cc32ed705caf51fdb8f62e87aecb72",
+    "user/cfg_store.c": "0f3c14835fdc8cd91921f28be19c51fd97376ccacb2939eb3590c691eaba548c",
+    "user/lapis_run.c": "cfa4b0be92e3ab6fe9ed9579fc1433b66a0b48f73479aacdbf6c38a5591aabb2",
+    "user/netif_xdp.c": "331a980ec3d5e0edb2b18e75acbf903a92536f00c76213d5de0ef13a1ba4276f",
+    "user/telemetry.c": "b7365991bbab9fa326c68f902df269290648dac07544c4ec2dba689d262b7ff6"
+  },
+  "kernel_release": "6.8.0-151-generic",
+  "clang": "Ubuntu clang version 18.1.3 (1ubuntu1)",
+  "bank": {
+    "provenance": "synthetic",
+    "trees": 32,
+    "path": "/tmp/lapis-v3-shadow-synthetic/bank.json",
+    "sha256": "f41568efdc0c532d31d1db145f1b4fa7fb568a993e91af40183971934fa7089a"
+  },
+  "output_sha256": {
+    "/tmp/lapis-v3-campaign-check/lapis.bpf.o": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc",
+    "/tmp/lapis-v3-campaign-check/lapis.test.bpf.o": "21f1c015fd20a7f1e41ed15e869f01c7616153f4211e84ff3637ed1279ef66ee",
+    "/tmp/lapis-v3-campaign-check/lapis_run": "f1b1a70820c635e33b6a6bf01cbda51459275e17324467480a6a6c3017077a97",
+    "/tmp/lapis-v3-campaign-check/kern_test": "6433b6f25a392aa99a0f5a1cc34ad421d3c584c7e9567d2389aa6a613d055213",
+    "/tmp/lapis-v3-campaign-production/lapis.bpf.o": "973d42e8ac72ec55cfab3dfd97586f0e336e0497e652577f21d9f9d3616433dc",
+    "/tmp/lapis-v3-campaign-production/lapis_run": "1b01155636c782a2e2882fe8b8df8d4adf27ae63d4cab1d98920f72a6209eb9d"
+  },
+  "verification": {
+    "verifier": {
+      "demo": "PASS",
+      "production": "PASS",
+      "attachment": "none"
+    },
+    "kernel_checks": {
+      "passed": 57,
+      "failed": 0,
+      "bench_checks_passed": 3,
+      "shadow_scored": 128,
+      "shadow_windows": 128
+    },
+    "host_and_protocol_suites": "PASS",
+    "evidence_tests": {
+      "passed": 5,
+      "failed": 0
+    },
+    "raw_kernel_log": {
+      "path": "kernel-local.log",
+      "sha256": "404d2f945abaab02a609c8fff9db43f50f1cf1ef5391bbec8eca105f2f185009"
+    },
+    "raw_host_log": {
+      "path": "/tmp/lapis-v3-campaign-host-final.log",
+      "sha256": "2deea4c6d4536d8101dfa1c361ac5840e3a77b552465eae402c40ea9203c3ea1"
+    }
+  },
+  "commands": [
+    [
+      "make",
+      "test-host",
+      "protocol-host",
+      "-j3",
+      "ABI=12",
+      "OUT=/tmp/lapis-v3-campaign-check",
+      "V3_SHADOW_JSON=/tmp/lapis-v3-shadow-synthetic/bank.json"
+    ],
+    [
+      "make",
+      "-j2",
+      "ABI=12",
+      "OUT=/tmp/lapis-v3-campaign-check",
+      "V3_SHADOW_JSON=/tmp/lapis-v3-shadow-synthetic/bank.json",
+      "KERN_TEST_RUNNER=sudo -n",
+      "bench-v3-shadow-kernel"
+    ],
+    [
+      "make",
+      "-j2",
+      "PROFILE=production",
+      "ABI=12",
+      "OUT=/tmp/lapis-v3-campaign-production",
+      "V3_SHADOW_JSON=/tmp/lapis-v3-shadow-synthetic/bank.json",
+      "all"
+    ],
+    [
+      "sudo",
+      "-n",
+      "/tmp/lapis-v3-campaign-check/loader",
+      "--load-only",
+      "/tmp/lapis-v3-campaign-check/lapis.bpf.o"
+    ],
+    [
+      "sudo",
+      "-n",
+      "/tmp/lapis-v3-campaign-production/loader",
+      "--load-only",
+      "/tmp/lapis-v3-campaign-production/lapis.bpf.o"
+    ],
+    [
+      "python3",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests",
+      "-p",
+      "test_v3_evidence.py",
+      "-v"
+    ]
+  ]
+}

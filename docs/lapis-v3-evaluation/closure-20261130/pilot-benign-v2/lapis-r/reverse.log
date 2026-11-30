@@ -1,0 +1,4 @@
+listening on ens20, ingress XDP program ID 699 func lapis_in, capture mode entry, capture size 262144 bytes
+
+242 packets captured
+0 packets dropped by perf ring

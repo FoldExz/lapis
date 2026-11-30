@@ -1,0 +1,22 @@
+{
+  "arm": "none",
+  "capture_enabled": true,
+  "daemon_argv": [
+    "xdp_pass",
+    "/home/fxz/lapis/tools/xdp-tools/lib/libxdp/tests/xdp_pass.o"
+  ],
+  "rates": {
+    "udp": 1.0,
+    "dns": 1.0,
+    "http": 1.0,
+    "icmp": 1.0,
+    "arp": 5.0
+  },
+  "udp_bytes": 16,
+  "phase_seconds": [
+    5,
+    20,
+    5
+  ],
+  "lapis_conf": null
+}

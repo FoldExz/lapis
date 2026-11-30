@@ -1,0 +1,32 @@
+{
+  "ingress": {
+    "pcap": "ingress.pcap",
+    "sha256": "c52471651f0cc42c75b263417816c114a89abec874cb087c7740db1fe9aff93e",
+    "kernel_drops": 0,
+    "start_mono_ns": 39954039036464,
+    "end_mono_ns": 39993001599257,
+    "capture_packets": 549,
+    "first_mono_ns": 39954047321113,
+    "last_mono_ns": 39995842223055
+  },
+  "reverse": {
+    "pcap": "reverse.pcap",
+    "sha256": "f0c9a66e024ae2689a41a9af970258b8695bbcb95668f24eaa8ddd6bd325f704",
+    "kernel_drops": 0,
+    "start_mono_ns": 39954039229969,
+    "end_mono_ns": 39993001599257,
+    "capture_packets": 865,
+    "first_mono_ns": 39954049041467,
+    "last_mono_ns": 39997898309882
+  },
+  "forwarded": {
+    "pcap": "forwarded.pcap",
+    "sha256": "f7d1311650d3f92b259cf90cb715a6c1e5fb22dc9e74460eeb15f7ecb18b61ba",
+    "kernel_drops": 0,
+    "start_mono_ns": 39954039397358,
+    "end_mono_ns": 39993001599257,
+    "capture_packets": 867,
+    "first_mono_ns": 39954048305335,
+    "last_mono_ns": 39996994197235
+  }
+}

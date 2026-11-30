@@ -3,6 +3,7 @@
  * pipeline, stream ringbuf telemetry/audit logs, serve the lapisctl candidate/confirm/rollback socket,
  * and detach cleanly on SIGINT/SIGTERM. See print_usage() or README.md for CLI flags. */
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/if_link.h>
@@ -68,6 +69,10 @@ static void print_usage(const char *prog)
 		"  %s --cleanup-tc LEASE\n"
 		"options: [--replace-log | --append-log] [--enforce] [--require-native] [--generic] [--seconds N]\n"
 		"         [--model " LAPIS_MODEL_NAMES "] [--window-ms MS]\n"
+#if LAPIS_ABI == 12
+		"         [--v3-off | --v3-observe | --v3-shadow (ABI 12 inline, one-second windows)]\n"
+		"         [--v3-arp-peer IPV4 MAC | --v3-arp-peer off] [--v3-udp-echo-port PORT]\n"
+#endif
 		"         [--control-socket PATH] [--control-user USER] [--config PATH] [--audit PATH] [--pin-dir PATH]\n"
 		"         [--tc-clsact] [--tc-lease PATH] [--confirm-probe IPV4:PORT] [--confirm-probe-allow IPV4[/PREFIX]]\n"
 		"         [--tcp-observer-cgroup PATH (standby or host)]\n",
@@ -85,10 +90,52 @@ static int apply_startup_topology(struct lapis_cfg *cfg, int standby, int host, 
 	return 1;
 }
 
-static int apply_startup_flags(struct lapis_cfg *cfg, int enforce, __u64 window_ms, int model)
+#if LAPIS_ABI == 12
+static int parse_v3_peer(const char *address, const char *mac, struct lapis_v3_service_scope *scope)
+{
+	if (inet_pton(AF_INET, address, &scope->arp_peer_ip) != 1 || !scope->arp_peer_ip ||
+	    strlen(mac) != 17) return -1;
+	__u64 value = 0;
+	for (unsigned i = 0; i < 6; i++) {
+		const char *octet = mac + i * 3;
+		if (!isxdigit((unsigned char)octet[0]) || !isxdigit((unsigned char)octet[1]) ||
+		    (i < 5 && octet[2] != ':')) return -1;
+		char text[3] = {octet[0], octet[1], 0};
+		value = (value << 8) | strtoul(text, NULL, 16);
+	}
+	scope->arp_peer_mac = value;
+	return value ? 0 : -1;
+}
+
+static int apply_v3_scope(struct lapis_cfg *cfg, const struct lapis_v3_service_scope *requested,
+                          int peer_set, int port_set)
+{
+	struct lapis_v3_service_scope next = cfg->v3_scope;
+	if (peer_set) {
+		next.arp_peer_ip = requested->arp_peer_ip;
+		next.arp_peer_mac = requested->arp_peer_mac;
+	}
+	if (port_set) next.udp_echo_port = requested->udp_echo_port;
+	int changed = memcmp(&next, &cfg->v3_scope, sizeof(next)) != 0;
+	cfg->v3_scope = next;
+	return changed;
+}
+#endif
+
+static int apply_startup_flags(struct lapis_cfg *cfg, int enforce, __u64 window_ms, int model, int v3_observe)
 {
 	int changed = enforce && !(cfg->flags & F_ENFORCE);
 	if (enforce) cfg->flags |= F_ENFORCE;
+#if LAPIS_ABI == 12
+	__u32 flags = v3_observe == 2 ? F_V3_OBSERVE | F_V3_SHADOW :
+	              v3_observe == 1 ? F_V3_OBSERVE : 0;
+	if (v3_observe) {
+		changed |= (cfg->flags & (F_V3_OBSERVE | F_V3_SHADOW)) != flags;
+		cfg->flags = (cfg->flags & ~(F_V3_OBSERVE | F_V3_SHADOW)) | flags;
+	}
+#else
+	(void)v3_observe;
+#endif
 	if (window_ms && cfg->window_ns != window_ms * 1000000ULL) {
 		cfg->window_ns = window_ms * 1000000ULL;
 		cfg->recip_sub = (16ULL << 32) / cfg->window_ns;
@@ -174,6 +221,11 @@ int main(int argc, char **argv)
 	int force_clsact = 0;
 
 	int enforce = 0, require_native = 0, force_generic = 0, replace_log = 0, model_sel = -1; double seconds = 0; __u64 window_ms = 0;
+	int v3_observe = 0;
+#if LAPIS_ABI == 12
+	struct lapis_v3_service_scope requested_v3_scope = {};
+	int v3_peer_set = 0, v3_port_set = 0;
+#endif
 	snprintf(ctl_socket_path, sizeof(ctl_socket_path), "%s", LAPIS_CTL_DEFAULT_SOCKET);
 	snprintf(config_path, sizeof(config_path), "%s", LAPIS_CTL_DEFAULT_CONFIG);
 	snprintf(audit_path, sizeof(audit_path), "%s", LAPIS_CTL_DEFAULT_AUDIT);
@@ -187,6 +239,31 @@ int main(int argc, char **argv)
 			replace_log = choice;
 		}
 		else if (!strcmp(argv[i], "--enforce")) enforce = 1;
+#if LAPIS_ABI == 12
+		else if (!strcmp(argv[i], "--v3-observe")) v3_observe = 1;
+		else if (!strcmp(argv[i], "--v3-shadow")) v3_observe = 2;
+		else if (!strcmp(argv[i], "--v3-off")) v3_observe = -1;
+		else if (!strcmp(argv[i], "--v3-arp-peer") && i + 1 < argc) {
+			const char *address = argv[++i];
+			if (!strcmp(address, "off")) {
+				requested_v3_scope.arp_peer_ip = 0;
+				requested_v3_scope.arp_peer_mac = 0;
+			} else if (i + 1 >= argc || parse_v3_peer(address, argv[++i], &requested_v3_scope)) {
+				fprintf(stderr, "invalid --v3-arp-peer (expected IPv4 and MAC or off)\n");
+				return 2;
+			}
+			v3_peer_set = 1;
+		}
+		else if (!strcmp(argv[i], "--v3-udp-echo-port") && i + 1 < argc) {
+			__u32 port;
+			if (parse_u32_decimal(argv[++i], 0, UINT16_MAX, &port) || port == 53) {
+				fprintf(stderr, "invalid --v3-udp-echo-port (use 0 to disable)\n");
+				return 2;
+			}
+			requested_v3_scope.udp_echo_port = (__u16)port;
+			v3_port_set = 1;
+		}
+#endif
 		else if (!strcmp(argv[i], "--require-native")) require_native = 1;
 		else if (!strcmp(argv[i], "--generic")) force_generic = 1;
 		else if (!strcmp(argv[i], "--tc-clsact")) force_clsact = 1;
@@ -356,7 +433,10 @@ int main(int argc, char **argv)
 		if (save_history_snapshot(&c, candidate_services, revision, &seed_meta))
 			fprintf(stderr, "warning: could not record revision history next to %s\n", config_path);
 	}
-	(void)apply_startup_flags(&c, enforce, window_ms, model_sel);
+	(void)apply_startup_flags(&c, enforce, window_ms, model_sel, v3_observe);
+#if LAPIS_ABI == 12
+	(void)apply_v3_scope(&c, &requested_v3_scope, v3_peer_set, v3_port_set);
+#endif
 	if (validate_config(&c, cfg_err, sizeof(cfg_err))) { fprintf(stderr, "invalid startup override: %s\n", cfg_err); bpf_object__close(o); return 2; }
 	if (cfg_seed_secret(&c)) { perror("getrandom challenge key"); bpf_object__close(o); return 2; }
 	candidate = c; previous = c; running_cfg = &c; candidate_cfg = &candidate; rollback_cfg = &previous;
@@ -396,7 +476,13 @@ int main(int argc, char **argv)
 		}
 	}
 	if (init_generation(&c, running_services)) {
-		fprintf(stderr, "cannot initialize or recover LAPIS generation\n"); bpf_object__close(o); return 2;
+		fprintf(stderr, "cannot initialize or recover LAPIS generation");
+#if LAPIS_ABI == 12
+		if (c.flags & F_V3_SHADOW)
+			fprintf(stderr, " (v3 shadow requires a built bank with matching interfaces, IPs, binding and L3 rate)");
+#endif
+		fputc('\n', stderr);
+		bpf_object__close(o); return 2;
 	}
 	candidate = previous = c;
 	if (reconcile_services(running_services) || pin_object(o)) {
@@ -411,7 +497,11 @@ int main(int argc, char **argv)
 	}
 	candidate = c;
 	int topology_changed = apply_startup_topology(&candidate, standby, host, ifo, ifi);
-	if (apply_startup_flags(&candidate, enforce, window_ms, model_sel) || topology_changed) {
+	int flags_changed = apply_startup_flags(&candidate, enforce, window_ms, model_sel, v3_observe);
+#if LAPIS_ABI == 12
+	flags_changed |= apply_v3_scope(&candidate, &requested_v3_scope, v3_peer_set, v3_port_set);
+#endif
+	if (flags_changed || topology_changed) {
 		if (validate_config(&candidate, cfg_err, sizeof(cfg_err))) {
 			fprintf(stderr, "invalid startup override on recovered generation: %s\n", cfg_err);
 			bpf_object__close(o); return 2;
@@ -478,8 +568,18 @@ int main(int argc, char **argv)
 	if (telemetry_begin_record(log_file)) {
 		if (g_xdp_attached) {
 			fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"out\":\"%s\",\"in\":\"%s\",\"enforce\":%d,\"cpus\":%d,"
-			              "\"counter_scope\":\"attachment_all_ingress\",\"xdp\":[\"%s\",\"%s\"]}\n", LAPIS_ABI, mono(), start_boot_id, g_ifnames[0], g_ifnames[1], !!(running_cfg->flags & F_ENFORCE), ncpu,
+			              "\"counter_scope\":\"attachment_all_ingress\",\"xdp\":[\"%s\",\"%s\"]", LAPIS_ABI, mono(), start_boot_id, g_ifnames[0], g_ifnames[1], !!(running_cfg->flags & F_ENFORCE), ncpu,
 			        g_attached_flags[0] == XDP_FLAGS_DRV_MODE ? "native" : "generic", g_attached_flags[1] == XDP_FLAGS_DRV_MODE ? "native" : "generic");
+#if LAPIS_ABI == 12
+			fprintf(log_file, ",\"v3_observe\":%s,\"v3_shadow\":%s,\"configured_generation\":%llu,\"configured_models\":[",
+			        (running_cfg->flags & F_V3_OBSERVE) ? "true" : "false",
+			        (running_cfg->flags & F_V3_SHADOW) ? "true" : "false",
+			        (unsigned long long)bundle_gen);
+			for (int k = 0; k < C_N; k++)
+				fprintf(log_file, "%s%u", k ? "," : "", running_cfg->model_sel[k]);
+			fputc(']', log_file);
+#endif
+			fputs("}\n", log_file);
 		} else {
 			fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"standby\":true,\"enforce\":%d,\"cpus\":%d}\n",
 			        LAPIS_ABI, mono(), start_boot_id, !!(running_cfg->flags & F_ENFORCE), ncpu);
@@ -489,6 +589,13 @@ int main(int argc, char **argv)
 
 	unsigned events_remaining;
 	struct ring_buffer *rb = ring_buffer__new(bpf_map__fd(m_ev), bounded_event, &events_remaining, NULL);
+#if LAPIS_ABI == 12
+	struct bpf_map *v3_events = bpf_object__find_map_by_name(o, "v3_events");
+	if (rb && (!v3_events || ring_buffer__add(rb, bpf_map__fd(v3_events), bounded_event, &events_remaining))) {
+		ring_buffer__free(rb);
+		rb = NULL;
+	}
+#endif
 	if (!rb) {
 		fprintf(stderr, "ring buffer failed\n");
 		control_close();

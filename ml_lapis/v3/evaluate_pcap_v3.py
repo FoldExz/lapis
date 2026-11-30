@@ -183,6 +183,36 @@ def feature_rows(runs):
     return rows
 
 
+def live_packet_support(train, calibration):
+    """Check the minimum packet domain before attempting live calibration."""
+    min_packets = 32
+    cutoff_candidates = (1, 2, 4, 8, 16, min_packets)
+    support = {}
+    missing = []
+    for split, runs, labels in (("train", train, (0, 1)), ("calibration", calibration, (0,))):
+        support[split] = {}
+        for cls, name in enumerate(CLS_NAMES):
+            for label in labels:
+                windows = [(key, obs) for key, classes in runs for obs, y, _ in classes[cls]
+                           if y == label]
+                visible = [(key, obs.off_pkts) for key, obs in windows
+                           if obs.valid and not obs.blind_egress]
+                by_cutoff = {}
+                for cutoff in cutoff_candidates:
+                    matching = [key for key, packets in visible if packets >= cutoff]
+                    by_cutoff[str(cutoff)] = {"windows": len(matching), "runs": len(set(matching))}
+                eligible = by_cutoff[str(min_packets)]
+                cohort = f"{name}/{label}"
+                support[split][cohort] = {
+                    "windows": len(windows), "eligible_windows": eligible["windows"],
+                    "eligible_runs": eligible["runs"], "coverage_by_cutoff": by_cutoff,
+                    "max_packets": max((obs.off_pkts for _, obs in windows), default=0),
+                }
+                if not eligible["windows"]:
+                    missing.append(f"{split}/{cohort}")
+    return {"min_packets_per_window": min_packets, "cohorts": support, "missing": missing}
+
+
 def bank_models(path):
     entries = read_json(path)["v3_gbdt"]
     result = {}
@@ -275,6 +305,8 @@ def main():
     parser.add_argument("--arms", nargs="+", help="fixed subset of campaign arms to read")
     parser.add_argument("--bank", required=True, type=Path, help="frozen synthetic Mono-GBDT comparator")
     parser.add_argument("--host-reference", type=Path, help="host shared library built from v3_ref.c")
+    parser.add_argument("--require-live-support", action="store_true",
+                        help="reject splits without baseline and attack windows in the live packet domain")
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     runs, evidence, seeds, hashes = {}, {}, set(), set()
@@ -289,6 +321,11 @@ def main():
         hashes.update(split_hashes)
     for split in ("train", "calibration"):
         read_split(split)
+    support = live_packet_support(runs["train"], runs["calibration"])
+    if args.require_live_support and support["missing"]:
+        args.out.write_text(json.dumps({"method": "live_packet_support", "status": "insufficient",
+                                        "support": support, "splits": evidence}, indent=2) + "\n")
+        raise SystemExit("insufficient live packet support: " + ", ".join(support["missing"]))
     train_rows = feature_rows(runs["train"])
     cal_rows = [row for row in feature_rows(runs["calibration"]) if row["y"] == 0]
     for cls in range(C_N):
@@ -319,6 +356,7 @@ def main():
         "arms": args.arms, "splits": evidence, "synthetic_bank_sha256": digest(args.bank),
         "python": platform.python_version(), "scikit_learn": sklearn.__version__,
         "python_host_c_parity": parity,
+        "live_packet_support": support,
         "results": results,
     }
     args.out.write_text(json.dumps(report, indent=2) + "\n")

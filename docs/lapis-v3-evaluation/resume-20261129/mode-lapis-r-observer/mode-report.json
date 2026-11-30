@@ -1,0 +1,81 @@
+{
+  "start": {
+    "abi": 12,
+    "t": 40538.373,
+    "ev": "start",
+    "boot_id": "95534afc-1260-4f08-a727-9611b5340a17",
+    "out": "ens18",
+    "in": "ens20",
+    "enforce": 1,
+    "cpus": 2,
+    "counter_scope": "attachment_all_ingress",
+    "xdp": [
+      "native",
+      "native"
+    ],
+    "v3_observe": true,
+    "v3_shadow": false,
+    "configured_generation": 1795978215282638,
+    "configured_models": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "windows": 40,
+  "valid": {
+    "1": 40
+  },
+  "selectors": {
+    "0": 40
+  },
+  "format": {
+    "1": 40
+  },
+  "nonzero_format5_scores": 0,
+  "effective_model": {
+    "decision_mode": "lapis-r",
+    "selectors": {
+      "0": 40
+    },
+    "format5_scores": 0
+  },
+  "telemetry_validation": {
+    "arm": "lapis-r-observer",
+    "role": "arp-gateway",
+    "model_hash": null,
+    "duration_s": 8.001383428,
+    "model": {
+      "decision_mode": "lapis-r",
+      "selectors": {
+        "0": 40
+      },
+      "format5_scores": 0
+    },
+    "xdp": [
+      "native",
+      "native"
+    ],
+    "windows": {
+      "target_windows": 8
+    },
+    "score_coverage": null,
+    "e13_arp_score_coverage": null,
+    "detection": {
+      "lapis-r": {
+        "positive": 0,
+        "negative": 0,
+        "false_negative": 0,
+        "false_positive": 0,
+        "positive_abstentions": 0,
+        "negative_abstentions": 0,
+        "unlabeled": 8,
+        "positive_intervals": [],
+        "fnr": null,
+        "fpr": null
+      }
+    }
+  }
+}

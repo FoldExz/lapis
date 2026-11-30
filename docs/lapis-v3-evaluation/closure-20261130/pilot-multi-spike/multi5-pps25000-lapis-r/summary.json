@@ -1,0 +1,76 @@
+{
+  "benign": {
+    "max_p95_ms": null,
+    "max_p99_ms": null,
+    "min_sr_pct": null,
+    "per_proto": {}
+  },
+  "dns_queries_tx": 0,
+  "eng_rss_mb": 16.4,
+  "engine": "lapis-r",
+  "ip_rotations": 28,
+  "lapis": {
+    "block_events": 451,
+    "cb_ns_p95": 69747,
+    "challenge_tx": 348,
+    "per_class": {
+      "arp": {
+        "attack_windows": 34,
+        "max_mode": 2,
+        "off_pkts": 120354,
+        "suspect_windows": 0,
+        "would_drop": 120118
+      },
+      "dns": {
+        "attack_windows": 34,
+        "max_mode": 2,
+        "off_pkts": 84208,
+        "suspect_windows": 0,
+        "would_drop": 83814
+      },
+      "icmp": {
+        "attack_windows": 34,
+        "max_mode": 2,
+        "off_pkts": 157298,
+        "suspect_windows": 0,
+        "would_drop": 156655
+      },
+      "tcp": {
+        "attack_windows": 34,
+        "max_mode": 2,
+        "off_pkts": 179091,
+        "suspect_windows": 0,
+        "would_drop": 175294
+      },
+      "udp": {
+        "attack_windows": 34,
+        "max_mode": 2,
+        "off_pkts": 125202,
+        "suspect_windows": 0,
+        "would_drop": 118002
+      }
+    },
+    "verdict_count": 36,
+    "xdp_drop": 653883,
+    "xdp_pass": 50438,
+    "xdp_rx": 704669,
+    "xdp_tx": 348
+  },
+  "morph_epochs": 4,
+  "n2_cpu_avg": 8.35,
+  "n2_cpu_peak": 39.2,
+  "n2_fwd_pps_avg": 284.0,
+  "n2_rx_drop_tot": 653883,
+  "n2_rx_pps_avg": 23129.0,
+  "n2_softnet_drop_tot": 0,
+  "n3_cpu_pct": null,
+  "n3_service": null,
+  "raw_tx_packets": 694244,
+  "raw_tx_pps": 23139.8,
+  "repeat": 1,
+  "run_id": "multi5-pps25000-lapis-r",
+  "seconds": 30.0,
+  "seed": 101,
+  "target_pps": 25000,
+  "timestamp": "2026-11-30T12:19:59+00:00"
+}

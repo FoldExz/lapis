@@ -1,0 +1,577 @@
+{
+  "arms": {
+    "lapis-dt": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "/tmp/lapis-v3-resume-format3/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "/tmp/lapis-v3-resume-format3/lapis_run",
+          "sha256": "52804f6d58dab53bdd26de2012af505fcd15b74bc6b5723fc3707a45300894ca"
+        },
+        "e13_bank": {
+          "path": "/tmp/lapis-v3-resume-format3-models/models.json",
+          "sha256": "dc10376642aee005cff3a3ef8bc5dc957fbb8e84d9264d6cd6a4e46e973faf33"
+        }
+      },
+      "mode": "model-enforcement",
+      "observer": false,
+      "pending": [
+        "effective arm configuration",
+        "live event proof"
+      ],
+      "selector": 1,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ]
+    },
+    "lapis-mlp": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "/tmp/lapis-v3-resume-format3/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "/tmp/lapis-v3-resume-format3/lapis_run",
+          "sha256": "52804f6d58dab53bdd26de2012af505fcd15b74bc6b5723fc3707a45300894ca"
+        },
+        "e13_bank": {
+          "path": "/tmp/lapis-v3-resume-format3-models/models.json",
+          "sha256": "dc10376642aee005cff3a3ef8bc5dc957fbb8e84d9264d6cd6a4e46e973faf33"
+        }
+      },
+      "mode": "model-enforcement",
+      "observer": false,
+      "pending": [
+        "effective arm configuration",
+        "live event proof"
+      ],
+      "selector": 3,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ]
+    },
+    "lapis-prop-dt": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "/tmp/lapis-v3-resume-format3/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "/tmp/lapis-v3-resume-format3/lapis_run",
+          "sha256": "52804f6d58dab53bdd26de2012af505fcd15b74bc6b5723fc3707a45300894ca"
+        },
+        "e13_bank": {
+          "path": "/tmp/lapis-v3-resume-format3-models/models.json",
+          "sha256": "dc10376642aee005cff3a3ef8bc5dc957fbb8e84d9264d6cd6a4e46e973faf33"
+        },
+        "proposal_bank": {
+          "path": "/home/fxz/lapis/models/models_prop.json",
+          "sha256": "47b0b5eac92a437ffb52ae7128f674bcf3b45a715d207a13f6a2148c4f540899"
+        }
+      },
+      "mode": "model-enforcement",
+      "observer": false,
+      "pending": [
+        "effective arm configuration",
+        "live event proof"
+      ],
+      "selector": 4,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ]
+    },
+    "lapis-prop-mlp": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "/tmp/lapis-v3-resume-format3/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "/tmp/lapis-v3-resume-format3/lapis_run",
+          "sha256": "52804f6d58dab53bdd26de2012af505fcd15b74bc6b5723fc3707a45300894ca"
+        },
+        "e13_bank": {
+          "path": "/tmp/lapis-v3-resume-format3-models/models.json",
+          "sha256": "dc10376642aee005cff3a3ef8bc5dc957fbb8e84d9264d6cd6a4e46e973faf33"
+        },
+        "proposal_bank": {
+          "path": "/home/fxz/lapis/models/models_prop.json",
+          "sha256": "47b0b5eac92a437ffb52ae7128f674bcf3b45a715d207a13f6a2148c4f540899"
+        }
+      },
+      "mode": "model-enforcement",
+      "observer": false,
+      "pending": [
+        "effective arm configuration",
+        "live event proof"
+      ],
+      "selector": 6,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ]
+    },
+    "lapis-prop-rf": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "/tmp/lapis-v3-resume-format3/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "/tmp/lapis-v3-resume-format3/lapis_run",
+          "sha256": "52804f6d58dab53bdd26de2012af505fcd15b74bc6b5723fc3707a45300894ca"
+        },
+        "e13_bank": {
+          "path": "/tmp/lapis-v3-resume-format3-models/models.json",
+          "sha256": "dc10376642aee005cff3a3ef8bc5dc957fbb8e84d9264d6cd6a4e46e973faf33"
+        },
+        "proposal_bank": {
+          "path": "/home/fxz/lapis/models/models_prop.json",
+          "sha256": "47b0b5eac92a437ffb52ae7128f674bcf3b45a715d207a13f6a2148c4f540899"
+        }
+      },
+      "mode": "model-enforcement",
+      "observer": false,
+      "pending": [
+        "effective arm configuration",
+        "live event proof"
+      ],
+      "selector": 5,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ]
+    },
+    "lapis-r": {
+      "artifacts": {},
+      "mode": "lapis-r",
+      "observer": false,
+      "pending": [
+        "shared daemon with frozen testbed bank",
+        "shared BPF object",
+        "effective configuration"
+      ],
+      "selector": 0,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ]
+    },
+    "lapis-r-observer": {
+      "artifacts": {},
+      "mode": "lapis-r",
+      "observer": true,
+      "pending": [
+        "shared daemon with frozen testbed bank",
+        "shared BPF object",
+        "effective configuration"
+      ],
+      "selector": 0,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ]
+    },
+    "lapis-rf": {
+      "artifacts": {
+        "bpf_object": {
+          "path": "/tmp/lapis-v3-resume-format3/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "/tmp/lapis-v3-resume-format3/lapis_run",
+          "sha256": "52804f6d58dab53bdd26de2012af505fcd15b74bc6b5723fc3707a45300894ca"
+        },
+        "e13_bank": {
+          "path": "/tmp/lapis-v3-resume-format3-models/models.json",
+          "sha256": "dc10376642aee005cff3a3ef8bc5dc957fbb8e84d9264d6cd6a4e46e973faf33"
+        }
+      },
+      "mode": "model-enforcement",
+      "observer": false,
+      "pending": [
+        "effective arm configuration",
+        "live event proof"
+      ],
+      "selector": 2,
+      "shadow": false,
+      "xdp": [
+        "native",
+        "native"
+      ]
+    },
+    "lapis-v3-shadow": {
+      "artifacts": {},
+      "mode": "lapis-r",
+      "observer": true,
+      "pending": [
+        "shared daemon with frozen testbed bank",
+        "shared BPF object",
+        "effective configuration",
+        "testbed bank SHA-256",
+        "independent scored holdout parity"
+      ],
+      "selector": 0,
+      "shadow": true,
+      "xdp": [
+        "native",
+        "native"
+      ]
+    },
+    "nftables": {
+      "artifacts": {},
+      "mode": "enforce",
+      "pending": [
+        "effective ruleset and engine version",
+        "startup and end status evidence"
+      ]
+    },
+    "none": {
+      "artifacts": {},
+      "mode": "passthrough",
+      "pending": [
+        "effective ruleset and engine version",
+        "startup and end status evidence"
+      ]
+    },
+    "snort3": {
+      "artifacts": {},
+      "mode": "enforce",
+      "pending": [
+        "effective ruleset and engine version",
+        "startup and end status evidence"
+      ]
+    },
+    "suricata": {
+      "artifacts": {},
+      "mode": "enforce",
+      "pending": [
+        "effective ruleset and engine version",
+        "startup and end status evidence"
+      ]
+    }
+  },
+  "format5_diagnostic_only": {
+    "expected_decision_mode": "e13-format5-shadow",
+    "model": {
+      "path": "/home/fxz/lapis/models/models.json",
+      "sha256": "030f2c8ee488e0cb9aec607316ebd08bc8cf3e328e25278ee54254af22217e06"
+    }
+  },
+  "frozen": {
+    "collector": {
+      "path": "candidate-collector.json",
+      "sha256": "3b05a045cefdefb26ad865aa325db37e4f6ef05a4d8a3742d645abc22412c17a"
+    },
+    "generator": {
+      "path": "/home/fxz/lapis/testbed/node1/multi_attack_gen.py",
+      "sha256": "6965081a9025a9b9f23338dd8007e4804240e20602c25f525a07473a24f6767c"
+    },
+    "service_config": {
+      "path": "candidate-service-config.json",
+      "sha256": "f817156fb7ebd97a61770a72ca31da547fd91e5b59cb675c63cb0d280691efaf"
+    },
+    "source": {
+      "path": "candidate-source.json",
+      "sha256": "3f3eeba8867150656565045e3a3a2c09ad3527a764469df0e913bb3342ff1695"
+    }
+  },
+  "max_arrival_gap_ns": 2000000000,
+  "max_clock_bound_ns": 50000000,
+  "max_phase_overrun_ns": 150000000,
+  "max_sample_ns": 1100000000,
+  "max_service_gap_ns": {
+    "arp": 2000000000,
+    "dns": 2000000000,
+    "http": 2000000000,
+    "https": 2000000000,
+    "icmp": 2000000000,
+    "ssh": 2000000000,
+    "udp": 2000000000
+  },
+  "offered_relative_tolerance": 0.05,
+  "order": [
+    [
+      489168721,
+      "suricata"
+    ],
+    [
+      489168721,
+      "lapis-rf"
+    ],
+    [
+      489168721,
+      "lapis-r"
+    ],
+    [
+      489168721,
+      "lapis-r-observer"
+    ],
+    [
+      489168721,
+      "none"
+    ],
+    [
+      489168721,
+      "snort3"
+    ],
+    [
+      489168721,
+      "lapis-prop-rf"
+    ],
+    [
+      489168721,
+      "lapis-mlp"
+    ],
+    [
+      489168721,
+      "lapis-dt"
+    ],
+    [
+      489168721,
+      "lapis-prop-dt"
+    ],
+    [
+      489168721,
+      "lapis-v3-shadow"
+    ],
+    [
+      489168721,
+      "lapis-prop-mlp"
+    ],
+    [
+      489168721,
+      "nftables"
+    ],
+    [
+      816221763,
+      "none"
+    ],
+    [
+      816221763,
+      "lapis-v3-shadow"
+    ],
+    [
+      816221763,
+      "nftables"
+    ],
+    [
+      816221763,
+      "lapis-r-observer"
+    ],
+    [
+      816221763,
+      "snort3"
+    ],
+    [
+      816221763,
+      "suricata"
+    ],
+    [
+      816221763,
+      "lapis-r"
+    ],
+    [
+      816221763,
+      "lapis-mlp"
+    ],
+    [
+      816221763,
+      "lapis-prop-mlp"
+    ],
+    [
+      816221763,
+      "lapis-prop-dt"
+    ],
+    [
+      816221763,
+      "lapis-prop-rf"
+    ],
+    [
+      816221763,
+      "lapis-dt"
+    ],
+    [
+      816221763,
+      "lapis-rf"
+    ],
+    [
+      1233311521,
+      "nftables"
+    ],
+    [
+      1233311521,
+      "lapis-prop-mlp"
+    ],
+    [
+      1233311521,
+      "lapis-mlp"
+    ],
+    [
+      1233311521,
+      "lapis-rf"
+    ],
+    [
+      1233311521,
+      "lapis-dt"
+    ],
+    [
+      1233311521,
+      "lapis-r"
+    ],
+    [
+      1233311521,
+      "suricata"
+    ],
+    [
+      1233311521,
+      "lapis-r-observer"
+    ],
+    [
+      1233311521,
+      "none"
+    ],
+    [
+      1233311521,
+      "lapis-prop-rf"
+    ],
+    [
+      1233311521,
+      "lapis-v3-shadow"
+    ],
+    [
+      1233311521,
+      "lapis-prop-dt"
+    ],
+    [
+      1233311521,
+      "snort3"
+    ]
+  ],
+  "order_seed": 1548629123,
+  "pending": [
+    "posture and hashes of each running arm",
+    "offered rate verified at the intended load",
+    "arrival collector qualification for external engines",
+    "testbed ARP data and live holdout"
+  ],
+  "recovery_s": 60,
+  "seeds": [
+    489168721,
+    816221763,
+    1233311521
+  ],
+  "services": [
+    "arp",
+    "icmp",
+    "dns",
+    "http",
+    "https",
+    "ssh",
+    "udp"
+  ],
+  "state": "draft; available artifacts hashed, full campaign freeze pending",
+  "sustain_s": 600,
+  "transaction_counts": {
+    "1233311521": {
+      "recovery": {
+        "arp": 60,
+        "dns": 60,
+        "http": 60,
+        "https": 60,
+        "icmp": 60,
+        "ssh": 60,
+        "udp": 60
+      },
+      "sustain": {
+        "arp": 600,
+        "dns": 600,
+        "http": 600,
+        "https": 600,
+        "icmp": 600,
+        "ssh": 600,
+        "udp": 600
+      },
+      "warmup": {
+        "arp": 30,
+        "dns": 30,
+        "http": 30,
+        "https": 30,
+        "icmp": 30,
+        "ssh": 30,
+        "udp": 30
+      }
+    },
+    "489168721": {
+      "recovery": {
+        "arp": 60,
+        "dns": 60,
+        "http": 60,
+        "https": 60,
+        "icmp": 60,
+        "ssh": 60,
+        "udp": 60
+      },
+      "sustain": {
+        "arp": 600,
+        "dns": 600,
+        "http": 600,
+        "https": 600,
+        "icmp": 600,
+        "ssh": 600,
+        "udp": 600
+      },
+      "warmup": {
+        "arp": 30,
+        "dns": 30,
+        "http": 30,
+        "https": 30,
+        "icmp": 30,
+        "ssh": 30,
+        "udp": 30
+      }
+    },
+    "816221763": {
+      "recovery": {
+        "arp": 60,
+        "dns": 60,
+        "http": 60,
+        "https": 60,
+        "icmp": 60,
+        "ssh": 60,
+        "udp": 60
+      },
+      "sustain": {
+        "arp": 600,
+        "dns": 600,
+        "http": 600,
+        "https": 600,
+        "icmp": 600,
+        "ssh": 600,
+        "udp": 600
+      },
+      "warmup": {
+        "arp": 30,
+        "dns": 30,
+        "http": 30,
+        "https": 30,
+        "icmp": 30,
+        "ssh": 30,
+        "udp": 30
+      }
+    }
+  },
+  "warmup_s": 30
+}

@@ -154,14 +154,20 @@ static int run(struct env *e, const struct frame *f, int ifidx, __u64 now)
 	if (bpf_prog_test_run_opts(e->pfd, &t)) { perror("test_run"); exit(2); }
 	return t.retval;
 }
-static int run_prog(struct env *e, const char *prog, const struct frame *f)
+static int run_prog_timed(struct env *e, const char *prog, const struct frame *f, __u32 *duration)
 {
 	unsigned char out[2048];
 	LIBBPF_OPTS(bpf_test_run_opts, t, .data_in = f->b, .data_size_in = f->n < 14 ? 14 : f->n,
 		    .data_out = out, .data_size_out = sizeof(out), .repeat = 1);
 	int fd = bpf_program__fd(bpf_object__find_program_by_name(e->o, prog));
 	if (bpf_prog_test_run_opts(fd, &t)) { perror("test_run"); exit(2); }
+	if (duration) *duration = t.duration;
 	return t.retval;
+}
+
+static int run_prog(struct env *e, const char *prog, const struct frame *f)
+{
+	return run_prog_timed(e, prog, f, NULL);
 }
 
 static unsigned long long why(struct env *e, int cls, int w)

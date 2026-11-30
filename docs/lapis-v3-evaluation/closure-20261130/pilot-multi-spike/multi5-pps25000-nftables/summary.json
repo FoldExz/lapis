@@ -1,0 +1,30 @@
+{
+  "benign": {
+    "max_p95_ms": null,
+    "max_p99_ms": null,
+    "min_sr_pct": null,
+    "per_proto": {}
+  },
+  "dns_queries_tx": 0,
+  "eng_rss_mb": null,
+  "engine": "nftables",
+  "ip_rotations": 28,
+  "lapis": null,
+  "morph_epochs": 4,
+  "n2_cpu_avg": 14.69,
+  "n2_cpu_peak": 40.0,
+  "n2_fwd_pps_avg": 10155.7,
+  "n2_rx_drop_tot": 0,
+  "n2_rx_pps_avg": 23075.5,
+  "n2_softnet_drop_tot": 0,
+  "n3_cpu_pct": null,
+  "n3_service": null,
+  "raw_tx_packets": 692830,
+  "raw_tx_pps": 23092.9,
+  "repeat": 1,
+  "run_id": "multi5-pps25000-nftables",
+  "seconds": 30.0,
+  "seed": 101,
+  "target_pps": 25000,
+  "timestamp": "2026-11-30T12:18:18+00:00"
+}

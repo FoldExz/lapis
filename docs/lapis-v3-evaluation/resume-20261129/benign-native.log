@@ -1,0 +1,11 @@
+Traceback (most recent call last):
+  File "/home/fxz/lapis/docs/lapis-v3-evaluation/resume-20261129/collect-benign.py", line 249, in <module>
+    xdp_clock="CLOCK_MONOTONIC (PERF_SAMPLE_TIME)", xdp_pcap_minus_mono_ns=0), indent=2))
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/fxz/lapis/docs/lapis-v3-evaluation/resume-20261129/collect-benign.py", line 191, in run
+    result = {}
+        ^^^^^^^^
+  File "/home/fxz/lapis/docs/lapis-v3-evaluation/resume-20261129/collect-benign.py", line 169, in ready
+    pass
+^^^^^^^^^
+RuntimeError: events.jsonl: expected readiness '"ev":"start"', exit=None

@@ -1,0 +1,13 @@
+PING 192.168.20.3 (192.168.20.3) from 192.168.10.100 : 56(84) bytes of data.
+64 bytes from 192.168.20.3: icmp_seq=1 ttl=63 time=0.733 ms
+64 bytes from 192.168.20.3: icmp_seq=2 ttl=63 time=0.942 ms
+64 bytes from 192.168.20.3: icmp_seq=3 ttl=63 time=0.955 ms
+64 bytes from 192.168.20.3: icmp_seq=4 ttl=63 time=1.13 ms
+64 bytes from 192.168.20.3: icmp_seq=5 ttl=63 time=1.03 ms
+64 bytes from 192.168.20.3: icmp_seq=6 ttl=63 time=0.970 ms
+64 bytes from 192.168.20.3: icmp_seq=7 ttl=63 time=0.980 ms
+64 bytes from 192.168.20.3: icmp_seq=8 ttl=63 time=0.859 ms
+
+--- 192.168.20.3 ping statistics ---
+8 packets transmitted, 8 received, 0% packet loss, time 3509ms
+rtt min/avg/max/mdev = 0.733/0.950/1.133/0.110 ms

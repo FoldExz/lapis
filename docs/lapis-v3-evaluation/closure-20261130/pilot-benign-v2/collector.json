@@ -1,0 +1,4 @@
+{
+  "method": "native-xdp-fentry",
+  "script": "/home/fxz/lapis/eval_suite/v3_benign_v2_collector.py"
+}

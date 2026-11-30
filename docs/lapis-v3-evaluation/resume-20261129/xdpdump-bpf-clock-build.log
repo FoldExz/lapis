@@ -1,0 +1,5 @@
+make: Entering directory '/tmp/lapis-v3-resume-xdp-tools/xdp-dump'
+    CC       xdpdump
+    CLANG    xdpdump_bpf.o
+    CLANG    xdpdump_xdp.o
+make: Leaving directory '/tmp/lapis-v3-resume-xdp-tools/xdp-dump'

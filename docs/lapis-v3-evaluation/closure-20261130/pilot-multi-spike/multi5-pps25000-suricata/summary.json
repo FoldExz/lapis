@@ -1,0 +1,30 @@
+{
+  "benign": {
+    "max_p95_ms": null,
+    "max_p99_ms": null,
+    "min_sr_pct": null,
+    "per_proto": {}
+  },
+  "dns_queries_tx": 0,
+  "eng_rss_mb": 68.0,
+  "engine": "suricata",
+  "ip_rotations": 28,
+  "lapis": null,
+  "morph_epochs": 4,
+  "n2_cpu_avg": 44.86,
+  "n2_cpu_peak": 54.81,
+  "n2_fwd_pps_avg": 9753.3,
+  "n2_rx_drop_tot": 0,
+  "n2_rx_pps_avg": 23012.3,
+  "n2_softnet_drop_tot": 0,
+  "n3_cpu_pct": null,
+  "n3_service": null,
+  "raw_tx_packets": 691021,
+  "raw_tx_pps": 23032.3,
+  "repeat": 1,
+  "run_id": "multi5-pps25000-suricata",
+  "seconds": 30.0,
+  "seed": 101,
+  "target_pps": 25000,
+  "timestamp": "2026-11-30T12:18:58+00:00"
+}

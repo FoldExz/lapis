@@ -1,0 +1,40 @@
+## master
+ M Makefile
+ M bpf/lapis.bpf.c
+ M bpf/maps.h
+ M bpf/pktpath.h
+ M bpf/timer.h
+ M include/lapis.h
+ M include/lapis_cfg.h
+ M include/lapis_parse.h
+ M include/lapis_v3.h
+ M include/lapis_v3_types.h
+ M ml_lapis/v3/README.md
+ M ml_lapis/v3/evaluate_pcap_v3.py
+ M ml_lapis/v3/v3_corpus.py
+ M scripts/export_bundle_bank.py
+ M tests/kern_test.c
+ M tests/kt.h
+ M tests/mock/bpf/bpf_helpers.h
+ M tests/security_host.c
+ M user/cfg_store.c
+ M user/lapis_run.c
+ M user/netif_xdp.c
+ M user/telemetry.c
+?? bpf/v3_capture.h
+?? bpf/v3_capture_timer.h
+?? docs/LAPIS-V3-EVALUATION.md
+?? docs/LAPIS-V3-INTEGRATION-DESIGN.md
+?? docs/lapis-v3-evaluation/
+?? eval_suite/audit_multi_attack_archive.py
+?? eval_suite/v3_campaign_evidence.py
+?? eval_suite/v3_capture_evidence.py
+?? eval_suite/v3_shadow_evidence.py
+?? include/lapis_v3_shadow.h
+?? ml_lapis/v3/_v3_ref.so
+?? ml_lapis/v3/compare_capture_v3.py
+?? ml_lapis/v3/shadow_arp.py
+?? tests/test_v3_evidence.py
+?? tests/v3_capture_fixture.h
+?? tests/v3_shadow_bench.c
+?? tests/v3_shadow_fixture.h

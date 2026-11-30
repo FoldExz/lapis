@@ -1,0 +1,171 @@
+{
+  "schema": "lapis-v3-diagnostic-v2",
+  "state": "frozen",
+  "seeds": [
+    101
+  ],
+  "order_seed": 42,
+  "order": [
+    [
+      101,
+      "none"
+    ],
+    [
+      101,
+      "lapis-r"
+    ]
+  ],
+  "warmup_s": 5,
+  "sustain_s": 20,
+  "recovery_s": 5,
+  "max_clock_bound_ns": 50000000,
+  "max_phase_overrun_ns": 250000000,
+  "max_sample_ns": 1200000000,
+  "max_arrival_gap_ns": 2000000000,
+  "max_cpu_alignment_ns": 250000000,
+  "clock_contract": {
+    "max_gap_ns": 8000000000,
+    "drift_ppm": 1000
+  },
+  "capture_scope": {
+    "interfaces": [
+      {
+        "ifname": "ens18",
+        "ifindex": 2
+      },
+      {
+        "ifname": "ens20",
+        "ifindex": 4
+      }
+    ],
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3"
+  },
+  "services": [
+    "udp",
+    "dns",
+    "http",
+    "icmp",
+    "arp"
+  ],
+  "max_service_gap_ns": {
+    "udp": 2000000000,
+    "dns": 2000000000,
+    "http": 2000000000,
+    "icmp": 2000000000,
+    "arp": 2000000000
+  },
+  "offered_relative_tolerance": {
+    "arp": {
+      "packets": 0.05,
+      "bytes": 0.05
+    },
+    "icmp": {
+      "packets": 0.05,
+      "bytes": 0.05
+    },
+    "tcp": {
+      "packets": 0.05,
+      "bytes": 0.05
+    },
+    "udp": {
+      "packets": 0.05,
+      "bytes": 0.05
+    },
+    "dns": {
+      "packets": 0.05,
+      "bytes": 0.05
+    }
+  },
+  "transaction_counts": {
+    "101": {
+      "warmup": {
+        "arp": 24,
+        "dns": 5,
+        "http": 5,
+        "icmp": 5,
+        "udp": 5
+      },
+      "sustain": {
+        "arp": 100,
+        "dns": 20,
+        "http": 20,
+        "icmp": 20,
+        "udp": 20
+      },
+      "recovery": {
+        "arp": 26,
+        "dns": 5,
+        "http": 5,
+        "icmp": 5,
+        "udp": 5
+      }
+    }
+  },
+  "frozen": {
+    "source": {
+      "path": "source.json",
+      "sha256": "2ea5b3fa787f78d01e889323d807f02504970654213ff9cf470ab5a6ef42ba9b"
+    },
+    "collector": {
+      "path": "collector.json",
+      "sha256": "324ae6dbe750c5b1b0ac9818ddd2a4f71d382fd5967acd9858e1f1eb5ba28a3e"
+    },
+    "generator": {
+      "path": "../../../../testbed/node1/multi_attack_gen.py",
+      "sha256": "6965081a9025a9b9f23338dd8007e4804240e20602c25f525a07473a24f6767c"
+    },
+    "service_config": {
+      "path": "service-config.json",
+      "sha256": "6384a7ace74ac0b2cfdcc1740e3ec98b710bc1be35b216aa9b81e596c04b898f"
+    },
+    "arrival_profile": {
+      "path": "arrival-profile.json",
+      "sha256": "f4c7d013825faece84188b023dcc964d123a15aa4a22aae44f29948a0ddbf113"
+    },
+    "capture_pass_object": {
+      "path": "../../../../tools/xdp-tools/lib/libxdp/tests/xdp_pass.o",
+      "sha256": "4442096ad1946b264b99b31f913e33ce59c85527b2ba7c39559d20caa2161278"
+    }
+  },
+  "arms": {
+    "none": {
+      "mode": "baseline",
+      "effective": [
+        "effective_config"
+      ],
+      "artifacts": {
+        "effective_config": {
+          "path": "none/effective-config.json",
+          "sha256": "c8dd519ce7c9281413484a32b885da0033fb2544a4861c25339d9f5f94788844"
+        }
+      }
+    },
+    "lapis-r": {
+      "mode": "lapis-r",
+      "xdp": [
+        "native",
+        "native"
+      ],
+      "effective": [
+        "bpf_object",
+        "daemon",
+        "effective_config"
+      ],
+      "artifacts": {
+        "effective_config": {
+          "path": "lapis-r/effective-config.json",
+          "sha256": "6a54f226952d8cd123b4509c551a23b16507abc568ca6532de4fd84093a09283"
+        },
+        "bpf_object": {
+          "path": "../../../../../../../tmp/lapis-v3-abi12/lapis.bpf.o",
+          "sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc"
+        },
+        "daemon": {
+          "path": "../../../../../../../tmp/lapis-v3-abi12/lapis_run",
+          "sha256": "5b8254d299f250dea6fce483cef70c1e139b9db09b8443243d24568bba659269"
+        }
+      }
+    }
+  }
+}

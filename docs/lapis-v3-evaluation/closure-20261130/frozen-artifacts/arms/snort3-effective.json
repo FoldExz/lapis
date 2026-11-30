@@ -1,0 +1,6 @@
+{
+  "arm": "snort3",
+  "ips_mode": "nfq",
+  "queue": 0,
+  "hook": "forward"
+}

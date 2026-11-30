@@ -1,0 +1,331 @@
+------------------------------------------------------------------------------------
+Date: 11/30/2026 -- 12:18:28 (uptime: 0d, 00h 00m 05s)
+------------------------------------------------------------------------------------
+Counter                                       | TM Name                   | Value
+------------------------------------------------------------------------------------
+ips.accepted                                  | Total                     | 11472
+ips.blocked                                   | Total                     | 5227
+ips.drop_reason.flow_drop                     | Total                     | 1713
+ips.drop_reason.rules                         | Total                     | 2758
+ips.drop_reason.stream_error                  | Total                     | 140
+ips.drop_reason.stream_midstream              | Total                     | 616
+decoder.pkts                                  | Total                     | 16700
+decoder.bytes                                 | Total                     | 7373753
+decoder.ipv4                                  | Total                     | 16700
+decoder.tcp                                   | Total                     | 4888
+tcp.syn                                       | Total                     | 2416
+tcp.rst                                       | Total                     | 140
+decoder.udp                                   | Total                     | 4483
+decoder.icmpv4                                | Total                     | 7329
+decoder.avg_pkt_size                          | Total                     | 441
+decoder.max_pkt_size                          | Total                     | 1050
+tcp.active_sessions                           | Total                     | 616
+flow.total                                    | Total                     | 2775
+flow.active                                   | Total                     | 2775
+flow.tcp                                      | Total                     | 1300
+flow.udp                                      | Total                     | 1193
+flow.icmpv4                                   | Total                     | 282
+flow.wrk.spare_sync_avg                       | Total                     | 100
+flow.wrk.spare_sync                           | Total                     | 28
+tcp.sessions                                  | Total                     | 616
+tcp.ssn_from_pool                             | Total                     | 616
+detect.alert                                  | Total                     | 3716
+detect.alerts_suppressed                      | Total                     | 8733
+app_layer.flow.failed_udp                     | Total                     | 1193
+flow.mgr.rows_per_sec                         | Total                     | 15073
+flow.spare                                    | Total                     | 10100
+flow.mgr.rows_maxlen                          | Total                     | 2
+flow.mgr.flows_checked                        | Total                     | 599
+flow.mgr.flows_notimeout                      | Total                     | 599
+memcap_pressure                               | Total                     | 23
+memcap_pressure_max                           | Total                     | 23
+tcp.memuse                                    | Total                     | 1245056
+tcp.reassembly_memuse                         | Total                     | 229376
+flow.memuse                                   | Total                     | 8782304
+------------------------------------------------------------------------------------
+Date: 11/30/2026 -- 12:18:33 (uptime: 0d, 00h 00m 10s)
+------------------------------------------------------------------------------------
+Counter                                       | TM Name                   | Value
+------------------------------------------------------------------------------------
+ips.accepted                                  | Total                     | 70954
+ips.blocked                                   | Total                     | 41442
+ips.drop_reason.flow_drop                     | Total                     | 12928
+ips.drop_reason.rules                         | Total                     | 24947
+ips.drop_reason.stream_error                  | Total                     | 955
+ips.drop_reason.stream_midstream              | Total                     | 2612
+decoder.pkts                                  | Total                     | 112397
+decoder.bytes                                 | Total                     | 49415456
+decoder.ipv4                                  | Total                     | 112397
+decoder.tcp                                   | Total                     | 32466
+tcp.syn                                       | Total                     | 15947
+tcp.rst                                       | Total                     | 955
+decoder.udp                                   | Total                     | 30603
+decoder.icmpv4                                | Total                     | 49328
+decoder.avg_pkt_size                          | Total                     | 439
+decoder.max_pkt_size                          | Total                     | 1052
+tcp.active_sessions                           | Total                     | 2597
+flow.total                                    | Total                     | 11108
+flow.active                                   | Total                     | 11108
+flow.tcp                                      | Total                     | 5520
+flow.udp                                      | Total                     | 5219
+flow.icmpv4                                   | Total                     | 369
+flow.wrk.spare_sync_avg                       | Total                     | 100
+flow.wrk.spare_sync                           | Total                     | 112
+tcp.sessions                                  | Total                     | 2597
+tcp.ssn_from_pool                             | Total                     | 2597
+detect.alert                                  | Total                     | 32567
+detect.alerts_suppressed                      | Total                     | 52795
+app_layer.flow.dns_udp                        | Total                     | 12
+app_layer.tx.dns_udp                          | Total                     | 12
+app_layer.flow.failed_udp                     | Total                     | 5207
+flow.mgr.full_hash_pass                       | Total                     | 2
+flow.mgr.rows_per_sec                         | Total                     | 19660
+flow.spare                                    | Total                     | 10000
+flow.mgr.rows_maxlen                          | Total                     | 4
+flow.mgr.flows_checked                        | Total                     | 9702
+flow.mgr.flows_notimeout                      | Total                     | 9702
+memcap_pressure                               | Total                     | 30
+memcap_pressure_max                           | Total                     | 30
+tcp.memuse                                    | Total                     | 1290272
+tcp.reassembly_memuse                         | Total                     | 229376
+flow.memuse                                   | Total                     | 10706304
+------------------------------------------------------------------------------------
+Date: 11/30/2026 -- 12:18:38 (uptime: 0d, 00h 00m 15s)
+------------------------------------------------------------------------------------
+Counter                                       | TM Name                   | Value
+------------------------------------------------------------------------------------
+ips.accepted                                  | Total                     | 99080
+ips.blocked                                   | Total                     | 62093
+ips.drop_reason.flow_drop                     | Total                     | 19374
+ips.drop_reason.rules                         | Total                     | 37602
+ips.drop_reason.stream_error                  | Total                     | 1506
+ips.drop_reason.stream_midstream              | Total                     | 3611
+decoder.pkts                                  | Total                     | 161174
+decoder.bytes                                 | Total                     | 66314047
+decoder.ipv4                                  | Total                     | 161174
+decoder.tcp                                   | Total                     | 48176
+tcp.syn                                       | Total                     | 23564
+tcp.rst                                       | Total                     | 1506
+decoder.udp                                   | Total                     | 44596
+decoder.icmpv4                                | Total                     | 68402
+decoder.avg_pkt_size                          | Total                     | 411
+decoder.max_pkt_size                          | Total                     | 1052
+tcp.active_sessions                           | Total                     | 3575
+flow.total                                    | Total                     | 15081
+flow.active                                   | Total                     | 15081
+flow.tcp                                      | Total                     | 7637
+flow.udp                                      | Total                     | 7074
+flow.icmpv4                                   | Total                     | 370
+flow.wrk.spare_sync_avg                       | Total                     | 100
+flow.wrk.spare_sync                           | Total                     | 152
+tcp.sessions                                  | Total                     | 3575
+tcp.ssn_from_pool                             | Total                     | 3575
+detect.alert                                  | Total                     | 50575
+detect.alerts_suppressed                      | Total                     | 73744
+app_layer.flow.dns_udp                        | Total                     | 18
+app_layer.tx.dns_udp                          | Total                     | 18
+app_layer.flow.failed_udp                     | Total                     | 7056
+flow.mgr.full_hash_pass                       | Total                     | 3
+flow.mgr.rows_per_sec                         | Total                     | 22282
+flow.spare                                    | Total                     | 10100
+flow.mgr.rows_maxlen                          | Total                     | 4
+flow.mgr.flows_checked                        | Total                     | 13943
+flow.mgr.flows_notimeout                      | Total                     | 13943
+memcap_pressure                               | Total                     | 34
+memcap_pressure_max                           | Total                     | 34
+tcp.memuse                                    | Total                     | 1771512
+tcp.reassembly_memuse                         | Total                     | 229376
+flow.memuse                                   | Total                     | 13755104
+------------------------------------------------------------------------------------
+Date: 11/30/2026 -- 12:18:43 (uptime: 0d, 00h 00m 20s)
+------------------------------------------------------------------------------------
+Counter                                       | TM Name                   | Value
+------------------------------------------------------------------------------------
+ips.accepted                                  | Total                     | 152912
+ips.blocked                                   | Total                     | 111057
+ips.drop_reason.flow_drop                     | Total                     | 35417
+ips.drop_reason.rules                         | Total                     | 66270
+ips.drop_reason.stream_error                  | Total                     | 2798
+ips.drop_reason.stream_midstream              | Total                     | 6572
+decoder.pkts                                  | Total                     | 263985
+decoder.bytes                                 | Total                     | 82513645
+decoder.ipv4                                  | Total                     | 263985
+decoder.tcp                                   | Total                     | 88140
+tcp.syn                                       | Total                     | 43318
+tcp.rst                                       | Total                     | 2798
+decoder.udp                                   | Total                     | 75812
+decoder.icmpv4                                | Total                     | 100033
+decoder.avg_pkt_size                          | Total                     | 312
+decoder.max_pkt_size                          | Total                     | 1052
+tcp.active_sessions                           | Total                     | 6435
+flow.total                                    | Total                     | 26086
+flow.active                                   | Total                     | 26086
+flow.tcp                                      | Total                     | 13828
+flow.udp                                      | Total                     | 11887
+flow.icmpv4                                   | Total                     | 371
+flow.wrk.spare_sync_avg                       | Total                     | 100
+flow.wrk.spare_sync                           | Total                     | 262
+tcp.sessions                                  | Total                     | 6435
+tcp.ssn_from_pool                             | Total                     | 6435
+detect.alert                                  | Total                     | 97962
+detect.alerts_suppressed                      | Total                     | 115327
+app_layer.flow.dns_udp                        | Total                     | 30
+app_layer.tx.dns_udp                          | Total                     | 30
+app_layer.flow.failed_udp                     | Total                     | 11857
+flow.mgr.full_hash_pass                       | Total                     | 5
+flow.mgr.rows_per_sec                         | Total                     | 28835
+flow.spare                                    | Total                     | 10100
+flow.mgr.rows_maxlen                          | Total                     | 5
+flow.mgr.flows_checked                        | Total                     | 28520
+flow.mgr.flows_notimeout                      | Total                     | 28520
+memcap_pressure                               | Total                     | 44
+memcap_pressure_max                           | Total                     | 44
+tcp.memuse                                    | Total                     | 2418664
+tcp.reassembly_memuse                         | Total                     | 229376
+flow.memuse                                   | Total                     | 16004704
+------------------------------------------------------------------------------------
+Date: 11/30/2026 -- 12:18:48 (uptime: 0d, 00h 00m 25s)
+------------------------------------------------------------------------------------
+Counter                                       | TM Name                   | Value
+------------------------------------------------------------------------------------
+ips.accepted                                  | Total                     | 211452
+ips.blocked                                   | Total                     | 167542
+ips.drop_reason.flow_drop                     | Total                     | 56918
+ips.drop_reason.rules                         | Total                     | 95786
+ips.drop_reason.stream_error                  | Total                     | 3757
+ips.drop_reason.stream_midstream              | Total                     | 11081
+decoder.pkts                                  | Total                     | 378995
+decoder.bytes                                 | Total                     | 120032069
+decoder.ipv4                                  | Total                     | 378995
+decoder.tcp                                   | Total                     | 123460
+tcp.syn                                       | Total                     | 51715
+tcp.rst                                       | Total                     | 3757
+decoder.udp                                   | Total                     | 128612
+decoder.icmpv4                                | Total                     | 126923
+decoder.avg_pkt_size                          | Total                     | 316
+decoder.max_pkt_size                          | Total                     | 1052
+tcp.active_sessions                           | Total                     | 7485
+flow.total                                    | Total                     | 41172
+flow.active                                   | Total                     | 41172
+flow.tcp                                      | Total                     | 19689
+flow.udp                                      | Total                     | 21112
+flow.icmpv4                                   | Total                     | 371
+flow.wrk.spare_sync_avg                       | Total                     | 100
+flow.wrk.spare_sync                           | Total                     | 413
+tcp.sessions                                  | Total                     | 7485
+tcp.ssn_from_pool                             | Total                     | 7485
+detect.alert                                  | Total                     | 144857
+detect.alerts_suppressed                      | Total                     | 164530
+app_layer.flow.dns_udp                        | Total                     | 40
+app_layer.tx.dns_udp                          | Total                     | 40
+app_layer.flow.failed_udp                     | Total                     | 21072
+flow.mgr.full_hash_pass                       | Total                     | 8
+flow.mgr.rows_per_sec                         | Total                     | 36700
+flow.spare                                    | Total                     | 9900
+flow.mgr.rows_maxlen                          | Total                     | 6
+flow.mgr.flows_checked                        | Total                     | 49427
+flow.mgr.flows_notimeout                      | Total                     | 49427
+memcap_pressure                               | Total                     | 56
+memcap_pressure_max                           | Total                     | 56
+tcp.memuse                                    | Total                     | 2426856
+tcp.reassembly_memuse                         | Total                     | 229376
+flow.memuse                                   | Total                     | 19112704
+------------------------------------------------------------------------------------
+Date: 11/30/2026 -- 12:18:53 (uptime: 0d, 00h 00m 30s)
+------------------------------------------------------------------------------------
+Counter                                       | TM Name                   | Value
+------------------------------------------------------------------------------------
+ips.accepted                                  | Total                     | 246458
+ips.blocked                                   | Total                     | 192660
+ips.drop_reason.flow_drop                     | Total                     | 69066
+ips.drop_reason.rules                         | Total                     | 105145
+ips.drop_reason.stream_error                  | Total                     | 4154
+ips.drop_reason.stream_midstream              | Total                     | 14295
+decoder.pkts                                  | Total                     | 439119
+decoder.bytes                                 | Total                     | 144835719
+decoder.ipv4                                  | Total                     | 439119
+decoder.tcp                                   | Total                     | 139605
+tcp.syn                                       | Total                     | 52112
+tcp.rst                                       | Total                     | 4154
+decoder.udp                                   | Total                     | 161073
+decoder.icmpv4                                | Total                     | 138441
+decoder.avg_pkt_size                          | Total                     | 329
+decoder.max_pkt_size                          | Total                     | 1052
+tcp.active_sessions                           | Total                     | 7485
+flow.total                                    | Total                     | 51427
+flow.active                                   | Total                     | 51427
+flow.tcp                                      | Total                     | 23070
+flow.udp                                      | Total                     | 27986
+flow.icmpv4                                   | Total                     | 371
+flow.wrk.spare_sync_avg                       | Total                     | 100
+flow.wrk.spare_sync                           | Total                     | 515
+tcp.sessions                                  | Total                     | 7485
+tcp.ssn_from_pool                             | Total                     | 7485
+detect.alert                                  | Total                     | 162223
+detect.alerts_suppressed                      | Total                     | 195850
+app_layer.flow.dns_udp                        | Total                     | 40
+app_layer.tx.dns_udp                          | Total                     | 40
+app_layer.flow.failed_udp                     | Total                     | 27946
+flow.mgr.full_hash_pass                       | Total                     | 10
+flow.mgr.rows_per_sec                         | Total                     | 42598
+flow.spare                                    | Total                     | 10100
+flow.mgr.rows_maxlen                          | Total                     | 7
+flow.mgr.flows_checked                        | Total                     | 61948
+flow.mgr.flows_notimeout                      | Total                     | 61948
+memcap_pressure                               | Total                     | 65
+memcap_pressure_max                           | Total                     | 65
+tcp.memuse                                    | Total                     | 2720552
+tcp.reassembly_memuse                         | Total                     | 229376
+flow.memuse                                   | Total                     | 24411104
+------------------------------------------------------------------------------------
+Date: 11/30/2026 -- 12:18:57 (uptime: 0d, 00h 00m 34s)
+------------------------------------------------------------------------------------
+Counter                                       | TM Name                   | Value
+------------------------------------------------------------------------------------
+ips.accepted                                  | Total                     | 293561
+ips.blocked                                   | Total                     | 237769
+ips.drop_reason.flow_drop                     | Total                     | 87147
+ips.drop_reason.rules                         | Total                     | 122838
+ips.drop_reason.stream_error                  | Total                     | 10120
+ips.drop_reason.stream_midstream              | Total                     | 17664
+decoder.pkts                                  | Total                     | 531330
+decoder.bytes                                 | Total                     | 183415895
+decoder.ipv4                                  | Total                     | 531330
+decoder.tcp                                   | Total                     | 178310
+tcp.syn                                       | Total                     | 63267
+tcp.rst                                       | Total                     | 10120
+decoder.udp                                   | Total                     | 196531
+decoder.icmpv4                                | Total                     | 156489
+decoder.avg_pkt_size                          | Total                     | 345
+decoder.max_pkt_size                          | Total                     | 1052
+flow.total                                    | Total                     | 62999
+flow.tcp                                      | Total                     | 29024
+flow.udp                                      | Total                     | 33604
+flow.icmpv4                                   | Total                     | 371
+flow.wrk.spare_sync_avg                       | Total                     | 100
+flow.wrk.spare_sync                           | Total                     | 631
+tcp.sessions                                  | Total                     | 8886
+tcp.ssn_from_pool                             | Total                     | 8886
+detect.alert                                  | Total                     | 194553
+detect.alerts_suppressed                      | Total                     | 230885
+app_layer.flow.dns_udp                        | Total                     | 40
+app_layer.tx.dns_udp                          | Total                     | 40
+app_layer.flow.failed_udp                     | Total                     | 33564
+flow.end.state.new                            | Total                     | 62999
+flow.end.tcp_state.syn_sent                   | Total                     | 8886
+flow.mgr.full_hash_pass                       | Total                     | 15
+flow.mgr.rows_per_sec                         | Total                     | 49807
+flow.spare                                    | Total                     | 10204
+flow.mgr.rows_maxlen                          | Total                     | 8
+flow.mgr.flows_checked                        | Total                     | 92459
+flow.mgr.flows_notimeout                      | Total                     | 92253
+flow.mgr.flows_timeout                        | Total                     | 206
+flow.mgr.flows_evicted                        | Total                     | 206
+memcap_pressure                               | Total                     | 76
+memcap_pressure_max                           | Total                     | 76
+flow.recycler.recycled                        | Total                     | 62999
+flow.recycler.queue_avg                       | Total                     | 707
+flow.recycler.queue_max                       | Total                     | 22476
+tcp.memuse                                    | Total                     | 1212416
+tcp.reassembly_memuse                         | Total                     | 229376
+flow.memuse                                   | Total                     | 25831904

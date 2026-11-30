@@ -1,0 +1,39 @@
+{
+  "node3_service_source": {
+    "path": "/home/fxz/lapis/testbed/node3/node3_service.py",
+    "sha256": "d75d8eb60e15a7c0018f49210ca365d6bb461bf583f8544607884f0892619194"
+  },
+  "observed_daemon": [
+    {
+      "path": "node3-effective-services.log",
+      "sha256": "657c0545be38236ae4ea8ae8a24261e791295288f97f30f26dad7f1406c801e2"
+    },
+    {
+      "path": "node3-process-evidence.log",
+      "sha256": "4aa25d3b2ec64284b09dd2fbfe318f8481fc669e96ed94e2e0ac3788ea2eb2d0"
+    },
+    {
+      "path": "node3-http-contract.log",
+      "sha256": "ffa21d34529d661b8539f6b2c746a83bb0d8eccff9a241439ea9ca1e2f0edbf5"
+    }
+  ],
+  "probe_contract": {
+    "expected_http_bytes": 1024,
+    "http_path": "/small.bin",
+    "schedule": "one ordinary transaction per service per second per phase",
+    "services": [
+      "arp",
+      "icmp",
+      "dns",
+      "http",
+      "https",
+      "ssh",
+      "udp"
+    ]
+  },
+  "remaining": "freeze deployed service source and effective TLS, SSH, DNS, and service probe configuration",
+  "topology": {
+    "path": "/home/fxz/lapis/testbed/config.env",
+    "sha256": "f4e48fb8f0f9cb646f218ba807082649e1865ec2d538a98201605b72fe5485c1"
+  }
+}

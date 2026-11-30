@@ -611,7 +611,7 @@ class PcapV3Extractor:
         self.es = ElasticSketchHeavy()
         self.tcp_hs: Dict[Tuple[int, int, int, int], Tuple[int, int, int]] = {}
         self.tcp_flow: Dict[Tuple[int, int, int, int], int] = {}
-        self.dns_q: Dict[Tuple[int, int, int, int, bytes], int] = {}
+        self.dns_q: Dict[Tuple[int, int, int, int, bytes], Tuple[int, bool]] = {}
         self.icmp_echo: Dict[Tuple[int, int, int, int], int] = {}
         self.udp_assoc: Dict[Tuple[int, int, int, int], int] = {}
         self.udp_srv: Dict[Tuple[int, int, int, int], Tuple[int, int]] = {}  # key -> (exp, stage: 0=init, 1=replied, 2=est)
@@ -720,7 +720,10 @@ class PcapV3Extractor:
                     key = (p["dst"], p["src"], p["dport"], p["sport"])
                     if p["dport"] == 53 and p["qr"] == 0 and p["qcomplete"]:
                         bk["rev_dns_q"] += 1
-                        self.dns_q[(p["src"], p["dst"], p["sport"], p["dnsid"], p["dns_key"])] = ts_ns + 5 * L_NS
+                        dk = (p["src"], p["dst"], p["sport"], p["dnsid"], p["dns_key"])
+                        pending = self.dns_q.get(dk)
+                        if pending is None or ts_ns >= pending[0]:
+                            self.dns_q[dk] = (ts_ns + 5 * L_NS, False)
                     elif p["sport"] in SERVER_UDP_PORTS:
                         ent = self.udp_srv.get(key)
                         if ent and ts_ns < ent[0] and ent[1] == 0:
@@ -786,8 +789,10 @@ class PcapV3Extractor:
             elif cls == C_DNS:
                 if p["qr"] == 1 and p["qcomplete"]:
                     dk = (p["dst"], p["src"], p["dport"], p["dnsid"], p["dns_key"])
-                    if ts_ns < self.dns_q.get(dk, 0):
+                    pending = self.dns_q.get(dk)
+                    if pending and not pending[1] and ts_ns < pending[0]:
                         is_ver = True
+                        self.dns_q[dk] = (pending[0], True)
                 if not p["qcomplete"]:
                     bk["dns_bad"] += 1
                 bk["dbits"][cls].add((mix64(p["dport"]) & 63))

@@ -1,0 +1,13 @@
+Traceback (most recent call last):
+  File "/home/fxz/lapis/testbed/node1/node1_gen.py", line 370, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/home/fxz/lapis/testbed/node1/node1_gen.py", line 366, in main
+    return {"run": cmd_run, "dns": cmd_dns, "benign": cmd_benign}[args.cmd](args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/fxz/lapis/testbed/node1/node1_gen.py", line 324, in cmd_benign
+    handle = probes.launch(cfg)
+             ^^^^^^^^^^^^^^^^^^
+  File "/home/fxz/lapis/testbed/node1/benign/probes.py", line 330, in launch
+    raise RuntimeError(str(msg))
+RuntimeError: ('https', 'ERROR', 'SSLCertVerificationError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired (_ssl.c:1000)')

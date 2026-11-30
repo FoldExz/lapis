@@ -1,0 +1,50 @@
+{
+  "daemon": [
+    "sudo",
+    "-n",
+    "/usr/bin/timeout",
+    "-s",
+    "TERM",
+    "30",
+    "/tmp/lapis-v3-resume-format3/lapis_run",
+    "/tmp/lapis-v3-resume-format3/lapis.bpf.o",
+    "ens18",
+    "ens20",
+    "/tmp/lapis-v3-e13-mode-tkymnn5w/events.jsonl",
+    "--require-native",
+    "--model",
+    "dt",
+    "--enforce",
+    "--v3-off",
+    "--window-ms",
+    "1000",
+    "--seconds",
+    "15",
+    "--control-socket",
+    "/tmp/lapis-v3-e13-mode-tkymnn5w/control.sock",
+    "--config",
+    "/tmp/lapis-v3-e13-mode-tkymnn5w/lapis.conf",
+    "--audit",
+    "/tmp/lapis-v3-e13-mode-tkymnn5w/audit.jsonl",
+    "--tc-lease",
+    "/tmp/lapis-v3-e13-mode-tkymnn5w/tc-lease"
+  ],
+  "probe": [
+    "ssh",
+    "-T",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "StrictHostKeyChecking=yes",
+    "-o",
+    "ConnectTimeout=4",
+    "node1",
+    "ping -n -I 192.168.10.100 -i 0.5 -c 20 192.168.20.3"
+  ],
+  "links_before": {
+    "ens18": null,
+    "ens20": null
+  },
+  "object_sha256": "7bfe52315bed5419f61ff279411cbc9193c1f40c38c30d5cba92637b58b4d1fc",
+  "daemon_sha256": "52804f6d58dab53bdd26de2012af505fcd15b74bc6b5723fc3707a45300894ca"
+}

@@ -1,0 +1,577 @@
+{
+  "demo_dosen_03_multi_attack_10m": {
+    "archive_log_sha256": "5ae81a037db33c9ed8d6afc0473b90aa0cb63468cc35c94e5aab92cf94ea4094",
+    "attempts": [
+      {
+        "path": "demo_dosen/03_multi_attack_10m/runs/multi5-max-none",
+        "arm": "none",
+        "seed": 6786347652489449019,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 92.794336745,
+        "generator_observed_s": 600.0896,
+        "node2_rx_pps_aggregate": 56081.1,
+        "sha256": {
+          "attack.json": "41baefec90cf9188d99d6293238a593df10881a8cd41ca62b5db0ddec1a0b2a8",
+          "benign-job.json": "b5eeea877637fc5f1f6d8fd12dceafcdfaf09382fe8293a0faf710c1c29957c9",
+          "benign.json": "8d56c74d340fbc17c6f22ff6960e1bb6d6b41993b9dbec52fac6de5b627c32b1",
+          "summary.json": "04af6e81485856a892e50c3352b25273f8f4b1885b03e804db117813d4c0f1c1",
+          "timeseries.jsonl": "42e1ae7e95d1bf2b10071d86081e21d8bfb91a3e73839bc5dbd2fae18d25aad0"
+        }
+      },
+      {
+        "path": "demo_dosen/03_multi_attack_10m/runs/multi5-max-lapis-r",
+        "arm": "lapis-r",
+        "seed": 14245461373570722214,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.137963078,
+        "generator_observed_s": 600.0001,
+        "node2_rx_pps_aggregate": 178640.3,
+        "sha256": {
+          "attack.json": "06c248d7523cf8f20fe1583965e12f72d3926e83f952352991a8b999f6908377",
+          "benign-job.json": "843d8b7ce415addb0361ab978a87a337ed4f1ab913b9a912029009a4691d4a9b",
+          "benign.json": "fb578e4789b6d82edbd69db462e0cfcd03da6f187ec43318aec51955553ee2c3",
+          "engine-proc.json": "5fda918e2559d048cfb958618ae50c51c50e2530836850166417f2ee2254991b",
+          "lapis-events.jsonl": "f3ff87ec97da6f42737626b16725ce59df53dbc17040df750616e8581b1b6533",
+          "summary.json": "84f4fb87ab57eb361993e9b2dd8202ea2d609d676b0874194c75f480c9d3fc25",
+          "timeseries.jsonl": "3f563dc7f7f1426b06f5d6e39044ecbbcc2212a257516be151f0199a72e33a88"
+        }
+      },
+      {
+        "path": "demo_dosen/03_multi_attack_10m/runs/multi5-max-lapis-dt",
+        "arm": "lapis-dt",
+        "seed": 8587635991852188709,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.128272611,
+        "generator_observed_s": 600.0004,
+        "node2_rx_pps_aggregate": 228190.8,
+        "sha256": {
+          "attack.json": "85df8358a03eb5067f6d5bddd9b3188f38ba83f9b9834a5c488a662bea1739d7",
+          "benign-job.json": "6f3b8786060d36e6a69506068814aaae7046ac9f89ae31c1c221743011f41913",
+          "benign.json": "925b1674bdbb5a91edc380b0c7dd1eb448f1dca98422d5c71bcd479d049f9573",
+          "engine-proc.json": "abd4b22109d1dafd2930c0be572b88251f8c326e15a215323baf093cb14a58ff",
+          "lapis-events.jsonl": "742b6f325e0ae4c37a0e3cc37beb3e7214bb79d4cdd2b6545ead6b3d240a4fba",
+          "summary.json": "7cb2885fd1ad891df0e08534764b3fc53e7e2e4159e06997ac51f1b398918c33",
+          "timeseries.jsonl": "f5ec7ae5f138066bbe7b8fa556baf4277fa37fa432ecd4253454eeb57c621d9b"
+        }
+      },
+      {
+        "path": "demo_dosen/03_multi_attack_10m/runs/multi5-max-lapis-rf",
+        "arm": "lapis-rf",
+        "seed": 9032669844183437852,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.110616382,
+        "generator_observed_s": 600.0022,
+        "node2_rx_pps_aggregate": 203185.3,
+        "sha256": {
+          "attack.json": "8f7b4ec558fa6855609419e19102b9192ccc4d7de48fd9ae19d96c36de69731d",
+          "benign-job.json": "6a2143fb0a62697d9ccca05dad78b481a24769bc34f91561eaea50394a1784fe",
+          "benign.json": "cd52dec97d4de988f7ab8e969d7e3f88f1251e97ade0f02506f506e514c0b398",
+          "engine-proc.json": "f48b2b614a07aa5418157ec72309aed7108f06c33ac47a91d96d42f601527b8e",
+          "lapis-events.jsonl": "bd8e33d8617ceb8bbc311cef14685d396f762cf69b31307e59f7dad13e6610f0",
+          "summary.json": "c122c6c5c4a7ff3e90498155a9ab2b188489e9cf34f6a93928251d6599d9e1ae",
+          "timeseries.jsonl": "3a6f0896a178db35c90c3ab0511d124c8537646534836874c83fdfcb5b995ed6"
+        }
+      },
+      {
+        "path": "demo_dosen/03_multi_attack_10m/runs/multi5-max-lapis-mlp",
+        "arm": "lapis-mlp",
+        "seed": 11973484221255149873,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.125373352,
+        "generator_observed_s": 600.0001,
+        "node2_rx_pps_aggregate": 244243.3,
+        "sha256": {
+          "attack.json": "9c41440a4de8594c34b9cad3d778803025e355fd2252f9435624054960fd7537",
+          "benign-job.json": "532f52481ec8819e55d9e83afeb1bb56039a3354809ae39616a05a300858f86b",
+          "benign.json": "04685cf86beb66c695b9f82de8529755fb070734b5dbbd3574001ef022fb2d84",
+          "engine-proc.json": "c90ac645b4916b992d4aed3267fcf1850b3339601cbd0fbeed4379fd91d92d2a",
+          "lapis-events.jsonl": "87779394598f0fa1b195921cdcc207a08216d92deb6022976d947c38e7d7707d",
+          "summary.json": "b9f14b60cc8fec74c77fab1ff644cc2be65e93802255585ecb9b0d2739cba9d8",
+          "timeseries.jsonl": "954203c58ad7b889bb6be357bdd1489ca6b65e6743a4f2cba9c1aeb286cacedd"
+        }
+      },
+      {
+        "path": "demo_dosen/03_multi_attack_10m/runs/multi5-max-lapis-prop-dt",
+        "arm": "lapis-prop-dt",
+        "seed": 9553124566350680772,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.103592395,
+        "generator_observed_s": 600.0,
+        "node2_rx_pps_aggregate": 228447.6,
+        "sha256": {
+          "attack.json": "1f5b63bad5bebac1d70c1835fb5257f82c727b6d1b7a984d1d99ac742ec84891",
+          "benign-job.json": "b2edfc96fae28dcbf65e4598d9bf7a4e638e94db8efb08e7787daa07b460cbcd",
+          "benign.json": "cda7c472d07dfd19d6ea51f2bf1214860a649aa6a5821f0d8776d108dbb91854",
+          "engine-proc.json": "f5784467f05a142de31eafb712569dfb9e5e00cad45dd5772333a272dab2f680",
+          "lapis-events.jsonl": "112e205be188ba0d2a6a15575ce7ca124d88d8e6e25fd0634f79b9be5a07e826",
+          "summary.json": "a45b8b9b172f9a0e0cf42af95822aec2b65b3e9ee9673ccdf6ea03f941e43a91",
+          "timeseries.jsonl": "cb761c157aaecd187106b05760acd74db2be202086ea3b33c53dc907f19f0a96"
+        }
+      },
+      {
+        "path": "demo_dosen/03_multi_attack_10m/runs/multi5-max-lapis-prop-rf",
+        "arm": "lapis-prop-rf",
+        "seed": 17066157416767248285,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.084071383,
+        "generator_observed_s": 600.0141,
+        "node2_rx_pps_aggregate": 171302.0,
+        "sha256": {
+          "attack.json": "2e24662236eed29f273875790244b2173c4ca6bad8849418c18ad8a00afc544f",
+          "benign-job.json": "17e3594f48c8bf17e239886a3bc3b14d44026e23af69bbd9f70e074f8974a6e2",
+          "benign.json": "e81f3506072c88fc0da69aad362830565e2e458cd695d1bc4fb7c34590f9671b",
+          "engine-proc.json": "8481a551ff18276791891883efeedce8ad1ed0503a98b9c77e151e9d2950033c",
+          "lapis-events.jsonl": "34667f1f5ee47c8c0746101a1633e616ff99420a8079ea398e6d960b58a4d751",
+          "summary.json": "642fac166c2421cdd5baadcbd76fb5dabb827de9180dbf59537e63dccc8a684c",
+          "timeseries.jsonl": "6c4d47ad7fd66c6f242eb9c03bfc13654f121c041f26697e795a67119f29a3cc"
+        }
+      },
+      {
+        "path": "demo_dosen/03_multi_attack_10m/runs/multi5-max-lapis-prop-mlp",
+        "arm": "lapis-prop-mlp",
+        "seed": 10180248014791643171,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.107207072,
+        "generator_observed_s": 600.0034,
+        "node2_rx_pps_aggregate": 232766.2,
+        "sha256": {
+          "attack.json": "eee0af6703a7bf13380f1602e2293805e3d004aa2ee8d8c44b7d20fc7c2e2c89",
+          "benign-job.json": "cf7ff4efedfcbf7e77b9aa2f44c18ea15d48565f6c3fe0f9c8ee1ba17fe8a7eb",
+          "benign.json": "6167d2f1299bc0a7f214cd1d5c61159f966af5036eca0b73654946edfc5dcfa6",
+          "engine-proc.json": "fd13ee752294c04f090f99566daa79b088f26d6523f5be2e90afb8a0338d6c7c",
+          "lapis-events.jsonl": "6a245aaef0ac5e014caa3f4cfa138efc4ac8ef056c9a77415aa0a6737ec860e8",
+          "summary.json": "f7bf1b4f3414f6ce52871943c0bf4d72c440cfbbf32dec370f5728bebe085fef",
+          "timeseries.jsonl": "7b4d074c8988c540e9de3e327e63f043af0c0030a929d599dc01ce5f1261bfaa"
+        }
+      },
+      {
+        "path": "demo_dosen/03_multi_attack_10m/runs/multi5-max-nftables",
+        "arm": "nftables",
+        "seed": 8561305523076687156,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 92.094467388,
+        "generator_observed_s": 600.0004,
+        "node2_rx_pps_aggregate": 74181.1,
+        "sha256": {
+          "attack.json": "9a6057b1f08a860cf3578894bc6b0ea90cdf6f2fc3c6ea8cc9f1f7459dfbed37",
+          "benign-job.json": "6d7a4ce860780805e89ab5ce0a60d4b8672febc4fcb26b82dec3ac6cc7a70219",
+          "benign.json": "1f42b88becb3654da117b9e07bbd76566fdeedac4b6285bb370ad576ef6bcd15",
+          "summary.json": "86d4ffa554b7b9f70e1f3b867bb13288e3d51a311bbb403ad5d4d8e6cc913261",
+          "timeseries.jsonl": "1e2a0f8b627acdc068df8e01443e5921e24df5ce63b1dfa4199f887c78488b30"
+        }
+      },
+      {
+        "path": "demo_dosen/03_multi_attack_10m/runs/multi5-max-suricata",
+        "arm": "suricata",
+        "seed": 13888073540855068344,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 92.653102564,
+        "generator_observed_s": 600.0,
+        "node2_rx_pps_aggregate": 73774.2,
+        "sha256": {
+          "attack.json": "448e8366817fd6f334fc94047b95c10bb70be220837f8aea772b4f45c14bd39b",
+          "benign-job.json": "e4687c6a0a2441115ff17ad05a19c73f10da5fbddc9c2a8df4b33ad3fa93dd45",
+          "benign.json": "7fa7b0b5a0d089a19f8e83693c3632e5898e813493ba461b4fc1ef9d49c03460",
+          "summary.json": "1d3448afc225c776dd6f839824b241f0631e5cd9041f47fdf73e793479ae93c8",
+          "timeseries.jsonl": "7c17c367a592d51b0de500decab2d79173aa4dd637face9774bbf9d756d478f5"
+        }
+      },
+      {
+        "path": "demo_dosen/03_multi_attack_10m/runs/multi5-max-snort3",
+        "arm": "snort3",
+        "seed": 3437355529272317691,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 92.792387551,
+        "generator_observed_s": 600.0,
+        "node2_rx_pps_aggregate": 66009.6,
+        "sha256": {
+          "attack.json": "e4784ea576c2e6f1f401a9f68d1de5929250b111a39c7a03db8a3a248631e0f6",
+          "benign-job.json": "6b4ba8699e5b894d0f797cda52d9fff8cd8954215f4ba509a073397439f579a0",
+          "benign.json": "aaa54c2bda4b3f2380ec17acb187500f5c9844bae2ad73962b997af0fc4141cd",
+          "summary.json": "986d4433eb75d941b0194e3e8c9d7b693f3aea0e1ec7264705dea7df4e999c30",
+          "timeseries.jsonl": "00962464a21c44c513882a62e9c54ddf7800ebd2023a6eb3100fdd01dbe8ce2c"
+        }
+      }
+    ],
+    "pairs": [],
+    "complete": false
+  },
+  "eval_results_v2_multi_attack_10m": {
+    "archive_log_sha256": "5ae81a037db33c9ed8d6afc0473b90aa0cb63468cc35c94e5aab92cf94ea4094",
+    "attempts": [
+      {
+        "path": "eval_results_v2/multi_attack_10m/multi5-max-none",
+        "arm": "none",
+        "seed": 6786347652489449019,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 92.794336745,
+        "generator_observed_s": 600.0896,
+        "node2_rx_pps_aggregate": 56081.1,
+        "raw_tx_pps": 136635.4,
+        "target_pps": 0
+      },
+      {
+        "path": "eval_results_v2/multi_attack_10m/multi5-max-lapis-r",
+        "arm": "lapis-r",
+        "seed": 14245461373570722214,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.137963078,
+        "generator_observed_s": 600.0001,
+        "node2_rx_pps_aggregate": 178640.3,
+        "raw_tx_pps": 177837.7,
+        "target_pps": 0
+      },
+      {
+        "path": "eval_results_v2/multi_attack_10m/multi5-max-lapis-dt",
+        "arm": "lapis-dt",
+        "seed": 8587635991852188709,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.128272611,
+        "generator_observed_s": 600.0004,
+        "node2_rx_pps_aggregate": 228190.8,
+        "raw_tx_pps": 227937.8,
+        "target_pps": 0
+      },
+      {
+        "path": "eval_results_v2/multi_attack_10m/multi5-max-lapis-rf",
+        "arm": "lapis-rf",
+        "seed": 9032669844183437852,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.110616382,
+        "generator_observed_s": 600.0022,
+        "node2_rx_pps_aggregate": 203185.3,
+        "raw_tx_pps": 202534.0,
+        "target_pps": 0
+      },
+      {
+        "path": "eval_results_v2/multi_attack_10m/multi5-max-lapis-mlp",
+        "arm": "lapis-mlp",
+        "seed": 11973484221255149873,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.125373352,
+        "generator_observed_s": 600.0001,
+        "node2_rx_pps_aggregate": 244243.3,
+        "raw_tx_pps": 243610.6,
+        "target_pps": 0
+      },
+      {
+        "path": "eval_results_v2/multi_attack_10m/multi5-max-lapis-prop-dt",
+        "arm": "lapis-prop-dt",
+        "seed": 9553124566350680772,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.103592395,
+        "generator_observed_s": 600.0,
+        "node2_rx_pps_aggregate": 228447.6,
+        "raw_tx_pps": 228114.7,
+        "target_pps": 0
+      },
+      {
+        "path": "eval_results_v2/multi_attack_10m/multi5-max-lapis-prop-rf",
+        "arm": "lapis-prop-rf",
+        "seed": 17066157416767248285,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.084071383,
+        "generator_observed_s": 600.0141,
+        "node2_rx_pps_aggregate": 171302.0,
+        "raw_tx_pps": 170463.4,
+        "target_pps": 0
+      },
+      {
+        "path": "eval_results_v2/multi_attack_10m/multi5-max-lapis-prop-mlp",
+        "arm": "lapis-prop-mlp",
+        "seed": 10180248014791643171,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 90.107207072,
+        "generator_observed_s": 600.0034,
+        "node2_rx_pps_aggregate": 232766.2,
+        "raw_tx_pps": 232381.3,
+        "target_pps": 0
+      },
+      {
+        "path": "eval_results_v2/multi_attack_10m/multi5-max-nftables",
+        "arm": "nftables",
+        "seed": 8561305523076687156,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 92.094467388,
+        "generator_observed_s": 600.0004,
+        "node2_rx_pps_aggregate": 74181.1,
+        "raw_tx_pps": 140015.5,
+        "target_pps": 0
+      },
+      {
+        "path": "eval_results_v2/multi_attack_10m/multi5-max-suricata",
+        "arm": "suricata",
+        "seed": 13888073540855068344,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 92.653102564,
+        "generator_observed_s": 600.0,
+        "node2_rx_pps_aggregate": 73774.2,
+        "raw_tx_pps": 122910.4,
+        "target_pps": 0
+      },
+      {
+        "path": "eval_results_v2/multi_attack_10m/multi5-max-snort3",
+        "arm": "snort3",
+        "seed": 3437355529272317691,
+        "status": "invalid",
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ],
+        "probe_observed_s": 92.792387551,
+        "generator_observed_s": 600.0,
+        "node2_rx_pps_aggregate": 66009.6,
+        "raw_tx_pps": 117236.9,
+        "target_pps": 0
+      }
+    ],
+    "pairs": [],
+    "complete": false
+  },
+  "eval_results_v2_multi_attack_generic_10m": {
+    "attempts": [
+      {
+        "path": "eval_results_v2/multi_attack_generic_10m/multi5-max-lapis-generic-dt",
+        "arm": "lapis-generic-dt",
+        "seed": 3982634375496505425,
+        "status": "invalid",
+        "probe_observed_s": 90.126834655,
+        "generator_observed_s": 600.0021,
+        "node2_rx_pps_aggregate": 180669.3,
+        "raw_tx_pps": 180502.2,
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ]
+      },
+      {
+        "path": "eval_results_v2/multi_attack_generic_10m/multi5-max-lapis-generic-mlp",
+        "arm": "lapis-generic-mlp",
+        "seed": 8974595870042599576,
+        "status": "invalid",
+        "probe_observed_s": 91.136101485,
+        "generator_observed_s": 600.0104,
+        "node2_rx_pps_aggregate": 216256.4,
+        "raw_tx_pps": 215964.2,
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ]
+      },
+      {
+        "path": "eval_results_v2/multi_attack_generic_10m/multi5-max-lapis-generic-prop-dt",
+        "arm": "lapis-generic-prop-dt",
+        "seed": 15455905748763589838,
+        "status": "invalid",
+        "probe_observed_s": 90.105172595,
+        "generator_observed_s": 600.0,
+        "node2_rx_pps_aggregate": 284052.2,
+        "raw_tx_pps": 284728.6,
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ]
+      },
+      {
+        "path": "eval_results_v2/multi_attack_generic_10m/multi5-max-lapis-generic-prop-mlp",
+        "arm": "lapis-generic-prop-mlp",
+        "seed": 12369851524729468568,
+        "status": "invalid",
+        "probe_observed_s": 90.118950682,
+        "generator_observed_s": 600.0001,
+        "node2_rx_pps_aggregate": 195763.3,
+        "raw_tx_pps": 195825.7,
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ]
+      },
+      {
+        "path": "eval_results_v2/multi_attack_generic_10m/multi5-max-lapis-generic-prop-rf",
+        "arm": "lapis-generic-prop-rf",
+        "seed": 12093843239399005962,
+        "status": "invalid",
+        "probe_observed_s": 90.115213952,
+        "generator_observed_s": 600.0052,
+        "node2_rx_pps_aggregate": 208733.1,
+        "raw_tx_pps": 208930.2,
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ]
+      },
+      {
+        "path": "eval_results_v2/multi_attack_generic_10m/multi5-max-lapis-generic-r",
+        "arm": "lapis-generic-r",
+        "seed": 6188760950910878954,
+        "status": "invalid",
+        "probe_observed_s": 90.113218027,
+        "generator_observed_s": 600.002,
+        "node2_rx_pps_aggregate": 215150.1,
+        "raw_tx_pps": 214772.6,
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ]
+      },
+      {
+        "path": "eval_results_v2/multi_attack_generic_10m/multi5-max-lapis-generic-rf",
+        "arm": "lapis-generic-rf",
+        "seed": 16249584787972355919,
+        "status": "invalid",
+        "probe_observed_s": 90.759080468,
+        "generator_observed_s": 600.0345,
+        "node2_rx_pps_aggregate": 211992.8,
+        "raw_tx_pps": 212699.5,
+        "reasons": [
+          "service observations shorter than 600 seconds",
+          "no measured common warmup/sustain/recovery boundaries or cross-node clock mapping",
+          "no validated per-class pre-verdict arrival samples",
+          "no frozen model and effective service configuration hashes"
+        ]
+      }
+    ],
+    "pairs": [],
+    "complete": false
+  }
+}

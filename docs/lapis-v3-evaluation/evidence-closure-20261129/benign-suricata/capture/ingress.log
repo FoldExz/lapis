@@ -1,0 +1,4 @@
+listening on ens18, ingress XDP program ID 5329 func xdp_pass, capture mode entry, capture size 262144 bytes
+
+75 packets captured
+0 packets dropped by perf ring

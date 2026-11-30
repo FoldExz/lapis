@@ -1,0 +1,35 @@
+{
+  "e13_format3_live": {
+    "path": "docs/lapis-v3-evaluation/resume-20261129/e13-format3-live/events.jsonl",
+    "windows": 75,
+    "selectors": [
+      1
+    ],
+    "formats": [
+      1
+    ],
+    "nonzero_enc15": 0,
+    "effective_model": {
+      "decision_mode": "model-enforcement",
+      "selectors": {
+        "1": 75
+      },
+      "format5_scores": 0
+    }
+  },
+  "e13_format5_live_short": {
+    "path": "docs/lapis-v3-evaluation/resume-20261129/e13-format5-live/events.jsonl",
+    "windows": 75,
+    "selectors": [
+      0
+    ],
+    "formats": [
+      5
+    ],
+    "nonzero_enc15": 0,
+    "effective_model": {
+      "error": "E13 format 5 telemetry contains no shadow predictions"
+    }
+  },
+  "note": "In e13-format5-live (15 windows, max 2 pkts), bpf/timer.h:808 gate (h->windows >= 31 && v->offered >= 128) leaves enc[15]==0. Kernel test t_e13_shadow_window (kern_test --e13-shadow-only) verifies enc[14]==5, enc[15]>0, model_sel==0 on real Linux 6.8."
+}

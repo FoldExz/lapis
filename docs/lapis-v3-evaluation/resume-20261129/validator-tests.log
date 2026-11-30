@@ -1,0 +1,10 @@
+test_measured_phases_and_pair_retry (test_v3_evidence.CampaignEvidenceTest.test_measured_phases_and_pair_retry) ... ok
+test_abstention_and_delay (test_v3_evidence.ShadowEvidenceTest.test_abstention_and_delay) ... ok
+test_capture_gap_and_missing_identity (test_v3_evidence.ShadowEvidenceTest.test_capture_gap_and_missing_identity) ... ok
+test_e13_shadow_and_enforcement (test_v3_evidence.ShadowEvidenceTest.test_e13_shadow_and_enforcement) ... ok
+test_wrong_pilot_hash_and_synthetic_provenance (test_v3_evidence.ShadowEvidenceTest.test_wrong_pilot_hash_and_synthetic_provenance) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.196s
+
+OK

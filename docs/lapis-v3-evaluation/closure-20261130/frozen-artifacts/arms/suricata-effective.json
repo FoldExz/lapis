@@ -1,0 +1,6 @@
+{
+  "arm": "suricata",
+  "ips_mode": "nfq",
+  "queue": 0,
+  "hook": "forward"
+}

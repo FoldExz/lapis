@@ -1,0 +1,2290 @@
+{
+  "bench_log_sha256": "5ae81a037db33c9ed8d6afc0473b90aa0cb63468cc35c94e5aab92cf94ea4094",
+  "runs": [
+    {
+      "run": "multi5-max-none",
+      "engine": "none",
+      "requested_s": 600.0,
+      "generator": {
+        "mode": "multi_attack_adaptive_random",
+        "seed": 6786347652489449019,
+        "target_pps": 0,
+        "duration_s": 600.0896,
+        "raw_achieved_pps": 136635.4,
+        "raw_tx_packets": 81993467,
+        "raw_send_errors": 0,
+        "wall_snapshot_span_s": 600.357789211,
+        "dns_queries_tx": 514505,
+        "dns_send_errors": 0,
+        "source_records": {
+          "init": 1,
+          "ip_rotate": 532,
+          "morph": 80
+        }
+      },
+      "benign": {
+        "job": {
+          "arm": "control",
+          "benign_pattern": "burst",
+          "benign_scale": 1,
+          "benign_sources": 8,
+          "id": "multi5-max-none",
+          "phase_seconds": 90,
+          "profile": "control"
+        },
+        "duration_s": 92.794336745,
+        "node1_wall_s_relative_to_generator_snapshot": [
+          -1.457383575,
+          91.33695317
+        ],
+        "complete": false,
+        "timing_ok": false,
+        "operation_count": 3488,
+        "per_proto_archived": {
+          "arp": {
+            "p95_ms": 52.95,
+            "requested": 45,
+            "sr_pct": 77.8,
+            "success": 35
+          },
+          "dns": {
+            "p95_ms": 46.7,
+            "requested": 900,
+            "sr_pct": 83.6,
+            "success": 752
+          },
+          "http": {
+            "p95_ms": 1154.95,
+            "requested": 450,
+            "sr_pct": 92.2,
+            "success": 415
+          },
+          "https": {
+            "p95_ms": 1683.17,
+            "requested": 180,
+            "sr_pct": 97.2,
+            "success": 175
+          },
+          "icmp": {
+            "p95_ms": 49.93,
+            "requested": 90,
+            "sr_pct": 82.2,
+            "success": 74
+          },
+          "ssh": {
+            "p95_ms": 1846.24,
+            "requested": 23,
+            "sr_pct": 91.3,
+            "success": 21
+          },
+          "udp": {
+            "p95_ms": 60.57,
+            "requested": 1800,
+            "sr_pct": 82.2,
+            "success": 1480
+          }
+        },
+        "per_proto_probe_only": {
+          "http": {
+            "outcomes": {
+              "success": 415,
+              "timeout": 5,
+              "generator_miss": 30
+            },
+            "success_rate": 0.9222222222222223,
+            "successful_response_bytes_s": 47518.761970542284,
+            "p95_success_ms": 1154.952506,
+            "p99_success_ms": 2118.607778
+          },
+          "https": {
+            "outcomes": {
+              "success": 175,
+              "generator_miss": 2,
+              "timeout": 3
+            },
+            "success_rate": 0.9722222222222222,
+            "successful_response_bytes_s": 14971.948167675866,
+            "p95_success_ms": 1683.171892,
+            "p99_success_ms": 2411.273031
+          },
+          "ssh": {
+            "outcomes": {
+              "success": 21,
+              "timeout": 2
+            },
+            "success_rate": 0.9130434782608695,
+            "successful_response_bytes_s": 7.2418212530217705,
+            "p95_success_ms": 1846.243594,
+            "p99_success_ms": 2605.663568
+          },
+          "dns": {
+            "outcomes": {
+              "success": 752,
+              "timeout": 114,
+              "generator_miss": 34
+            },
+            "success_rate": 0.8355555555555556,
+            "successful_response_bytes_s": 379.85076715254667,
+            "p95_success_ms": 46.698045,
+            "p99_success_ms": 61.046637
+          },
+          "udp": {
+            "outcomes": {
+              "success": 1480,
+              "timeout": 239,
+              "generator_miss": 81
+            },
+            "success_rate": 0.8222222222222222,
+            "successful_response_bytes_s": 7469.3351373875375,
+            "p95_success_ms": 60.567964,
+            "p99_success_ms": 106.159757
+          },
+          "icmp": {
+            "outcomes": {
+              "success": 74,
+              "error": 16
+            },
+            "success_rate": 0.8222222222222222,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 49.931484,
+            "p99_success_ms": 58.703878
+          },
+          "arp": {
+            "outcomes": {
+              "success": 35,
+              "timeout": 10
+            },
+            "success_rate": 0.7777777777777778,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 52.949516,
+            "p99_success_ms": 55.207386
+          }
+        }
+      },
+      "node2_samples": {
+        "count": 601,
+        "fields": [
+          "inside_tx_pps",
+          "n2_cpu_pct",
+          "n2_mem_pct",
+          "n2_softirq_pct",
+          "n2_steal_pct",
+          "outside_rx_drop_s",
+          "outside_rx_pps",
+          "softnet_drop_s",
+          "softnet_squeeze_s",
+          "t_s"
+        ]
+      },
+      "measurement_summary": {
+        "n2_rx_pps_avg": 56081.1,
+        "n2_fwd_pps_avg": 40127.7,
+        "n2_cpu_avg": 53.68,
+        "n2_cpu_peak": 80.39,
+        "n3_cpu_pct": 48.68,
+        "n2_rx_drop_tot": 0,
+        "n2_softnet_drop_tot": 0
+      },
+      "lapis": null,
+      "sha256": {
+        "attack.json": "41baefec90cf9188d99d6293238a593df10881a8cd41ca62b5db0ddec1a0b2a8",
+        "benign-job.json": "b5eeea877637fc5f1f6d8fd12dceafcdfaf09382fe8293a0faf710c1c29957c9",
+        "benign.json": "8d56c74d340fbc17c6f22ff6960e1bb6d6b41993b9dbec52fac6de5b627c32b1",
+        "summary.json": "04af6e81485856a892e50c3352b25273f8f4b1885b03e804db117813d4c0f1c1",
+        "timeseries.jsonl": "42e1ae7e95d1bf2b10071d86081e21d8bfb91a3e73839bc5dbd2fae18d25aad0"
+      }
+    },
+    {
+      "run": "multi5-max-lapis-r",
+      "engine": "lapis-r",
+      "requested_s": 600.0,
+      "generator": {
+        "mode": "multi_attack_adaptive_random",
+        "seed": 14245461373570722214,
+        "target_pps": 0,
+        "duration_s": 600.0001,
+        "raw_achieved_pps": 177837.7,
+        "raw_tx_packets": 106702610,
+        "raw_send_errors": 0,
+        "wall_snapshot_span_s": 600.073360945,
+        "dns_queries_tx": 596786,
+        "dns_send_errors": 0,
+        "source_records": {
+          "init": 1,
+          "ip_rotate": 515,
+          "morph": 79
+        }
+      },
+      "benign": {
+        "job": {
+          "arm": "control",
+          "benign_pattern": "burst",
+          "benign_scale": 1,
+          "benign_sources": 8,
+          "id": "multi5-max-lapis-r",
+          "phase_seconds": 90,
+          "profile": "control"
+        },
+        "duration_s": 90.137963078,
+        "node1_wall_s_relative_to_generator_snapshot": [
+          -1.462108954,
+          88.675854124
+        ],
+        "complete": false,
+        "timing_ok": false,
+        "operation_count": 3488,
+        "per_proto_archived": {
+          "arp": {
+            "p95_ms": 16.0,
+            "requested": 45,
+            "sr_pct": 100.0,
+            "success": 45
+          },
+          "dns": {
+            "p95_ms": 4.33,
+            "requested": 900,
+            "sr_pct": 100.0,
+            "success": 900
+          },
+          "http": {
+            "p95_ms": 13.9,
+            "requested": 450,
+            "sr_pct": 99.8,
+            "success": 449
+          },
+          "https": {
+            "p95_ms": 21.62,
+            "requested": 180,
+            "sr_pct": 98.9,
+            "success": 178
+          },
+          "icmp": {
+            "p95_ms": 6.06,
+            "requested": 90,
+            "sr_pct": 100.0,
+            "success": 90
+          },
+          "ssh": {
+            "p95_ms": 774.44,
+            "requested": 23,
+            "sr_pct": 100.0,
+            "success": 23
+          },
+          "udp": {
+            "p95_ms": 4.11,
+            "requested": 1800,
+            "sr_pct": 99.9,
+            "success": 1798
+          }
+        },
+        "per_proto_probe_only": {
+          "http": {
+            "outcomes": {
+              "success": 449,
+              "generator_miss": 1
+            },
+            "success_rate": 0.9977777777777778,
+            "successful_response_bytes_s": 55300.118061094756,
+            "p95_success_ms": 13.896496,
+            "p99_success_ms": 32.101335
+          },
+          "https": {
+            "outcomes": {
+              "success": 178,
+              "timeout": 2
+            },
+            "success_rate": 0.9888888888888889,
+            "successful_response_bytes_s": 15619.079374821371,
+            "p95_success_ms": 21.619426,
+            "p99_success_ms": 1058.154977
+          },
+          "ssh": {
+            "outcomes": {
+              "success": 23
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 8.165261060571224,
+            "p95_success_ms": 774.43848,
+            "p99_success_ms": 1375.252761
+          },
+          "dns": {
+            "outcomes": {
+              "success": 900
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 467.9826186386901,
+            "p95_success_ms": 4.328592,
+            "p99_success_ms": 12.281731
+          },
+          "udp": {
+            "outcomes": {
+              "success": 1798,
+              "timeout": 2
+            },
+            "success_rate": 0.9988888888888889,
+            "successful_response_bytes_s": 9321.799287531045,
+            "p95_success_ms": 4.108118,
+            "p99_success_ms": 13.97844
+          },
+          "icmp": {
+            "outcomes": {
+              "success": 90
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 6.056966,
+            "p99_success_ms": 9.945958
+          },
+          "arp": {
+            "outcomes": {
+              "success": 45
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 16.002576,
+            "p99_success_ms": 18.609274
+          }
+        }
+      },
+      "node2_samples": {
+        "count": 601,
+        "fields": [
+          "inside_tx_pps",
+          "n2_cpu_pct",
+          "n2_mem_pct",
+          "n2_softirq_pct",
+          "n2_steal_pct",
+          "outside_rx_drop_s",
+          "outside_rx_pps",
+          "softnet_drop_s",
+          "softnet_squeeze_s",
+          "t_s"
+        ]
+      },
+      "measurement_summary": {
+        "n2_rx_pps_avg": 178640.3,
+        "n2_fwd_pps_avg": 466.7,
+        "n2_cpu_avg": 18.49,
+        "n2_cpu_peak": 59.59,
+        "n3_cpu_pct": 5.17,
+        "n2_rx_drop_tot": 101586204,
+        "n2_softnet_drop_tot": 0
+      },
+      "lapis": {
+        "start": [
+          {
+            "abi": 8,
+            "t": 188145.6,
+            "ev": "start",
+            "out": "ens18",
+            "in": "ens20",
+            "enforce": 1,
+            "cpus": 2,
+            "counter_scope": "attachment_all_ingress",
+            "xdp": [
+              "native",
+              "native"
+            ]
+          }
+        ],
+        "model_selectors": {
+          "0": 3050
+        },
+        "enforce": {
+          "1": 3050
+        },
+        "format_markers": {
+          "0": 3050
+        },
+        "valid": {
+          "1": 3050
+        }
+      },
+      "sha256": {
+        "attack.json": "06c248d7523cf8f20fe1583965e12f72d3926e83f952352991a8b999f6908377",
+        "benign-job.json": "843d8b7ce415addb0361ab978a87a337ed4f1ab913b9a912029009a4691d4a9b",
+        "benign.json": "fb578e4789b6d82edbd69db462e0cfcd03da6f187ec43318aec51955553ee2c3",
+        "engine-proc.json": "5fda918e2559d048cfb958618ae50c51c50e2530836850166417f2ee2254991b",
+        "lapis-events.jsonl": "f3ff87ec97da6f42737626b16725ce59df53dbc17040df750616e8581b1b6533",
+        "summary.json": "84f4fb87ab57eb361993e9b2dd8202ea2d609d676b0874194c75f480c9d3fc25",
+        "timeseries.jsonl": "3f563dc7f7f1426b06f5d6e39044ecbbcc2212a257516be151f0199a72e33a88"
+      }
+    },
+    {
+      "run": "multi5-max-lapis-dt",
+      "engine": "lapis-dt",
+      "requested_s": 600.0,
+      "generator": {
+        "mode": "multi_attack_adaptive_random",
+        "seed": 8587635991852188709,
+        "target_pps": 0,
+        "duration_s": 600.0004,
+        "raw_achieved_pps": 227937.8,
+        "raw_tx_packets": 136762758,
+        "raw_send_errors": 0,
+        "wall_snapshot_span_s": 600.033504474,
+        "dns_queries_tx": 531182,
+        "dns_send_errors": 0,
+        "source_records": {
+          "init": 1,
+          "ip_rotate": 527,
+          "morph": 82
+        }
+      },
+      "benign": {
+        "job": {
+          "arm": "control",
+          "benign_pattern": "burst",
+          "benign_scale": 1,
+          "benign_sources": 8,
+          "id": "multi5-max-lapis-dt",
+          "phase_seconds": 90,
+          "profile": "control"
+        },
+        "duration_s": 90.128272611,
+        "node1_wall_s_relative_to_generator_snapshot": [
+          -1.509852702,
+          88.618419909
+        ],
+        "complete": true,
+        "timing_ok": true,
+        "operation_count": 3488,
+        "per_proto_archived": {
+          "arp": {
+            "p95_ms": 14.81,
+            "requested": 45,
+            "sr_pct": 100.0,
+            "success": 45
+          },
+          "dns": {
+            "p95_ms": 4.48,
+            "requested": 900,
+            "sr_pct": 100.0,
+            "success": 900
+          },
+          "http": {
+            "p95_ms": 11.86,
+            "requested": 450,
+            "sr_pct": 100.0,
+            "success": 450
+          },
+          "https": {
+            "p95_ms": 26.26,
+            "requested": 180,
+            "sr_pct": 99.4,
+            "success": 179
+          },
+          "icmp": {
+            "p95_ms": 6.76,
+            "requested": 90,
+            "sr_pct": 98.9,
+            "success": 89
+          },
+          "ssh": {
+            "p95_ms": 467.85,
+            "requested": 23,
+            "sr_pct": 91.3,
+            "success": 21
+          },
+          "udp": {
+            "p95_ms": 4.82,
+            "requested": 1800,
+            "sr_pct": 99.9,
+            "success": 1798
+          }
+        },
+        "per_proto_probe_only": {
+          "http": {
+            "outcomes": {
+              "success": 450
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 55317.425437836566,
+            "p95_success_ms": 11.863283,
+            "p99_success_ms": 28.813028
+          },
+          "https": {
+            "outcomes": {
+              "success": 179,
+              "timeout": 1
+            },
+            "success_rate": 0.9944444444444445,
+            "successful_response_bytes_s": 15622.88901372052,
+            "p95_success_ms": 26.258738,
+            "p99_success_ms": 132.876863
+          },
+          "ssh": {
+            "outcomes": {
+              "success": 21,
+              "error": 2
+            },
+            "success_rate": 0.9130434782608695,
+            "successful_response_bytes_s": 7.456039936551314,
+            "p95_success_ms": 467.848693,
+            "p99_success_ms": 772.512305
+          },
+          "dns": {
+            "outcomes": {
+              "success": 900
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 468.03293548146445,
+            "p95_success_ms": 4.476513,
+            "p99_success_ms": 15.040238
+          },
+          "udp": {
+            "outcomes": {
+              "success": 1798,
+              "timeout": 2
+            },
+            "success_rate": 0.9988888888888889,
+            "successful_response_bytes_s": 9317.298286903035,
+            "p95_success_ms": 4.821557,
+            "p99_success_ms": 15.405861
+          },
+          "icmp": {
+            "outcomes": {
+              "success": 89,
+              "error": 1
+            },
+            "success_rate": 0.9888888888888889,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 6.763742,
+            "p99_success_ms": 7.652959
+          },
+          "arp": {
+            "outcomes": {
+              "success": 45
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 14.809606,
+            "p99_success_ms": 20.001543
+          }
+        }
+      },
+      "node2_samples": {
+        "count": 601,
+        "fields": [
+          "inside_tx_pps",
+          "n2_cpu_pct",
+          "n2_mem_pct",
+          "n2_softirq_pct",
+          "n2_steal_pct",
+          "outside_rx_drop_s",
+          "outside_rx_pps",
+          "softnet_drop_s",
+          "softnet_squeeze_s",
+          "t_s"
+        ]
+      },
+      "measurement_summary": {
+        "n2_rx_pps_avg": 228190.8,
+        "n2_fwd_pps_avg": 252.1,
+        "n2_cpu_avg": 19.15,
+        "n2_cpu_peak": 54.92,
+        "n3_cpu_pct": 4.9,
+        "n2_rx_drop_tot": 130275346,
+        "n2_softnet_drop_tot": 0
+      },
+      "lapis": {
+        "start": [
+          {
+            "abi": 8,
+            "t": 188761.237,
+            "ev": "start",
+            "out": "ens18",
+            "in": "ens20",
+            "enforce": 1,
+            "cpus": 2,
+            "counter_scope": "attachment_all_ingress",
+            "xdp": [
+              "native",
+              "native"
+            ]
+          }
+        ],
+        "model_selectors": {
+          "1": 3050
+        },
+        "enforce": {
+          "1": 3050
+        },
+        "format_markers": {
+          "0": 3050
+        },
+        "valid": {
+          "1": 3050
+        }
+      },
+      "sha256": {
+        "attack.json": "85df8358a03eb5067f6d5bddd9b3188f38ba83f9b9834a5c488a662bea1739d7",
+        "benign-job.json": "6f3b8786060d36e6a69506068814aaae7046ac9f89ae31c1c221743011f41913",
+        "benign.json": "925b1674bdbb5a91edc380b0c7dd1eb448f1dca98422d5c71bcd479d049f9573",
+        "engine-proc.json": "abd4b22109d1dafd2930c0be572b88251f8c326e15a215323baf093cb14a58ff",
+        "lapis-events.jsonl": "742b6f325e0ae4c37a0e3cc37beb3e7214bb79d4cdd2b6545ead6b3d240a4fba",
+        "summary.json": "7cb2885fd1ad891df0e08534764b3fc53e7e2e4159e06997ac51f1b398918c33",
+        "timeseries.jsonl": "f5ec7ae5f138066bbe7b8fa556baf4277fa37fa432ecd4253454eeb57c621d9b"
+      }
+    },
+    {
+      "run": "multi5-max-lapis-rf",
+      "engine": "lapis-rf",
+      "requested_s": 600.0,
+      "generator": {
+        "mode": "multi_attack_adaptive_random",
+        "seed": 9032669844183437852,
+        "target_pps": 0,
+        "duration_s": 600.0022,
+        "raw_achieved_pps": 202534.0,
+        "raw_tx_packets": 121520880,
+        "raw_send_errors": 0,
+        "wall_snapshot_span_s": 600.045093028,
+        "dns_queries_tx": 562304,
+        "dns_send_errors": 0,
+        "source_records": {
+          "init": 1,
+          "ip_rotate": 531,
+          "morph": 77
+        }
+      },
+      "benign": {
+        "job": {
+          "arm": "control",
+          "benign_pattern": "burst",
+          "benign_scale": 1,
+          "benign_sources": 8,
+          "id": "multi5-max-lapis-rf",
+          "phase_seconds": 90,
+          "profile": "control"
+        },
+        "duration_s": 90.110616382,
+        "node1_wall_s_relative_to_generator_snapshot": [
+          -1.434099301,
+          88.676517081
+        ],
+        "complete": true,
+        "timing_ok": true,
+        "operation_count": 3488,
+        "per_proto_archived": {
+          "arp": {
+            "p95_ms": 13.99,
+            "requested": 45,
+            "sr_pct": 100.0,
+            "success": 45
+          },
+          "dns": {
+            "p95_ms": 4.36,
+            "requested": 900,
+            "sr_pct": 100.0,
+            "success": 900
+          },
+          "http": {
+            "p95_ms": 12.11,
+            "requested": 450,
+            "sr_pct": 100.0,
+            "success": 450
+          },
+          "https": {
+            "p95_ms": 21.72,
+            "requested": 180,
+            "sr_pct": 100.0,
+            "success": 180
+          },
+          "icmp": {
+            "p95_ms": 7.61,
+            "requested": 90,
+            "sr_pct": 98.9,
+            "success": 89
+          },
+          "ssh": {
+            "p95_ms": 800.71,
+            "requested": 23,
+            "sr_pct": 95.7,
+            "success": 22
+          },
+          "udp": {
+            "p95_ms": 4.5,
+            "requested": 1800,
+            "sr_pct": 100.0,
+            "success": 1800
+          }
+        },
+        "per_proto_probe_only": {
+          "http": {
+            "outcomes": {
+              "success": 450
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 55328.264306445344,
+            "p95_success_ms": 12.110167,
+            "p99_success_ms": 23.307505
+          },
+          "https": {
+            "outcomes": {
+              "success": 180
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 15637.31396561029,
+            "p95_success_ms": 21.717865,
+            "p99_success_ms": 1050.636047
+          },
+          "ssh": {
+            "outcomes": {
+              "success": 22,
+              "error": 1
+            },
+            "success_rate": 0.9565217391304348,
+            "successful_response_bytes_s": 7.812619958291919,
+            "p95_success_ms": 800.713849,
+            "p99_success_ms": 1436.779476
+          },
+          "dns": {
+            "outcomes": {
+              "success": 900
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 468.12464162021024,
+            "p95_success_ms": 4.356755,
+            "p99_success_ms": 11.611128
+          },
+          "udp": {
+            "outcomes": {
+              "success": 1800
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 9333.86135585251,
+            "p95_success_ms": 4.500918,
+            "p99_success_ms": 12.624062
+          },
+          "icmp": {
+            "outcomes": {
+              "success": 89,
+              "error": 1
+            },
+            "success_rate": 0.9888888888888889,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 7.612511,
+            "p99_success_ms": 12.488544
+          },
+          "arp": {
+            "outcomes": {
+              "success": 45
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 13.994514,
+            "p99_success_ms": 16.129605
+          }
+        }
+      },
+      "node2_samples": {
+        "count": 601,
+        "fields": [
+          "inside_tx_pps",
+          "n2_cpu_pct",
+          "n2_mem_pct",
+          "n2_softirq_pct",
+          "n2_steal_pct",
+          "outside_rx_drop_s",
+          "outside_rx_pps",
+          "softnet_drop_s",
+          "softnet_squeeze_s",
+          "t_s"
+        ]
+      },
+      "measurement_summary": {
+        "n2_rx_pps_avg": 203185.3,
+        "n2_fwd_pps_avg": 450.5,
+        "n2_cpu_avg": 19.48,
+        "n2_cpu_peak": 54.08,
+        "n3_cpu_pct": 5.43,
+        "n2_rx_drop_tot": 115941188,
+        "n2_softnet_drop_tot": 0
+      },
+      "lapis": {
+        "start": [
+          {
+            "abi": 8,
+            "t": 189376.844,
+            "ev": "start",
+            "out": "ens18",
+            "in": "ens20",
+            "enforce": 1,
+            "cpus": 2,
+            "counter_scope": "attachment_all_ingress",
+            "xdp": [
+              "native",
+              "native"
+            ]
+          }
+        ],
+        "model_selectors": {
+          "2": 3050
+        },
+        "enforce": {
+          "1": 3050
+        },
+        "format_markers": {
+          "0": 3050
+        },
+        "valid": {
+          "1": 3050
+        }
+      },
+      "sha256": {
+        "attack.json": "8f7b4ec558fa6855609419e19102b9192ccc4d7de48fd9ae19d96c36de69731d",
+        "benign-job.json": "6a2143fb0a62697d9ccca05dad78b481a24769bc34f91561eaea50394a1784fe",
+        "benign.json": "cd52dec97d4de988f7ab8e969d7e3f88f1251e97ade0f02506f506e514c0b398",
+        "engine-proc.json": "f48b2b614a07aa5418157ec72309aed7108f06c33ac47a91d96d42f601527b8e",
+        "lapis-events.jsonl": "bd8e33d8617ceb8bbc311cef14685d396f762cf69b31307e59f7dad13e6610f0",
+        "summary.json": "c122c6c5c4a7ff3e90498155a9ab2b188489e9cf34f6a93928251d6599d9e1ae",
+        "timeseries.jsonl": "3a6f0896a178db35c90c3ab0511d124c8537646534836874c83fdfcb5b995ed6"
+      }
+    },
+    {
+      "run": "multi5-max-lapis-mlp",
+      "engine": "lapis-mlp",
+      "requested_s": 600.0,
+      "generator": {
+        "mode": "multi_attack_adaptive_random",
+        "seed": 11973484221255149873,
+        "target_pps": 0,
+        "duration_s": 600.0001,
+        "raw_achieved_pps": 243610.6,
+        "raw_tx_packets": 146166371,
+        "raw_send_errors": 0,
+        "wall_snapshot_span_s": 600.115462495,
+        "dns_queries_tx": 504709,
+        "dns_send_errors": 0,
+        "source_records": {
+          "init": 1,
+          "ip_rotate": 526,
+          "morph": 78
+        }
+      },
+      "benign": {
+        "job": {
+          "arm": "control",
+          "benign_pattern": "burst",
+          "benign_scale": 1,
+          "benign_sources": 8,
+          "id": "multi5-max-lapis-mlp",
+          "phase_seconds": 90,
+          "profile": "control"
+        },
+        "duration_s": 90.125373352,
+        "node1_wall_s_relative_to_generator_snapshot": [
+          -1.522514741,
+          88.602858611
+        ],
+        "complete": true,
+        "timing_ok": true,
+        "operation_count": 3488,
+        "per_proto_archived": {
+          "arp": {
+            "p95_ms": 15.94,
+            "requested": 45,
+            "sr_pct": 100.0,
+            "success": 45
+          },
+          "dns": {
+            "p95_ms": 4.6,
+            "requested": 900,
+            "sr_pct": 99.7,
+            "success": 897
+          },
+          "http": {
+            "p95_ms": 15.83,
+            "requested": 450,
+            "sr_pct": 100.0,
+            "success": 450
+          },
+          "https": {
+            "p95_ms": 20.96,
+            "requested": 180,
+            "sr_pct": 100.0,
+            "success": 180
+          },
+          "icmp": {
+            "p95_ms": 7.98,
+            "requested": 90,
+            "sr_pct": 100.0,
+            "success": 90
+          },
+          "ssh": {
+            "p95_ms": 437.91,
+            "requested": 23,
+            "sr_pct": 91.3,
+            "success": 21
+          },
+          "udp": {
+            "p95_ms": 4.95,
+            "requested": 1800,
+            "sr_pct": 99.9,
+            "success": 1798
+          }
+        },
+        "per_proto_probe_only": {
+          "http": {
+            "outcomes": {
+              "success": 450
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 55319.20495383292,
+            "p95_success_ms": 15.8324,
+            "p99_success_ms": 33.407436
+          },
+          "https": {
+            "outcomes": {
+              "success": 180
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 15634.753539345316,
+            "p95_success_ms": 20.957594,
+            "p99_success_ms": 213.257677
+          },
+          "ssh": {
+            "outcomes": {
+              "success": 21,
+              "error": 2
+            },
+            "success_rate": 0.9130434782608695,
+            "successful_response_bytes_s": 7.456279791212509,
+            "p95_success_ms": 437.909943,
+            "p99_success_ms": 811.728819
+          },
+          "dns": {
+            "outcomes": {
+              "success": 897,
+              "timeout": 3
+            },
+            "success_rate": 0.9966666666666667,
+            "successful_response_bytes_s": 466.4391218199278,
+            "p95_success_ms": 4.601371,
+            "p99_success_ms": 12.373755
+          },
+          "udp": {
+            "outcomes": {
+              "success": 1798,
+              "timeout": 2
+            },
+            "success_rate": 0.9988888888888889,
+            "successful_response_bytes_s": 9326.563305508314,
+            "p95_success_ms": 4.95432,
+            "p99_success_ms": 15.59626
+          },
+          "icmp": {
+            "outcomes": {
+              "success": 90
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 7.980275,
+            "p99_success_ms": 12.112453
+          },
+          "arp": {
+            "outcomes": {
+              "success": 45
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 15.944939,
+            "p99_success_ms": 18.146501
+          }
+        }
+      },
+      "node2_samples": {
+        "count": 601,
+        "fields": [
+          "inside_tx_pps",
+          "n2_cpu_pct",
+          "n2_mem_pct",
+          "n2_softirq_pct",
+          "n2_steal_pct",
+          "outside_rx_drop_s",
+          "outside_rx_pps",
+          "softnet_drop_s",
+          "softnet_squeeze_s",
+          "t_s"
+        ]
+      },
+      "measurement_summary": {
+        "n2_rx_pps_avg": 244243.3,
+        "n2_fwd_pps_avg": 307.6,
+        "n2_cpu_avg": 20.38,
+        "n2_cpu_peak": 58.59,
+        "n3_cpu_pct": 4.63,
+        "n2_rx_drop_tot": 139155805,
+        "n2_softnet_drop_tot": 0
+      },
+      "lapis": {
+        "start": [
+          {
+            "abi": 8,
+            "t": 189992.459,
+            "ev": "start",
+            "out": "ens18",
+            "in": "ens20",
+            "enforce": 1,
+            "cpus": 2,
+            "counter_scope": "attachment_all_ingress",
+            "xdp": [
+              "native",
+              "native"
+            ]
+          }
+        ],
+        "model_selectors": {
+          "3": 3050
+        },
+        "enforce": {
+          "1": 3050
+        },
+        "format_markers": {
+          "0": 3050
+        },
+        "valid": {
+          "1": 3050
+        }
+      },
+      "sha256": {
+        "attack.json": "9c41440a4de8594c34b9cad3d778803025e355fd2252f9435624054960fd7537",
+        "benign-job.json": "532f52481ec8819e55d9e83afeb1bb56039a3354809ae39616a05a300858f86b",
+        "benign.json": "04685cf86beb66c695b9f82de8529755fb070734b5dbbd3574001ef022fb2d84",
+        "engine-proc.json": "c90ac645b4916b992d4aed3267fcf1850b3339601cbd0fbeed4379fd91d92d2a",
+        "lapis-events.jsonl": "87779394598f0fa1b195921cdcc207a08216d92deb6022976d947c38e7d7707d",
+        "summary.json": "b9f14b60cc8fec74c77fab1ff644cc2be65e93802255585ecb9b0d2739cba9d8",
+        "timeseries.jsonl": "954203c58ad7b889bb6be357bdd1489ca6b65e6743a4f2cba9c1aeb286cacedd"
+      }
+    },
+    {
+      "run": "multi5-max-lapis-prop-dt",
+      "engine": "lapis-prop-dt",
+      "requested_s": 600.0,
+      "generator": {
+        "mode": "multi_attack_adaptive_random",
+        "seed": 9553124566350680772,
+        "target_pps": 0,
+        "duration_s": 600.0,
+        "raw_achieved_pps": 228114.7,
+        "raw_tx_packets": 136868804,
+        "raw_send_errors": 0,
+        "wall_snapshot_span_s": 600.034426604,
+        "dns_queries_tx": 535321,
+        "dns_send_errors": 0,
+        "source_records": {
+          "init": 1,
+          "ip_rotate": 535,
+          "morph": 78
+        }
+      },
+      "benign": {
+        "job": {
+          "arm": "control",
+          "benign_pattern": "burst",
+          "benign_scale": 1,
+          "benign_sources": 8,
+          "id": "multi5-max-lapis-prop-dt",
+          "phase_seconds": 90,
+          "profile": "control"
+        },
+        "duration_s": 90.103592395,
+        "node1_wall_s_relative_to_generator_snapshot": [
+          -1.488150954,
+          88.615441441
+        ],
+        "complete": true,
+        "timing_ok": true,
+        "operation_count": 3488,
+        "per_proto_archived": {
+          "arp": {
+            "p95_ms": 14.83,
+            "requested": 45,
+            "sr_pct": 100.0,
+            "success": 45
+          },
+          "dns": {
+            "p95_ms": 5.4,
+            "requested": 900,
+            "sr_pct": 100.0,
+            "success": 900
+          },
+          "http": {
+            "p95_ms": 15.14,
+            "requested": 450,
+            "sr_pct": 100.0,
+            "success": 450
+          },
+          "https": {
+            "p95_ms": 19.36,
+            "requested": 180,
+            "sr_pct": 98.9,
+            "success": 178
+          },
+          "icmp": {
+            "p95_ms": 8.09,
+            "requested": 90,
+            "sr_pct": 98.9,
+            "success": 89
+          },
+          "ssh": {
+            "p95_ms": 851.19,
+            "requested": 23,
+            "sr_pct": 87.0,
+            "success": 20
+          },
+          "udp": {
+            "p95_ms": 4.87,
+            "requested": 1800,
+            "sr_pct": 99.8,
+            "success": 1797
+          }
+        },
+        "per_proto_probe_only": {
+          "http": {
+            "outcomes": {
+              "success": 450
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 55332.57739762063,
+            "p95_success_ms": 15.13939,
+            "p99_success_ms": 33.773514
+          },
+          "https": {
+            "outcomes": {
+              "success": 178,
+              "timeout": 2
+            },
+            "success_rate": 0.9888888888888889,
+            "successful_response_bytes_s": 14899.827679617567,
+            "p95_success_ms": 19.364944,
+            "p99_success_ms": 31.824133
+          },
+          "ssh": {
+            "outcomes": {
+              "success": 20,
+              "error": 3
+            },
+            "success_rate": 0.8695652173913043,
+            "successful_response_bytes_s": 7.102935443398755,
+            "p95_success_ms": 851.191,
+            "p99_success_ms": 1405.223478
+          },
+          "dns": {
+            "outcomes": {
+              "success": 900
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 468.16113407639006,
+            "p95_success_ms": 5.396408,
+            "p99_success_ms": 17.50048
+          },
+          "udp": {
+            "outcomes": {
+              "success": 1797,
+              "timeout": 3
+            },
+            "success_rate": 0.9983333333333333,
+            "successful_response_bytes_s": 9322.42519607478,
+            "p95_success_ms": 4.872542,
+            "p99_success_ms": 13.362009
+          },
+          "icmp": {
+            "outcomes": {
+              "success": 89,
+              "error": 1
+            },
+            "success_rate": 0.9888888888888889,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 8.087161,
+            "p99_success_ms": 12.297412
+          },
+          "arp": {
+            "outcomes": {
+              "success": 45
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 14.829805,
+            "p99_success_ms": 20.883419
+          }
+        }
+      },
+      "node2_samples": {
+        "count": 601,
+        "fields": [
+          "inside_tx_pps",
+          "n2_cpu_pct",
+          "n2_mem_pct",
+          "n2_softirq_pct",
+          "n2_steal_pct",
+          "outside_rx_drop_s",
+          "outside_rx_pps",
+          "softnet_drop_s",
+          "softnet_squeeze_s",
+          "t_s"
+        ]
+      },
+      "measurement_summary": {
+        "n2_rx_pps_avg": 228447.6,
+        "n2_fwd_pps_avg": 374.3,
+        "n2_cpu_avg": 20.19,
+        "n2_cpu_peak": 55.21,
+        "n3_cpu_pct": 4.94,
+        "n2_rx_drop_tot": 130746511,
+        "n2_softnet_drop_tot": 0
+      },
+      "lapis": {
+        "start": [
+          {
+            "abi": 8,
+            "t": 190608.146,
+            "ev": "start",
+            "out": "ens18",
+            "in": "ens20",
+            "enforce": 1,
+            "cpus": 2,
+            "counter_scope": "attachment_all_ingress",
+            "xdp": [
+              "native",
+              "native"
+            ]
+          }
+        ],
+        "model_selectors": {
+          "4": 3050
+        },
+        "enforce": {
+          "1": 3050
+        },
+        "format_markers": {
+          "0": 3050
+        },
+        "valid": {
+          "1": 3050
+        }
+      },
+      "sha256": {
+        "attack.json": "1f5b63bad5bebac1d70c1835fb5257f82c727b6d1b7a984d1d99ac742ec84891",
+        "benign-job.json": "b2edfc96fae28dcbf65e4598d9bf7a4e638e94db8efb08e7787daa07b460cbcd",
+        "benign.json": "cda7c472d07dfd19d6ea51f2bf1214860a649aa6a5821f0d8776d108dbb91854",
+        "engine-proc.json": "f5784467f05a142de31eafb712569dfb9e5e00cad45dd5772333a272dab2f680",
+        "lapis-events.jsonl": "112e205be188ba0d2a6a15575ce7ca124d88d8e6e25fd0634f79b9be5a07e826",
+        "summary.json": "a45b8b9b172f9a0e0cf42af95822aec2b65b3e9ee9673ccdf6ea03f941e43a91",
+        "timeseries.jsonl": "cb761c157aaecd187106b05760acd74db2be202086ea3b33c53dc907f19f0a96"
+      }
+    },
+    {
+      "run": "multi5-max-lapis-prop-rf",
+      "engine": "lapis-prop-rf",
+      "requested_s": 600.0,
+      "generator": {
+        "mode": "multi_attack_adaptive_random",
+        "seed": 17066157416767248285,
+        "target_pps": 0,
+        "duration_s": 600.0141,
+        "raw_achieved_pps": 170463.4,
+        "raw_tx_packets": 102280427,
+        "raw_send_errors": 0,
+        "wall_snapshot_span_s": 600.045428139,
+        "dns_queries_tx": 613448,
+        "dns_send_errors": 0,
+        "source_records": {
+          "init": 1,
+          "ip_rotate": 520,
+          "morph": 82
+        }
+      },
+      "benign": {
+        "job": {
+          "arm": "control",
+          "benign_pattern": "burst",
+          "benign_scale": 1,
+          "benign_sources": 8,
+          "id": "multi5-max-lapis-prop-rf",
+          "phase_seconds": 90,
+          "profile": "control"
+        },
+        "duration_s": 90.084071383,
+        "node1_wall_s_relative_to_generator_snapshot": [
+          -1.481018846,
+          88.603052537
+        ],
+        "complete": true,
+        "timing_ok": true,
+        "operation_count": 3488,
+        "per_proto_archived": {
+          "arp": {
+            "p95_ms": 13.97,
+            "requested": 45,
+            "sr_pct": 100.0,
+            "success": 45
+          },
+          "dns": {
+            "p95_ms": 4.92,
+            "requested": 900,
+            "sr_pct": 99.8,
+            "success": 898
+          },
+          "http": {
+            "p95_ms": 11.93,
+            "requested": 450,
+            "sr_pct": 100.0,
+            "success": 450
+          },
+          "https": {
+            "p95_ms": 21.34,
+            "requested": 180,
+            "sr_pct": 100.0,
+            "success": 180
+          },
+          "icmp": {
+            "p95_ms": 6.9,
+            "requested": 90,
+            "sr_pct": 100.0,
+            "success": 90
+          },
+          "ssh": {
+            "p95_ms": 805.46,
+            "requested": 23,
+            "sr_pct": 91.3,
+            "success": 21
+          },
+          "udp": {
+            "p95_ms": 4.74,
+            "requested": 1800,
+            "sr_pct": 99.9,
+            "success": 1798
+          }
+        },
+        "per_proto_probe_only": {
+          "http": {
+            "outcomes": {
+              "success": 450
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 55344.56784044574,
+            "p95_success_ms": 11.932011,
+            "p99_success_ms": 21.380036
+          },
+          "https": {
+            "outcomes": {
+              "success": 180
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 15641.92180001661,
+            "p95_success_ms": 21.34251,
+            "p99_success_ms": 1035.761364
+          },
+          "ssh": {
+            "outcomes": {
+              "success": 21,
+              "error": 2
+            },
+            "success_rate": 0.9130434782608695,
+            "successful_response_bytes_s": 7.459698364907771,
+            "p95_success_ms": 805.45766,
+            "p99_success_ms": 1420.388511
+          },
+          "dns": {
+            "outcomes": {
+              "success": 898,
+              "timeout": 2
+            },
+            "success_rate": 0.9977777777777778,
+            "successful_response_bytes_s": 467.2191138104214,
+            "p95_success_ms": 4.922911,
+            "p99_success_ms": 18.70625
+          },
+          "udp": {
+            "outcomes": {
+              "success": 1798,
+              "timeout": 2
+            },
+            "success_rate": 0.9988888888888889,
+            "successful_response_bytes_s": 9319.561017958527,
+            "p95_success_ms": 4.744853,
+            "p99_success_ms": 17.946407
+          },
+          "icmp": {
+            "outcomes": {
+              "success": 90
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 6.899653,
+            "p99_success_ms": 14.454767
+          },
+          "arp": {
+            "outcomes": {
+              "success": 45
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 13.966967,
+            "p99_success_ms": 14.480802
+          }
+        }
+      },
+      "node2_samples": {
+        "count": 601,
+        "fields": [
+          "inside_tx_pps",
+          "n2_cpu_pct",
+          "n2_mem_pct",
+          "n2_softirq_pct",
+          "n2_steal_pct",
+          "outside_rx_drop_s",
+          "outside_rx_pps",
+          "softnet_drop_s",
+          "softnet_squeeze_s",
+          "t_s"
+        ]
+      },
+      "measurement_summary": {
+        "n2_rx_pps_avg": 171302.0,
+        "n2_fwd_pps_avg": 453.8,
+        "n2_cpu_avg": 18.52,
+        "n2_cpu_peak": 55.1,
+        "n3_cpu_pct": 5.22,
+        "n2_rx_drop_tot": 97478201,
+        "n2_softnet_drop_tot": 0
+      },
+      "lapis": {
+        "start": [
+          {
+            "abi": 8,
+            "t": 191223.813,
+            "ev": "start",
+            "out": "ens18",
+            "in": "ens20",
+            "enforce": 1,
+            "cpus": 2,
+            "counter_scope": "attachment_all_ingress",
+            "xdp": [
+              "native",
+              "native"
+            ]
+          }
+        ],
+        "model_selectors": {
+          "5": 3050
+        },
+        "enforce": {
+          "1": 3050
+        },
+        "format_markers": {
+          "0": 3050
+        },
+        "valid": {
+          "1": 3050
+        }
+      },
+      "sha256": {
+        "attack.json": "2e24662236eed29f273875790244b2173c4ca6bad8849418c18ad8a00afc544f",
+        "benign-job.json": "17e3594f48c8bf17e239886a3bc3b14d44026e23af69bbd9f70e074f8974a6e2",
+        "benign.json": "e81f3506072c88fc0da69aad362830565e2e458cd695d1bc4fb7c34590f9671b",
+        "engine-proc.json": "8481a551ff18276791891883efeedce8ad1ed0503a98b9c77e151e9d2950033c",
+        "lapis-events.jsonl": "34667f1f5ee47c8c0746101a1633e616ff99420a8079ea398e6d960b58a4d751",
+        "summary.json": "642fac166c2421cdd5baadcbd76fb5dabb827de9180dbf59537e63dccc8a684c",
+        "timeseries.jsonl": "6c4d47ad7fd66c6f242eb9c03bfc13654f121c041f26697e795a67119f29a3cc"
+      }
+    },
+    {
+      "run": "multi5-max-lapis-prop-mlp",
+      "engine": "lapis-prop-mlp",
+      "requested_s": 600.0,
+      "generator": {
+        "mode": "multi_attack_adaptive_random",
+        "seed": 10180248014791643171,
+        "target_pps": 0,
+        "duration_s": 600.0034,
+        "raw_achieved_pps": 232381.3,
+        "raw_tx_packets": 139429582,
+        "raw_send_errors": 0,
+        "wall_snapshot_span_s": 600.033306086,
+        "dns_queries_tx": 531753,
+        "dns_send_errors": 0,
+        "source_records": {
+          "init": 1,
+          "ip_rotate": 520,
+          "morph": 79
+        }
+      },
+      "benign": {
+        "job": {
+          "arm": "control",
+          "benign_pattern": "burst",
+          "benign_scale": 1,
+          "benign_sources": 8,
+          "id": "multi5-max-lapis-prop-mlp",
+          "phase_seconds": 90,
+          "profile": "control"
+        },
+        "duration_s": 90.107207072,
+        "node1_wall_s_relative_to_generator_snapshot": [
+          -1.473027675,
+          88.634179397
+        ],
+        "complete": true,
+        "timing_ok": true,
+        "operation_count": 3488,
+        "per_proto_archived": {
+          "arp": {
+            "p95_ms": 14.0,
+            "requested": 45,
+            "sr_pct": 100.0,
+            "success": 45
+          },
+          "dns": {
+            "p95_ms": 4.1,
+            "requested": 900,
+            "sr_pct": 99.9,
+            "success": 899
+          },
+          "http": {
+            "p95_ms": 12.51,
+            "requested": 450,
+            "sr_pct": 100.0,
+            "success": 450
+          },
+          "https": {
+            "p95_ms": 19.81,
+            "requested": 180,
+            "sr_pct": 100.0,
+            "success": 180
+          },
+          "icmp": {
+            "p95_ms": 7.83,
+            "requested": 90,
+            "sr_pct": 98.9,
+            "success": 89
+          },
+          "ssh": {
+            "p95_ms": 432.26,
+            "requested": 23,
+            "sr_pct": 95.7,
+            "success": 22
+          },
+          "udp": {
+            "p95_ms": 4.35,
+            "requested": 1800,
+            "sr_pct": 99.8,
+            "success": 1797
+          }
+        },
+        "per_proto_probe_only": {
+          "http": {
+            "outcomes": {
+              "success": 450
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 55330.357715073944,
+            "p95_success_ms": 12.514075,
+            "p99_success_ms": 20.615333
+          },
+          "https": {
+            "outcomes": {
+              "success": 180
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 15637.905621401304,
+            "p95_success_ms": 19.806125,
+            "p99_success_ms": 32.676865
+          },
+          "ssh": {
+            "outcomes": {
+              "success": 22,
+              "error": 1
+            },
+            "success_rate": 0.9565217391304348,
+            "successful_response_bytes_s": 7.812915557769648,
+            "p95_success_ms": 432.262698,
+            "p99_success_ms": 834.148896
+          },
+          "dns": {
+            "outcomes": {
+              "success": 899,
+              "timeout": 1
+            },
+            "success_rate": 0.9988888888888889,
+            "successful_response_bytes_s": 467.6318506501984,
+            "p95_success_ms": 4.103334,
+            "p99_success_ms": 10.891926
+          },
+          "udp": {
+            "outcomes": {
+              "success": 1797,
+              "timeout": 3
+            },
+            "success_rate": 0.9983333333333333,
+            "successful_response_bytes_s": 9315.925188195584,
+            "p95_success_ms": 4.346282,
+            "p99_success_ms": 12.555654
+          },
+          "icmp": {
+            "outcomes": {
+              "success": 89,
+              "error": 1
+            },
+            "success_rate": 0.9888888888888889,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 7.833454,
+            "p99_success_ms": 11.510281
+          },
+          "arp": {
+            "outcomes": {
+              "success": 45
+            },
+            "success_rate": 1.0,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 13.997349,
+            "p99_success_ms": 17.314587
+          }
+        }
+      },
+      "node2_samples": {
+        "count": 601,
+        "fields": [
+          "inside_tx_pps",
+          "n2_cpu_pct",
+          "n2_mem_pct",
+          "n2_softirq_pct",
+          "n2_steal_pct",
+          "outside_rx_drop_s",
+          "outside_rx_pps",
+          "softnet_drop_s",
+          "softnet_squeeze_s",
+          "t_s"
+        ]
+      },
+      "measurement_summary": {
+        "n2_rx_pps_avg": 232766.2,
+        "n2_fwd_pps_avg": 373.9,
+        "n2_cpu_avg": 20.06,
+        "n2_cpu_peak": 58.0,
+        "n3_cpu_pct": 4.86,
+        "n2_rx_drop_tot": 132463364,
+        "n2_softnet_drop_tot": 0
+      },
+      "lapis": {
+        "start": [
+          {
+            "abi": 8,
+            "t": 191839.422,
+            "ev": "start",
+            "out": "ens18",
+            "in": "ens20",
+            "enforce": 1,
+            "cpus": 2,
+            "counter_scope": "attachment_all_ingress",
+            "xdp": [
+              "native",
+              "native"
+            ]
+          }
+        ],
+        "model_selectors": {
+          "6": 3050
+        },
+        "enforce": {
+          "1": 3050
+        },
+        "format_markers": {
+          "0": 3050
+        },
+        "valid": {
+          "1": 3050
+        }
+      },
+      "sha256": {
+        "attack.json": "eee0af6703a7bf13380f1602e2293805e3d004aa2ee8d8c44b7d20fc7c2e2c89",
+        "benign-job.json": "cf7ff4efedfcbf7e77b9aa2f44c18ea15d48565f6c3fe0f9c8ee1ba17fe8a7eb",
+        "benign.json": "6167d2f1299bc0a7f214cd1d5c61159f966af5036eca0b73654946edfc5dcfa6",
+        "engine-proc.json": "fd13ee752294c04f090f99566daa79b088f26d6523f5be2e90afb8a0338d6c7c",
+        "lapis-events.jsonl": "6a245aaef0ac5e014caa3f4cfa138efc4ac8ef056c9a77415aa0a6737ec860e8",
+        "summary.json": "f7bf1b4f3414f6ce52871943c0bf4d72c440cfbbf32dec370f5728bebe085fef",
+        "timeseries.jsonl": "7b4d074c8988c540e9de3e327e63f043af0c0030a929d599dc01ce5f1261bfaa"
+      }
+    },
+    {
+      "run": "multi5-max-nftables",
+      "engine": "nftables",
+      "requested_s": 600.0,
+      "generator": {
+        "mode": "multi_attack_adaptive_random",
+        "seed": 8561305523076687156,
+        "target_pps": 0,
+        "duration_s": 600.0004,
+        "raw_achieved_pps": 140015.5,
+        "raw_tx_packets": 84009357,
+        "raw_send_errors": 0,
+        "wall_snapshot_span_s": 600.031282432,
+        "dns_queries_tx": 541762,
+        "dns_send_errors": 0,
+        "source_records": {
+          "init": 1,
+          "ip_rotate": 530,
+          "morph": 78
+        }
+      },
+      "benign": {
+        "job": {
+          "arm": "control",
+          "benign_pattern": "burst",
+          "benign_scale": 1,
+          "benign_sources": 8,
+          "id": "multi5-max-nftables",
+          "phase_seconds": 90,
+          "profile": "control"
+        },
+        "duration_s": 92.094467388,
+        "node1_wall_s_relative_to_generator_snapshot": [
+          -1.432782715,
+          90.661684673
+        ],
+        "complete": false,
+        "timing_ok": false,
+        "operation_count": 3488,
+        "per_proto_archived": {
+          "arp": {
+            "p95_ms": 52.42,
+            "requested": 45,
+            "sr_pct": 68.9,
+            "success": 31
+          },
+          "dns": {
+            "p95_ms": 38.0,
+            "requested": 900,
+            "sr_pct": 81.8,
+            "success": 736
+          },
+          "http": {
+            "p95_ms": 1834.1,
+            "requested": 450,
+            "sr_pct": 87.1,
+            "success": 392
+          },
+          "https": {
+            "p95_ms": 2114.31,
+            "requested": 180,
+            "sr_pct": 97.2,
+            "success": 175
+          },
+          "icmp": {
+            "p95_ms": 40.28,
+            "requested": 90,
+            "sr_pct": 88.9,
+            "success": 80
+          },
+          "ssh": {
+            "p95_ms": 1993.52,
+            "requested": 23,
+            "sr_pct": 95.7,
+            "success": 22
+          },
+          "udp": {
+            "p95_ms": 49.73,
+            "requested": 1800,
+            "sr_pct": 76.9,
+            "success": 1385
+          }
+        },
+        "per_proto_probe_only": {
+          "http": {
+            "outcomes": {
+              "success": 392,
+              "generator_miss": 50,
+              "timeout": 8
+            },
+            "success_rate": 0.8711111111111111,
+            "successful_response_bytes_s": 47674.177662621354,
+            "p95_success_ms": 1834.101792,
+            "p99_success_ms": 2443.446889
+          },
+          "https": {
+            "outcomes": {
+              "success": 175,
+              "timeout": 5
+            },
+            "success_rate": 0.9722222222222222,
+            "successful_response_bytes_s": 15097.541029714132,
+            "p95_success_ms": 2114.305764,
+            "p99_success_ms": 2294.627621
+          },
+          "ssh": {
+            "outcomes": {
+              "success": 22,
+              "timeout": 1
+            },
+            "success_rate": 0.9565217391304348,
+            "successful_response_bytes_s": 7.6443245720071555,
+            "p95_success_ms": 1993.516466,
+            "p99_success_ms": 2400.70869
+          },
+          "dns": {
+            "outcomes": {
+              "success": 736,
+              "timeout": 156,
+              "generator_miss": 8
+            },
+            "success_rate": 0.8177777777777778,
+            "successful_response_bytes_s": 374.38731096340155,
+            "p95_success_ms": 38.00006,
+            "p99_success_ms": 44.929733
+          },
+          "udp": {
+            "outcomes": {
+              "success": 1385,
+              "timeout": 344,
+              "generator_miss": 71
+            },
+            "success_rate": 0.7694444444444445,
+            "successful_response_bytes_s": 7087.331286146816,
+            "p95_success_ms": 49.725647,
+            "p99_success_ms": 74.509773
+          },
+          "icmp": {
+            "outcomes": {
+              "success": 80,
+              "error": 10
+            },
+            "success_rate": 0.8888888888888888,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 40.284186,
+            "p99_success_ms": 49.956184
+          },
+          "arp": {
+            "outcomes": {
+              "success": 31,
+              "timeout": 14
+            },
+            "success_rate": 0.6888888888888889,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 52.421975,
+            "p99_success_ms": 58.635741
+          }
+        }
+      },
+      "node2_samples": {
+        "count": 600,
+        "fields": [
+          "inside_tx_pps",
+          "n2_cpu_pct",
+          "n2_mem_pct",
+          "n2_softirq_pct",
+          "n2_steal_pct",
+          "outside_rx_drop_s",
+          "outside_rx_pps",
+          "softnet_drop_s",
+          "softnet_squeeze_s",
+          "t_s"
+        ]
+      },
+      "measurement_summary": {
+        "n2_rx_pps_avg": 74181.1,
+        "n2_fwd_pps_avg": 18807.4,
+        "n2_cpu_avg": 49.73,
+        "n2_cpu_peak": 81.99,
+        "n3_cpu_pct": 36.66,
+        "n2_rx_drop_tot": 0,
+        "n2_softnet_drop_tot": 0
+      },
+      "lapis": null,
+      "sha256": {
+        "attack.json": "9a6057b1f08a860cf3578894bc6b0ea90cdf6f2fc3c6ea8cc9f1f7459dfbed37",
+        "benign-job.json": "6d7a4ce860780805e89ab5ce0a60d4b8672febc4fcb26b82dec3ac6cc7a70219",
+        "benign.json": "1f42b88becb3654da117b9e07bbd76566fdeedac4b6285bb370ad576ef6bcd15",
+        "summary.json": "86d4ffa554b7b9f70e1f3b867bb13288e3d51a311bbb403ad5d4d8e6cc913261",
+        "timeseries.jsonl": "1e2a0f8b627acdc068df8e01443e5921e24df5ce63b1dfa4199f887c78488b30"
+      }
+    },
+    {
+      "run": "multi5-max-suricata",
+      "engine": "suricata",
+      "requested_s": 600.0,
+      "generator": {
+        "mode": "multi_attack_adaptive_random",
+        "seed": 13888073540855068344,
+        "target_pps": 0,
+        "duration_s": 600.0,
+        "raw_achieved_pps": 122910.4,
+        "raw_tx_packets": 73746273,
+        "raw_send_errors": 0,
+        "wall_snapshot_span_s": 600.034107554,
+        "dns_queries_tx": 460682,
+        "dns_send_errors": 0,
+        "source_records": {
+          "init": 1,
+          "ip_rotate": 531,
+          "morph": 80
+        }
+      },
+      "benign": {
+        "job": {
+          "arm": "control",
+          "benign_pattern": "burst",
+          "benign_scale": 1,
+          "benign_sources": 8,
+          "id": "multi5-max-suricata",
+          "phase_seconds": 90,
+          "profile": "control"
+        },
+        "duration_s": 92.653102564,
+        "node1_wall_s_relative_to_generator_snapshot": [
+          -1.481894439,
+          91.171208125
+        ],
+        "complete": false,
+        "timing_ok": false,
+        "operation_count": 3488,
+        "per_proto_archived": {
+          "arp": {
+            "p95_ms": 82.4,
+            "requested": 45,
+            "sr_pct": 91.1,
+            "success": 41
+          },
+          "dns": {
+            "p95_ms": 218.04,
+            "requested": 900,
+            "sr_pct": 86.8,
+            "success": 781
+          },
+          "http": {
+            "p95_ms": 1750.48,
+            "requested": 450,
+            "sr_pct": 60.0,
+            "success": 270
+          },
+          "https": {
+            "p95_ms": 1965.92,
+            "requested": 180,
+            "sr_pct": 68.3,
+            "success": 123
+          },
+          "icmp": {
+            "p95_ms": 220.8,
+            "requested": 90,
+            "sr_pct": 86.7,
+            "success": 78
+          },
+          "ssh": {
+            "p95_ms": 2974.83,
+            "requested": 23,
+            "sr_pct": 65.2,
+            "success": 15
+          },
+          "udp": {
+            "p95_ms": 227.87,
+            "requested": 1800,
+            "sr_pct": 80.3,
+            "success": 1445
+          }
+        },
+        "per_proto_probe_only": {
+          "http": {
+            "outcomes": {
+              "success": 270,
+              "generator_miss": 140,
+              "timeout": 40
+            },
+            "success_rate": 0.6,
+            "successful_response_bytes_s": 33423.94279631238,
+            "p95_success_ms": 1750.481229,
+            "p99_success_ms": 2398.459706
+          },
+          "https": {
+            "outcomes": {
+              "success": 123,
+              "timeout": 23,
+              "generator_miss": 34
+            },
+            "success_rate": 0.6833333333333333,
+            "successful_response_bytes_s": 9467.40018116594,
+            "p95_success_ms": 1965.92077,
+            "p99_success_ms": 2701.964295
+          },
+          "ssh": {
+            "outcomes": {
+              "success": 15,
+              "timeout": 8
+            },
+            "success_rate": 0.6521739130434783,
+            "successful_response_bytes_s": 5.180614428625752,
+            "p95_success_ms": 2974.827311,
+            "p99_success_ms": 2974.827311
+          },
+          "dns": {
+            "outcomes": {
+              "success": 781,
+              "timeout": 111,
+              "generator_miss": 8
+            },
+            "success_rate": 0.8677777777777778,
+            "successful_response_bytes_s": 395.0758149163451,
+            "p95_success_ms": 218.043157,
+            "p99_success_ms": 288.682116
+          },
+          "udp": {
+            "outcomes": {
+              "success": 1445,
+              "timeout": 258,
+              "generator_miss": 97
+            },
+            "success_rate": 0.8027777777777778,
+            "successful_response_bytes_s": 7284.634635238291,
+            "p95_success_ms": 227.870513,
+            "p99_success_ms": 348.852468
+          },
+          "icmp": {
+            "outcomes": {
+              "success": 78,
+              "error": 12
+            },
+            "success_rate": 0.8666666666666667,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 220.803758,
+            "p99_success_ms": 255.204621
+          },
+          "arp": {
+            "outcomes": {
+              "success": 41,
+              "timeout": 4
+            },
+            "success_rate": 0.9111111111111111,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 82.404473,
+            "p99_success_ms": 313.035293
+          }
+        }
+      },
+      "node2_samples": {
+        "count": 597,
+        "fields": [
+          "inside_tx_pps",
+          "n2_cpu_pct",
+          "n2_mem_pct",
+          "n2_softirq_pct",
+          "n2_steal_pct",
+          "outside_rx_drop_s",
+          "outside_rx_pps",
+          "softnet_drop_s",
+          "softnet_squeeze_s",
+          "t_s"
+        ]
+      },
+      "measurement_summary": {
+        "n2_rx_pps_avg": 73774.2,
+        "n2_fwd_pps_avg": 38324.0,
+        "n2_cpu_avg": 91.24,
+        "n2_cpu_peak": 100.0,
+        "n3_cpu_pct": 56.92,
+        "n2_rx_drop_tot": 0,
+        "n2_softnet_drop_tot": 0
+      },
+      "lapis": null,
+      "sha256": {
+        "attack.json": "448e8366817fd6f334fc94047b95c10bb70be220837f8aea772b4f45c14bd39b",
+        "benign-job.json": "e4687c6a0a2441115ff17ad05a19c73f10da5fbddc9c2a8df4b33ad3fa93dd45",
+        "benign.json": "7fa7b0b5a0d089a19f8e83693c3632e5898e813493ba461b4fc1ef9d49c03460",
+        "summary.json": "1d3448afc225c776dd6f839824b241f0631e5cd9041f47fdf73e793479ae93c8",
+        "timeseries.jsonl": "7c17c367a592d51b0de500decab2d79173aa4dd637face9774bbf9d756d478f5"
+      }
+    },
+    {
+      "run": "multi5-max-snort3",
+      "engine": "snort3",
+      "requested_s": 600.0,
+      "generator": {
+        "mode": "multi_attack_adaptive_random",
+        "seed": 3437355529272317691,
+        "target_pps": 0,
+        "duration_s": 600.0,
+        "raw_achieved_pps": 117236.9,
+        "raw_tx_packets": 70342145,
+        "raw_send_errors": 0,
+        "wall_snapshot_span_s": 600.03096028,
+        "dns_queries_tx": 445113,
+        "dns_send_errors": 0,
+        "source_records": {
+          "init": 1,
+          "ip_rotate": 542,
+          "morph": 77
+        }
+      },
+      "benign": {
+        "job": {
+          "arm": "control",
+          "benign_pattern": "burst",
+          "benign_scale": 1,
+          "benign_sources": 8,
+          "id": "multi5-max-snort3",
+          "phase_seconds": 90,
+          "profile": "control"
+        },
+        "duration_s": 92.792387551,
+        "node1_wall_s_relative_to_generator_snapshot": [
+          -1.478655865,
+          91.313731686
+        ],
+        "complete": false,
+        "timing_ok": false,
+        "operation_count": 3488,
+        "per_proto_archived": {
+          "arp": {
+            "p95_ms": 207.24,
+            "requested": 45,
+            "sr_pct": 86.7,
+            "success": 39
+          },
+          "dns": {
+            "p95_ms": 327.23,
+            "requested": 900,
+            "sr_pct": 83.4,
+            "success": 751
+          },
+          "http": {
+            "p95_ms": 1635.31,
+            "requested": 450,
+            "sr_pct": 79.1,
+            "success": 356
+          },
+          "https": {
+            "p95_ms": 1916.2,
+            "requested": 180,
+            "sr_pct": 96.1,
+            "success": 173
+          },
+          "icmp": {
+            "p95_ms": 304.67,
+            "requested": 90,
+            "sr_pct": 84.4,
+            "success": 76
+          },
+          "ssh": {
+            "p95_ms": 2957.75,
+            "requested": 23,
+            "sr_pct": 65.2,
+            "success": 15
+          },
+          "udp": {
+            "p95_ms": 347.98,
+            "requested": 1800,
+            "sr_pct": 80.5,
+            "success": 1449
+          }
+        },
+        "per_proto_probe_only": {
+          "http": {
+            "outcomes": {
+              "success": 356,
+              "generator_miss": 88,
+              "timeout": 6
+            },
+            "success_rate": 0.7911111111111111,
+            "successful_response_bytes_s": 41620.655550837575,
+            "p95_success_ms": 1635.307542,
+            "p99_success_ms": 2695.230516
+          },
+          "https": {
+            "outcomes": {
+              "success": 173,
+              "timeout": 5,
+              "generator_miss": 2
+            },
+            "success_rate": 0.9611111111111111,
+            "successful_response_bytes_s": 14265.308124251778,
+            "p95_success_ms": 1916.197956,
+            "p99_success_ms": 2330.834309
+          },
+          "ssh": {
+            "outcomes": {
+              "success": 15,
+              "timeout": 8
+            },
+            "success_rate": 0.6521739130434783,
+            "successful_response_bytes_s": 5.172838124638028,
+            "p95_success_ms": 2957.754814,
+            "p99_success_ms": 2957.754814
+          },
+          "dns": {
+            "outcomes": {
+              "success": 751,
+              "timeout": 114,
+              "generator_miss": 35
+            },
+            "success_rate": 0.8344444444444444,
+            "successful_response_bytes_s": 379.2229182664325,
+            "p95_success_ms": 327.228427,
+            "p99_success_ms": 424.221482
+          },
+          "udp": {
+            "outcomes": {
+              "success": 1449,
+              "timeout": 224,
+              "generator_miss": 127
+            },
+            "success_rate": 0.805,
+            "successful_response_bytes_s": 7392.847819795183,
+            "p95_success_ms": 347.976269,
+            "p99_success_ms": 449.260539
+          },
+          "icmp": {
+            "outcomes": {
+              "success": 76,
+              "error": 14
+            },
+            "success_rate": 0.8444444444444444,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 304.667749,
+            "p99_success_ms": 407.84655
+          },
+          "arp": {
+            "outcomes": {
+              "success": 39,
+              "timeout": 6
+            },
+            "success_rate": 0.8666666666666667,
+            "successful_response_bytes_s": 0.0,
+            "p95_success_ms": 207.236835,
+            "p99_success_ms": 371.986135
+          }
+        }
+      },
+      "node2_samples": {
+        "count": 598,
+        "fields": [
+          "inside_tx_pps",
+          "n2_cpu_pct",
+          "n2_mem_pct",
+          "n2_softirq_pct",
+          "n2_steal_pct",
+          "outside_rx_drop_s",
+          "outside_rx_pps",
+          "softnet_drop_s",
+          "softnet_squeeze_s",
+          "t_s"
+        ]
+      },
+      "measurement_summary": {
+        "n2_rx_pps_avg": 66009.6,
+        "n2_fwd_pps_avg": 42985.7,
+        "n2_cpu_avg": 96.35,
+        "n2_cpu_peak": 100.0,
+        "n3_cpu_pct": 64.98,
+        "n2_rx_drop_tot": 0,
+        "n2_softnet_drop_tot": 0
+      },
+      "lapis": null,
+      "sha256": {
+        "attack.json": "e4784ea576c2e6f1f401a9f68d1de5929250b111a39c7a03db8a3a248631e0f6",
+        "benign-job.json": "6b4ba8699e5b894d0f797cda52d9fff8cd8954215f4ba509a073397439f579a0",
+        "benign.json": "aaa54c2bda4b3f2380ec17acb187500f5c9844bae2ad73962b997af0fc4141cd",
+        "summary.json": "986d4433eb75d941b0194e3e8c9d7b693f3aea0e1ec7264705dea7df4e999c30",
+        "timeseries.jsonl": "00962464a21c44c513882a62e9c54ddf7800ebd2023a6eb3100fdd01dbe8ce2c"
+      }
+    }
+  ]
+}

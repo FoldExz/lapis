@@ -1,0 +1,56 @@
+Reproduksi dari /home/fxz/lapis. Gunakan direktori percobaan baru untuk koleksi live.
+Percobaan di bawah menggunakan port testbed yang idle dan hanya mengirim trafik layanan benign.
+
+evidence=docs/lapis-v3-evaluation/evidence-closure-20261129
+prior=docs/lapis-v3-evaluation/resume-20261129
+xdpdump=/tmp/lapis-v3-resume-xdp-tools/xdp-dump/xdpdump
+capture_pass=tools/xdp-tools/lib/libxdp/tests/xdp_pass.o
+build=/tmp/lapis-v3-campaign-check
+
+# Baseline kerja dan pengujian kernel/host
+git status --short --branch
+git rev-parse HEAD
+git diff --exit-code -- testbed/node1/multi_attack_gen.py eval_suite/multi_attack_bench.py
+ip -j addr show
+ip -j -d link show
+uname -a
+ethtool -i ens18
+ethtool -i ens20
+sudo -n "$build/kern_test" "$build/lapis.test.bpf.o" --v3-capture-only
+sudo -n "$build/kern_test" "$build/lapis.test.bpf.o" --v3-shadow-bench
+sudo -n "$build/kern_test" "$build/lapis.test.bpf.o" --e13-shadow-only
+make -j3 ABI=12 OUT="$build" V3_SHADOW_JSON=/tmp/lapis-v3-shadow-synthetic/bank.json test-host protocol-host test-testbed webui-check
+python3 -m unittest discover -s tests -p test_v3_evidence.py -v
+
+# Koleksi ulang LAPIS observer. Run tersimpan sebagai benign-native.
+python3 "$prior/collect-benign.py" "$evidence/benign-native" "$build" "$xdpdump"
+python3 "$prior/validate-benign.py" "$evidence/benign-native"
+python3 "$evidence/audit-benign-capture.py" "$evidence/benign-native"
+
+# Percobaan none pertama tersimpan sebagai benign-none, exit 1.
+# Percobaan ulang setelah mencatat waktu akhir proses kolektor, exit 0.
+python3 "$evidence/probe-native-pass.py" "$evidence/benign-none-retry" "$xdpdump" "$capture_pass"
+for arm in nftables suricata snort3; do
+    python3 "$evidence/probe-native-pass.py" "$evidence/benign-$arm" "$xdpdump" "$capture_pass" --engine "$arm"
+done
+# Rincian argv kolektor di commands.jsonl per percobaan; tiga arm eksternal exit 0.
+
+# Audit arsip dan uji gerbang bank. Train testbed menolak dukungan 3/0, exit 2.
+# arp-starting-audit.json dibuat sebelum manifest diwajibkan mengikat raw capture.
+python3 "$prior/audit-archive-arp.py"
+python3 "$evidence/prepare-support.py" > "$evidence/arp-support-plan.json"
+python3 ml_lapis/v3/shadow_arp.py audit "$evidence/arp-support-plan.json"
+python3 ml_lapis/v3/shadow_arp.py train "$evidence/arp-support-plan.json" /tmp/lapis-v3-evidence-closure-testbed-bank.json
+python3 ml_lapis/v3/shadow_arp.py audit /tmp/lapis-v3-shadow-synthetic/train.json
+python3 ml_lapis/v3/shadow_arp.py train /tmp/lapis-v3-shadow-synthetic/train.json /tmp/lapis-v3-evidence-closure-fixture-bank.json
+
+# Persiapan jadwal dan validitas arsip (arsip exit 1, jadwal exit 0).
+# Pembekuan dan percobaan validasi penuh masing-masing ditolak (exit 1 dan exit 2).
+python3 "$evidence/prepare-campaign.py"
+python3 eval_suite/v3_campaign_evidence.py --schedule-only "$evidence/campaign-600-plan.json"
+python3 eval_suite/v3_campaign_evidence.py --check-freeze "$evidence/campaign-600-plan.json"
+python3 eval_suite/v3_campaign_evidence.py "$evidence/campaign-600-plan.json"
+python3 eval_suite/v3_campaign_evidence.py --historical-archive demo_dosen/03_multi_attack_10m
+
+# Hash PCAP mencakup file mentah yang tersimpan di workspace dan diabaikan oleh Git.
+sha256sum -c "$evidence/SHA256SUMS"

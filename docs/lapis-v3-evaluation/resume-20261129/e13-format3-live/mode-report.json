@@ -1,0 +1,45 @@
+{
+  "start": {
+    "abi": 12,
+    "t": 40347.677,
+    "ev": "start",
+    "boot_id": "95534afc-1260-4f08-a727-9611b5340a17",
+    "out": "ens18",
+    "in": "ens20",
+    "enforce": 1,
+    "cpus": 2,
+    "counter_scope": "attachment_all_ingress",
+    "xdp": [
+      "native",
+      "native"
+    ],
+    "v3_observe": false,
+    "v3_shadow": false,
+    "configured_generation": 1795978024579002,
+    "configured_models": [
+      1,
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  "windows": 75,
+  "valid": {
+    "1": 75
+  },
+  "selectors": {
+    "1": 75
+  },
+  "format": {
+    "1": 75
+  },
+  "nonzero_format5_scores": 0,
+  "effective_model": {
+    "decision_mode": "model-enforcement",
+    "selectors": {
+      "1": 75
+    },
+    "format5_scores": 0
+  }
+}

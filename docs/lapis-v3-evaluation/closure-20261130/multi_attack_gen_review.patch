@@ -1,0 +1,67 @@
+--- a/testbed/node1/multi_attack_gen.py
++++ b/testbed/node1/multi_attack_gen.py
+@@ -470,6 +470,8 @@ def build_raw_bank(rng, src_mac_b, dst_mac_b, profile, *, pool_size=4096, batch=
+     return {
+         "frames": frames_out,
+         "bufs": bufs,
++        "frame_classes": chosen,
++        "frame_lens": [len(p) for p in frames_out],
+         "iovs": iovs,
+         "batches": batches,
+         "n_batches": n_batches,
+@@ -526,7 +528,7 @@ def _dns_worker(stop_ev, state_lock, state_ref, reflectors, seed, token, stats_o
+             if rem > 1_000_000:
+                 stop_ev.wait(min(0.05, (rem - 500_000) / 1e9))
+                 if stop_ev.is_set():
+                     break
+-            while time.monotonic_ns() < next_due and not stop_ev.is_set():
+-                pass
++            if rem > 50_000 and not stop_ev.is_set():
++                stop_ev.wait((rem - 20_000) / 1e9)
+             next_due = max(float(time.monotonic_ns()), next_due + gap_ns)
+ 
+             idx, _, smac_b, dmac_b, rip = rng.choice(active_refs)
+@@ -678,6 +680,7 @@ def run_multi_attack(args):
+     sent_raw = 0
+     errors_raw = 0
+     raw_class_approx = {c: 0.0 for c in ALL_FIVE_CLASSES}
++    raw_class_exact = {c: {"packets": 0, "l2_bytes": 0} for c in ALL_FIVE_CLASSES}
+     raw_evasion_approx = 0.0
+     host_before = node1_gen.read_host_metrics()
+     t_start = time.monotonic_ns()
+@@ -704,19 +707,26 @@ def run_multi_attack(args):
+                 rem = next_due - now
+                 if rem > 1_500_000:
+                     time.sleep((rem - 1_000_000) / 1e9)
+                 while time.monotonic_ns() < next_due:
+                     pass
+-                next_due = max(float(time.monotonic_ns()), next_due + interval_ns)
++                # Preserve bounded pacing credit (up to 50 ms) to avoid systematic rate under-delivery.
++                floor_due = float(time.monotonic_ns()) - 50_000_000.0
++                next_due = max(floor_due, next_due + interval_ns)
+             else:
+                 send_cnt = bank["batch"] if args.fixed_batch else tx_rng.randint(bmin, bmax)
+ 
+             # Random batch selection breaks sequential ring repetition inside each active bank
+-            b = bank["batches"][tx_rng.randrange(bank["n_batches"])]
++            bidx = tx_rng.randrange(bank["n_batches"])
++            b = bank["batches"][bidx]
+             rc = _LIBC.sendmmsg(fd, b, send_cnt, 0)
+             if rc > 0:
+                 sent_raw += rc
++                base = bidx * bank["batch"]
++                for k in range(rc):
++                    c_sent = bank["frame_classes"][base + k]
++                    raw_class_exact[c_sent]["packets"] += 1
++                    raw_class_exact[c_sent]["l2_bytes"] += bank["frame_lens"][base + k]
+                 for cname, w in prof["class_weights"].items():
+                     raw_class_approx[cname] = raw_class_approx.get(cname, 0.0) + rc * w
+                 raw_evasion_approx += rc * bank["evasion_syn_frac"]
+@@ -745,6 +755,7 @@ def run_multi_attack(args):
+         "raw_send_errors": errors_raw,
+         "raw_achieved_pps": round(sent_raw / elapsed_s, 1),
+         "raw_class_counts_approx": {k: int(round(v)) for k, v in raw_class_approx.items() if v > 0},
++        "raw_class_exact": raw_class_exact,
+         "raw_evasion_syn_approx": int(round(raw_evasion_approx)),
+         "dns": dns_stats,
+         "morph_epochs": sum(1 for e in hist_snap if e["event"] in ("init", "morph")),

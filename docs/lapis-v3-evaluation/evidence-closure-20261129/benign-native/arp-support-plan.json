@@ -1,0 +1,59 @@
+{
+  "scope": {
+    "outside_if": 2,
+    "inside_if": 4,
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3",
+    "peer_ip": "192.168.10.100",
+    "peer_mac": "bc:24:11:81:19:8b",
+    "l3_rate": 20
+  },
+  "sessions": [
+    {
+      "campaign": "benign-native",
+      "split": "train",
+      "events": "events-overlap.jsonl",
+      "ingress": {
+        "pcap": "ingress.pcap",
+        "sha256": "c786dab218c9657ad6a0af6382e38b1b2e7b561b38a270356cb30971953f5d56",
+        "kernel_drops": 0,
+        "start_mono_ns": 41125557033789,
+        "end_mono_ns": 41164001848069,
+        "capture_packets": 526,
+        "first_mono_ns": 41125597298108,
+        "last_mono_ns": 41169485019329
+      },
+      "reverse": {
+        "pcap": "reverse.pcap",
+        "sha256": "795e7391bfb3af29e69a47f3e14af3ed7e843b3f62e4ddea4dc464466ee20f38",
+        "kernel_drops": 0,
+        "start_mono_ns": 41125587507391,
+        "end_mono_ns": 41164001848069,
+        "capture_packets": 782,
+        "first_mono_ns": 41125601399396,
+        "last_mono_ns": 41169466528908
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 100000,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 41131447749279,
+          "end_ns": 41163453097677,
+          "label": 0
+        }
+      ]
+    }
+  ],
+  "min_packets": 1,
+  "min_burst_packets": 1,
+  "min_transactions": 1,
+  "max_calibration_false_alarm": {
+    "suspect": 0,
+    "attack": 0
+  },
+  "provenance": "testbed"
+}

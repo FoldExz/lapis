@@ -1,0 +1,29 @@
+%YAML 1.1
+---
+default-log-dir: /home/fxz/lapis/docs/lapis-v3-evaluation/closure-20261130/pilot-multi-spike/multi5-pps25000-suricata/baseline-cfg
+outputs:
+  - fast:
+      enabled: yes
+      filename: fast.log
+      append: yes
+  - stats:
+      enabled: yes
+      filename: stats.log
+      interval: 5
+      append: no
+default-rule-path: /home/fxz/lapis/docs/lapis-v3-evaluation/closure-20261130/pilot-multi-spike/multi5-pps25000-suricata/baseline-cfg
+rule-files:
+  - lapis_bench.rules
+nfq:
+  mode: accept
+  repeat-mark: 0
+  repeat-mask: 0
+  fail-open: yes
+
+stream:
+  inline: yes
+  checksum-validation: no
+  midstream: false
+host:
+  hash-size: 4096
+  prealloc: 1000

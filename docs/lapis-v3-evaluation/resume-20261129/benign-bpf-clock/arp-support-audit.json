@@ -1,0 +1,18 @@
+[
+  {
+    "campaign": "benign-bpf-clock",
+    "split": "train",
+    "pcap_sha256": [
+      "c52471651f0cc42c75b263417816c114a89abec874cb087c7740db1fe9aff93e",
+      "f0c9a66e024ae2689a41a9af970258b8695bbcb95668f24eaa8ddd6bd325f704"
+    ],
+    "benign": {
+      "windows": 33,
+      "max_packets": 1,
+      "no_traffic": 32,
+      "eligible": 1
+    },
+    "positive": {},
+    "unlabeled": {}
+  }
+]

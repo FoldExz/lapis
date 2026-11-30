@@ -1,0 +1,28 @@
+{
+  "benign_inputs": [
+    {
+      "path": "collect-benign.py",
+      "sha256": "5595086270b8466ad3d52207b361585d7b44a4fe2c9dbc1d8d6f849c2adfdbd5"
+    },
+    {
+      "path": "validate-benign.py",
+      "sha256": "188d016c1e70cba6e94174bbc40dffe1c795ba73ea4abe7b8068705980095d84"
+    },
+    {
+      "path": "xdpdump-monotonic.patch",
+      "sha256": "02bf299fb14c85c7d273501af8cba415976e360120abb01d43652727dd192b4e"
+    }
+  ],
+  "remaining": "validate capture loss and instrumentation impact at intended offered load on all arms",
+  "validator": [
+    {
+      "path": "/home/fxz/lapis/eval_suite/v3_campaign_evidence.py",
+      "sha256": "6237e1f2d877d89ec3976859ac178f19c64c34d7b5c9ab365256bfc9265d39e0"
+    },
+    {
+      "path": "/home/fxz/lapis/eval_suite/v3_shadow_evidence.py",
+      "sha256": "1ed8970a0bdff327618723dcf9433115cec1ad54435d1c8a81cdde588cfb395e"
+    }
+  ],
+  "xdp_tools_revision": "db6858ff0b18c2b73e5c8c71cad2f92abaaf32ff"
+}

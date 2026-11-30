@@ -1,0 +1,37 @@
+{
+  "http": {
+    "total": 40,
+    "success": 40,
+    "sr_pct": 100.0,
+    "p95_ms": 4.76,
+    "p99_ms": 5.354
+  },
+  "dns": {
+    "total": 40,
+    "success": 9,
+    "sr_pct": 22.5,
+    "p95_ms": 4.06,
+    "p99_ms": 4.06
+  },
+  "udp": {
+    "total": 40,
+    "success": 7,
+    "sr_pct": 17.5,
+    "p95_ms": 3.603,
+    "p99_ms": 3.603
+  },
+  "icmp": {
+    "total": 40,
+    "success": 4,
+    "sr_pct": 10.0,
+    "p95_ms": 4.565,
+    "p99_ms": 4.565
+  },
+  "arp": {
+    "total": 40,
+    "success": 40,
+    "sr_pct": 100.0,
+    "p95_ms": 20.956,
+    "p99_ms": 23.908
+  }
+}

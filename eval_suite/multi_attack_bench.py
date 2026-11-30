@@ -55,10 +55,14 @@ def _activate_engine(engine, run_dir, outside_if, inside_if, runner, lapis_obj, 
         model = "r" if is_obs else engine.replace("lapis-generic-", "").replace("lapis-", "")
         log_path = Path(run_dir) / "lapis-events.jsonl"
         log_path.unlink(missing_ok=True)
+        import tempfile
+        ctl_dir = Path(tempfile.mkdtemp(prefix="lapis-ctl-"))
+        ctl_sock = ctl_dir / "ctl.sock"
         cmd = [
+            "/usr/bin/timeout", "-s", "INT", str(int(seconds + 12)),
             "sudo", "-n", lapis_run, lapis_obj, outside_if, inside_if, str(log_path),
-            "--model", model, "--seconds", str(int(seconds + 10)),
-            "--control-socket", str(Path(run_dir) / "bench_ctl.sock"),
+            "--model", model, "--seconds", str(int(seconds + 5)),
+            "--control-socket", str(ctl_sock),
         ]
         if not is_obs:
             cmd.append("--enforce")
@@ -82,12 +86,22 @@ def _activate_engine(engine, run_dir, outside_if, inside_if, runner, lapis_obj, 
         finally:
             if pstats:
                 save(Path(run_dir) / "engine-proc.json", pstats)
-            bp._stop_proc(runner, proc)
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    bp._stop_proc(runner, proc)
+            if log_path.exists():
+                runner.run(["sudo", "-n", "chmod", "a+r", str(log_path)], timeout=5)
+            for p in ctl_dir.glob("*"):
+                p.unlink(missing_ok=True)
+            ctl_dir.rmdir()
         return
 
     with baselines.activate_baseline(
         engine, Path(run_dir) / "baseline-cfg", outside_if, inside_if, runner,
         protected_ip=env.get_env("LAPIS_PROTECTED_IP", "192.168.20.3"), ips_mode="nfq",
+        duration_s=seconds + 8,
     ):
         yield None, None
 

@@ -1,0 +1,5 @@
+{
+  "arm": "none",
+  "mode": "baseline",
+  "xdp_pass": true
+}

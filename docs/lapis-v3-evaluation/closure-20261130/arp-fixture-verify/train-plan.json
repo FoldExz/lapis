@@ -1,0 +1,169 @@
+{
+  "scope": {
+    "outside_if": 2,
+    "inside_if": 4,
+    "gateway_ip": "192.168.10.2",
+    "protected_ip": "192.168.20.3",
+    "peer_ip": "192.168.10.100",
+    "peer_mac": "bc:24:11:81:19:8b",
+    "l3_rate": 20
+  },
+  "sessions": [
+    {
+      "campaign": "syn-train-0",
+      "split": "train",
+      "events": "syn-train-0/events.jsonl",
+      "ingress": {
+        "pcap": "syn-train-0/ingress.pcap",
+        "sha256": "950fdfc460bc9254f818647db602a84587c376e961c4367a8862e01223ef3c98",
+        "kernel_drops": 0,
+        "start_mono_ns": 100000000000,
+        "end_mono_ns": 142000000000
+      },
+      "reverse": {
+        "pcap": "syn-train-0/reverse.pcap",
+        "sha256": "43536829468113f96dfb2b46f4df32e8284f666dbcb4498fafe680cde7b36591",
+        "kernel_drops": 0,
+        "start_mono_ns": 100000000000,
+        "end_mono_ns": 142000000000
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 0,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 101000000000,
+          "end_ns": 121000000000,
+          "label": 0
+        },
+        {
+          "start_ns": 121000000000,
+          "end_ns": 142000000000,
+          "label": 1
+        }
+      ]
+    },
+    {
+      "campaign": "syn-train-1",
+      "split": "train",
+      "events": "syn-train-1/events.jsonl",
+      "ingress": {
+        "pcap": "syn-train-1/ingress.pcap",
+        "sha256": "a59f4d0892c8093d3e63e430b19d899de16d15fc74e7f215f462d331dd267c6e",
+        "kernel_drops": 0,
+        "start_mono_ns": 200000000000,
+        "end_mono_ns": 242000000000
+      },
+      "reverse": {
+        "pcap": "syn-train-1/reverse.pcap",
+        "sha256": "3300eac6053170849c9d752dc665a5eb883db05e6e866b2362e7a8fb3632b894",
+        "kernel_drops": 0,
+        "start_mono_ns": 200000000000,
+        "end_mono_ns": 242000000000
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 0,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 201000000000,
+          "end_ns": 221000000000,
+          "label": 0
+        },
+        {
+          "start_ns": 221000000000,
+          "end_ns": 242000000000,
+          "label": 1
+        }
+      ]
+    },
+    {
+      "campaign": "syn-cal-0",
+      "split": "calibration",
+      "events": "syn-cal-0/events.jsonl",
+      "ingress": {
+        "pcap": "syn-cal-0/ingress.pcap",
+        "sha256": "aae453f02518e549d5ab6871960da4343a18152c29d43058c0af36fc1266b76c",
+        "kernel_drops": 0,
+        "start_mono_ns": 300000000000,
+        "end_mono_ns": 342000000000
+      },
+      "reverse": {
+        "pcap": "syn-cal-0/reverse.pcap",
+        "sha256": "6b69e3240270de811a2400e6325cfad6df3c832ffb2e92e6d81d30e0d932b882",
+        "kernel_drops": 0,
+        "start_mono_ns": 300000000000,
+        "end_mono_ns": 342000000000
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 0,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 301000000000,
+          "end_ns": 321000000000,
+          "label": 0
+        },
+        {
+          "start_ns": 321000000000,
+          "end_ns": 342000000000,
+          "label": 1
+        }
+      ]
+    },
+    {
+      "campaign": "syn-cal-1",
+      "split": "calibration",
+      "events": "syn-cal-1/events.jsonl",
+      "ingress": {
+        "pcap": "syn-cal-1/ingress.pcap",
+        "sha256": "dd07038518a186bda0e5898132ea02861963b24ec13e3f11104ba5f77d4ba591",
+        "kernel_drops": 0,
+        "start_mono_ns": 400000000000,
+        "end_mono_ns": 442000000000
+      },
+      "reverse": {
+        "pcap": "syn-cal-1/reverse.pcap",
+        "sha256": "29f4a86ecc0b13eb42f46bc3fb5c32f20ec23ccbcb5fa721cac0b9d8228a4b30",
+        "kernel_drops": 0,
+        "start_mono_ns": 400000000000,
+        "end_mono_ns": 442000000000
+      },
+      "pcap_minus_mono_ns": 0,
+      "clock_bound_ns": 0,
+      "pre_verdict": {
+        "ingress": true,
+        "reverse": true
+      },
+      "labels": [
+        {
+          "start_ns": 401000000000,
+          "end_ns": 421000000000,
+          "label": 0
+        },
+        {
+          "start_ns": 421000000000,
+          "end_ns": 442000000000,
+          "label": 1
+        }
+      ]
+    }
+  ],
+  "min_packets": 1,
+  "min_burst_packets": 1,
+  "min_transactions": 1,
+  "max_calibration_false_alarm": {
+    "suspect": 0,
+    "attack": 0
+  },
+  "provenance": "synthetic"
+}

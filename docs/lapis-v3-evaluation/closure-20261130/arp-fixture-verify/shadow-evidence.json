@@ -1,0 +1,69 @@
+{
+  "arm": "lapis-v3-shadow",
+  "role": "arp-gateway",
+  "model_hash": "e24aac788f1e9ff8cf0336ba91b0167c2928630213ce389aa6692fa8b63c06c9",
+  "duration_s": 42,
+  "model": {
+    "decision_mode": "lapis-r",
+    "selectors": {
+      "0": 210
+    },
+    "format5_scores": 0
+  },
+  "xdp": [
+    "native",
+    "native"
+  ],
+  "windows": {
+    "target_windows": 42,
+    "abstain_history": 1,
+    "scored": 40,
+    "abstain_no_traffic": 1
+  },
+  "score_coverage": 0.9523809523809523,
+  "e13_arp_score_coverage": null,
+  "detection": {
+    "lapis-r": {
+      "positive": 0,
+      "negative": 0,
+      "false_negative": 0,
+      "false_positive": 0,
+      "positive_abstentions": 0,
+      "negative_abstentions": 0,
+      "unlabeled": 1,
+      "positive_intervals": [
+        {
+          "start_ns": 521000000000,
+          "end_ns": 542000000000,
+          "arrival_ns": null,
+          "windows": 0,
+          "status": "no_complete_window",
+          "delay_s": null
+        }
+      ],
+      "fnr": null,
+      "fpr": null
+    },
+    "v3-shadow": {
+      "positive": 21,
+      "negative": 20,
+      "false_negative": 1,
+      "false_positive": 0,
+      "positive_abstentions": 1,
+      "negative_abstentions": 0,
+      "unlabeled": 1,
+      "positive_intervals": [
+        {
+          "start_ns": 521000000000,
+          "end_ns": 542000000000,
+          "arrival_ns": 521000000000,
+          "windows": 21,
+          "status": "detected",
+          "delay_s": 1.0
+        }
+      ],
+      "fnr": 0.047619047619047616,
+      "fpr": 0.0
+    }
+  }
+}

@@ -1,0 +1,2 @@
+usage: shadow_arp.py [-h] {audit,train,verify} plan [bank]
+shadow_arp.py: error: train: need 16 eligible windows per label (benign=3, positive=0)

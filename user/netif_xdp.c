@@ -127,7 +127,11 @@ static int is_pinnable_map(const struct bpf_map *map)
 	const char *name = bpf_map__name(map);
 	if (!name) return 0;
 	if (!strcmp(name, "timer_ctl") || !strcmp(name, "pctx_scratch") || !strcmp(name, "egress_scratch") || !strcmp(name, "ml_scratch") ||
-	    !strcmp(name, "rev_pcb") ||
+	    !strcmp(name, "v3_ingress") || !strcmp(name, "v3_reverse") ||
+	    !strcmp(name, "v3_pins") || !strcmp(name, "v3_loss") || !strcmp(name, "v3_timer") ||
+	    !strcmp(name, "v3_dns") || !strcmp(name, "v3_tcp_ctx") || !strcmp(name, "v3_echo_ctx") ||
+	    !strcmp(name, "v3_udp_echo_ctx") || !strcmp(name, "v3_udp_echo_key") ||
+	    !strcmp(name, "v3_events") ||
 	    !strcmp(name, "e13_offered") || !strcmp(name, "e13_timer") || !strcmp(name, "e13_loss") ||
 	    !strcmp(name, "chal_grants") || !strcmp(name, "chal_src") || !strcmp(name, "v6_bud") ||
 	    !strcmp(name, "udp_server") || !strcmp(name, "block_gate") ||

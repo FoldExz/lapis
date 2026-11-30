@@ -1,0 +1,85 @@
+{
+  "plan_sha256": "1d67ea3da3ae56ebc1b2ebe6a305ea49d19a2c94729d8096a16d213c25cd233d",
+  "slot": 0,
+  "seed": 101,
+  "arm": "none",
+  "frozen_sha256": {
+    "source": "2ea5b3fa787f78d01e889323d807f02504970654213ff9cf470ab5a6ef42ba9b",
+    "collector": "324ae6dbe750c5b1b0ac9818ddd2a4f71d382fd5967acd9858e1f1eb5ba28a3e",
+    "generator": "6965081a9025a9b9f23338dd8007e4804240e20602c25f525a07473a24f6767c",
+    "service_config": "6384a7ace74ac0b2cfdcc1740e3ec98b710bc1be35b216aa9b81e596c04b898f",
+    "arrival_profile": "f4c7d013825faece84188b023dcc964d123a15aa4a22aae44f29948a0ddbf113",
+    "capture_pass_object": "4442096ad1946b264b99b31f913e33ce59c85527b2ba7c39559d20caa2161278"
+  },
+  "arm_sha256": {
+    "effective_config": "c8dd519ce7c9281413484a32b885da0033fb2544a4861c25339d9f5f94788844"
+  },
+  "warmup_start_ns": 9932000934296,
+  "sustain_start_ns": 9937004871107,
+  "sustain_end_ns": 9957008867775,
+  "recovery_end_ns": 9962012659092,
+  "evidence": {
+    "samples": {
+      "path": "none/samples.jsonl",
+      "sha256": "e1610ab9f0ab868d5114ad63d5694faca187b3d744a5862a0408adaf310bfceb"
+    },
+    "clock": {
+      "path": "none/clock.json",
+      "sha256": "a92eafbe8a139e9cb33430ec2926de06c204b0b358479a84e7fbf2e89445c253"
+    },
+    "transactions": {
+      "path": "none/transactions.jsonl",
+      "sha256": "51e8dde8a23fdcd4a6d89f8d6381d2b7cabea473106dab5323aa40e91806ec78"
+    },
+    "engine_status": {
+      "path": "none/engine_status.json",
+      "sha256": "8e93eea06debb05788ed4f811be1c53e4f1b457185c0535580a78276c1c1c8a2"
+    }
+  },
+  "capture": {
+    "directory": "none",
+    "sha256": {
+      "collection.json": "69f8c3fbae45222c7f620e665ef7f720f970d9141b7b909d8164d4f8aa9630da",
+      "commands.jsonl": "17defb111e786c0d83a4bce6a08109b9df4318179686bef06390016ffc8dcc3f",
+      "links-active.json": "48b5e6230fc04cbde5d46a69f8535211f2e5bed22fbb81c82b1a32f999cfc8b4",
+      "links-end-active.json": "48b5e6230fc04cbde5d46a69f8535211f2e5bed22fbb81c82b1a32f999cfc8b4",
+      "ingress.log": "de7c5c89b8c376cf276bb388f151e0076e3a2ca9e5d94395ab7014d6d0f2186e",
+      "reverse.log": "1892e7af72325a11bd3b1ba4e4fbd555e66f68b708115545a6d54580936deb58",
+      "forwarded.log": "b0103f239a864b1bd6462c39aa224373041a44ee1add6e8b0b89e1c3535d5918",
+      "ingress.pcap": "fbfe723b8fff2cd5332a5772f6eacea0e477eedd53ec97548bdfd199d19a73cd",
+      "reverse.pcap": "7cd5b574f08fab07da214c036663458888dbec51aa9e5da84fad9f5afbed5dfc",
+      "forwarded.pcap": "cd8290808fdb27598593e671adf804f094ec3dad027eb71b3d9da0cc9b88e97e",
+      "node2-counters.jsonl": "f1d81f076c127b56d15dc9e90ef95e2310eb9712b43433b6d5d30d76f552ed61",
+      "node3-cpu.jsonl": "796bfe644fcb760c322cdd7d2af2fe507edde00c3daec4fc7eecc7071c6d98df",
+      "transactions-node1.jsonl": "efca4f8be46659ab5767a37171a041c08627e487dae3d92990748e0f32ef76bf",
+      "node2-addresses-before.json": "51ba5078b495f898cc27dc084de87dd25a9f0c2d43f7bb7847d339a82110537f",
+      "node2-addresses-after.json": "51ba5078b495f898cc27dc084de87dd25a9f0c2d43f7bb7847d339a82110537f"
+    }
+  },
+  "effective": {
+    "before": {
+      "service_config": {
+        "path": "none/effective/before/service_config.json",
+        "sha256": "6384a7ace74ac0b2cfdcc1740e3ec98b710bc1be35b216aa9b81e596c04b898f"
+      },
+      "arm": {
+        "effective_config": {
+          "path": "none/effective/before/effective_config.json",
+          "sha256": "c8dd519ce7c9281413484a32b885da0033fb2544a4861c25339d9f5f94788844"
+        }
+      }
+    },
+    "after": {
+      "service_config": {
+        "path": "none/effective/after/service_config.json",
+        "sha256": "6384a7ace74ac0b2cfdcc1740e3ec98b710bc1be35b216aa9b81e596c04b898f"
+      },
+      "arm": {
+        "effective_config": {
+          "path": "none/effective/after/effective_config.json",
+          "sha256": "c8dd519ce7c9281413484a32b885da0033fb2544a4861c25339d9f5f94788844"
+        }
+      }
+    }
+  }
+}

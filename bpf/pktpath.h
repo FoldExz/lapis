@@ -1784,6 +1784,8 @@ static __always_inline int forward_registered(struct xdp_md *ctx, struct pctx *x
 
 #include "ipv6.h"
 
+#include "v3_capture.h"
+
 static __always_inline int lapis_process(struct xdp_md *ctx, const struct lapis_gen_bundle *b, const struct bundle_view *view)
 {
 	__u32 z = 0;
@@ -1811,6 +1813,10 @@ static __always_inline int lapis_process(struct xdp_md *ctx, const struct lapis_
 	}
 	if (r < 0) {                                         /* scope is unknowable for a malformed frame */
 		if (format5 && ing == c->outside_if) e13_note_loss();
+#if LAPIS_ABI == 12
+		if ((c->flags & F_V3_OBSERVE) && (ing == c->outside_if || ing == c->inside_if))
+			v3_capture_loss();
+#endif
 		x->cls = C_N;
 		cnt_why(C_N, W_DROP_MALFORMED);
 		return (ing == c->outside_if && (c->flags & F_ENFORCE)) ? XDP_DROP : pass_unmetered(x, c);
@@ -1849,6 +1855,11 @@ static __always_inline int lapis_process(struct xdp_md *ctx, const struct lapis_
 	struct epoch_s *e = bpf_map_lookup_elem(&epoch, &z);
 	if (!e) return pass_unmetered(x, c);
 	x->now = L_NOW();
+#if LAPIS_ABI == 12
+	if (c->flags & F_V3_OBSERVE)
+		v3_capture_packet(ctx, x, ((__u64)c->v3_scope.udp_echo_port << 32) | c->ncpu,
+		                  c->v3_scope.arp_peer_ip, c->v3_scope.arp_peer_mac);
+#endif
 
 	if (x->dir == DIR_REV) {
 		int w = pk_s1(x, c);

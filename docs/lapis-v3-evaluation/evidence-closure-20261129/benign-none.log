@@ -1,0 +1,11 @@
+Traceback (most recent call last):
+  File "/home/fxz/lapis/docs/lapis-v3-evaluation/evidence-closure-20261129/probe-native-pass.py", line 119, in <module>
+    run(args.directory.resolve(), args.xdpdump.resolve(), args.object.resolve())
+  File "/home/fxz/lapis/docs/lapis-v3-evaluation/evidence-closure-20261129/probe-native-pass.py", line 110, in run
+    validate_native_bundle(root, [(iface, before[iface]["ifindex"]) for iface in IFACES], start, end,
+  File "/home/fxz/lapis/eval_suite/v3_capture_evidence.py", line 148, in validate_native_bundle
+    result[direction] = dict(capture(root, direction, metadata, clocks["xdp"], start, end, hook["hook"]), **hook)
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/fxz/lapis/eval_suite/v3_capture_evidence.py", line 101, in capture
+    raise ValueError(f"{name}: PCAP count, clock or liveness does not cover the comparison interval")
+ValueError: ingress: PCAP count, clock or liveness does not cover the comparison interval

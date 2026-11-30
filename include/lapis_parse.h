@@ -38,6 +38,64 @@ LPP int lapis_quic_undersized_initial(const unsigned char *l4, const unsigned ch
 /* FNV-1a over a single uncompressed question: label lengths + lower-cased labels
  * + qtype + qclass. With 128 name bytes at most, anything else is
  * "partial" (qcomplete = 0), never a verdict by itself. */
+#if defined(__BPF__) && LAPIS_ABI == 12
+/* One callback argument per byte lets the verifier check the bounded
+ * transition without exploring all combinations of label lengths. */
+struct dns_question_cursor {
+	const unsigned char *name, *end;
+	struct pkt *out;
+	__u32 avail, hash, left;
+};
+
+static long dns_question_byte(__u32 index, void *opaque)
+{
+	struct dns_question_cursor *q = opaque;
+	if (index >= 128 || index >= q->avail) return 1;
+	__u32 pos = index & 127;
+	const unsigned char *n = q->name;
+	const unsigned char *end = q->end;
+	struct pkt *o = q->out;
+	const unsigned char *field = n + pos;
+	/* Keep the bounds check and all loads on the same packet pointer. */
+	asm volatile("" : "+r"(field));
+	if (field + 1 > end) return 1;
+	unsigned char c = field[0];
+	if (!q->left) {
+		if (c & 0xC0) return 1;
+		if (!c) {
+			if (pos + 5 > q->avail || field + 5 > end) return 1;
+			__u32 h = q->hash * 16777619U;
+			h = (h ^ field[1]) * 16777619U;
+			h = (h ^ field[2]) * 16777619U;
+			h = (h ^ field[3]) * 16777619U;
+			h = (h ^ field[4]) * 16777619U;
+			o->dns_key.question[pos] = 0;
+			o->dns_key.question[pos + 1] = field[1];
+			o->dns_key.question[pos + 2] = field[2];
+			o->dns_key.question[pos + 3] = field[3];
+			o->dns_key.question[pos + 4] = field[4];
+			o->qfp = h ? h : 1;
+			o->qcomplete = 1;
+			return 1;
+		}
+		q->left = c;
+	} else {
+		q->left--;
+		if (c >= 'A' && c <= 'Z') c += 32;
+	}
+	o->dns_key.question[pos] = c;
+	q->hash = (q->hash ^ c) * 16777619U;
+	return 0;
+}
+
+LPP void dns_question(const unsigned char *n, const unsigned char *end, __u32 avail,
+                      struct pkt *o)
+{
+	struct dns_question_cursor cursor = { .name = n, .end = end, .out = o,
+	                                      .avail = avail, .hash = 2166136261U };
+	bpf_loop(128, dns_question_byte, &cursor, 0);
+}
+#else
 LPP void dns_question(const unsigned char *n, const unsigned char *end, __u32 avail,
 		      struct pkt *o)
 {
@@ -78,6 +136,7 @@ LPP void dns_question(const unsigned char *n, const unsigned char *end, __u32 av
 		h = (h ^ c) * 16777619U;
 	}
 }
+#endif
 
 /* ICMP needs a complete quoted IP header and at least eight transport bytes.
  * The inner IP total length can exceed the part carried by the ICMP message. */
@@ -144,6 +203,9 @@ LPP int lapis_parse_ipv4_prefix(const unsigned char *data, const unsigned char *
 		o->dst = o->tpa;
 		o->arpop = (__u8)op;
 		o->is_arp = 1;
+#if LAPIS_ABI == 12
+		o->l3_off = (__u8)(l3 - data);
+#endif
 		return 1;
 	}
 	if (eth != 0x0800)

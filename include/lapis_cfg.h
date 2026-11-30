@@ -12,6 +12,9 @@
 #include <arpa/inet.h>
 #include "lapis.h"
 #include "lapis_prim.h"
+#if LAPIS_ABI == 12
+#include "lapis_v3_shadow.h"
+#endif
 
 static inline __u64 gcra_interval(unsigned rate_pps) { return rate_pps ? L_NS / rate_pps : 0; }
 
@@ -213,10 +216,34 @@ static inline int cfg_safe_production_models(struct lapis_cfg *c)
  * always protects verified traffic. The loader rejects configurations that violate this. */
 static inline int cfg_check(const struct lapis_cfg *c, char *why, unsigned n)
 {
+#if LAPIS_ABI == 12
+	if ((c->flags & F_V3_OBSERVE) && (c->topology != TOPOLOGY_INLINE || c->window_ns != L_NS)) {
+		snprintf(why, n, "v3 observer requires inline topology and a one-second window");
+		return -1;
+	}
+	const struct lapis_v3_service_scope *scope = &c->v3_scope;
+	if ((c->flags & F_V3_SHADOW) &&
+	    (!(c->flags & F_V3_OBSERVE) || (c->flags & F_PASSIVE) || !scope->arp_peer_ip)) {
+		snprintf(why, n, "v3 shadow requires an active inline observer and an ARP peer binding");
+		return -1;
+	}
+	if (!!scope->arp_peer_ip != !!scope->arp_peer_mac || scope->pad ||
+	    scope->arp_peer_mac > 0xffffffffffffULL || (scope->arp_peer_mac & (1ULL << 40)) ||
+	    (scope->arp_peer_ip && (scope->arp_peer_ip == c->gateway_ip ||
+	     (scope->arp_peer_ip & c->outside_mask) != (c->outside_net & c->outside_mask) ||
+	     (ntohl(scope->arp_peer_ip) >> 28) >= 14)) || scope->udp_echo_port == 53) {
+		snprintf(why, n, "invalid v3 ARP peer or UDP echo port");
+		return -1;
+	}
+#endif
 	for (int k = 0; k < C_N; k++) {
 #if LAPIS_ABI == 12
+		if ((c->flags & F_V3_SHADOW) && c->model_sel[k]) {
+			snprintf(why, n, "v3 shadow requires LAPIS-R as the effective engine");
+			return -1;
+		}
 		if (c->model_sel[k] == V3_MODEL_SEL) {
-			snprintf(why, n, "class %d: v3 observer and inference are offline only", k);
+			snprintf(why, n, "class %d: use --v3-shadow with LAPIS-R for v3 scoring", k);
 			return -1;
 		}
 #endif
@@ -301,6 +328,67 @@ static inline int cfg_e13_tree_unmasked(const struct lapis_ml_tree *tree)
 	return 1;
 }
 
+#if LAPIS_ABI == 12
+static inline int cfg_check_v3_trees(const struct v3_gbdt_model *model)
+{
+	if (!model->n_trees || model->n_trees > V3_GBDT_MAX_TREES) return -1;
+	for (unsigned t = 0; t < model->n_trees; t++) {
+		unsigned depths[V3_GBDT_MAX_NODES] = {1};
+		for (unsigned i = 0; i < V3_GBDT_MAX_NODES; i++) {
+			const struct v3_gbdt_node *node = &model->trees[t].nodes[i];
+			if (!depths[i]) continue;
+			if (depths[i] > 4) return -1;
+			if (node->feature == ML_LEAF) {
+				if (node->left || node->right) return -1;
+				continue;
+			}
+			if (node->feature >= V3_N_FEATS || node->threshold > V3_Q14_ONE ||
+			    node->left <= i || node->right <= i ||
+			    node->left >= V3_GBDT_MAX_NODES || node->right >= V3_GBDT_MAX_NODES)
+				return -1;
+			if (depths[node->left] < depths[i] + 1) depths[node->left] = depths[i] + 1;
+			if (depths[node->right] < depths[i] + 1) depths[node->right] = depths[i] + 1;
+		}
+	}
+	return 0;
+}
+
+static inline int cfg_check_v3_shadow(const struct v3_shadow_bank *bank)
+{
+	if (!bank->role) {
+		static const struct v3_shadow_bank empty;
+		return memcmp(bank, &empty, sizeof(empty)) ? -1 : 0;
+	}
+	static const __u8 zero_hash[32];
+	const struct v3_gbdt_model *model = &bank->model;
+	if (bank->role != V3_ROLE_ARP_GATEWAY || bank->observer_schema != V3_CAPTURE_SCHEMA ||
+	    bank->feature_schema != V3_SHADOW_FEATURE_SCHEMA ||
+	    !bank->outside_if || !bank->inside_if || bank->outside_if == bank->inside_if ||
+	    !bank->gateway_ip || !bank->protected_ip || !bank->peer_ip || !bank->peer_mac || bank->params.l3_rate < 2 ||
+	    !memcmp(bank->model_hash, zero_hash, sizeof(zero_hash)) ||
+	    !bank->params.min_packets || !bank->params.min_burst_packets || !bank->params.min_transactions ||
+	    bank->params.base_unmatched > V3_Q14_ONE || bank->params.base_open > V3_Q14_ONE ||
+	    bank->params.base_churn > V3_Q14_ONE || bank->params.base_spray > V3_Q14_ONE ||
+	    bank->params.base_top8 > V3_Q14_ONE || bank->params.base_burst > V3_Q14_ONE ||
+	    model->cls != C_ARP || model->base_score_q10 < -V3_Q10_PARAM_MAX ||
+	    model->base_score_q10 > V3_Q10_PARAM_MAX || model->tau_sus_q10 < -V3_Q10_PARAM_MAX ||
+	    model->tau_sus_q10 >= model->tau_atk_q10 || model->tau_atk_q10 > V3_Q10_PARAM_MAX)
+		return -1;
+	unsigned sum = 0;
+	for (unsigned i = 0; i < 8; i++) sum += bank->params.base_size[i];
+	return sum != V3_Q14_ONE || cfg_check_v3_trees(model) ? -1 : 0;
+}
+
+static inline int cfg_check_v3_deployment(const struct lapis_cfg *cfg, const struct lapis_ml_bank *ml)
+{
+	if ((cfg->flags & F_V3_SHADOW) && !v3_shadow_scope_matches(cfg, &ml->v3_shadow)) {
+		errno = EINVAL;
+		return -1;
+	}
+	return 0;
+}
+#endif
+
 static inline int cfg_check_ml_bank(const struct lapis_ml_bank *ml)
 {
 	int format5 = ml->per_class[0].dt.reserved == ML_E13_FORMAT5;
@@ -365,28 +453,21 @@ static inline int cfg_check_ml_bank(const struct lapis_ml_bank *ml)
 		for (unsigned k = 0; k < C_N; k++) {
 			const struct v3_gbdt_model *vm = &ml->v3_gbdt[k];
 			if (vm->cls != k || !vm->n_trees || vm->n_trees > V3_GBDT_MAX_TREES) return -1;
+			/* Leaves are s16 and there are at most 32 of them per score.
+			 * These bounds also keep score minus indifference and CUSUM
+			 * accumulation inside s32. */
+			if (vm->base_score_q10 < -V3_Q10_PARAM_MAX || vm->base_score_q10 > V3_Q10_PARAM_MAX ||
+			    vm->tau_sus_q10 < -V3_Q10_PARAM_MAX || vm->tau_atk_q10 > V3_Q10_PARAM_MAX ||
+			    vm->cusum_indiff_q10 < -V3_Q10_PARAM_MAX || vm->cusum_indiff_q10 > V3_Q10_PARAM_MAX ||
+			    vm->cusum_pos_cap > V3_Q10_PARAM_MAX || vm->cusum_neg_cap > V3_Q10_PARAM_MAX ||
+			    vm->cusum_sus <= 0 || vm->cusum_max > V3_Q10_PARAM_MAX) return -1;
 			if (vm->tau_sus_q10 > vm->tau_atk_q10 || vm->cusum_sus > vm->cusum_atk ||
 			    vm->cusum_atk > vm->cusum_max || vm->cusum_pos_cap < 0 || vm->cusum_neg_cap < 0)
 				return -1;
-			for (unsigned t = 0; t < vm->n_trees; t++) {
-				unsigned depths[V3_GBDT_MAX_NODES] = {1};
-				for (unsigned i = 0; i < V3_GBDT_MAX_NODES; i++) {
-					const struct v3_gbdt_node *nd = &vm->trees[t].nodes[i];
-					if (!depths[i]) continue;
-					if (depths[i] > 4) return -1;
-					if (nd->feature == ML_LEAF) {
-						if (nd->left || nd->right) return -1;
-						continue;
-					}
-					if (nd->feature >= V3_N_FEATS || nd->left <= i || nd->right <= i ||
-					    nd->left >= V3_GBDT_MAX_NODES || nd->right >= V3_GBDT_MAX_NODES)
-						return -1;
-					if (depths[nd->left] < depths[i] + 1) depths[nd->left] = depths[i] + 1;
-					if (depths[nd->right] < depths[i] + 1) depths[nd->right] = depths[i] + 1;
-				}
-			}
+			if (cfg_check_v3_trees(vm)) return -1;
 		}
 	}
+	if (cfg_check_v3_shadow(&ml->v3_shadow)) return -1;
 #endif
 	return 0;
 }

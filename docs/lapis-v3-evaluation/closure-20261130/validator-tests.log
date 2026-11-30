@@ -1,0 +1,20 @@
+test_arp_protocol_type_is_separate_from_binding (test_v3_evidence.ArpGroundTruthTest.test_arp_protocol_type_is_separate_from_binding) ... ok
+test_positive_without_matching_arrival_is_excluded_and_abstention_is_a_miss (test_v3_evidence.ArpGroundTruthTest.test_positive_without_matching_arrival_is_excluded_and_abstention_is_a_miss) ... ok
+test_diagnostic_profile_duration_gate_preserves_600s_campaign_gate (test_v3_evidence.CampaignEvidenceTest.test_diagnostic_profile_duration_gate_preserves_600s_campaign_gate) ... ok
+test_measured_phases_and_pair_retry (test_v3_evidence.CampaignEvidenceTest.test_measured_phases_and_pair_retry) ... ok
+test_capture_loss_and_counter_reset (test_v3_evidence.CaptureProvenanceTest.test_capture_loss_and_counter_reset) ... ok
+test_clock_ambiguity_changes_pair_validity (test_v3_evidence.CaptureProvenanceTest.test_clock_ambiguity_changes_pair_validity) ... ok
+test_node2_local_egress_excluded_and_boundary_uncertainty_recorded (test_v3_evidence.CaptureProvenanceTest.test_node2_local_egress_excluded_and_boundary_uncertainty_recorded) ... ok
+test_rejects_post_verdict_command_and_missing_counter_observations (test_v3_evidence.CaptureProvenanceTest.test_rejects_post_verdict_command_and_missing_counter_observations) ... ok
+test_rejects_post_verdict_hook_and_wrong_interface (test_v3_evidence.CaptureProvenanceTest.test_rejects_post_verdict_hook_and_wrong_interface) ... ok
+test_diagnostic_v2_normalizes_and_rejects_invalid_evidence (test_v3_evidence.DiagnosticV2EndToEndTest.test_diagnostic_v2_normalizes_and_rejects_invalid_evidence) ... ok
+test_abstention_and_delay (test_v3_evidence.ShadowEvidenceTest.test_abstention_and_delay) ... ok
+test_actual_verdict_totals_keep_the_attach_scope (test_v3_evidence.ShadowEvidenceTest.test_actual_verdict_totals_keep_the_attach_scope) ... ok
+test_capture_gap_and_missing_identity (test_v3_evidence.ShadowEvidenceTest.test_capture_gap_and_missing_identity) ... ok
+test_e13_shadow_and_enforcement (test_v3_evidence.ShadowEvidenceTest.test_e13_shadow_and_enforcement) ... ok
+test_wrong_pilot_hash_and_synthetic_provenance (test_v3_evidence.ShadowEvidenceTest.test_wrong_pilot_hash_and_synthetic_provenance) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.247s
+
+OK
