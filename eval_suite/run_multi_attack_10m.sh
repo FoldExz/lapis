@@ -1,43 +1,114 @@
 #!/usr/bin/env bash
-# Run 10-minute (600s) 5-vector adaptive morphing attack benchmark across all engines.
-# Supports matched offered load (PPS > 0) and independent repetitions (REPEATS >= 3) per RFC 9411.
-# Writes incremental results after each engine to eval_results_v2/multi_attack_10m/ (or OUT_DIR).
+# Run 5-vector adaptive morphing attack benchmark across LAPIS v4/v5 and external baselines.
+# Supports --ip-mode, --disjoint-ips, --warmup-s, --engines, --shuffle-engines, and --detach (setsid, TTY=?).
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
-PPS="${PPS:-0}"
-REPEATS="${REPEATS:-1}"
+PPS="${PPS:-50000}"
+REPEATS="${REPEATS:-3}"
 SEED_BASE="${SEED_BASE:-5001}"
 SECONDS_PER_RUN="${SECONDS_PER_RUN:-600}"
-OUT_DIR="${OUT_DIR:-${REPO_ROOT}/eval_results_v2/multi_attack_10m}"
+IP_MODE="${IP_MODE:-disjoint}"
+DISJOINT_IPS="${DISJOINT_IPS:-4096}"
+WARMUP_S="${WARMUP_S:-15}"
+SHUFFLE_ENGINES="${SHUFFLE_ENGINES:-1}"
+OUT_DIR="${OUT_DIR:-${REPO_ROOT}/eval_results_v5/multi_attack_10m}"
+ENGINES_DEFAULT=(
+    none
+    lapis-r-plus lapis-v4-dt lapis-v4-rf lapis-v4-mlp lapis-v4a-hst lapis-v4a-loda
+    nftables suricata snort3 xdp-filter ebpf-firewall xdpfw
+)
+if [ -n "${ENGINES:-}" ]; then
+    # shellcheck disable=SC2206
+    ENGINES_ARR=($ENGINES)
+else
+    ENGINES_ARR=("${ENGINES_DEFAULT[@]}")
+fi
+
+DETACH=0
+EXTRA_ARGS=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --detach) DETACH=1; shift ;;
+        --out-dir|--runs-dir) OUT_DIR="$2"; shift 2 ;;
+        --pps) PPS="$2"; shift 2 ;;
+        --repeats) REPEATS="$2"; shift 2 ;;
+        --seed-base) SEED_BASE="$2"; shift 2 ;;
+        --seconds) SECONDS_PER_RUN="$2"; shift 2 ;;
+        --ip-mode) IP_MODE="$2"; shift 2 ;;
+        --disjoint-ips) DISJOINT_IPS="$2"; shift 2 ;;
+        --warmup-s) WARMUP_S="$2"; shift 2 ;;
+        --no-shuffle) SHUFFLE_ENGINES=0; shift ;;
+        --shuffle-engines) SHUFFLE_ENGINES=1; shift ;;
+        --engines)
+            shift
+            ENGINES_ARR=()
+            while [ $# -gt 0 ] && [[ "$1" != --* ]]; do
+                ENGINES_ARR+=("$1")
+                shift
+            done
+            ;;
+        *) EXTRA_ARGS+=("$1"); shift ;;
+    esac
+done
+
 mkdir -p "$OUT_DIR"
 LOG="${OUT_DIR}/bench.log"
+PID_FILE="${OUT_DIR}/bench.pid"
 
-if [ "${1:-}" = "--detach" ]; then
-    shift
-    nohup setsid env PPS="$PPS" REPEATS="$REPEATS" SEED_BASE="$SEED_BASE" SECONDS_PER_RUN="$SECONDS_PER_RUN" OUT_DIR="$OUT_DIR" bash "$0" "$@" </dev/null >>"$LOG" 2>&1 &
+if [ "$DETACH" -eq 1 ]; then
+    REEXEC_ARGS=(
+        --out-dir "$OUT_DIR" --pps "$PPS" --repeats "$REPEATS" --seed-base "$SEED_BASE"
+        --seconds "$SECONDS_PER_RUN" --ip-mode "$IP_MODE" --disjoint-ips "$DISJOINT_IPS"
+        --warmup-s "$WARMUP_S"
+    )
+    if [ "$SHUFFLE_ENGINES" -eq 1 ]; then
+        REEXEC_ARGS+=(--shuffle-engines)
+    else
+        REEXEC_ARGS+=(--no-shuffle)
+    fi
+    REEXEC_ARGS+=(--engines "${ENGINES_ARR[@]}")
+    if [ ${#EXTRA_ARGS[@]} -gt 0 ]; then
+        REEXEC_ARGS+=("${EXTRA_ARGS[@]}")
+    fi
+    nohup setsid bash "$0" "${REEXEC_ARGS[@]}" </dev/null >>"$LOG" 2>&1 &
     pid=$!
-    echo "$pid" > "${OUT_DIR}/bench.pid"
-    echo "Started ${SECONDS_PER_RUN}s x ${REPEATS}r multi-attack benchmark in background (PID=$pid)"
-    echo "Log: $LOG"
+    echo "$pid" > "$PID_FILE"
+    sleep 0.3
+    echo "Started ${SECONDS_PER_RUN}s x ${REPEATS}r multi-attack benchmark detached (PID=${pid})"
+    echo "Log: ${LOG}"
+    echo "PID file: ${PID_FILE}"
     echo "Summary: ${OUT_DIR}/multi5_summary.md"
+    ps -o pid,ppid,sid,tty,stat,cmd -p "$pid" || true
     exit 0
 fi
 
-echo "== Multi-Attack ${SECONDS_PER_RUN}s (pps=${PPS}, repeats=${REPEATS}, seed_base=${SEED_BASE}) started $(date -u +%FT%TZ) (PID=$$) =="
-python3 "${SCRIPT_DIR}/multi_attack_bench.py" \
-  --engines none lapis-r lapis-dt lapis-rf lapis-mlp lapis-prop-dt lapis-prop-rf lapis-prop-mlp nftables suricata snort3 xdp-filter ebpf-firewall xdpfw \
-  --seconds "$SECONDS_PER_RUN" \
-  --pps "$PPS" \
-  --repeats "$REPEATS" \
-  --seed-base "$SEED_BASE" \
-  --morph-min-s 5 \
-  --morph-max-s 10 \
-  --ip-rot-min-s 0.3 \
-  --ip-rot-max-s 1.8 \
-  --resume \
-  --runs-dir "$OUT_DIR" \
-  --isolated-confirmed
+echo "== Multi-Attack ${SECONDS_PER_RUN}s (pps=${PPS}, repeats=${REPEATS}, ip_mode=${IP_MODE}, disjoint_ips=${DISJOINT_IPS}, warmup_s=${WARMUP_S}, seed_base=${SEED_BASE}) started $(date -u +%FT%TZ) (PID=$$) =="
+CMD=(
+    python3 "${SCRIPT_DIR}/multi_attack_bench.py"
+    --engines "${ENGINES_ARR[@]}"
+    --seconds "$SECONDS_PER_RUN"
+    --pps "$PPS"
+    --repeats "$REPEATS"
+    --seed-base "$SEED_BASE"
+    --ip-mode "$IP_MODE"
+    --disjoint-ips "$DISJOINT_IPS"
+    --warmup-s "$WARMUP_S"
+    --morph-min-s 5
+    --morph-max-s 10
+    --ip-rot-min-s 0.3
+    --ip-rot-max-s 1.8
+    --resume
+    --runs-dir "$OUT_DIR"
+    --isolated-confirmed
+)
+if [ "$SHUFFLE_ENGINES" -eq 1 ]; then
+    CMD+=(--shuffle-engines)
+fi
+if [ ${#EXTRA_ARGS[@]} -gt 0 ]; then
+    CMD+=("${EXTRA_ARGS[@]}")
+fi
+"${CMD[@]}"
 echo "== Multi-Attack benchmark finished $(date -u +%FT%TZ) =="

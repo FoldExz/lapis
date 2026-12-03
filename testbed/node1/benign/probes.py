@@ -40,12 +40,47 @@ def slots(start, seconds, rate, offset=0):
             if offset+i*spacing < seconds*1e9]
 
 
+def _diurnal_slots(start, seconds, base_rate, offset, cfg):
+    """Opt-in smooth diurnal slot schedule scaling rate from min_scale to max_scale.
+
+    Ramp always completes by warmup_s + sustain_s so recovery holds steady at peak scale.
+    """
+    warmup_s = max(0.0, float(cfg.get('diurnal_warmup_s', 60.0)))
+    default_rec_s = 60.0 if float(seconds) > warmup_s + 120.0 else 0.0
+    recovery_s = max(0.0, float(cfg.get('diurnal_recovery_s', default_rec_s)))
+    sustain_s = max(1.0, float(cfg.get('diurnal_sustain_s', max(1.0, float(seconds) - warmup_s - recovery_s))))
+    default_ramp_s = min(sustain_s, max(120.0, min(180.0, sustain_s)))
+    ramp_s = max(1.0, min(sustain_s, float(cfg.get('diurnal_ramp_s', default_ramp_s))))
+    min_scale = max(0.1, float(cfg.get('diurnal_min_scale', 1.0)))
+    max_scale = max(min_scale, float(cfg.get('diurnal_max_scale', 3.0)))
+    # Cap peak effective rate at 200 ops/s to respect probes.py protocol ceiling.
+    max_scale = min(max_scale, 200.0 / max(1e-9, float(base_rate)))
+    horizon_s = float(seconds)
+    out = []
+    t_s = offset / 1e9
+    while t_s < horizon_s:
+        if t_s < warmup_s:
+            scale = min_scale
+        elif t_s < warmup_s + ramp_s:
+            frac = (t_s - warmup_s) / ramp_s
+            scale = min_scale + (max_scale - min_scale) * frac
+        else:
+            scale = max_scale
+        rate_t = max(1e-6, float(base_rate) * scale)
+        out.append(start + int(round(t_s * 1e9)))
+        t_s += 1.0 / rate_t
+    return out
+
+
 def grid(start, cfg, kind, index):
     slot_offset = cfg.get('slot_offset_ns')
     offset = int(slot_offset) if slot_offset is not None else index * 1_000_000
-    values = slots(start, cfg['seconds'], cfg['rates'][kind], offset)
     horizon = start + int(cfg['seconds'] * 1e9) - 1
     spacing = round(1e9 / cfg['rates'][kind])
+    if cfg.get('pattern') == 'diurnal':
+        values = [min(horizon, t) for t in _diurnal_slots(start, cfg['seconds'], cfg['rates'][kind], offset, cfg)]
+    else:
+        values = slots(start, cfg['seconds'], cfg['rates'][kind], offset)
     if cfg.get('pattern') == 'burst' and kind in ('http', 'https', 'dns', 'udp'):
         # Sub-second micro-burst clustering (800ms cycle, 350ms active core) avoids rigid 1Hz 0-pps blackouts.
         cycle_ns = 800_000_000
@@ -133,12 +168,21 @@ async def _http_get(reader, writer, path, expected_len, keep_alive=False):
     return expected_len
 
 
-async def operation(kind, source, number, cfg, tls):
+async def operation(kind, source, number, cfg, tls, scheduled_ns=None):
     server = cfg.get('server') or _env.get_env('LAPIS_PROTECTED_IP', '192.168.20.3')
     ports = cfg.get('ports', {})
     vary = bool(cfg.get('vary_sizes', True))
     imperfect = cfg.get('imperfect') or {}
     rng = _op_rng(cfg, kind, number)
+    cron_shift_at_s = cfg.get('cron_shift_at_s')
+    cron_active = False
+    if cron_shift_at_s is not None:
+        cron_start = cfg.get('_cron_start_ns', cfg.get('start_ns'))
+        if scheduled_ns is not None and cron_start is not None:
+            elapsed_s = (scheduled_ns - cron_start) / 1e9
+        else:
+            elapsed_s = number / max(1e-9, float(cfg.get('rates', RATES).get(kind, 1.0)))
+        cron_active = elapsed_s >= float(cron_shift_at_s)
     if kind in ('http', 'https'):
         port = ports.get(kind, 8443 if kind == 'https' else 8080)
         if kind == 'http' and imperfect.get('tcp_miss_every') and (number + 1) % int(imperfect['tcp_miss_every']) == 0:
@@ -149,6 +193,9 @@ async def operation(kind, source, number, cfg, tls):
         try:
             if writer.get_extra_info('sockname')[0] != source:
                 raise ValueError('TCP source differs')
+            if cron_active:
+                path, expected_len = tuple(cfg.get('cron_http_choice', ('/large.bin', 65536)))
+                return await _http_get(reader, writer, path, expected_len, keep_alive=False)
             if vary and number % 3 == 0:
                 total = 0
                 total += await _http_get(reader, writer, '/tiny.bin', 64, keep_alive=True)
@@ -175,7 +222,10 @@ async def operation(kind, source, number, cfg, tls):
             if kind == 'udp':
                 udp_ports = cfg.get('udp_ports', (9000, 9001, 9002))
                 port = ports['udp'] if 'udp' in ports else rng.choice(udp_ports)
-                udp_len = rng.choice(cfg.get('udp_sizes', UDP_SIZES)) if vary else cfg['udp_bytes']
+                if cron_active:
+                    udp_len = int(cfg.get('cron_udp_bytes', 1200))
+                else:
+                    udp_len = rng.choice(cfg.get('udp_sizes', UDP_SIZES)) if vary else cfg['udp_bytes']
                 payload = b'B' * udp_len
                 if imperfect.get('udp_miss_every') and (number + 1) % int(imperfect['udp_miss_every']) == 0:
                     port = int(ports.get('udp_closed', 9009))
@@ -243,6 +293,8 @@ async def schedule(kind, stream_index, cfg, shared_start, abort, ready, output):
     if abort.is_set():
         return
     start = shared_start.value
+    if cfg.get('cron_shift_at_s') is not None:
+        cfg = dict(cfg, _cron_start_ns=start)
     rate = cfg.get('rates', RATES)[kind]
     due_grid = grid(start, cfg, kind, stream_index)
     limit = inflight_limit(kind, rate)
@@ -262,7 +314,10 @@ async def schedule(kind, stream_index, cfg, shared_start, abort, ready, output):
         else:
             try:
                 async with asyncio.timeout(3):
-                    row['response_bytes'] = await operation(kind, source, number, cfg, tls)
+                    if cfg.get('cron_shift_at_s') is not None:
+                        row['response_bytes'] = await operation(kind, source, number, cfg, tls, scheduled_ns=due)
+                    else:
+                        row['response_bytes'] = await operation(kind, source, number, cfg, tls)
                 row['outcome'] = 'success'
             except TimeoutError:
                 row['outcome'] = 'timeout'

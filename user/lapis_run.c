@@ -24,6 +24,21 @@
 #include "ctl_server.h"
 #include "egress.h"
 #include "lapis_load.h"
+#include "lapis_v4.h"
+
+static int parse_v4_engine(const char *name, int *enforce_out, __u8 *eng_out)
+{
+	if (!name) return -1;
+	if (!strcmp(name, "shadow")) { *enforce_out = 0; *eng_out = V4_ENG_R_PLUS; return 0; }
+	*enforce_out = 1;
+	if (!strcmp(name, "r-plus") || !strcmp(name, "lapis-r-plus")) { *eng_out = V4_ENG_R_PLUS; return 0; }
+	if (!strcmp(name, "dt") || !strcmp(name, "v4-dt")) { *eng_out = V4_ENG_DT; return 0; }
+	if (!strcmp(name, "rf") || !strcmp(name, "v4-rf")) { *eng_out = V4_ENG_RF; return 0; }
+	if (!strcmp(name, "mlp") || !strcmp(name, "v4-mlp")) { *eng_out = V4_ENG_MLP; return 0; }
+	if (!strcmp(name, "hst") || !strcmp(name, "v4a-hst")) { *eng_out = V4_ENG_HST; return 0; }
+	if (!strcmp(name, "loda") || !strcmp(name, "v4a-loda")) { *eng_out = V4_ENG_LODA; return 0; }
+	return -1;
+}
 
 static void read_start_boot_id(char id[37])
 {
@@ -68,7 +83,7 @@ static void print_usage(const char *prog)
 		"  %s OBJ --host IFACE LOG [OPTIONS...]\n"
 		"  %s --cleanup-tc LEASE\n"
 		"options: [--replace-log | --append-log] [--enforce] [--require-native] [--generic] [--seconds N]\n"
-		"         [--model " LAPIS_MODEL_NAMES "] [--window-ms MS]\n"
+		"         [--model " LAPIS_MODEL_NAMES "] [--v4-engine shadow|r-plus|dt|rf|mlp|hst|loda] [--window-ms MS]\n"
 #if LAPIS_ABI == 12
 		"         [--v3-off | --v3-observe | --v3-shadow (ABI 12 inline, one-second windows)]\n"
 		"         [--v3-arp-peer IPV4 MAC | --v3-arp-peer off] [--v3-udp-echo-port PORT]\n"
@@ -221,6 +236,8 @@ int main(int argc, char **argv)
 	int force_clsact = 0;
 
 	int enforce = 0, require_native = 0, force_generic = 0, replace_log = 0, model_sel = -1; double seconds = 0; __u64 window_ms = 0;
+	int v4_enforce = 0;
+	__u8 v4_engine = V4_ENG_R_PLUS;
 	int v3_observe = 0;
 #if LAPIS_ABI == 12
 	struct lapis_v3_service_scope requested_v3_scope = {};
@@ -275,6 +292,12 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--model") && i + 1 < argc) {
 			model_sel = parse_model_sel(argv[++i]);
 			if (model_sel < 0) { fprintf(stderr, "invalid --model (expected " LAPIS_MODEL_NAMES ")\n"); return 2; }
+		}
+		else if (!strcmp(argv[i], "--v4-engine") && i + 1 < argc) {
+			if (parse_v4_engine(argv[++i], &v4_enforce, &v4_engine)) {
+				fprintf(stderr, "invalid --v4-engine (expected shadow|r-plus|dt|rf|mlp|hst|loda)\n");
+				return 2;
+			}
 		}
 		else if (!strcmp(argv[i], "--window-ms") && i + 1 < argc) {
 			char *end; errno = 0; unsigned long long w = strtoull(argv[++i], &end, 10);
@@ -457,6 +480,25 @@ int main(int argc, char **argv)
 	multi_blocks_fd = bpf_map__fd(m_multi);
 	struct bpf_map *gate = bpf_object__find_map_by_name(o, "block_gate");
 	init_block_gate(gate ? bpf_map__fd(gate) : -1);
+	struct bpf_map *m_v4_ctrl = bpf_object__find_map_by_name(o, "v4_ctrl");
+	if (m_v4_ctrl) {
+		__u32 v4z = 0;
+		struct v4_ctrl_cfg vc = {
+			.enforce_enable = (__u8)v4_enforce,
+			.active_engine = v4_engine,
+			.eval_mask = V4_EVAL_MASK_ALL,
+			.rebaseline_seq = 0U,
+		};
+		if (bpf_map_update_elem(bpf_map__fd(m_v4_ctrl), &v4z, &vc, BPF_ANY)) {
+			perror("v4_ctrl init");
+			bpf_object__close(o);
+			return 2;
+		}
+	} else if (v4_enforce) {
+		fprintf(stderr, "missing v4_ctrl map in BPF object\n");
+		bpf_object__close(o);
+		return 2;
+	}
 	ingress_blocks_supported = m_ingress && port_blocks_fd >= 0;
 	__u16 udp_ports[16];
 	int n_udp = cfg_default_udp_ports(udp_ports, 16);

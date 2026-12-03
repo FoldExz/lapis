@@ -133,6 +133,8 @@ static int is_pinnable_map(const struct bpf_map *map)
 	    !strcmp(name, "v3_udp_echo_ctx") || !strcmp(name, "v3_udp_echo_key") ||
 	    !strcmp(name, "v3_events") ||
 	    !strcmp(name, "e13_offered") || !strcmp(name, "e13_timer") || !strcmp(name, "e13_loss") ||
+	    !strcmp(name, "v4_obs_bank") || !strcmp(name, "v4_ss_bank") || !strcmp(name, "v4_rev_bank") || !strcmp(name, "v4_loss") ||
+	    !strcmp(name, "v4_state") || !strcmp(name, "v4_ctrl") || !strcmp(name, "v4_scratch") || !strcmp(name, "test_v4_io") ||
 	    !strcmp(name, "chal_grants") || !strcmp(name, "chal_src") || !strcmp(name, "v6_bud") ||
 	    !strcmp(name, "udp_server") || !strcmp(name, "block_gate") ||
 	    !strcmp(name, "events") || !strcmp(name, "sockobs_scope") || !strcmp(name, "sk_established") || !strcmp(name, "sk_born"))

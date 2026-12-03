@@ -124,6 +124,7 @@ static __noinline int ph_rotate(struct tstate *ts, const struct lapis_cfg *c, __
 		shadow->tracked_epoch = cur_ep + 1;
 		shadow->started = 1;
 	}
+	v4_on_rotate(cur_ep);
 	L_RMW_ADD(e->seq, 1);
 	L_WRITE_ONCE(e->ws_ns, now);
 	L_RMW_ADD(e->epoch, 1);
@@ -633,6 +634,9 @@ static __always_inline int predict_class(const struct lapis_ml_bank *ml, __u32 k
 static __noinline int decide_class_mode(struct tstate *ts, const struct lapis_gen_bundle *b, __u32 k, __u64 now)
 {
 	if (!ts || !b || k >= C_N) return -1;
+	const __u32 v4z = 0;
+	const struct v4_ctrl_cfg *vc = bpf_map_lookup_elem(&v4_ctrl, &v4z);
+	if (vc && vc->enforce_enable) return 0;
 	const struct lapis_cfg *c = &b->cfg;
 	struct mode_s *ms = mode_get(ts->policy_slot, k);
 	if (!ms) return -1;
@@ -850,6 +854,47 @@ static long decide_cb(__u32 cls, void *opaque)
 	return 0;
 }
 
+static __noinline void v4_apply_enforce(struct tstate *ts, const struct lapis_gen_bundle *b, __u64 now)
+{
+	if (!ts || !b) return;
+	const __u32 zero = 0;
+	const struct v4_ctrl_cfg *vc = bpf_map_lookup_elem(&v4_ctrl, &zero);
+	if (!vc || !vc->enforce_enable) return;
+	__u32 eng = vc->active_engine < V4_ENG_N ? vc->active_engine : 0U;
+	const struct lapis_cfg *c = &b->cfg;
+#pragma clang loop unroll(disable)
+	for (__u32 k = 0; k < C_N; k++) {
+		struct mode_s *ms = mode_get(ts->policy_slot, k);
+		if (!ms) continue;
+		__u32 prev = ms->mode;
+		if (ts->valid) {
+			__u32 idx = eng * C_N + k;
+			const struct v4_cls_state *st = bpf_map_lookup_elem(&v4_state, &idx);
+			__u32 next_mode = (st && st->mode < M_N) ? st->mode : M_NORMAL;
+			if (next_mode != prev) {
+				ms->mode = next_mode;
+				ms->stable = 0;
+				ms->since_epoch = ts->ep_old;
+			}
+		} else if (ts->invalid_run >= FAILSAFE_INVALID_WINDOWS && ms->mode < M_ATTACK) {
+			ms->mode++;
+			ms->stable = 0;
+			ms->since_epoch = ts->ep_old;
+		}
+		emit_window(ts, c, k, ms->mode | (prev << 8), eng);
+		if (ms->mode != prev) {
+			struct lapis_event *ev = bpf_ringbuf_reserve(&events, sizeof(*ev), 0);
+			if (ev) {
+				__builtin_memset(ev, 0, sizeof(*ev));
+				ev->abi = LAPIS_ABI; ev->type = EV_MODE; ev->cls = k; ev->valid = ts->valid;
+				ev->mode = ms->mode; ev->prev_mode = prev; ev->epoch = ts->ep_old;
+				ev->end_ns = now; ev->enforce = !!(c->flags & F_ENFORCE);
+				bpf_ringbuf_submit(ev, 0);
+			} else ts->ev_drops++;
+		}
+	}
+}
+
 static __noinline int ph_decide(struct tstate *ts, const struct lapis_gen_bundle *b, __u64 now)
 {
 	if (!ts || !b) return -1;
@@ -860,6 +905,8 @@ static __noinline int ph_decide(struct tstate *ts, const struct lapis_gen_bundle
 #endif
 	struct decide_ctx ctx = {.ts = ts, .bundle = b, .now = now};
 	bpf_loop(C_N, decide_cb, &ctx, 0);
+	v4_ph_decide(ts, b);
+	v4_apply_enforce(ts, b, now);
 #if LAPIS_ABI == 12
 	if ((b->cfg.flags & (F_PASSIVE | F_V3_OBSERVE)) == F_V3_OBSERVE) v3_emit_capture(b);
 #endif

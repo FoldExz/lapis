@@ -19,6 +19,7 @@ The service never changes routes, firewall rules or sysctls.
 import argparse
 import asyncio
 from collections import defaultdict
+import json
 import os
 from pathlib import Path
 import signal
@@ -26,6 +27,7 @@ import socket
 import ssl
 import struct
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
@@ -130,26 +132,62 @@ class Counters:
         self.peers.clear()
         self.resets += 1
 
-    def snapshot(self, udp_ports, rcvbuf_by_port=None):
+    def snapshot_counters(self):
+        """Lightweight in-memory copy of counters for off-loop serialization."""
         out = {}
         for svc, rows in self.t.items():
             per = defaultdict(dict)
             for (peer, k), v in rows.items():
                 per[peer][k] = v
             out[svc] = dict(per)
-        return dict(
-            wall_ns=time.time_ns(),
-            mono_ns=time.monotonic_ns(),
-            resets=self.resets,
-            services=out,
-            kernel_udp_drops={str(p): kernel_udp_drops(p) for p in udp_ports},
-            socket_rcvbuf_bytes={str(p): (rcvbuf_by_port or {}).get(p) for p in udp_ports},
-            kernel_tcp_stats=kernel_tcp_stats(),
-            cpu=read_proc_stat(),
-            mem=read_proc_meminfo(),
-            loadavg=read_proc_loadavg(),
-            service_proc=read_proc_tree_stats(os.getpid()),
-        )
+        return out, self.resets
+
+    def snapshot(self, udp_ports, rcvbuf_by_port=None):
+        services, resets = self.snapshot_counters()
+        return _build_snapshot_payload(services, resets, udp_ports, rcvbuf_by_port)
+
+
+def _build_snapshot_payload(services, resets, udp_ports, rcvbuf_by_port=None):
+    return dict(
+        wall_ns=time.time_ns(),
+        mono_ns=time.monotonic_ns(),
+        resets=resets,
+        services=services,
+        kernel_udp_drops={str(p): kernel_udp_drops(p) for p in udp_ports},
+        socket_rcvbuf_bytes={str(p): (rcvbuf_by_port or {}).get(p) for p in udp_ports},
+        kernel_tcp_stats=kernel_tcp_stats(),
+        cpu=read_proc_stat(),
+        mem=read_proc_meminfo(),
+        loadavg=read_proc_loadavg(),
+        service_proc=read_proc_tree_stats(os.getpid()),
+    )
+
+
+def _write_state_file(path, record, *, mode=0o644):
+    """Atomic tmpfs-friendly JSON state writer (mode 0644, no per-second fsync on /run tmpfs)."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w", dir=p.parent, prefix=f".{p.name}.", suffix=".tmp",
+        delete=False, encoding="utf-8",
+    ) as f:
+        tmp = Path(f.name)
+        try:
+            json.dump(record, f, separators=(",", ":"), sort_keys=True)
+            f.write("\n")
+            f.flush()
+            os.fchmod(f.fileno(), mode)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+    os.replace(tmp, p)
+
+
+def _flush_state_sync(path, services, resets, udp_ports, rcvbuf_by_port, final=False):
+    payload = _build_snapshot_payload(services, resets, udp_ports, rcvbuf_by_port)
+    if final:
+        payload["final"] = True
+    _write_state_file(path, payload)
 
 
 class UdpService(asyncio.DatagramProtocol):
@@ -254,6 +292,7 @@ async def serve(args, ready=None, stopping=None):
     if ready:
         ready(dict(udp_ports=udp_ports, tcp_ports=[s.sockets[0].getsockname()[1] for s in servers]))
     last = 0.0
+    write_task = None
     while not stopping.is_set():
         await asyncio.sleep(0.05)
         if reset_now.is_set():
@@ -261,16 +300,29 @@ async def serve(args, ready=None, stopping=None):
             counters.reset()
             flush_now.set()
         if flush_now.is_set() or time.monotonic() - last >= 1.0:
-            flush_now.clear()
-            save(args.state, counters.snapshot(udp_ports, rcvbuf_by_port))
-            last = time.monotonic()
+            if write_task is None or write_task.done():
+                if write_task is not None:
+                    try:
+                        write_task.result()
+                    except Exception:
+                        pass
+                flush_now.clear()
+                services, resets = counters.snapshot_counters()
+                write_task = asyncio.create_task(
+                    asyncio.to_thread(_flush_state_sync, args.state, services, resets, list(udp_ports), dict(rcvbuf_by_port), False)
+                )
+                last = time.monotonic()
+    if write_task is not None:
+        try:
+            await write_task
+        except Exception:
+            pass
     for t in transports:
         t.close()
     for s in servers:
         s.close()
-    final = counters.snapshot(udp_ports, rcvbuf_by_port)
-    final["final"] = True
-    save(args.state, final)
+    services, resets = counters.snapshot_counters()
+    await asyncio.to_thread(_flush_state_sync, args.state, services, resets, list(udp_ports), dict(rcvbuf_by_port), True)
 
 
 def threading_main():
@@ -278,9 +330,7 @@ def threading_main():
     return threading.current_thread() is threading.main_thread()
 
 
-def stop_existing_instances(timeout=3.0):
-    """Terminate any older node3_service.py instances so ports can be rebound cleanly."""
-    import os
+def _find_running_instances():
     my_pids = {os.getpid(), os.getppid()}
     targets = []
     for entry in Path("/proc").iterdir():
@@ -296,6 +346,24 @@ def stop_existing_instances(timeout=3.0):
             continue
         if "node3_service.py" in cmdline and comm.startswith("python"):
             targets.append(pid)
+    return targets
+
+
+def signal_running_instances(sig):
+    """Deliver a control signal (SIGUSR1 flush / SIGUSR2 reset) to running node3_service.py daemons."""
+    sent = 0
+    for pid in _find_running_instances():
+        try:
+            os.kill(pid, sig)
+            sent += 1
+        except OSError:
+            pass
+    return sent
+
+
+def stop_existing_instances(timeout=3.0):
+    """Terminate any older node3_service.py instances so ports can be rebound cleanly."""
+    targets = _find_running_instances()
     for pid in targets:
         try:
             os.kill(pid, signal.SIGTERM)
@@ -330,10 +398,18 @@ def main(argv=None):
     p.add_argument("--cert", default=default_cert)
     p.add_argument("--key", default=default_key)
     p.add_argument("--stop", action="store_true", help="stop existing node3_service.py instances and exit")
+    p.add_argument("--flush", action="store_true", help="send SIGUSR1 to flush state JSON and exit")
+    p.add_argument("--reset", action="store_true", help="send SIGUSR2 to reset per-peer counters and exit")
     p.add_argument("--daemon", action="store_true", help="detach into background after stopping older instances")
     a = p.parse_args(argv)
     if a.stop:
         stop_existing_instances()
+        return 0
+    if a.flush:
+        signal_running_instances(signal.SIGUSR1)
+        return 0
+    if a.reset:
+        signal_running_instances(signal.SIGUSR2)
         return 0
     if bool(a.cert) != bool(a.key):
         p.error("--cert and --key go together")

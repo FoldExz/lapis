@@ -25,11 +25,21 @@ class ValidationTests(unittest.TestCase):
                         rates = dict(probes.RATES, **{kind: value})
                         with self.assertRaises(ValueError):
                             probes.launch({'seconds': 1, 'rates': rates})
-            for seconds in (True, '1', float('nan'), float('inf'), 0, -1, 91):
+            for seconds in (True, '1', float('nan'), float('inf'), 0, -1, 901):
                 with self.subTest(seconds=seconds):
                     with self.assertRaises(ValueError):
                         probes.launch({'seconds': seconds})
             context.assert_not_called()
+
+    def test_max_duration_900s_passes_validation(self):
+        context = MagicMock()
+        ready, output = MagicMock(), MagicMock()
+        ready.get.side_effect = [(kind, 'READY') for kind in probes.KINDS]
+        context.Queue.side_effect = [ready, output]
+        with patch.object(probes.mp, 'get_context', return_value=context):
+            result = probes.launch({'seconds': 900})
+        self.assertEqual(result['cfg']['seconds'], 900)
+        self.assertEqual(context.Process.call_count, 7)
 
     def test_defaults_reach_children_without_mutating_caller(self):
         context = MagicMock()

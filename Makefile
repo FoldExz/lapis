@@ -37,7 +37,7 @@ BPFFLAGS = $(PROFILE_FLAGS) -DLAPIS_ABI=$(ABI) -O2 -g -Wall -Wextra -Werror -Wno
            -target bpf -mcpu=v3 -D__TARGET_ARCH_$(BPF_ARCH) -Iinclude -Ibpf -I"$(PC_MODELS_DIR)" -Imodels -I$(ARCH_INC)
 HOSTFLAGS = $(PROFILE_FLAGS) -DLAPIS_ABI=$(ABI) -O2 -g -Wall -Wextra -Werror -Wno-unknown-pragmas -Iinclude -I"$(PC_MODELS_DIR)" -Imodels -I$(OUT) -pthread
 PROFILE_STAMP = $(OUT)/.lapis-profile
-HDRS = $(wildcard include/*.h bpf/*.h) $(PC_MODELS_DIR)/models.h $(PROPOSAL_HEADER) $(PROFILE_STAMP)
+HDRS = $(wildcard include/*.h bpf/*.h) $(PC_MODELS_DIR)/models.h models/v4_models.h $(PROPOSAL_HEADER) $(PROFILE_STAMP)
 PREFIX ?= /usr/local
 DESTDIR ?=
 .PHONY: all bpf host test test-host protocol-host stress-host test-testbed poc-host ml-lapis ml-proposal clean install check-tools webui webui-check FORCE

@@ -15,4 +15,6 @@ def inflight_limit(kind, rate):
     if kind in ('udp', 'dns', 'icmp', 'arp'):
         return min(MAX_CONCURRENT_DATAGRAMS,
                    max(4, math.ceil(rate * EXPECTED_PAUSE_SECONDS) + 4))
-    return 4 if kind in ('http', 'https') else 2
+    if kind in ('http', 'https'):
+        return min(MAX_CONCURRENT_DATAGRAMS, max(4, math.ceil(rate * 1.5) + 4))
+    return 2

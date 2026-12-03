@@ -10,6 +10,7 @@
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_endian.h>
 #include "lapis.h"
+#include "lapis_v4.h"
 
 #define MAP(n, t, k, v, m) struct { __uint(type, t); __uint(max_entries, m); __type(key, k); __type(value, v); } n SEC(".maps")
 #define MAPF(n, t, k, v, m, f) struct { __uint(type, t); __uint(max_entries, m); __uint(map_flags, f); __type(key, k); __type(value, v); } n SEC(".maps")
@@ -161,6 +162,15 @@ MAP(e13_offered, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct e13_counts, 2 * C_N);
 MAP(e13_timer, BPF_MAP_TYPE_ARRAY, __u32, struct e13_timer_state, 1);
 MAP(e13_loss, BPF_MAP_TYPE_ARRAY, __u32, __u64, 1);
 
+/* LAPIS v4 shadow-first / selectable-enforcement maps (per-object, unpinned, non-ABI-10-breaking). */
+MAP(v4_obs_bank, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct v4_obs_counts, 2 * C_N);
+MAP(v4_ss_bank, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct v4_ss_bank, 2 * C_N);
+MAP(v4_rev_bank, BPF_MAP_TYPE_PERCPU_ARRAY, __u32, struct v4_rev_counts, 2);
+MAP(v4_loss, BPF_MAP_TYPE_ARRAY, __u32, __u64, 1);
+MAP(v4_state, BPF_MAP_TYPE_ARRAY, __u32, struct v4_cls_state, V4_ENG_N * C_N);
+MAP(v4_ctrl, BPF_MAP_TYPE_ARRAY, __u32, struct v4_ctrl_cfg, 1);
+MAP(v4_scratch, BPF_MAP_TYPE_ARRAY, __u32, struct v4_scratch_buf, 1);
+
 /* admission state */
 MAP(verified, BPF_MAP_TYPE_LRU_HASH, struct skey, struct verified_ent, 32768);
 MAP(chal_verified, BPF_MAP_TYPE_LRU_HASH, struct skey, struct verified_ent, 8192);
@@ -230,6 +240,7 @@ struct events_map { __uint(type, BPF_MAP_TYPE_RINGBUF); __uint(max_entries, 1 <<
 MAP(test_now, BPF_MAP_TYPE_ARRAY, __u32, __u64, 1);
 MAP(test_if,  BPF_MAP_TYPE_ARRAY, __u32, __u32, 1);
 MAP(test_io,  BPF_MAP_TYPE_ARRAY, __u32, struct test_io, 1);
+MAP(test_v4_io, BPF_MAP_TYPE_ARRAY, __u32, struct v4_test_io, 1);
 #if LAPIS_ABI == 12
 MAP(test_v3_io, BPF_MAP_TYPE_ARRAY, __u32, struct v3_score_fixture, 1);
 #endif

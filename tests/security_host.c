@@ -34,7 +34,7 @@ static struct lapis_gen_bundle *fixture_bundle(const struct lapis_cfg *cfg)
 {
 	return (void *)((const unsigned char *)cfg - offsetof(struct lapis_gen_bundle, cfg));
 }
-static struct mock_map mm[72]; static unsigned nm;
+static struct mock_map mm[80]; static unsigned nm;
 static __u64 clock_ns=T0; static __thread unsigned cpu;   /* per thread: window_stress.c runs one RX "CPU" per thread */
 static __thread unsigned tx_locks, tx_locked, outer_lookups;
 static int fail_update, timer_error, ring_fail;
@@ -191,6 +191,8 @@ static void initmaps(void)
 	}
 	REG(tx_ctrl,1,1,0);REG(abi_meta,1,1,0);REG(epoch,1,1,0);REG(win_cpu,1,1,1);REG(btag,1,1,1);REG(pcb,2,1,1);REG(pctx_scratch,1,1,1);REG(ml_scratch,1,1,1);
 	REG(e13_offered,2*C_N,1,1);REG(e13_timer,1,1,0);REG(e13_loss,1,1,0);
+	REG(v4_obs_bank,2*C_N,1,1);REG(v4_ss_bank,2*C_N,1,1);REG(v4_rev_bank,2,1,1);REG(v4_loss,1,1,0);
+	REG(v4_state,V4_ENG_N*C_N,1,0);REG(v4_ctrl,1,1,0);REG(v4_scratch,1,1,0);REG(test_v4_io,1,1,0);
 	regmap(&mock_scope, sizeof(struct lapis_scope_key), sizeof(struct lapis_local_scope), 128, 0, 0);
 	REG(tcp_cps_tat,LAPIS_BUNDLE_SLOTS*LAPIS_TCP_CPS_RULES,1,0);
  REG(hll,2*C_N,1,1);REG(ss,2,1,1);REG(why_cnt,1,1,1);REG(verdict_cnt,8,1,1);REG(verified,128,0,0);REG(chal_verified,128,0,0);

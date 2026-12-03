@@ -329,5 +329,19 @@ SEC("xdp") int t_e13_encode(struct xdp_md *ctx)
 	io->code = lapis_e13_encode(&io->ml_input, &obs);
 	return XDP_PASS;
 }
+
+SEC("xdp") int t_v4_step(struct xdp_md *ctx)
+{
+	(void)ctx;
+	__u32 zero = 0;
+	struct v4_test_io *io = bpf_map_lookup_elem(&test_v4_io, &zero);
+	if (!io) return XDP_ABORTED;
+	if (io->reset_state) {
+		__builtin_memset(&io->state, 0, sizeof(io->state));
+		io->reset_state = 0;
+	}
+	io->mode_out = v4_mode_step(&io->state, &io->obs, io->engine);
+	return XDP_PASS;
+}
 #endif
 char LICENSE[] SEC("license") = "GPL";

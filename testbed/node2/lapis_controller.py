@@ -36,13 +36,16 @@ class Runner:
     def run(self, argv, timeout=120):
         return subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout)
 
-    def popen(self, argv, stderr_path=None, cwd=None):
+    def popen(self, argv, stderr_path=None, cwd=None, stdout_path=None):
         err = open(stderr_path, "wb") if stderr_path else subprocess.DEVNULL
+        out = open(stdout_path, "wb") if stdout_path else subprocess.DEVNULL
         try:
-            return subprocess.Popen(list(argv), stdout=subprocess.DEVNULL, stderr=err, cwd=cwd)
+            return subprocess.Popen(list(argv), stdout=out, stderr=err, cwd=cwd)
         finally:
             if stderr_path:
                 err.close()
+            if stdout_path:
+                out.close()
 
     SSH_OPTS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
                 "-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/lapis-ssh-%C", "-o", "ControlPersist=60")
@@ -71,7 +74,7 @@ class DryRunner(Runner):
     def run(self, argv, timeout=120):
         return self._show(argv)
 
-    def popen(self, argv, stderr_path=None, cwd=None):
+    def popen(self, argv, stderr_path=None, cwd=None, stdout_path=None):
         self._show(argv)
         return None
 
@@ -170,7 +173,7 @@ def node3_sample(cfg, runner, dest):
 
 
 def recover_between_passes(cfg, runner, cooldown_s=None):
-    """Sanitize Node 2 kernel state (nf_conntrack & unresolved ARP) and pause between passes/runs."""
+    """Sanitize Node 2 kernel state (nf_conntrack & unresolved ARP), reset Node 3 counters, and pause."""
     wait_s = float(cfg.get("cooldown_s", 2.0) if cooldown_s is None else cooldown_s)
     if not isinstance(runner, DryRunner):
         if runner.run(["sudo", "-n", "true"], timeout=5).returncode == 0:
@@ -178,6 +181,14 @@ def recover_between_passes(cfg, runner, cooldown_s=None):
                 "sudo", "-n", sys.executable, str(HERE / "node2_recorder.py"), "recover",
                 "--outside", cfg["outside"], "--inside", cfg["inside"],
             ], timeout=15)
+        node3_ssh = cfg.get("node3")
+        if node3_ssh:
+            n3_script = str(Path(cfg.get("remote_dir", str(HERE.parent / "node1"))).parent / "node3" / "node3_service.py")
+            reset_cmd = (
+                f"sudo -n /usr/bin/python3 {shlex.quote(n3_script)} --reset 2>/dev/null "
+                f"|| sudo -n pkill -USR2 -f node3_service.py 2>/dev/null || true"
+            )
+            runner.run(["ssh", "-o", "BatchMode=yes", "--", node3_ssh, reset_cmd], timeout=8)
     if wait_s > 0:
         runner.sleep(wait_s)
 

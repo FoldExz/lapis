@@ -350,6 +350,24 @@ class EvalSuiteTests(unittest.TestCase):
         md = multi_attack_bench.render_agg_markdown(agg)
         self.assertIn("lapis-r", md)
         self.assertIn("16.0", md)
+        self.assertIn("median", agg[0]["benign_max_p99_ms"])
+        self.assertIn("ci95", agg[0]["benign_max_p99_ms"])
+
+        v4_args = multi_attack_bench.build_parser().parse_args([
+            "--engines", "lapis-r-plus", "lapis-v4-dt", "lapis-v4-rf",
+            "lapis-v4-mlp", "lapis-v4a-hst", "lapis-v4a-loda",
+        ])
+        self.assertEqual(len(v4_args.engines), 6)
+        for eng, cli in multi_attack_bench.V4_ENGINE_CLI_MAP.items():
+            cmd = multi_attack_bench._build_lapis_cmd(
+                eng, "ens18", "ens20", "build/lapis.bpf.o", "build/lapis_run",
+                self.tmp / "ev.jsonl", self.tmp / "ctl.sock", 60,
+            )
+            self.assertIn("--enforce", cmd)
+            self.assertIn("--model", cmd)
+            self.assertEqual(cmd[cmd.index("--model") + 1], "r")
+            self.assertIn("--v4-engine", cmd)
+            self.assertEqual(cmd[cmd.index("--v4-engine") + 1], cli)
 
     def test_p2_completion_and_wire_accounting(self):
         from benchmark_metrics import benign_completion, delta_wire
@@ -418,6 +436,133 @@ class EvalSuiteTests(unittest.TestCase):
         ev = summarize_enforce.analyze_lapis_events(log, profile="udp")
         self.assertFalse(ev["evidence_valid"])
         self.assertIsNone(ev["ttm_ms"])
+
+    def test_xdp_filter_static_ports_mode_skips_oracle_ip_leak(self):
+        r = RecordingRunner()
+        with baselines.activate_baseline(
+            "xdp-filter", self.tmp / "xdpf", "ens18", "ens20", r,
+            dry_run=True, xdp_filter_mode="static_ports",
+        ):
+            pass
+        self.assertFalse(any("192.168.10." in c for c in r.calls))
+        self.assertTrue(any("port -m dst 9010 -p tcp" in c for c in r.calls))
+
+    def test_breaking_point_v4_engine_and_disjoint_burst_pool(self):
+        import burst_sender
+        pool = burst_sender._build_pool("mix", "02:11:22:33:44:55", "bc:24:11:62:80:25", pool_size=512, ip_mode="disjoint")
+        self.assertEqual(len(pool), 512)
+        srcs = {f"{p[26]}.{p[27]}.{p[28]}.{p[29]}" for p in pool}
+        slash24s = {".".join(s.split(".")[:3]) for s in srcs}
+        self.assertEqual(len(srcs), 512)
+        self.assertEqual(len(slash24s), 254)
+        self.assertIn("lapis-v4a-hst", breaking_point.V4_ENGINE_CLI_MAP)
+        agg = breaking_point.aggregate_breaking_repeats([
+            {"profile": "syn", "engine": "lapis-r-plus", "target_pps": 50000, "tx_achieved_pps": 50000,
+             "n2_rx_pps_avg": 50000, "n2_fwd_pps_avg": 500, "attack_reduction_pct": 99.0,
+             "n2_cpu_avg": 5.0, "n3_cpu_pct": 4.0, "n2_softnet_drop_tot": 0,
+             "benign": {"min_sr_pct": 100.0, "max_p95_ms": 10.0}},
+            {"profile": "syn", "engine": "lapis-r-plus", "target_pps": 50000, "tx_achieved_pps": 50000,
+             "n2_rx_pps_avg": 50000, "n2_fwd_pps_avg": 520, "attack_reduction_pct": 98.96,
+             "n2_cpu_avg": 5.2, "n3_cpu_pct": 4.1, "n2_softnet_drop_tot": 0,
+             "benign": {"min_sr_pct": 99.8, "max_p95_ms": 11.0}},
+        ])
+        self.assertEqual(len(agg), 1)
+        self.assertEqual(agg[0]["repeats"], 2)
+        self.assertIn("median", agg[0]["n2_cpu_avg"])
+
+    def test_phase1_w1_remediation_baselines_metrics_and_isolation(self):
+        # W1-01: multi-queue NFQ fanout, no per-packet disk alert logging, explicit fail-closed default
+        nfq_closed = baselines.render_nfq_queue_ruleset("ens18", queue_num=0, queue_count=2, fail_open=False)
+        self.assertIn("queue num 0-1 fanout", nfq_closed)
+        self.assertNotIn("bypass", nfq_closed)
+        nfq_open = baselines.render_nfq_queue_ruleset("ens18", queue_num=0, queue_count=2, fail_open=True)
+        self.assertIn("queue num 0-1 fanout,bypass", nfq_open)
+
+        sur = baselines.render_suricata_yaml("/tmp/r.rules", "/tmp", "ens18", "ens20", ips_mode="nfq", queue_count=2)
+        self.assertIn("enabled: no", sur)
+        self.assertIn("fail-open: no", sur)
+
+        sn3 = baselines.render_snort3_lua("/tmp/r.rules", "/tmp", "ens18", "ens20", ips_mode="nfq", queue_count=2)
+        self.assertIn("inputs = { '0', '1' }", sn3)
+        self.assertNotIn("alert_fast", sn3)
+        self.assertNotIn("fail_open", sn3)
+
+        r_sn3 = RecordingRunner()
+        with baselines.activate_baseline("snort3", self.tmp / "sn3_dry", "ens18", "ens20", r_sn3, dry_run=True, queue_count=2):
+            pass
+        self.assertTrue(any("-z 2" in c and "-A none" in c for c in r_sn3.calls))
+        self.assertFalse(any("alert_fast" in c for c in r_sn3.calls))
+
+        r_sur = RecordingRunner()
+        with baselines.activate_baseline("suricata", self.tmp / "sur_dry", "ens18", "ens20", r_sur, dry_run=True, queue_count=2):
+            pass
+        self.assertTrue(any("-q 0 -q 1" in c for c in r_sur.calls))
+
+        # W1-02: xdpfw uses ip_pps (not flow_pps) and no_stats = true
+        xdpfw_files = baselines.write_baseline_configs("xdpfw", self.tmp / "xdpfw_p1", "ens18", "ens20")
+        xdpfw_cfg = Path(xdpfw_files["config"]).read_text()
+        self.assertIn("no_stats = true;", xdpfw_cfg)
+        self.assertIn("ip_pps = 100L,", xdpfw_cfg)
+        self.assertNotIn("flow_pps", xdpfw_cfg)
+
+        # W1-03 & W1-12: nftables raw prerouting + notrack; ebpf-firewall lowered ACK/RST thresholds
+        nft = baselines.render_nftables_ruleset("ens18", "ens20", "192.168.20.3")
+        self.assertIn("hook prerouting priority raw", nft)
+        self.assertIn("notrack", nft)
+        self.assertIn("drop_frag", nft)
+        ebpf_files = baselines.write_baseline_configs("ebpf-firewall", self.tmp / "ebpf_p1", "ens18", "ens20")
+        ebpf_cfg = Path(ebpf_files["config"]).read_text()
+        self.assertIn("ack_threshold = 2000\n", ebpf_cfg)
+        self.assertIn("rst_threshold = 200\n", ebpf_cfg)
+
+        # W1-05: anti-survivorship censored P95/P99 & scheduled vs submitted SR + generator_miss
+        b_cens = self.tmp / "benign_cens.json"
+        b_cens.write_text(json.dumps({
+            "protocols": {
+                "http": {
+                    "during": {
+                        "requested": 100, "submitted": 90,
+                        "outcomes": {"success": 81, "timeout": 9, "generator_miss": 10},
+                        "p95_success_ms": 12.0, "p99_success_ms": 18.0, "deadline_ms": 3000,
+                    }
+                }
+            }
+        }))
+        bs = breaking_point._summarize_benign(b_cens)
+        self.assertEqual(bs["min_scheduled_sr_pct"], 81.0)
+        self.assertEqual(bs["min_submitted_sr_pct"], 90.0)
+        self.assertTrue(bs["any_p95_censored"])
+        self.assertTrue(bs["any_p99_censored"])
+        self.assertEqual(bs["max_censored_p95_ms"], 3000.0)
+        self.assertEqual(bs["max_censored_p99_ms"], 3000.0)
+        self.assertEqual(bs["max_p95_success_ms"], 12.0)
+        self.assertEqual(bs["max_p99_success_ms"], 18.0)
+        self.assertEqual(bs["generator_miss"], 10)
+        self.assertEqual(bs["generator_miss_pct"], 10.0)
+
+        # W1-07/08/14/15: burst_sender seed determinism, bp run_id includes ip_mode+seconds, unified lock & parser flags
+        import burst_sender
+        p_a1 = burst_sender._build_pool("mix", "02:11:22:33:44:55", "bc:24:11:62:80:25", pool_size=64, ip_mode="disjoint", seed=77)
+        p_a2 = burst_sender._build_pool("mix", "02:11:22:33:44:55", "bc:24:11:62:80:25", pool_size=64, ip_mode="disjoint", seed=77)
+        p_b = burst_sender._build_pool("mix", "02:11:22:33:44:55", "bc:24:11:62:80:25", pool_size=64, ip_mode="disjoint", seed=78)
+        self.assertEqual(p_a1, p_a2)
+        self.assertNotEqual(p_a1, p_b)
+        self.assertEqual(breaking_point._bp_run_id("mix", "disjoint", 20, "pps50000", "none", 1, 1),
+                         "bp-mix-disjoint-20s-pps50000-none")
+        self.assertEqual(breaking_point.TESTBED_LOCK_PATH, "/tmp/lapis_testbed.lock")
+        bp_args = breaking_point.build_parser().parse_args(["--warmup-s", "5", "--shuffle-engines", "--nfq-queues", "2"])
+        self.assertEqual(bp_args.warmup_s, 5.0)
+        self.assertTrue(bp_args.shuffle_engines)
+        ma_args = multi_attack_bench.build_parser().parse_args(["--shuffle-engines", "--nfq-queues", "2", "--nfq-fail-open"])
+        self.assertTrue(ma_args.shuffle_engines)
+        self.assertTrue(ma_args.nfq_fail_open)
+
+        # W1-09: node3_service atomic state file uses 0644
+        sys.path.insert(0, str(ROOT / "testbed" / "node3"))
+        import node3_service
+        st_path = self.tmp / "node3_state.json"
+        node3_service._write_state_file(st_path, {"ok": True})
+        self.assertEqual(st_path.stat().st_mode & 0o777, 0o644)
 
 
 if __name__ == "__main__":

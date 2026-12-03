@@ -1466,6 +1466,8 @@ static __noinline void reset_tcp(const struct hs_key *key)
 	revoke_tcp_flow(key);
 }
 
+#include "v4_decide.h"
+
 /* Packets from the protected host never face budgets. They only feed protocol evidence. */
 static __noinline int pk_reverse(struct pctx *x, const struct lapis_cfg *c)
 {
@@ -1488,6 +1490,8 @@ static __noinline int pk_reverse(struct pctx *x, const struct lapis_cfg *c)
 				if (payload == 65535) payload = p->len - p->l3_off - p->ihl;
 				v.client_next = p->seq + 1 + (payload - p->tcp_hlen);
 				v.exp_ns = (now + FLOW_NEW_NS) | HS_ACTIVE_BIT;
+			} else {
+				v4_observe_rev(1U, 0U, c->ncpu);
 			}
 			record_handshake(&k, &v);
 		} else if (f & 0x10) {
@@ -1553,7 +1557,10 @@ static __noinline int pk_reverse(struct pctx *x, const struct lapis_cfg *c)
 				} else if ((state & HS_ACTIVE_BIT) ? phase == UDP_SEEN : phase == UDP_SECOND) {
 					next = ((now + ASSOC_TTL_NS) & UDP_DEADLINE_MASK) | HS_ACTIVE_BIT;
 				}
-				if (next != state) __sync_val_compare_and_swap(&e->exp_ns, state, next);
+				if (next != state &&
+				    __sync_val_compare_and_swap(&e->exp_ns, state, next) == state &&
+				    !(state & HS_ACTIVE_BIT) && phase == UDP_FIRST)
+					v4_observe_rev(0U, 1U, c->ncpu);
 			}
 		} else if (store_expiry(&udp_assoc, &key, now + ASSOC_TTL_NS / 2, now + ASSOC_TTL_NS)) {
 			cnt_why(C_UDP, W_FAILOPEN_FULL);
@@ -1745,6 +1752,7 @@ static __always_inline int forward_registered(struct xdp_md *ctx, struct pctx *x
 		if (x->bank < 2 && bpf_get_smp_processor_id() < c->ncpu) e13_observe(x);
 		else e13_note_loss();
 	}
+	v4_observe_fwd(x, c);
 	int w = pk_s1(x, c);
 	if (!w) w = pk_s2(x, c);
 	if (w) {
