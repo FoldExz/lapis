@@ -119,25 +119,26 @@ int ensure_pin_dir(const char *dir)
 }
 
 /* Internal maps (.rodata/.bss/.data) belong to the compiled BPF object (e.g. ln_tab).
- * Per-instance maps (timer_ctl holds bpf_timer callback state; events/pctx_scratch are runtime
- * transport/scratch) must start fresh on each daemon launch so a crash never wedges tc->running. */
+ * Per-instance runtime/scratch maps (timer_ctl, events, per-CPU scratch, per-window observers,
+ * test hooks) start fresh on each daemon launch; persistent ABI 15 policy & ML maps
+ * (cfg_bundles, blocked, verified_host, udp_pending, v5_src_policy, v5_pop_state, v5_src_state,
+ * v5_macro_state, etc.) are pinned under /sys/fs/bpf/lapis/abi15. */
 static int is_pinnable_map(const struct bpf_map *map)
 {
 	if (bpf_map__is_internal(map)) return 0;
 	const char *name = bpf_map__name(map);
 	if (!name) return 0;
-	if (!strcmp(name, "timer_ctl") || !strcmp(name, "pctx_scratch") || !strcmp(name, "egress_scratch") || !strcmp(name, "ml_scratch") ||
-	    !strcmp(name, "v3_ingress") || !strcmp(name, "v3_reverse") ||
-	    !strcmp(name, "v3_pins") || !strcmp(name, "v3_loss") || !strcmp(name, "v3_timer") ||
-	    !strcmp(name, "v3_dns") || !strcmp(name, "v3_tcp_ctx") || !strcmp(name, "v3_echo_ctx") ||
-	    !strcmp(name, "v3_udp_echo_ctx") || !strcmp(name, "v3_udp_echo_key") ||
-	    !strcmp(name, "v3_events") ||
-	    !strcmp(name, "e13_offered") || !strcmp(name, "e13_timer") || !strcmp(name, "e13_loss") ||
-	    !strcmp(name, "v4_obs_bank") || !strcmp(name, "v4_ss_bank") || !strcmp(name, "v4_rev_bank") || !strcmp(name, "v4_loss") ||
-	    !strcmp(name, "v4_state") || !strcmp(name, "v4_ctrl") || !strcmp(name, "v4_scratch") || !strcmp(name, "test_v4_io") ||
-	    !strcmp(name, "chal_grants") || !strcmp(name, "chal_src") || !strcmp(name, "v6_bud") ||
-	    !strcmp(name, "udp_server") || !strcmp(name, "block_gate") ||
-	    !strcmp(name, "events") || !strcmp(name, "sockobs_scope") || !strcmp(name, "sk_established") || !strcmp(name, "sk_born"))
+	if (!strcmp(name, "verdict_side") || !strcmp(name, "timer_ctl") || !strcmp(name, "pctx_scratch") ||
+	    !strcmp(name, "egress_scratch") || !strcmp(name, "events") ||
+	    !strcmp(name, "sockobs_scope") || !strcmp(name, "sk_established") ||
+	    !strcmp(name, "sk_born") || !strcmp(name, "block_gate") ||
+	    !strcmp(name, "v5_obs_bank") || !strcmp(name, "v5_ss_bank") ||
+	    !strcmp(name, "v5_rev_bank") || !strcmp(name, "v5_loss") ||
+	    !strcmp(name, "v5_scratch") || !strcmp(name, "v5_src_obs_0") ||
+	    !strcmp(name, "v5_src_obs_1") || !strcmp(name, "v5_src_cand") ||
+	    !strcmp(name, "test_now") || !strcmp(name, "test_if") ||
+	    !strcmp(name, "test_io") || !strcmp(name, "test_v4_io") ||
+	    !strcmp(name, "test_v5_io"))
 		return 0;
 	return 1;
 }
@@ -146,12 +147,8 @@ int pinned_map_matches(const struct bpf_map *map, const struct bpf_map_info *inf
 {
 	if (info->type != (__u32)bpf_map__type(map) || info->key_size != bpf_map__key_size(map) ||
 	    info->value_size != bpf_map__value_size(map)) return 0;
-	/* For blocked this describes the outer ARRAY_OF_MAPS only. Its old
-	 * and new pins have the same ABI; staging checks the inner template. */
 	__u32 flags = bpf_map__map_flags(map), max = bpf_map__max_entries(map);
 	if (flags & BPF_F_NO_COMMON_LRU) {
-		/* Preserve compatible ABI 10 pins from before per-CPU LRU deployment. */
-		if (info->map_flags == (flags & ~BPF_F_NO_COMMON_LRU)) return info->max_entries == max;
 		int ncpu = libbpf_num_possible_cpus();
 		if (ncpu <= 0 || ncpu > LAPIS_MAXCPU) return 0;
 		max = (max + ncpu - 1) / ncpu * ncpu;
@@ -163,21 +160,8 @@ int pinned_meta_matches(const struct lapis_abi_meta *meta)
 {
 	static const __u8 zero[16];
 	return meta->abi_version == LAPIS_ABI && meta->schema_hash == LAPIS_SCHEMA_HASH &&
-	       meta->map_flags_mask == LAPIS_INNER_FLAGS && meta->active_gen_id &&
+	       meta->map_flags_mask == 0 && meta->active_gen_id &&
 	       meta->active_gen_id <= LAPIS_GEN_MAX && memcmp(meta->instance_uuid, zero, sizeof(zero));
-}
-
-static int pinned_bundles_frozen(int outer)
-{
-	for (__u32 slot = 0; slot < LAPIS_BUNDLE_SLOTS; slot++) {
-		int fd = lapis_slot_open(outer, slot);
-		if (fd == -ENOENT || (fd < 0 && errno == ENOENT)) continue;
-		if (fd < 0) return 0;
-		int frozen = lapis_bundle_fd_frozen(fd);
-		close(fd);
-		if (!frozen) return 0;
-	}
-	return 1;
 }
 
 /* BPF_OBJ_GET opens bpffs objects. The metadata must authorize the layout
@@ -213,7 +197,6 @@ int reuse_pinned_maps(struct bpf_object *obj)
 			__u32 len = sizeof(info);
 			int rc = !has_meta || bpf_obj_get_info_by_fd(fd, &info, &len) ||
 			         !pinned_map_matches(map, &info) ||
-			         (!strcmp(name, "bundle_outer") && !pinned_bundles_frozen(fd)) ||
 			         bpf_map__reuse_fd(map, fd);
 			close(fd);
 			if (rc) { fprintf(stderr, "cannot reuse pinned map %s\n", name); return -1; }

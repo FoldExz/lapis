@@ -16,6 +16,7 @@ import re
 import secrets
 import socket
 import stat
+import struct
 import sys
 import time
 from pathlib import Path
@@ -57,17 +58,95 @@ def initialize_admin(path):
     print(f"Administrator {username} created. Credentials saved to {path}")
 
 
-# Lightweight host & self telemetry (microsecond /proc reads, zero deps)
+# Lightweight host and process telemetry from Linux procfs.
+
+def _proc_kib(raw: str, key: str) -> int | None:
+    for line in raw.splitlines():
+        name, _, value = line.partition(":")
+        if name == key:
+            fields = value.split()
+            if len(fields) == 2 and fields[1] == "kB" and fields[0].isascii() and fields[0].isdigit():
+                return int(fields[0])
+            break
+    return None
+
+
+def _read_proc_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _parse_cpu_ticks(line: str) -> tuple[int, int] | None:
+    fields = line.split()
+    if len(fields) < 5 or fields[0] != "cpu":
+        return None
+    try:
+        # guest and guest_nice are already included in user and nice.
+        ticks = [int(value) for value in fields[1:9]]
+    except ValueError:
+        return None
+    if min(ticks) < 0:
+        return None
+    idle = sum(ticks[3:5])
+    return sum(ticks), idle
+
+
+def _read_cpu_ticks(proc: Path) -> tuple[int, int] | None:
+    try:
+        with (proc / "stat").open(encoding="ascii") as fh:
+            return _parse_cpu_ticks(fh.readline())
+    except (OSError, UnicodeError):
+        return None
+
+
+def _parse_memory(raw: str) -> dict | None:
+    total = _proc_kib(raw, "MemTotal")
+    available = _proc_kib(raw, "MemAvailable")
+    if not total or available is None or available > total:
+        return None
+    used = total - available
+    return {"total_bytes": total * 1024, "used_bytes": used * 1024, "used_percent": used / total * 100}
+
+
+def _parse_proc_stat(raw: str) -> tuple[str, int] | None:
+    _, start, details = raw.partition("(")
+    comm, end, tail = details.rpartition(")")
+    if not start or not end:
+        return None
+    # The comm field can contain whitespace and parentheses. Field 22 is
+    # starttime in clock ticks; the first field in tail is field 3 (state).
+    fields = tail.split()
+    try:
+        ticks = int(fields[19])
+    except (IndexError, ValueError):
+        return None
+    if ticks < 0 or fields[0] in {"Z", "X"}:
+        return None
+    return comm, ticks
+
+
+def _read_daemon_resources(pid: int | None, proc: Path = Path("/proc")) -> dict | None:
+    if not pid:
+        return None
+    process = proc / str(pid)
+    stat_data = _parse_proc_stat(_read_proc_text(process / "stat"))
+    if not stat_data or stat_data[0] != "lapis_run":
+        return None
+    rss = _proc_kib(_read_proc_text(process / "status"), "VmRSS")
+    try:
+        uptime = float(_read_proc_text(proc / "uptime").split()[0])
+        age = uptime - stat_data[1] / os.sysconf("SC_CLK_TCK")
+        uptime_s = int(age) if math.isfinite(age) and age >= 0 else None
+    except (IndexError, OSError, ValueError, ZeroDivisionError):
+        uptime_s = None
+    return {"rss_bytes": rss * 1024 if rss is not None else None, "uptime_s": uptime_s}
+
 
 def _read_self_rss_mb() -> float:
-    try:
-        with open("/proc/self/status", "r", encoding="utf-8") as fh:
-            for line in fh:
-                if line.startswith("VmRSS:"):
-                    return round(int(line.split()[1]) / 1024.0, 1)
-    except (OSError, ValueError, IndexError):
-        pass
-    return 0.0
+    rss = _proc_kib(_read_proc_text(Path("/proc/self/status")), "VmRSS")
+    return round((rss or 0) / 1024, 1)
 
 
 def _read_loadavg_1m() -> float:
@@ -84,6 +163,10 @@ def _operating_system() -> str:
         return "Linux"
 
 
+class DaemonChanged(RuntimeError):
+    """A multi-command read crossed a daemon restart."""
+
+
 # LAPIS Unix-domain socket client
 
 class LapisSocket:
@@ -91,13 +174,28 @@ class LapisSocket:
 
     def __init__(self, path: str, actor: str = ""):
         self.path = path
+        self.status_peer_pid: int | None = None
+        self.snapshot_peer: int | None = None
+        self.check_snapshot_peer = False
+        self.operation: tuple[str, str] | None = None
+        self.delivery_uncertain = False
         clean_actor = re.sub(r"[^A-Za-z0-9_.@-]", "", actor or "")[:63]
         self.actor = clean_actor
 
-    def send(self, cmd: str, *, include_actor: bool = False) -> str:
+    def pin_snapshot_peer(self):
+        # LapisSocket is request-local and each command opens a fresh connection.
+        self.snapshot_peer = None
+        self.check_snapshot_peer = True
+
+    def send(self, cmd: str, *, include_actor: bool = False, deadline: float | None = None) -> str:
         clean = cmd.strip()
+        if clean == "STATUS":
+            self.status_peer_pid = None
         if not clean:
             return "ERR empty command"
+        if include_actor and self.operation:
+            instance, operation = self.operation
+            clean = f"WITH {instance} {operation} {clean}"
         if include_actor and self.actor and not clean.startswith("@actor="):
             clean = f"@actor={self.actor} {clean}"
         if any(ch in clean for ch in "\r\n\0"):
@@ -105,9 +203,34 @@ class LapisSocket:
         if len(clean.encode("utf-8")) >= CONTROL_LINE_BYTES:
             return "ERR command exceeds LAPIS_CTL_MAX_LINE"
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sending = False
         try:
-            sock.settimeout(5.0)
+            def limit_wait():
+                remaining = 5.0 if deadline is None else deadline - time.monotonic()
+                if remaining <= 0:
+                    raise socket.timeout
+                sock.settimeout(min(5.0, remaining))
+
+            limit_wait()
             sock.connect(self.path)
+            if self.check_snapshot_peer or clean == "STATUS":
+                peer = None
+                if hasattr(socket, "SO_PEERCRED"):
+                    try:
+                        credentials = struct.Struct("3i")
+                        pid, _, _ = credentials.unpack(sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
+                                                                      credentials.size))
+                        peer = pid if pid > 0 else None
+                    except (OSError, struct.error):
+                        pass
+                if clean == "STATUS":
+                    self.status_peer_pid = peer
+                if self.check_snapshot_peer:
+                    if peer is None or self.snapshot_peer not in (None, peer):
+                        raise DaemonChanged
+                    self.snapshot_peer = peer
+            limit_wait()
+            sending = True
             sock.sendall((clean + "\n").encode("utf-8"))
             try:
                 sock.shutdown(socket.SHUT_WR)
@@ -115,10 +238,14 @@ class LapisSocket:
                 pass
             buf = b""
             while len(buf) < 65536:
+                limit_wait()
                 chunk = sock.recv(16384)
                 if not chunk:
                     break
                 buf += chunk
+            if self.operation and include_actor and not buf.endswith(b"\n"):
+                self.delivery_uncertain = sending
+                return "ERR daemon closed the connection before returning a complete outcome"
             return buf.decode("utf-8", errors="replace").rstrip("\n")
         except FileNotFoundError:
             return f"ERR socket not found: {self.path}. Start lapis_run and verify --control-socket matches WebUI --socket"
@@ -127,8 +254,10 @@ class LapisSocket:
         except PermissionError:
             return f"ERR permission denied: {self.path} (run webui as root)"
         except socket.timeout:
+            self.delivery_uncertain = bool(self.operation and include_actor and sending)
             return "ERR daemon response timed out"
         except OSError as exc:
+            self.delivery_uncertain = bool(self.operation and include_actor and sending)
             return f"ERR socket: {exc}"
         finally:
             sock.close()
@@ -383,6 +512,41 @@ def _parse_flags_bitmask(val) -> dict:
     }
 
 
+def topology_error(detail: str) -> str:
+    """Keep the daemon diagnostic and add a recovery action for topology operations."""
+    text = detail.removeprefix("ERR ").strip()
+    reason = text.lower()
+    if "timed out" in reason:
+        action = "Refresh the current packet path before retrying. Check the daemon logs if status stays unavailable."
+    elif "root privileges" in reason or "permission denied" in reason:
+        action = "Use a root WebUI session or run lapisctl from the LAPIS host as root."
+    elif "pending commit" in reason or "commit preparation" in reason or "persistence pending" in reason:
+        action = "Resolve or wait for the policy operation in Commit, then retry."
+    elif "detach incomplete" in reason:
+        action = "Retry Detach and verify Standby before applying a topology."
+    elif "xdp detached" in reason:
+        action = "Check the daemon logs and restart in Standby before attaching again."
+    elif "not attached" == reason or "already attached to" in reason:
+        action = "Refresh XDP Attachment to verify the current packet path."
+    elif "already attached on" in reason:
+        action = "Inspect the interface and choose one free of other XDP programs."
+    elif "forwarding disabled" in reason:
+        action = "Use Inline on a forwarding node, or review the Host forwarding and DNAT configuration."
+    elif "startup policy requires" in reason:
+        action = "Match the daemon's XDP policy or restart with the required attachment mode."
+    elif "unsupported" in reason or "not supported" in reason:
+        action = "Check interface support and try Auto or Generic XDP where the startup policy permits it."
+    elif "topology" in reason or "cgroup scope" in reason:
+        action = "Apply the target topology from Network → Daemon."
+    elif "host link or address scope unavailable" in reason:
+        action = "Bring up the Host interface and verify its address configuration before retrying."
+    elif "interface" in reason:
+        action = "Refresh the inventory and verify the selected Ethernet interfaces."
+    else:
+        action = "Check the current packet path and the daemon logs before retrying."
+    return f"{text.rstrip('.')}. {action}" if text else action
+
+
 def _build_status_dict(lapis: LapisSocket, sock_path: str) -> dict:
     st = lapis.ok("STATUS")
     if not st["ok"]:
@@ -392,6 +556,7 @@ def _build_status_dict(lapis: LapisSocket, sock_path: str) -> dict:
             "health": "unknown",
             "running": None,
             "attached": None,
+            "active_topology": None,
             "out_if": "",
             "in_if": "",
             "running_mode": "",
@@ -413,6 +578,13 @@ def _build_status_dict(lapis: LapisSocket, sock_path: str) -> dict:
         out_if = ""
     if in_if == "none":
         in_if = ""
+    topology = kv_st.get("topology", "inline")
+    if topology == "host":
+        in_if = ""
+    attached = kv_st.get("attached") == "yes"
+    active_topology = topology if attached or kv_st.get("health") == "degraded" else "standby"
+    if kv_st.get("running") != "yes":
+        active_topology = None
     pend_raw = kv_run.get("pending_confirm", kv_st.get("pending_confirm", "0"))
     pending = str(pend_raw).lower() in ("1", "true", "yes")
     try:
@@ -426,7 +598,9 @@ def _build_status_dict(lapis: LapisSocket, sock_path: str) -> dict:
         "ok": True,
         "available": True,
         "running": kv_st.get("running", "no") == "yes",
-        "attached": kv_st.get("attached", "no") == "yes",
+        "attached": attached,
+        "topology": topology,
+        "active_topology": active_topology,
         "out_if": out_if,
         "in_if": in_if,
         "running_mode": kv_run.get("mode", ""),

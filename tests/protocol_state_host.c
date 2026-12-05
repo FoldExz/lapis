@@ -8,7 +8,7 @@ struct dns_racer { struct pctx x; unsigned index; };
 static void *dns_race_worker(void *arg)
 {
  struct dns_racer *r=arg;cpu=r->index;
- const struct lapis_cfg *cfg = &((struct lapis_gen_bundle *)bpf_map_lookup_elem(&mock_inner[0], &(__u32){0}))->cfg;
+ const struct lapis_cfg *cfg = &((struct lapis_gen_bundle *)bpf_map_lookup_elem(&cfg_bundles, &(__u32){0}))->cfg;
  g_dns(&r->x);
  if (!pk_budget(&r->x, cfg)) pk_admit(&r->x, cfg);
  return NULL;
@@ -96,8 +96,8 @@ int main(int argc, char **argv)
  }
  event_loss_tests();result("all event reservation failures counted",1,baseline);
  if (!baseline) {
-  ml_safety_gate_tests();
-  result("ML Hard Safety Gate blocks benign 10G TCP/QUIC/DNS M_ATTACK and flapping", 1, 0);
+  v5_config_tests();
+  result("ABI 15 v5 config invariants and defaults verified", 1, 0);
  }
  if (baseline) printf("baseline: %u/%u defects reproduced; no fixes applied (helper emulation only)\n",reproduced,groups);
  else printf("protocol_state_host: %u groups, %u failed assertions (helper emulation only)\n",groups,failures);

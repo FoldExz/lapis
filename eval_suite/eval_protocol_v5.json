@@ -1,0 +1,228 @@
+{
+  "schema_version": "lapis-eval-protocol-v5.2",
+  "abi": 15,
+  "output_root": "eval_results_v5_2",
+  "protected_output_dirs": [
+    "eval_results_v2",
+    "eval_results_v4",
+    "eval_results_v5",
+    "eval_results_v5_1"
+  ],
+  "standards_and_gates": {
+    "rfc9411_sustain_min_s": 300.0,
+    "rfc9411_sampling_interval_max_s": 2.0,
+    "sampling_interval_s": 1.0,
+    "rfc9411_rx_gap_max_pct": 5.0,
+    "rfc9411_clean_failed_tx_max_pct": 0.001,
+    "rfc9411_clean_min_total_ops": 100000,
+    "rfc2544_sweep_trial_min_s": 60.0,
+    "init_verify_s": 5.0,
+    "v5_block_ttl_s": 30.0,
+    "v5_ver_host_ttl_s": 60.0,
+    "recovery_min_margin_s": 15.0,
+    "recovery_s": 60.0,
+    "warmup_min_s": 25.0,
+    "warmup_max_s": 90.0,
+    "v5_warmup_min_pop_obs": 128,
+    "require_ml_ready": true,
+    "require_zero_gen_miss_in_stage0": true,
+    "manage_monitoring_services": [
+      "grafana-server",
+      "prometheus",
+      "prometheus-node-exporter"
+    ]
+  },
+  "statistics": {
+    "alpha": 0.05,
+    "paired_test": "wilcoxon_signed_rank_two_sided",
+    "multiple_comparison_correction": "holm_bonferroni",
+    "effect_size": "cliffs_delta",
+    "ci_method": "bootstrap_percentile_95",
+    "bootstrap_resamples": 10000,
+    "min_n_wilcoxon_two_sided": 6,
+    "recommended_n_holm_multi_engine": 10,
+    "shuffle_engines_per_repeat": true
+  },
+  "stage0_preflight": {
+    "enabled": true,
+    "fail_fast": true,
+    "require_stage0_stamp_for_live": true,
+    "stamp_file": "stage0_passed.json",
+    "seed_base": 9001,
+    "smoke_repeats": 1,
+    "smoke_sustain_s": 60.0,
+    "smoke_recovery_s": 60.0,
+    "smoke_pps": 50000,
+    "smoke_engines": [
+      "none",
+      "lapis-v5-twotier"
+    ],
+    "commands": [
+      "make clean && make all && make PROFILE=production all",
+      "sudo -n build/loader --load-only --stats build/lapis.bpf.o",
+      "sudo -n build/kern_test build/lapis.test.bpf.o",
+      "make test-host protocol-host stress-host test-testbed webui-check",
+      "python3 ml_lapis/verify_v4_parity.py --kernel",
+      "python3 ml_lapis/v5_gate0_falsify.py"
+    ]
+  },
+  "pillar1_ml": {
+    "parity_script": "ml_lapis/verify_v4_parity.py",
+    "parity_args": ["--kernel"],
+    "gate0_script": "ml_lapis/v5_gate0_falsify.py",
+    "ablation_script": "ml_lapis/v5_ablation_sensitivity.py",
+    "microbench_min_iterations": 1000,
+    "loda_ablation": {
+      "in_kernel_projections": 24,
+      "in_kernel_bins": 8,
+      "reference_projections_grid": [16, 24, 50, 100],
+      "reference_bins_grid": [8, 10, 16],
+      "max_auc_gap_pct": 2.0
+    },
+    "sensitivity_grid": {
+      "v5_warmup_min": [64, 128, 256],
+      "v5_cusum_drift": [336, 420, 504],
+      "tcp_cohort_floor_tn": [8, 16, 32],
+      "v5_cand_max_probe_sources": [32, 64, 96, 128]
+    }
+  },
+  "pillar2_network_3vm": {
+    "topology": "3vm_inline_xdp",
+    "ip_mode": "disjoint",
+    "disjoint_ips": 4096,
+    "nfq_queues": 2,
+    "nfq_fail_open": false,
+    "rate_calibration": {
+      "calibrated_matched_pps": 50000,
+      "matched_load_ceiling_ratio": 0.75,
+      "breaking_point_pps_list": [50000, 100000, 150000, 200000, 0]
+    },
+    "campaigns": {
+      "N1_clean_baseline": {
+        "runner": "eval_suite/v5_live_ablation.py",
+        "out_subdir": "p2_n1_clean_baseline",
+        "scenarios": ["s3_benign_stress"],
+        "engines": ["none", "lapis-v5-macro", "lapis-v5-twotier", "xdpfw"],
+        "repeats": 10,
+        "seed_base": 9101,
+        "min_warmup_s": 25.0,
+        "max_warmup_s": 90.0,
+        "sustain_s": 300.0,
+        "s3_sustain_s": 300.0,
+        "recovery_s": 60.0,
+        "statistical_mode": "confirmatory_wilcoxon_holm"
+      },
+      "N2_matched_load_multi_attack": {
+        "runner": "eval_suite/multi_attack_bench.py",
+        "out_subdir": "p2_n2_matched_load_50k",
+        "pps": 50000,
+        "sustain_s": 300.0,
+        "warmup_s": 25.0,
+        "max_warmup_s": 90.0,
+        "recovery_s": 60.0,
+        "repeats": 10,
+        "seed_base": 9201,
+        "morph_min_s": 5.0,
+        "morph_max_s": 10.0,
+        "ip_rot_min_s": 0.3,
+        "ip_rot_max_s": 1.8,
+        "primary_engines": [
+          "none",
+          "lapis-v5-macro",
+          "lapis-v5-twotier",
+          "xdpfw",
+          "nftables",
+          "suricata"
+        ],
+        "extended_engines": [
+          "xdp-filter",
+          "ebpf-firewall",
+          "snort3"
+        ],
+        "use_extended_engines": true,
+        "statistical_mode": "confirmatory_wilcoxon_holm"
+      },
+      "N3_breaking_point_sweep": {
+        "runner": "eval_suite/breaking_point.py",
+        "out_subdir": "p2_n3_breaking_point",
+        "profile": "mix",
+        "pps_list": [50000, 100000, 150000, 200000, 0],
+        "sustain_s": 60.0,
+        "recovery_s": 60.0,
+        "msr_confirm_sustain_s": 300.0,
+        "msr_confirm_repeats": 3,
+        "msr_confirm_seed_base": 9351,
+        "msr_confirm_default_pps": 50000,
+        "msr_confirm_engines": [
+          "none",
+          "lapis-v5-macro",
+          "lapis-v5-twotier",
+          "xdpfw",
+          "nftables",
+          "suricata"
+        ],
+        "warmup_s": 25.0,
+        "max_warmup_s": 90.0,
+        "repeats": 6,
+        "seed_base": 9301,
+        "engines": [
+          "none",
+          "lapis-v5-macro",
+          "lapis-v5-twotier",
+          "xdpfw",
+          "nftables",
+          "suricata",
+          "snort3",
+          "xdp-filter",
+          "ebpf-firewall"
+        ],
+        "statistical_mode": "sweep_with_msr_confirmation"
+      },
+      "N4_tier2b_live_ablation": {
+        "runner": "eval_suite/v5_live_ablation.py",
+        "out_subdir": "p2_n4_tier2b_ablation",
+        "scenarios": ["s1_lowrate_pulsing", "s2_shared24_mixed"],
+        "engines": ["lapis-v5-macro", "lapis-v5-twotier", "xdpfw"],
+        "repeats": 10,
+        "seed_base": 9401,
+        "min_warmup_s": 25.0,
+        "max_warmup_s": 90.0,
+        "sustain_s": 300.0,
+        "s3_sustain_s": 300.0,
+        "recovery_s": 60.0,
+        "s1_bot_pps": 28,
+        "s2_bot_pps": 180,
+        "statistical_mode": "confirmatory_wilcoxon_holm"
+      }
+    }
+  },
+  "pillar3_host_2vm": {
+    "topology": "2vm_host_xdp_tcx_sockops",
+    "status": "ready",
+    "runner": "eval_suite/compare_host_2vm.py",
+    "security_scenarios_runner": "eval_suite/host_2vm_security_scenarios.py",
+    "out_subdir": "p3_host_2vm_abi15",
+    "baseline_s": 25.0,
+    "pairing": "interleaved",
+    "campaigns": {
+      "H1_host_clean_and_egress": {
+        "pps": 0,
+        "sustain_s": 300.0,
+        "recovery_s": 60.0,
+        "repeats": 6,
+        "seed_base": 9501,
+        "engines": ["none", "lapis-v5-twotier", "nftables"]
+      },
+      "H2_H3_host_under_attack_and_mgmt": {
+        "pps": 50000,
+        "sustain_s": 300.0,
+        "recovery_s": 60.0,
+        "repeats": 10,
+        "seed_base": 9601,
+        "engines": ["none", "lapis-v5-macro", "lapis-v5-twotier", "nftables"],
+        "verify_rfc6192_mgmt_plane": true,
+        "verify_nist_800_94_host_accounting": true
+      }
+    }
+  }
+}

@@ -6,7 +6,7 @@
 
 /* The daemon is the sole writer. Collect keys before deleting to keep the
  * hash iterator on an existing key (GET_NEXT_KEY restarts on a missing key). */
-void reap_port_blocks(int fd, __u64 now)
+void reap_ingress_blocks(int fd, __u64 now)
 {
 	struct prefix_block_key expired[LAPIS_PORT_BLOCK_MAX];
 	struct prefix_block_key key = {}, next = {};
@@ -108,10 +108,10 @@ static const char *block_protocol_name(__u8 proto)
 	}
 }
 
-void change_port_block(char *args, int add, int legacy)
+void change_ingress_block(char *args, int add)
 {
-	if (port_blocks_fd < 0 || (!legacy && !ingress_blocks_supported)) {
-		ctl_reply("ERR update the daemon and XDP object to use ingress blocks\n"); return;
+	if (ingress_blocks_fd < 0) {
+		ctl_reply("ERR ingress block map unavailable\n"); return;
 	}
 	char *cursor;
 	const char *src = strtok_r(args, " \t", &cursor);
@@ -122,7 +122,6 @@ void change_port_block(char *args, int add, int legacy)
 	struct prefix_block_key rule = {};
 	struct port_block_key key = {};
 	if (!src || !proto || !dst || !port || (add && !ttl) || strtok_r(NULL, " \t", &cursor) ||
-	    (legacy && (strchr(src, '/') || strchr(dst, '/'))) ||
 	    (strcmp(src, "any") && parse_block_network(src, &key.src, &rule.src_mask)) ||
 	    (!key.src && rule.src_mask == ~0U) ||
 	    parse_block_network(dst, &key.dst, &rule.dst_mask) || !rule.dst_mask) {
@@ -131,41 +130,41 @@ void change_port_block(char *args, int add, int legacy)
 	}
 	if (!strcmp(proto, "tcp")) key.proto = 6;
 	else if (!strcmp(proto, "udp")) key.proto = 17;
-	else if (!legacy && !strcmp(proto, "tcp-udp")) key.proto = BLOCK_TCP_UDP;
-	else if (!legacy && !strcmp(proto, "icmp-echo")) key.proto = BLOCK_ICMP_ECHO;
+	else if (!strcmp(proto, "tcp-udp")) key.proto = BLOCK_TCP_UDP;
+	else if (!strcmp(proto, "icmp-echo")) key.proto = BLOCK_ICMP_ECHO;
 	else { ctl_reply("ERR unsupported block protocol\n"); return; }
 
-	int any_port = !legacy && !strcmp(port, "any");
+	int any_port = !strcmp(port, "any");
 	key.dport = parse_positive_decimal(port, 65535);
 	unsigned seconds = add ? parse_positive_decimal(ttl, 86400) : 0;
 	if ((!any_port && !key.dport) || (key.proto == BLOCK_ICMP_ECHO && !any_port) ||
 	    (add && !seconds)) {
-		ctl_reply("ERR expected a supported port selector and duration 1–86400 seconds when adding\n");
+		ctl_reply("ERR expected a supported port selector and duration 1-86400 seconds when adding\n");
 		return;
 	}
 	int scoped = (rule.src_mask && rule.src_mask != ~0U) || rule.dst_mask != ~0U;
 	rule.tuple = key;
-	int fd = scoped ? prefix_blocks_fd : port_blocks_fd;
-	if (fd < 0) { ctl_reply("ERR update the daemon and XDP object to use subnet blocks\n"); return; }
+	int fd = scoped ? prefix_blocks_fd : ingress_blocks_fd;
+	if (fd < 0) { ctl_reply("ERR subnet block map unavailable\n"); return; }
 	if (!add) {
 		if (bpf_map_delete_elem(fd, &rule) && errno != ENOENT) {
-			ctl_reply("ERR port block removal failed\n"); return;
+			ctl_reply("ERR ingress block removal failed\n"); return;
 		}
 		if (scoped) refresh_prefix_block_gate(mono_ns());
 		refresh_block_gate();
-		audit(legacy ? "unblock-port" : "unblock-ipv4", "accepted");
-		ctl_reply("OK port block removed\n");
+		audit("unblock-ipv4", "accepted");
+		ctl_reply("OK ingress block removed\n");
 		return;
 	}
-	if (!running_cfg || (legacy && running_cfg->protected_ip != key.dst)) {
-		ctl_reply("ERR destination must be the current protected IPv4 address\n"); return;
+	if (!running_cfg) {
+		ctl_reply("ERR running configuration unavailable\n"); return;
 	}
 	unsigned dst_net = ntohl(key.dst) >> 24;
 	unsigned dst_end = ntohl(key.dst | ~rule.dst_mask) >> 24;
 	const struct lapis_cfg *fallback_cfg = confirm_pending ? rollback_cfg : NULL;
-	if (!legacy && (!dst_net || (dst_net <= 127 && dst_end >= 127) || dst_end >= 224 ||
-	                (rule.dst_mask == ~0U && (key.dst == running_cfg->gateway_ip ||
-	                 (fallback_cfg && key.dst == fallback_cfg->gateway_ip))))) {
+	if (!dst_net || (dst_net <= 127 && dst_end >= 127) || dst_end >= 224 ||
+	    (rule.dst_mask == ~0U && (key.dst == running_cfg->gateway_ip ||
+	     (fallback_cfg && key.dst == fallback_cfg->gateway_ip)))) {
 		ctl_reply("ERR choose a unicast IPv4 destination other than the configured gateway\n"); return;
 	}
 	if (rule.src_mask == ~0U && ((rule.dst_mask == ~0U && key.src == key.dst) ||
@@ -179,12 +178,12 @@ void change_port_block(char *args, int add, int legacy)
 	}
 	int rc = bpf_map_update_elem(fd, &rule, &expires, BPF_ANY);
 	if (rc && (errno == E2BIG || errno == ENOSPC)) {
-		reap_port_blocks(fd, now);
+		reap_ingress_blocks(fd, now);
 		rc = bpf_map_update_elem(fd, &rule, &expires, BPF_ANY);
 	}
-	if (rc) { ctl_reply("ERR could not add port block (map full or unavailable)\n"); return; }
-	audit(legacy ? "block-port" : "block-ipv4", "accepted");
-	ctl_reply("OK port block added\n");
+	if (rc) { ctl_reply("ERR could not add ingress block (map full or unavailable)\n"); return; }
+	audit("block-ipv4", "accepted");
+	ctl_reply("OK ingress block added\n");
 }
 
 static void format_block_network(char *buf, size_t size, __u32 ip, __u32 mask)
@@ -364,8 +363,8 @@ int lapis_append_acl_row(const struct acl_rule *rule, char *out, size_t size,
 	                     src, block_protocol_name(rule->proto), dst, ports, kind, ttl);
 }
 
-void format_port_blocks(int fd, char *out, size_t size, size_t *used,
-                        int *truncated, __u64 now, __u64 deadline)
+void format_ingress_blocks(int fd, char *out, size_t size, size_t *used,
+                           int *truncated, __u64 now, __u64 deadline)
 {
 	struct prefix_block_key rule = {}, next = {};
 	int have = 0;
@@ -383,10 +382,9 @@ void format_port_blocks(int fd, char *out, size_t size, size_t *used,
 		format_block_network(dst_text, sizeof(dst_text), key.dst,
 		                     fd == prefix_blocks_fd ? rule.dst_mask : ~0U);
 		if (lapis_appendf(out, size, used, truncated,
-		                  "ip=%s class=%s dst=%s dport=%u ttl_rem_s=%llu%s\n",
+		                  "ip=%s class=%s dst=%s dport=%u ttl_rem_s=%llu kind=ingress\n",
 		                  src_text, block_protocol_name(key.proto), dst_text, key.dport,
-		                  (unsigned long long)((expires - now + L_NS - 1) / L_NS),
-		                  ingress_blocks_supported ? " kind=ingress" : ""))
+		                  (unsigned long long)((expires - now + L_NS - 1) / L_NS)))
 			return;
 	}
 }

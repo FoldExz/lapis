@@ -1,7 +1,11 @@
 # Captures, logs, backups, and runtime artifacts
 runs-*/
 eval_results/
-eval_results_v2/
+eval_results_v*/
+runs/
+runs-*/
+repomix-output.md
+frontend/node_modules/
 campaign-*.log
 campaign.pid
 validation/
@@ -13,6 +17,7 @@ tmp/
 *.bak
 *.tar.gz
 *.zip
+!/legacy/zip/*.zip
 
 # Build artifacts
 build/
@@ -37,3 +42,7 @@ ml_proposal/data/*.csv
 
 # Local WebUI administrator credential record
 .webui-admin.json
+
+# Local WebUI journal and SQLite sidecars
+operations.sqlite3
+operations.sqlite3-*

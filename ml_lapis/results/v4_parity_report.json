@@ -1,24 +1,24 @@
 {
   "track_a": {
-    "total_steps": 384192,
+    "total_steps": 384222,
     "suites": {
-      "edge": 342,
+      "edge": 372,
       "stress": 4500,
       "pcap": 8310,
       "holdout": 371040
     },
     "python_vs_host_c_mismatches": 0,
     "kernel_bpf": {
-      "v4_parity_steps": 384192,
+      "v4_parity_steps": 384222,
       "mismatches": 0,
-      "bpf_ns_per_step": 666,
+      "bpf_ns_per_step": 688,
       "per_engine_ns": {
-        "r_plus": 506,
-        "dt": 515,
-        "rf": 601,
-        "mlp": 690,
-        "hst": 703,
-        "loda": 982
+        "r_plus": 534,
+        "dt": 526,
+        "rf": 610,
+        "mlp": 735,
+        "hst": 715,
+        "loda": 1007
       }
     },
     "holdout_metrics": {
@@ -93,13 +93,13 @@
   "track_b_vs_legacy_gate0_float": {
     "steps": 127950,
     "mode_mismatches": 54,
-    "r_score_diffs": 28,
-    "r_score_max_diff": 1,
+    "r_score_diffs": 802,
+    "r_score_max_diff": 168,
     "a_score_diffs": 3676,
     "a_score_max_diff": 1,
-    "fused_diffs": 1795,
+    "fused_diffs": 2568,
     "fused_max_diff": 361,
-    "cusum_diffs": 1148,
+    "cusum_diffs": 1181,
     "cusum_max_diff": 1472
   }
 }

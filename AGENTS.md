@@ -1,7 +1,7 @@
 # AGENTS.md — LAPIS Repository Guide for Codex
 
 ## Project Overview
-LAPIS is a Linux eBPF/XDP + TC/TCX + user-space control-plane DDoS & network admission system (`ABI 10`).
+LAPIS is a Linux eBPF/XDP + TC/TCX + user-space control-plane DDoS & network admission system (`ABI 15`).
 
 - **Dataplane (`bpf/`, `include/`):** XDP ingress (`lapis_in`), TC/TCX egress observer (`lapis_egress`, `lapis_egress_tc`), cgroup `sock_ops` (`lapis_sockops`), and periodic `bpf_timer` state machine (`bpf/timer.h`).
 - **Control Plane (`user/`, `ui/`):** `lapis_run` daemon (`cfg_store.c`, `ctl_server.c`, `netif_xdp.c`, `telemetry.c`, `async_log.c`, `local_scope.c`, `confirm_probe.c`), `lapisctl`, and stdlib WebUI (`ui/lapis_webui.py`).
@@ -10,7 +10,7 @@ LAPIS is a Linux eBPF/XDP + TC/TCX + user-space control-plane DDoS & network adm
 - **Audit Reference:** See `docs/AUDIT-SYNTHESIS.md` for the consolidated 6-role technical audit and P0–P2 remediation priorities.
 
 ## Hard Invariants (Do Not Break)
-- **ABI 10 Contract:** Keep BPF map names (`bpf/maps.h`), pinned paths `/sys/fs/bpf/lapis/abi10*`, `include/lapis.h` struct layouts/`LAPIS_SCHEMA_HASH`, and `lapisctl` protocol commands intact unless explicitly updating ABI.
+- **ABI 15 contract.** Keep BPF map names (`bpf/maps.h`), the default pin path `/sys/fs/bpf/lapis/abi15`, `include/lapis.h` struct layouts/`LAPIS_SCHEMA_HASH`, and `lapisctl` protocol commands intact unless explicitly updating ABI.
 - **eBPF Verifier:** Keep dataplane integer/Q14 fixed-point only (no float), explicit packet bounds checks, bounded loops, and stack < 512 bytes.
 - **Pre-Action Invariance:** Never feed post-action drop metrics (`F_DROP`) into ML model inputs.
 

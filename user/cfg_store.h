@@ -30,20 +30,16 @@ void compute_next_tree_id(const struct rev_meta *entries, int n,
                           char *out, size_t out_sz);
 int cfg_matches_saved_rev(__u64 rev, const struct lapis_cfg *cfg,
                           const struct ctl_svc *svcs);
+int candidate_policy_dirty(void);
 void format_history_json(char *out, size_t size);
 void list_history(char *out, size_t size);
 int validate_config(const struct lapis_cfg *c, char *why, size_t n);
-int check_model_revision(__u64 gen);
-int import_ml_bank_file(const char *path, char *why, size_t n);
-void discard_staged_ml_bank(void);
-int has_staged_ml_bank(void);
-void save_staged_ml_snapshot(int *has_out, struct lapis_ml_bank *bank_out);
-void restore_staged_ml_snapshot(int has_in, const struct lapis_ml_bank *bank_in);
 int generation_status(struct lapis_tx_ctrl *tx);
 int generation_command(enum lapis_admin_cmd cmd, const struct lapis_admin_tx *req);
 int stage_generation(const struct lapis_cfg *cfg, const struct ctl_svc *services,
-                     struct rev_meta *meta, __u64 model_gen, struct lapis_admin_tx *req);
-int begin_commit_generation(const struct rev_meta *meta);
+                     struct rev_meta *meta, struct lapis_admin_tx *req);
+int begin_commit_generation(const struct lapis_cfg *cfg, const struct rev_meta *meta,
+                            enum trial_history history);
 /* 0 joined, 1 still writing, -1 failed. Publication is a separate main-loop step. */
 int poll_commit_generation(void);
 int publish_commit_generation(struct rev_meta *meta, struct lapis_admin_tx *req);
@@ -51,7 +47,7 @@ int stop_commit_writer(unsigned timeout_ms);
 int persist_generation(int snapshot);
 void enable_async_confirmation(void);
 /* Main-loop API: 0 complete, 1 pending, -1 failed/retry. Worker does file I/O only. */
-int persist_confirmed_generation(int snapshot);
+int persist_confirmed_generation(enum trial_history history);
 int confirmation_writer_pending(void);
 const char *confirmation_writer_state(void);
 unsigned long long confirmation_writer_age_ms(void);
@@ -63,7 +59,6 @@ int arm_attachment(const struct lapis_cfg *cfg, struct lapis_admin_tx *req);
 int confirm_attachment(const struct lapis_admin_tx *req);
 int activate_recovered_host_bundle(unsigned ifindex);
 int activate_recovered_bundle(unsigned outside, unsigned inside);
-void release_retained_bundles(int shutdown);
 
 struct ctl_svc *find_service(struct ctl_svc *services, const struct svc_key *key);
 int has_service(const struct ctl_svc *services, const struct svc_key *key);

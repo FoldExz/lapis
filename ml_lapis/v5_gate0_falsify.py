@@ -539,7 +539,7 @@ class BaselineLapisRPlusMacro:
         # Handshake failures only if opener > reply across class
         tot_op = sum(o.opener_pkts for o in source_obs if o.valid)
         tot_rep = sum(o.reply_pkts for o in source_obs if o.valid)
-        hs_fail = v5_q_div(tot_op - tot_rep, tot_op) if (tot_op >= 4 and off_unv >= 4 and tot_op > tot_rep) else 0
+        hs_fail = v5_q_div(tot_op - tot_rep, tot_op) if (tot_op >= 16 and off_unv >= 16 and tot_op > tot_rep) else 0
 
         szh = [0] * 8
         for o in source_obs:

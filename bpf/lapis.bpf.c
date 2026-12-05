@@ -1,4 +1,4 @@
-// LAPIS data plane. One object; the same program is attached to both interfaces.
+// LAPIS v5 (ABI 15) data plane. One object; the same program is attached to both interfaces.
 #include "timer.h"
 #include <linux/errno.h>
 #include <linux/pkt_cls.h>
@@ -7,14 +7,13 @@
 #define TCX_NEXT (-1)
 #endif
 
-/* Independent per-action counter, the pattern of xdp-tools' xdp_stats_record_action(): a PERCPU_ARRAY slot per XDP action,
- * incremented where the program returns. It does not depend on any guard, traffic class or window accounting, so
- * rx = pass + drop + tx + aborted by construction. XDP runs in softirq, so a plain per-CPU increment is safe.
- * Do not confuse it with pb->drops (window E, "would-drop": counted in observe too) or with why_cnt (reasons). */
-static __always_inline int cnt_verdict(int act)
+static __always_inline int cnt_verdict(int act, enum lapis_verdict_side side)
 {
 	__u32 k = (__u32)act & 7;
 	__u64 *v = bpf_map_lookup_elem(&verdict_cnt, &k);
+	if (v) (*v)++;
+	k += (__u32)side * LAPIS_VERDICT_STRIDE;
+	v = bpf_map_lookup_elem(&verdict_side, &k);
 	if (v) (*v)++;
 	return act;
 }
@@ -23,19 +22,21 @@ SEC("xdp.frags") int lapis_in(struct xdp_md *ctx)
 {
 	struct bundle_view view = {};
 	const struct lapis_gen_bundle *b = bundle_select(L_BOOT(), &view);
-	/* An unavailable policy is not an intentional passive configuration.
-	 * Do not bypass guards on a missing or mismatched generation snapshot. */
 	int action = XDP_DROP;
-	if (b)
+	enum lapis_verdict_side side = VERDICT_UNKNOWN;
+	if (b) {
+		__u32 ingress = L_INGRESS(ctx);
+		if (ingress && ingress == b->cfg.outside_if) side = VERDICT_OUTSIDE;
+		else if (ingress && b->cfg.topology == TOPOLOGY_INLINE && ingress == b->cfg.inside_if)
+			side = VERDICT_INSIDE;
 		action = b->cfg.flags & F_PASSIVE ? pass_unmetered(0, 0) : lapis_process(ctx, b, &view);
-	return cnt_verdict(action);
+	}
+	return cnt_verdict(action, side);
 }
 
 static __noinline int parse_egress(struct __sk_buff *skb, struct pkt *p)
 {
 #ifdef __BPF__
-	/* VLAN metadata describes an already stripped tag. Only in-band tags
-	 * contribute to the header offsets used to pull a non-linear skb. */
 	__u32 offset = 14;
 	if (lapis_skb_prefix(skb, offset)) return -1;
 	const unsigned char *data = (void *)(long)L_READ_ONCE(skb->data);
@@ -111,9 +112,6 @@ SEC("tcx/egress") int lapis_egress(struct __sk_buff *skb)
 	return TCX_NEXT;
 }
 
-/* Legacy clsact fallback (BPF_PROG_TYPE_SCHED_CLS direct-action): returns TC_ACT_PIPE (3)
- * so lower-priority filters in the egress clsact chain continue executing.
- * TCX uses TCX_NEXT (-1) to continue its link chain. */
 SEC("tc") int lapis_egress_tc(struct __sk_buff *skb)
 {
 	observe_egress(skb);
@@ -128,7 +126,6 @@ static __always_inline int sockops_local_v4(const struct lapis_observer_scope *s
 	return ip == scope->local_ip;
 }
 
-/* Accept both AF_INET and dual-stack IPv4-mapped AF_INET6 (RFC 4291 s.2.5.5.2). */
 static __always_inline int sockops_ipv4_addrs(const struct bpf_sock_ops *ops,
                                               __u32 *local_ip, __u32 *remote_ip)
 {
@@ -169,7 +166,6 @@ SEC("sockops") int lapis_sockops(struct bpf_sock_ops *ops)
 		return 1;
 
 	if (op == BPF_SOCK_OPS_PASSIVE_ESTABLISHED_CB) {
-		/* Linux 6.8 may run this before the final ACK for a Fast Open child. */
 		bpf_sock_ops_cb_flags_set(ops, ops->bpf_sock_ops_cb_flags | BPF_SOCK_OPS_STATE_CB_FLAG);
 		return 1;
 	}
@@ -202,7 +198,6 @@ static __always_inline int timer_failure(unsigned char *data, const unsigned cha
 	return XDP_ABORTED;
 }
 
-/* Control entry point run through BPF_PROG_TEST_RUN. */
 SEC("xdp") int lapis_admin(struct xdp_md *ctx)
 {
 	unsigned char *d = (void *)(long)ctx->data, *e = (void *)(long)ctx->data_end;
@@ -229,14 +224,11 @@ SEC("xdp") int lapis_admin(struct xdp_md *ctx)
 		if (tc->running) return XDP_PASS;
 		ts->phase = PH_ROTATE; ts->we_old = now; ts->cb_max_ns = 0;
 		ts->valid = 0;
-		/* Initialize only an unused instance. A restart must not retimestamp an
-		 * existing bank. The first long window will fail the timing check. */
 		L_RMW_ADD(ep->seq, 1);
 		if (!ep->ws_ns) L_WRITE_ONCE(ep->ws_ns, now);
 		if (!ep->epoch) L_WRITE_ONCE(ep->epoch, 1);
 		L_RMW_ADD(ep->seq, 1);
 		long rc = bpf_timer_init(&tc->t, &timer_ctl, 1 /* CLOCK_MONOTONIC */);
-		/* Cancel stops the timer but leaves its initialization in the map. */
 		if (rc && rc != -EBUSY) return timer_failure(d, e, TIMER_INIT, rc);
 		rc = bpf_timer_set_callback(&tc->t, tick_rotate_cb);
 		if (rc) return timer_failure(d, e, TIMER_CALLBACK, rc);
@@ -254,26 +246,6 @@ SEC("xdp") int lapis_admin(struct xdp_md *ctx)
 }
 
 #ifdef LAPIS_TEST
-#if LAPIS_ABI == 12
-#include "lapis_v3.h"
-
-SEC("xdp") int t_v3_score(struct xdp_md *ctx)
-{
-	(void)ctx;
-	__u32 zero = 0;
-	struct v3_score_fixture *io = bpf_map_lookup_elem(&test_v3_io, &zero);
-	struct bundle_view view = {};
-	const struct lapis_gen_bundle *bundle = bundle_select(L_BOOT(), &view);
-	if (!io || !bundle || !bundle->ml.v3_ready || !io->obs.valid) return XDP_ABORTED;
-	__u32 cls = io->obs.cls;
-	if (cls >= C_N) return XDP_ABORTED;
-	v3_feat_calc(&io->obs, &io->baseline, io->features, &io->aux);
-	io->margin = v3_gbdt_predict(&bundle->ml.v3_gbdt[cls], io->features);
-	return XDP_PASS;
-}
-#endif
-
-/* Parser parity: the exact same lapis_parse_frame() is compiled for the host and compared. */
 SEC("xdp") int t_parse(struct xdp_md *ctx)
 {
 	__u32 z = 0;
@@ -283,7 +255,6 @@ SEC("xdp") int t_parse(struct xdp_md *ctx)
 	return XDP_PASS;
 }
 
-/* Drive one timer phase synchronously with the test clock. data[14] = phase. io->code = delay requested. */
 SEC("xdp") int t_phase(struct xdp_md *ctx)
 {
 	const unsigned char *d = (void *)(long)ctx->data, *e = (void *)(long)ctx->data_end;
@@ -295,38 +266,6 @@ SEC("xdp") int t_phase(struct xdp_md *ctx)
 	struct tstate *ts = ts_get();
 	if (!io || !b || !ts) return XDP_ABORTED;
 	io->code = (__s32)run_phase(ts, b, &view, d[14], L_NOW());
-	return XDP_PASS;
-}
-
-SEC("xdp") int t_model(struct xdp_md *ctx)
-{
-	(void)ctx;
-	__u32 zero = 0;
-	struct test_io *io = bpf_map_lookup_elem(&test_io, &zero);
-	struct bundle_view view = {};
-	const struct lapis_gen_bundle *b = bundle_select(L_BOOT(), &view);
-	if (!io || !b) return XDP_ABORTED;
-	int score = lapis_ml_predict(&b->ml, io->ml_class, io->ml_selector, &io->ml_input);
-	io->code = score < 0 ? score : score > 500;
-	io->verdict = score;
-	return XDP_PASS;
-}
-
-SEC("xdp") int t_e13_encode(struct xdp_md *ctx)
-{
-	__u32 zero = 0;
-	struct test_io *io = bpf_map_lookup_elem(&test_io, &zero);
-	struct lapis_e13_observation obs;
-	if (!io) return XDP_ABORTED;
-#ifdef __BPF__
-	if (bpf_xdp_load_bytes(ctx, 0, &obs, sizeof(obs))) return XDP_ABORTED;
-#else
-	const unsigned char *data = (void *)(long)ctx->data;
-	const unsigned char *end = (void *)(long)ctx->data_end;
-	if (data + sizeof(obs) > end) return XDP_ABORTED;
-	__builtin_memcpy(&obs, data, sizeof(obs));
-#endif
-	io->code = lapis_e13_encode(&io->ml_input, &obs);
 	return XDP_PASS;
 }
 
@@ -343,5 +282,37 @@ SEC("xdp") int t_v4_step(struct xdp_md *ctx)
 	io->mode_out = v4_mode_step(&io->state, &io->obs, io->engine);
 	return XDP_PASS;
 }
+
+SEC("xdp") int t_v5_step(struct xdp_md *ctx)
+{
+	(void)ctx;
+	__u32 zero = 0;
+	struct v5_test_io *io = bpf_map_lookup_elem(&test_v5_io, &zero);
+	if (!io) return XDP_ABORTED;
+	if (io->reset_pop) {
+		v5_reset_pop(&io->pop);
+		io->reset_pop = 0;
+	}
+	if (io->reset_src) {
+		v5_reset_src(&io->src);
+		io->reset_src = 0;
+	}
+	io->action_out = v5_persrc_step(&io->pop, &io->src, &io->obs,
+	                                io->allow_pop_update, &io->diag);
+	return XDP_PASS;
+}
+
+SEC("xdp") int t_v5_micro_tick(struct xdp_md *ctx)
+{
+	(void)ctx;
+	struct bundle_view view = {};
+	const struct lapis_gen_bundle *b = bundle_select(L_BOOT(), &view);
+	struct tstate *ts = ts_get();
+	if (!b || !ts) return XDP_ABORTED;
+	ts->policy_slot = view.slot;
+	ph_micro(ts, b, L_NOW());
+	return XDP_PASS;
+}
 #endif
+
 char LICENSE[] SEC("license") = "GPL";

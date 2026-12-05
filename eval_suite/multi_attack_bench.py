@@ -46,11 +46,13 @@ V4_ENGINE_CLI_MAP = {
     "lapis-v4a-loda": "loda",
 }
 V4_ENGINES = tuple(V4_ENGINE_CLI_MAP.keys())
+V5_ENGINE_CLI_MAP = bp.V5_ENGINE_CLI_MAP
+V5_ENGINES = tuple(V5_ENGINE_CLI_MAP.keys())
 GENERIC_ENGINES = (
     "lapis-generic-r", "lapis-generic-dt", "lapis-generic-rf", "lapis-generic-mlp",
     "lapis-generic-prop-dt", "lapis-generic-prop-rf", "lapis-generic-prop-mlp",
 )
-ALL_ENGINES = ("observe", *V4_ENGINES, *GENERIC_ENGINES, *DEFAULT_ENGINES)
+ALL_ENGINES = ("observe", *V5_ENGINES, *V4_ENGINES, *GENERIC_ENGINES, *DEFAULT_ENGINES)
 CLS_NAMES = ("arp", "icmp", "tcp", "udp", "dns")
 
 # Two-sided Student-t 95% critical values by degrees of freedom (df = n - 1).
@@ -62,9 +64,28 @@ _T_CRIT_95 = {
 
 def _build_lapis_cmd(engine, outside_if, inside_if, lapis_obj, lapis_run, log_path, ctl_sock, seconds,
                      *, cfg_path=None, audit_path=None):
-    """Build the `lapis_run` command line for v2/v3 or v4 engines (ABI 10 intact)."""
+    """Build the `lapis_run` command line for LAPIS v5 (ABI 15) or legacy v2/v3/v4 engines."""
     is_obs = (engine == "observe" or engine == "lapis-observe")
     is_generic = "generic-" in engine
+    v5_spec = V5_ENGINE_CLI_MAP.get(engine)
+    if v5_spec is not None:
+        v5_mode, macro_eng = v5_spec
+        cmd = [
+            "/usr/bin/timeout", "-s", "INT", str(int(seconds + 15)),
+            "sudo", "-n", lapis_run, lapis_obj, outside_if, inside_if, str(log_path),
+            "--v5-mode", v5_mode, "--macro-engine", macro_eng,
+            "--seconds", str(int(seconds + 8)),
+            "--control-socket", str(ctl_sock),
+        ]
+        if cfg_path is not None:
+            cmd += ["--config", str(cfg_path)]
+        if audit_path is not None:
+            cmd += ["--audit", str(audit_path)]
+        if not is_obs:
+            cmd.append("--enforce")
+        if is_generic:
+            cmd.append("--generic")
+        return cmd
     v4_cli = V4_ENGINE_CLI_MAP.get(engine)
     if v4_cli is not None:
         model = "r"
@@ -92,9 +113,11 @@ def _build_lapis_cmd(engine, outside_if, inside_if, lapis_obj, lapis_run, log_pa
 def _configure_lapis_disjoint_allow(runner, lapis_run, ctl_sock):
     """Allow RFC 6890/2544 198.18.0.0/16 through LAPIS bogon_src via async COMMIT+CONFIRM (ABI 10 intact)."""
     lapisctl = str(Path(lapis_run).resolve().parent / "lapisctl")
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline and not Path(ctl_sock).exists():
-        time.sleep(0.1)
+    is_dry = isinstance(runner, lc.DryRunner)
+    if not is_dry:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not Path(ctl_sock).exists():
+            runner.sleep(0.1)
     res_set = runner.run(
         ["sudo", "-n", lapisctl, "--socket", str(ctl_sock), "SET", "allow", "0", "198.18.0.0", "255.255.0.0"],
         timeout=10,
@@ -104,6 +127,10 @@ def _configure_lapis_disjoint_allow(runner, lapis_run, ctl_sock):
     res_com = runner.run(["sudo", "-n", lapisctl, "--socket", str(ctl_sock), "COMMIT"], timeout=10)
     if res_com.returncode != 0:
         raise RuntimeError(f"lapisctl COMMIT failed: {(res_com.stdout or '').strip()} {(res_com.stderr or '').strip()}")
+    if is_dry:
+        runner.run(["sudo", "-n", lapisctl, "--socket", str(ctl_sock), "CONFIRM"], timeout=10)
+        runner.run(["sudo", "-n", lapisctl, "--socket", str(ctl_sock), "GET", "running-config"], timeout=10)
+        return
     # COMMIT may run asynchronously ("OK preparing-commit"): poll CONFIRM until the trial activates and confirms.
     cfm_deadline = time.monotonic() + 10.0
     confirmed = False
@@ -114,7 +141,7 @@ def _configure_lapis_disjoint_allow(runner, lapis_run, ctl_sock):
         if res_cfm.returncode == 0:
             confirmed = True
             break
-        time.sleep(0.15)
+        runner.sleep(0.15)
     if not confirmed:
         raise RuntimeError(f"lapisctl CONFIRM never succeeded after COMMIT ({res_com.stdout.strip()}): {last_cfm}")
     res_rc = runner.run(["sudo", "-n", lapisctl, "--socket", str(ctl_sock), "GET", "running-config"], timeout=10)
@@ -125,12 +152,16 @@ def _configure_lapis_disjoint_allow(runner, lapis_run, ctl_sock):
 
 _sample_v4_state = bp._sample_v4_state
 _summarize_v4_diag = bp._summarize_v4_diag
+_sample_v5_status = bp._sample_v5_status
+_sample_v5_sources = bp._sample_v5_sources
+_summarize_v5_status = bp._summarize_v5_status
 _summarize_node3_delta = bp._summarize_node3_delta
 
 
 @contextmanager
 def _activate_engine(engine, run_dir, outside_if, inside_if, runner, lapis_obj, lapis_run, seconds,
-                     *, ip_mode="shared24", xdp_filter_mode="oracle", nfq_queues=2, nfq_fail_open=False):
+                     *, ip_mode="shared24", xdp_filter_mode="oracle", nfq_queues=2, nfq_fail_open=False,
+                     ctl_info=None):
     """Start the selected defense engine (or observe/none) cleanly and tear it down on exit."""
     if engine == "none":
         yield None, None
@@ -141,8 +172,11 @@ def _activate_engine(engine, run_dir, outside_if, inside_if, runner, lapis_obj, 
         import tempfile
         ctl_dir = Path(tempfile.mkdtemp(prefix="lapis-ctl-"))
         ctl_sock = ctl_dir / "ctl.sock"
-        cfg_path = (ctl_dir / "lapis.conf") if ip_mode == "disjoint" else None
-        audit_path = (ctl_dir / "audit.log") if ip_mode == "disjoint" else None
+        if ctl_info is not None:
+            ctl_info["ctl_sock"] = ctl_sock
+        use_tmp_cfg = (ip_mode == "disjoint") or (engine in V5_ENGINE_CLI_MAP)
+        cfg_path = (ctl_dir / "lapis.conf") if use_tmp_cfg else None
+        audit_path = (ctl_dir / "audit.log") if use_tmp_cfg else None
         cmd = _build_lapis_cmd(
             engine, outside_if, inside_if, lapis_obj, lapis_run, log_path, ctl_sock, seconds,
             cfg_path=cfg_path, audit_path=audit_path,
@@ -152,27 +186,27 @@ def _activate_engine(engine, run_dir, outside_if, inside_if, runner, lapis_obj, 
         pstats = None
         try:
             deadline = time.monotonic() + 10.0
-            while time.monotonic() < deadline:
+            polls = 0
+            while time.monotonic() < deadline and polls < 50:
+                polls += 1
+                if proc is None:
+                    break
                 if proc.poll() is not None:
                     err = stderr_path.read_text(errors="replace") if stderr_path.exists() else ""
                     raise RuntimeError(f"lapis_run exited early ({proc.returncode}): {err}")
                 if log_path.exists() and log_path.stat().st_size > 0:
                     break
-                time.sleep(0.2)
-            time.sleep(0.5)
+                runner.sleep(0.2)
+            runner.sleep(0.5)
             if ip_mode == "disjoint":
                 _configure_lapis_disjoint_allow(runner, lapis_run, ctl_sock)
-                time.sleep(0.3)
+                runner.sleep(0.3)
             yield proc, log_path
-            pstats = read_proc_tree_stats(proc.pid)
+            pstats = read_proc_tree_stats(proc.pid) if proc is not None and isinstance(getattr(proc, "pid", None), int) else None
         finally:
             if pstats:
                 save(Path(run_dir) / "engine-proc.json", pstats)
-            if proc.poll() is None:
-                try:
-                    proc.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    bp._stop_proc(runner, proc)
+            bp._stop_proc(runner, proc)
             if log_path.exists():
                 runner.run(["sudo", "-n", "chmod", "a+r", str(log_path)], timeout=5)
             runner.run(["sudo", "-n", "rm", "-rf", str(ctl_dir)], timeout=5)
@@ -232,6 +266,18 @@ def _sync_node1_generator(cfg, runner):
     runner.put(cfg["node1"], local_bm, remote_bm)
 
 
+def _resume_row_valid(row, run_dir, args):
+    if not isinstance(row, dict) or not row.get("run_id"):
+        return False
+    ben_ok = args.no_benign or (
+        bool(row.get("benign_valid", True))
+        and (row.get("benign") or {}).get("min_sr_pct") is not None
+    )
+    if row.get("raw_tx_packets") is None or not ben_ok:
+        return False
+    return bp._resume_gate_ok(row, run_dir, args)
+
+
 def _run_id(tag, engine, rep_idx=None, repeats=1):
     base = f"multi5-{tag}-{engine}"
     return f"{base}-r{rep_idx}" if repeats > 1 and rep_idx is not None else base
@@ -240,9 +286,10 @@ def _run_id(tag, engine, rep_idx=None, repeats=1):
 def run_one(cfg, engine, target_pps, seconds, runs_dir, *,
             morph_min_s=5.0, morph_max_s=10.0, ip_rot_min_s=0.3, ip_rot_max_s=1.8,
             with_benign=True, no_dns=False, seed=None, rep_idx=1, repeats=1,
-            ip_mode="shared24", disjoint_ips=4096, warmup_s=0.0, xdp_filter_mode=None,
-            nfq_queues=2, nfq_fail_open=False):
-    runner = lc.Runner()
+            ip_mode="shared24", disjoint_ips=4096, warmup_s=0.0, max_warmup_s=None,
+            require_ml_ready=None, xdp_filter_mode=None,
+            nfq_queues=2, nfq_fail_open=False, recovery_s=0.0, runner=None):
+    runner = runner or lc.Runner()
     tag = "max" if target_pps <= 0 else f"pps{target_pps}"
     run_id = _run_id(tag, engine, rep_idx=rep_idx, repeats=repeats)
     run_dir = Path(runs_dir) / run_id
@@ -254,20 +301,27 @@ def run_one(cfg, engine, target_pps, seconds, runs_dir, *,
     node3_ssh = cfg["node3"]
     remote_dir = cfg["remote_dir"]
     eff_xdp_mode = xdp_filter_mode or ("static_ports" if ip_mode == "disjoint" else "oracle")
-    eng_seconds = seconds + (warmup_s + 8.0 if warmup_s > 0 else 0.0)
+    is_twotier_gate = engine in bp.TWOTIER_WARMUP_ENGINES
+    eff_max_warmup_s = max(float(warmup_s), float(max_warmup_s) if max_warmup_s is not None else 60.0) if warmup_s > 0 else 0.0
+    if warmup_s > 0:
+        eng_seconds = seconds + float(recovery_s or 0.0) + (eff_max_warmup_s + 12.0 if is_twotier_gate else warmup_s + 8.0)
+    else:
+        eng_seconds = seconds + float(recovery_s or 0.0)
 
     ethtool_snap = bp.capture_ethtool_snapshot((outside_if, inside_if))
     save(run_dir / "ethtool.json", ethtool_snap)
 
     lc.recover_between_passes(cfg, runner, cooldown_s=1.0)
     runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh, "sudo -n ip neigh flush all || true"], timeout=8)
-    time.sleep(1.5)
+    runner.sleep(1.5)
 
     remote_job = f"/tmp/multi5-benign-{run_id}.json"
     remote_ben_out = f"/tmp/multi5-benign-out-{run_id}.json"
     remote_atk_out = f"/tmp/multi5-atk-out-{run_id}.json"
     remote_warm_job = f"/tmp/multi5-warm-{run_id}.json"
     remote_warm_out = f"/tmp/multi5-warm-out-{run_id}.json"
+    remote_warm_ext_job = f"/tmp/multi5-warm-ext-{run_id}.json"
+    remote_warm_ext_out = f"/tmp/multi5-warm-ext-out-{run_id}.json"
     if with_benign:
         ben_seconds = max(1, int(seconds))
         benign_job = {
@@ -291,116 +345,254 @@ def run_one(cfg, engine, target_pps, seconds, runs_dir, *,
     timeseries = []
     v4_pre_snap = None
     v4_diag_samples = []
+    v5_pre_snap = None
+    v5_status_samples = []
+    v5_sources_samples = []
+    ctl_info = {}
     n3_before = None
     benign_rc = None
+    recovery_summary = bp._run_recovery_phase(
+        runner, cfg, engine, run_dir, node1_ssh, ctl_info,
+        recovery_s=0.0, with_benign=with_benign, seed=seed,
+        v5_status_samples=v5_status_samples, v5_sources_samples=v5_sources_samples,
+    )
+    warmup_actual_s = 0.0
+    warmup_ml_ready = 0 if engine in V5_ENGINE_CLI_MAP else None
+    warmup_pop_ready_obs = 0 if engine in V5_ENGINE_CLI_MAP else None
+    gate_enabled = is_twotier_gate and (bool(require_ml_ready) if require_ml_ready is not None else (warmup_s > 0))
+    ml_ready_gate_ok = True
+    gate_failed = False
+    lapis_log_path = None
     with _activate_engine(
         engine, run_dir, outside_if, inside_if, runner, cfg["lapis_obj"], cfg["lapis_run"], eng_seconds,
         ip_mode=ip_mode, xdp_filter_mode=eff_xdp_mode, nfq_queues=nfq_queues, nfq_fail_open=nfq_fail_open,
+        ctl_info=ctl_info,
     ) as (_, lapis_log):
+        lapis_log_path = lapis_log
         if with_benign and warmup_s > 0:
+            t_warm0 = time.monotonic()
             warm_remote = shlex.join([
                 "sudo", "-n", "python3", f"{remote_dir}/node1_gen.py", "benign",
                 "--job", remote_warm_job, "--out", remote_warm_out, "--isolated-confirmed",
             ])
             runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh, warm_remote], timeout=int(warmup_s) + 45)
-            time.sleep(0.5)
+            runner.sleep(0.5)
+            sim_elapsed = float(warmup_s)
+            if engine in V5_ENGINE_CLI_MAP:
+                st = _sample_v5_status(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                if st:
+                    v5_pre_snap = st
+                    warmup_ml_ready = int(st.get("ml_ready", 0))
+                    warmup_pop_ready_obs = int(st.get("pop_ready_obs", 0))
+                    v5_status_samples.append({"t_s": round(time.monotonic() - t_warm0, 2), "phase": "warmup", "status": st})
+                if is_twotier_gate and not isinstance(runner, lc.DryRunner):
+                    ext_idx = 0
+                    while (
+                        (warmup_ml_ready != 1 or warmup_pop_ready_obs < 128)
+                        and sim_elapsed < eff_max_warmup_s
+                        and (time.monotonic() - t_warm0) < eff_max_warmup_s
+                    ):
+                        ext_idx += 1
+                        cur_elapsed = max(sim_elapsed, time.monotonic() - t_warm0)
+                        slice_s = max(1, min(5, int(round(eff_max_warmup_s - cur_elapsed))))
+                        ext_job = {
+                            "id": f"{run_id}-warm-ext-{ext_idx}", "arm": "control", "profile": "control",
+                            "phase_seconds": slice_s, "benign_pattern": "burst", "benign_scale": 1, "benign_sources": 8,
+                            **({"seed": int(seed) + 10000 + ext_idx} if seed is not None else {}),
+                        }
+                        local_warm_ext = run_dir / "warmup-ext-job.json"
+                        save(local_warm_ext, ext_job)
+                        runner.put(node1_ssh, local_warm_ext, remote_warm_ext_job)
+                        ext_remote = shlex.join([
+                            "sudo", "-n", "python3", f"{remote_dir}/node1_gen.py", "benign",
+                            "--job", remote_warm_ext_job, "--out", remote_warm_ext_out, "--isolated-confirmed",
+                        ])
+                        runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh, ext_remote], timeout=slice_s + 45)
+                        runner.sleep(0.5)
+                        sim_elapsed += slice_s
+                        st = _sample_v5_status(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                        if st:
+                            v5_pre_snap = st
+                            warmup_ml_ready = int(st.get("ml_ready", 0))
+                            warmup_pop_ready_obs = int(st.get("pop_ready_obs", 0))
+                            v5_status_samples.append({"t_s": round(time.monotonic() - t_warm0, 2), "phase": "warmup", "status": st})
+            warmup_actual_s = round(time.monotonic() - t_warm0, 2)
         if engine in V4_ENGINE_CLI_MAP:
             v4_pre_snap = _sample_v4_state(runner, engine)
-        n3_before = bp._node3_snapshot(runner, node3_ssh, cfg["node3_state"])
+        if engine in V5_ENGINE_CLI_MAP and v5_pre_snap is None:
+            v5_pre_snap = _sample_v5_status(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+            if v5_pre_snap:
+                warmup_ml_ready = int(v5_pre_snap.get("ml_ready", 0))
+                warmup_pop_ready_obs = int(v5_pre_snap.get("pop_ready_obs", 0))
+        if gate_enabled and not isinstance(runner, lc.DryRunner) and (
+            warmup_ml_ready != 1 or (warmup_pop_ready_obs or 0) < 128
+        ):
+            ml_ready_gate_ok = False
+            gate_failed = True
+        if not gate_failed:
+            n3_before = bp._node3_snapshot(runner, node3_ssh, cfg["node3_state"])
 
-        p_ben = None
-        if with_benign:
-            ben_remote = shlex.join([
-                "sudo", "-n", "python3", f"{remote_dir}/node1_gen.py", "benign",
-                "--job", remote_job, "--out", remote_ben_out, "--isolated-confirmed",
-            ])
-            p_ben = subprocess.Popen(
-                ["ssh", "-o", "BatchMode=yes", "--", node1_ssh, ben_remote],
+            p_ben = None
+            if with_benign:
+                ben_remote = shlex.join([
+                    "sudo", "-n", "python3", f"{remote_dir}/node1_gen.py", "benign",
+                    "--job", remote_job, "--out", remote_ben_out, "--isolated-confirmed",
+                ])
+                p_ben = subprocess.Popen(
+                    ["ssh", "-o", "BatchMode=yes", "--", node1_ssh, ben_remote],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                )
+                # Allow probes.launch() preflight READY checks to complete before saturating Node 1 TX
+                time.sleep(2.5)
+            atk_argv = [
+                "sudo", "-n", "python3", f"{remote_dir}/multi_attack_gen.py",
+                "--iface", cfg["node1_iface"], "--dst-mac", cfg["dst_mac"],
+                "--seconds", str(float(seconds)), "--pps", str(int(target_pps)),
+                "--ip-mode", ip_mode, "--disjoint-ips", str(int(disjoint_ips)),
+                "--morph-min-s", str(float(morph_min_s)), "--morph-max-s", str(float(morph_max_s)),
+                "--ip-rot-min-s", str(float(ip_rot_min_s)), "--ip-rot-max-s", str(float(ip_rot_max_s)),
+            ]
+            if no_dns:
+                atk_argv.append("--no-dns")
+            else:
+                # W1-06: require live DNS reflectors by default so silent dns_direct fallback never occurs
+                atk_argv.append("--require-dns")
+            if seed is not None:
+                atk_argv += ["--seed", str(int(seed))]
+            atk_argv += ["--isolated-confirmed", "--out", remote_atk_out]
+            p_atk = subprocess.Popen(
+                ["ssh", "-o", "BatchMode=yes", "--", node1_ssh, shlex.join(atk_argv)],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
-            # Allow probes.launch() preflight READY checks to complete before saturating Node 1 TX
-            time.sleep(2.5)
-        atk_argv = [
-            "sudo", "-n", "python3", f"{remote_dir}/multi_attack_gen.py",
-            "--iface", cfg["node1_iface"], "--dst-mac", cfg["dst_mac"],
-            "--seconds", str(float(seconds)), "--pps", str(int(target_pps)),
-            "--ip-mode", ip_mode, "--disjoint-ips", str(int(disjoint_ips)),
-            "--morph-min-s", str(float(morph_min_s)), "--morph-max-s", str(float(morph_max_s)),
-            "--ip-rot-min-s", str(float(ip_rot_min_s)), "--ip-rot-max-s", str(float(ip_rot_max_s)),
-        ]
-        if no_dns:
-            atk_argv.append("--no-dns")
-        else:
-            # W1-06: require live DNS reflectors by default so silent dns_direct fallback never occurs
-            atk_argv.append("--require-dns")
-        if seed is not None:
-            atk_argv += ["--seed", str(int(seed))]
-        atk_argv += ["--isolated-confirmed", "--out", remote_atk_out]
-        p_atk = subprocess.Popen(
-            ["ssh", "-o", "BatchMode=yes", "--", node1_ssh, shlex.join(atk_argv)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+
+            prev_h = read_host_metrics()
+            first_out = prev_out = bp._read_iface_stats(outside_if)
+            first_in = prev_in = bp._read_iface_stats(inside_if)
+            prev_sn = bp._read_softnet()
+            t0 = time.monotonic()
+            prev_mono = t0
+            t_stop = t0 + seconds + 2.0
+            sec_idx = 0
+            try:
+                while time.monotonic() < t_stop:
+                    if p_atk.poll() is not None and (p_ben is None or p_ben.poll() is not None):
+                        break
+                    time.sleep(1.0)
+                    cur_mono = time.monotonic()
+                    dt = max(1e-3, cur_mono - prev_mono)
+                    sec_idx += 1
+                    cur_h = read_host_metrics()
+                    cur_out = bp._read_iface_stats(outside_if)
+                    cur_in = bp._read_iface_stats(inside_if)
+                    cur_sn = bp._read_softnet()
+                    cd = bp._cpu_delta_pct(prev_h["cpu"], cur_h["cpu"])
+                    timeseries.append({
+                        "t_s": sec_idx,
+                        "n2_cpu_pct": cd["cpu_pct"],
+                        "n2_softirq_pct": cd["softirq_pct"],
+                        "n2_steal_pct": cd["steal_pct"],
+                        "n2_mem_pct": bp._mem_used_pct(cur_h["mem"]),
+                        "outside_rx_pps": round((cur_out["rx_packets"] - prev_out["rx_packets"]) / dt, 1),
+                        "outside_rx_drop_s": cur_out["rx_dropped"] - prev_out["rx_dropped"],
+                        "inside_tx_pps": round((cur_in["tx_packets"] - prev_in["tx_packets"]) / dt, 1),
+                        "softnet_drop_s": cur_sn["dropped"] - prev_sn["dropped"],
+                        "softnet_squeeze_s": cur_sn["time_squeeze"] - prev_sn["time_squeeze"],
+                    })
+                    if engine in V4_ENGINE_CLI_MAP and (sec_idx in (5, 10) or sec_idx % 15 == 0):
+                        snap = _sample_v4_state(runner, engine)
+                        if snap:
+                            v4_diag_samples.append({"t_s": sec_idx, "classes": snap})
+                    if engine in V5_ENGINE_CLI_MAP and (sec_idx in (5, 10, 15, 20) or sec_idx % 10 == 0):
+                        st = _sample_v5_status(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                        if st:
+                            v5_status_samples.append({"t_s": sec_idx, "status": st})
+                        srcs = _sample_v5_sources(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                        if srcs is not None:
+                            v5_sources_samples.append({"t_s": sec_idx, "sources": srcs})
+                    prev_h, prev_out, prev_in, prev_sn, prev_mono = cur_h, cur_out, cur_in, cur_sn, cur_mono
+
+                if engine in V5_ENGINE_CLI_MAP:
+                    st = _sample_v5_status(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                    if st:
+                        v5_status_samples.append({"t_s": sec_idx + 1, "phase": "post_attack", "status": st})
+                    srcs = _sample_v5_sources(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                    if srcs is not None:
+                        v5_sources_samples.append({"t_s": sec_idx + 1, "phase": "post_attack", "sources": srcs})
+
+                atk_out, atk_err = p_atk.communicate(timeout=30)
+                (run_dir / "atk-stdout.log").write_text(atk_out or "")
+                if atk_err:
+                    (run_dir / "atk-stderr.log").write_text(atk_err)
+                if p_atk.returncode != 0:
+                    raise RuntimeError(f"multi_attack_gen.py failed (rc={p_atk.returncode}): {(atk_err or '')[-300:]}")
+                if p_ben is not None:
+                    ben_out, ben_err = p_ben.communicate(timeout=60)
+                    benign_rc = p_ben.returncode
+                    (run_dir / "ben-stdout.log").write_text(ben_out or "")
+                    if ben_err:
+                        (run_dir / "ben-stderr.log").write_text(ben_err)
+                    if benign_rc != 0:
+                        print(f"[WARN] benign exited rc={benign_rc}: {(ben_err or '')[-240:]}", file=sys.stderr)
+                if float(recovery_s or 0.0) > 0.0:
+                    recovery_summary = bp._run_recovery_phase(
+                        runner, cfg, engine, run_dir, node1_ssh, ctl_info,
+                        recovery_s=recovery_s, with_benign=with_benign, seed=seed,
+                        v5_status_samples=v5_status_samples, v5_sources_samples=v5_sources_samples,
+                    )
+            finally:
+                for p in (p_atk, p_ben):
+                    if p is not None and p.poll() is None:
+                        p.terminate()
+                if (p_atk.poll() is None) or (p_ben is not None and p_ben.poll() is None):
+                    runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
+                                "sudo -n pkill -TERM -f multi_attack_gen.py || true; sudo -n pkill -TERM -f node1_gen.py || true"], timeout=8)
+
+    if gate_failed:
+        if v5_status_samples or v5_pre_snap or v5_sources_samples:
+            with (run_dir / "v5-diag.jsonl").open("w") as f:
+                if v5_pre_snap:
+                    f.write(json.dumps({"t_s": 0, "phase": "pre_attack", "status": v5_pre_snap}) + "\n")
+                for row in v5_status_samples:
+                    f.write(json.dumps({"phase": "warmup", **row}) + "\n")
+        rm_warm = ([remote_job] if with_benign else []) + ([remote_warm_job, remote_warm_out, remote_warm_ext_job, remote_warm_ext_out] if with_benign and warmup_s > 0 else [])
+        if rm_warm:
+            runner.run(
+                ["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
+                 "sudo -n rm -f " + " ".join(shlex.quote(p) for p in rm_warm) + " 2>/dev/null || true"],
+                timeout=8,
+            )
+        is_lapis = (engine == "observe" or engine.startswith("lapis-"))
+        lapis_stats = _parse_lapis_5class(lapis_log_path) if is_lapis else None
+        fail_summary = {
+            "run_id": run_id,
+            "engine": engine,
+            "v4_engine": V4_ENGINE_CLI_MAP.get(engine),
+            "v5_mode": V5_ENGINE_CLI_MAP[engine][0] if engine in V5_ENGINE_CLI_MAP else None,
+            "macro_engine": V5_ENGINE_CLI_MAP[engine][1] if engine in V5_ENGINE_CLI_MAP else None,
+            "ip_mode": ip_mode,
+            "disjoint_ips": disjoint_ips if ip_mode == "disjoint" else len(range(10, 60)) + len(range(120, 255)),
+            "warmup_s": warmup_s,
+            "max_warmup_s": eff_max_warmup_s,
+            "warmup_actual_s": warmup_actual_s,
+            "warmup_ml_ready": warmup_ml_ready,
+            "warmup_pop_ready_obs": warmup_pop_ready_obs,
+            "ml_ready_gate_ok": False,
+            "repeat": rep_idx,
+            "target_pps": target_pps,
+            "seconds": seconds,
+            "seed": seed,
+            "benign_valid": False,
+            "benign_degraded": True,
+            "benign": bp._empty_benign_summary(),
+            "lapis": lapis_stats,
+            "v5_status": _summarize_v5_status(engine, v5_pre_snap, v5_status_samples, v5_sources_samples, lapis_stats),
+            "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        save(run_dir / "summary.json", fail_summary)
+        raise RuntimeError(
+            f"{engine} failed ml_ready==1 warmup gate after {warmup_actual_s}s "
+            f"(ml_ready={warmup_ml_ready}, pop_ready_obs={warmup_pop_ready_obs}, max_warmup_s={eff_max_warmup_s})"
         )
-
-        prev_h = read_host_metrics()
-        first_out = prev_out = bp._read_iface_stats(outside_if)
-        first_in = prev_in = bp._read_iface_stats(inside_if)
-        prev_sn = bp._read_softnet()
-        t0 = time.monotonic()
-        prev_mono = t0
-        t_stop = t0 + seconds + 2.0
-        sec_idx = 0
-        try:
-            while time.monotonic() < t_stop:
-                if p_atk.poll() is not None and (p_ben is None or p_ben.poll() is not None):
-                    break
-                time.sleep(1.0)
-                cur_mono = time.monotonic()
-                dt = max(1e-3, cur_mono - prev_mono)
-                sec_idx += 1
-                cur_h = read_host_metrics()
-                cur_out = bp._read_iface_stats(outside_if)
-                cur_in = bp._read_iface_stats(inside_if)
-                cur_sn = bp._read_softnet()
-                cd = bp._cpu_delta_pct(prev_h["cpu"], cur_h["cpu"])
-                timeseries.append({
-                    "t_s": sec_idx,
-                    "n2_cpu_pct": cd["cpu_pct"],
-                    "n2_softirq_pct": cd["softirq_pct"],
-                    "n2_steal_pct": cd["steal_pct"],
-                    "n2_mem_pct": bp._mem_used_pct(cur_h["mem"]),
-                    "outside_rx_pps": round((cur_out["rx_packets"] - prev_out["rx_packets"]) / dt, 1),
-                    "outside_rx_drop_s": cur_out["rx_dropped"] - prev_out["rx_dropped"],
-                    "inside_tx_pps": round((cur_in["tx_packets"] - prev_in["tx_packets"]) / dt, 1),
-                    "softnet_drop_s": cur_sn["dropped"] - prev_sn["dropped"],
-                    "softnet_squeeze_s": cur_sn["time_squeeze"] - prev_sn["time_squeeze"],
-                })
-                if engine in V4_ENGINE_CLI_MAP and (sec_idx in (5, 10) or sec_idx % 15 == 0):
-                    snap = _sample_v4_state(runner, engine)
-                    if snap:
-                        v4_diag_samples.append({"t_s": sec_idx, "classes": snap})
-                prev_h, prev_out, prev_in, prev_sn, prev_mono = cur_h, cur_out, cur_in, cur_sn, cur_mono
-
-            atk_out, atk_err = p_atk.communicate(timeout=30)
-            (run_dir / "atk-stdout.log").write_text(atk_out or "")
-            if atk_err:
-                (run_dir / "atk-stderr.log").write_text(atk_err)
-            if p_atk.returncode != 0:
-                raise RuntimeError(f"multi_attack_gen.py failed (rc={p_atk.returncode}): {(atk_err or '')[-300:]}")
-            if p_ben is not None:
-                ben_out, ben_err = p_ben.communicate(timeout=60)
-                benign_rc = p_ben.returncode
-                (run_dir / "ben-stdout.log").write_text(ben_out or "")
-                if ben_err:
-                    (run_dir / "ben-stderr.log").write_text(ben_err)
-                if benign_rc != 0:
-                    print(f"[WARN] benign exited rc={benign_rc}: {(ben_err or '')[-240:]}", file=sys.stderr)
-        finally:
-            for p in (p_atk, p_ben):
-                if p is not None and p.poll() is None:
-                    p.terminate()
-            if (p_atk.poll() is None) or (p_ben is not None and p_ben.poll() is None):
-                runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
-                            "sudo -n pkill -TERM -f multi_attack_gen.py || true; sudo -n pkill -TERM -f node1_gen.py || true"], timeout=8)
 
     n3_after = bp._node3_snapshot(runner, node3_ssh, cfg["node3_state"])
     with (run_dir / "timeseries.jsonl").open("w") as f:
@@ -412,6 +604,14 @@ def run_one(cfg, engine, target_pps, seconds, runs_dir, *,
                 f.write(json.dumps({"t_s": 0, "phase": "pre_attack", "classes": v4_pre_snap}) + "\n")
             for row in v4_diag_samples:
                 f.write(json.dumps({"phase": "attack", **row}) + "\n")
+    if v5_status_samples or v5_pre_snap or v5_sources_samples:
+        with (run_dir / "v5-diag.jsonl").open("w") as f:
+            if v5_pre_snap:
+                f.write(json.dumps({"t_s": 0, "phase": "pre_attack", "status": v5_pre_snap}) + "\n")
+            for row in v5_status_samples:
+                f.write(json.dumps({"phase": "attack", **row}) + "\n")
+            for row in v5_sources_samples:
+                f.write(json.dumps({"kind": "sources", **row}) + "\n")
 
     remote_outs = [remote_atk_out] + ([remote_ben_out] if with_benign else [])
     runner.run(
@@ -444,7 +644,11 @@ def run_one(cfg, engine, target_pps, seconds, runs_dir, *,
             print(f"[WARN] {benign_error}", file=sys.stderr)
 
     # Clean up Node 1 temporary run files after fetching
-    rm_paths = [remote_atk_out] + ([remote_job, remote_ben_out] if with_benign else []) + ([remote_warm_job, remote_warm_out] if with_benign and warmup_s > 0 else [])
+    rm_paths = (
+        [remote_atk_out]
+        + ([remote_job, remote_ben_out] if with_benign else [])
+        + ([remote_warm_job, remote_warm_out, remote_warm_ext_job, remote_warm_ext_out] if with_benign and warmup_s > 0 else [])
+    )
     runner.run(
         ["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
          "sudo -n rm -f " + " ".join(shlex.quote(p) for p in rm_paths) + " 2>/dev/null || true"],
@@ -514,9 +718,16 @@ def run_one(cfg, engine, target_pps, seconds, runs_dir, *,
         "run_id": run_id,
         "engine": engine,
         "v4_engine": V4_ENGINE_CLI_MAP.get(engine),
+        "v5_mode": V5_ENGINE_CLI_MAP[engine][0] if engine in V5_ENGINE_CLI_MAP else None,
+        "macro_engine": V5_ENGINE_CLI_MAP[engine][1] if engine in V5_ENGINE_CLI_MAP else None,
         "ip_mode": ip_mode,
         "disjoint_ips": disjoint_ips if ip_mode == "disjoint" else len(range(10, 60)) + len(range(120, 255)),
         "warmup_s": warmup_s,
+        "max_warmup_s": eff_max_warmup_s,
+        "warmup_actual_s": warmup_actual_s,
+        "warmup_ml_ready": warmup_ml_ready,
+        "warmup_pop_ready_obs": warmup_pop_ready_obs,
+        "ml_ready_gate_ok": ml_ready_gate_ok,
         "xdp_filter_mode": eff_xdp_mode if engine == "xdp-filter" else None,
         "repeat": rep_idx,
         "target_pps": target_pps,
@@ -563,6 +774,8 @@ def run_one(cfg, engine, target_pps, seconds, runs_dir, *,
         "benign": benign_summary,
         "lapis": lapis_stats,
         "v4_diag": _summarize_v4_diag(v4_pre_snap, v4_diag_samples),
+        "v5_status": _summarize_v5_status(engine, v5_pre_snap, v5_status_samples, v5_sources_samples, lapis_stats),
+        "recovery": recovery_summary,
         "baseline_diag": baseline_diag,
         "ethtool": {k: {"offloads": v.get("offloads"), "channels": v.get("channels")} for k, v in ethtool_snap.items()},
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -619,24 +832,45 @@ def aggregate_repeats(rows):
             "benign_min_submitted_sr_pct": _mean_sd([(r.get("benign") or {}).get("min_submitted_sr_pct") for r in grp]),
             "benign_max_p95_ms": _mean_sd([(r.get("benign") or {}).get("max_p95_ms") for r in grp]),
             "benign_max_p99_ms": _mean_sd([(r.get("benign") or {}).get("max_p99_ms") for r in grp]),
+            "benign_max_success_p99_ms": _mean_sd([(r.get("benign") or {}).get("max_p99_success_ms") for r in grp]),
+            "benign_any_p99_censored_runs": sum(1 for r in grp if (r.get("benign") or {}).get("any_p99_censored")),
+            "per_proto": bp._aggregate_benign_per_proto(grp, _mean_sd),
         })
     return agg
 
 
 def render_agg_markdown(agg_rows):
     lines = [
-        "| Engine | Target PPS | Runs | Offered L3 PPS (mean ± sd) | rx_gap% (mean ± sd) | L3 Red% (mean ± sd) | N2 CPU% (mean ± sd) | Sched SR% (mean ± sd) | Censored P99 ms (mean ± sd) |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Engine | Target PPS | Runs | Offered L3 PPS (mean ± sd) | rx_gap% (mean ± sd) | L3 Red% (mean ± sd) | N2 CPU% (mean ± sd) | Sched SR% (mean ± sd) | Success P99 ms (mean ± sd) | Censored P99 ms (mean ± sd) | Censored Runs |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     def fmt_ms(stat):
         return f"{stat['mean']} ± {stat['sd']}" if stat else "-"
     for r in agg_rows:
         tgt = "wire-max" if r["target_pps"] <= 0 else str(r["target_pps"])
+        cens_runs = r.get("benign_any_p99_censored_runs", 0)
         lines.append(
             f"| {r['engine']} | {tgt} | {r['repeats']} | {fmt_ms(r.get('offered_l3_tx_pps') or r['raw_tx_pps'])} | "
             f"{fmt_ms(r.get('rx_gap_pct'))} | {fmt_ms(r.get('l3_attack_reduction_pct'))} | {fmt_ms(r['n2_cpu_avg'])} | "
-            f"{fmt_ms(r['benign_min_sr_pct'])} | {fmt_ms(r['benign_max_p99_ms'])} |"
+            f"{fmt_ms(r['benign_min_sr_pct'])} | {fmt_ms(r.get('benign_max_success_p99_ms'))} | "
+            f"{fmt_ms(r['benign_max_p99_ms'])} | {cens_runs}/{r['repeats']} |"
         )
+    if any(r.get("per_proto") for r in agg_rows):
+        lines.extend([
+            "",
+            "### Per-Protocol Benign Summary",
+            "",
+            "| Engine | Target PPS | Proto | SR% (mean ± sd) | Success P99 ms (mean ± sd) | Censored P99 ms (mean ± sd) | Censored Runs |",
+            "|---|---:|---|---:|---:|---:|---:|",
+        ])
+        for r in agg_rows:
+            tgt = "wire-max" if r["target_pps"] <= 0 else str(r["target_pps"])
+            for proto, pr in (r.get("per_proto") or {}).items():
+                lines.append(
+                    f"| {r['engine']} | {tgt} | {proto} | {fmt_ms(pr.get('sr_pct'))} | "
+                    f"{fmt_ms(pr.get('p99_success_ms'))} | {fmt_ms(pr.get('censored_p99_ms'))} | "
+                    f"{pr.get('p99_censored_runs', 0)}/{r['repeats']} |"
+                )
     return "\n".join(lines) + "\n"
 
 
@@ -671,6 +905,7 @@ def build_parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--engines", nargs="+", choices=ALL_ENGINES, default=list(DEFAULT_ENGINES))
     p.add_argument("--seconds", type=float, default=60.0, help="Duration per engine in seconds")
+    p.add_argument("--recovery-s", type=float, default=0.0, help="Post-attack clean recovery seconds (RFC 9411 ramp-down/recovery)")
     p.add_argument("--pps", type=int, default=0, help="Target raw-TX PPS (0 = wire max)")
     p.add_argument("--repeats", type=int, default=1, help="Independent repetitions per engine (>=3 recommended)")
     p.add_argument("--seed-base", type=int, default=None, help="Base deterministic seed; repeat r uses seed_base + r - 1 across all engines")
@@ -684,6 +919,13 @@ def build_parser():
                    help="Unique spoofed source IPs in disjoint mode (default 4096 across 254 /24s)")
     p.add_argument("--warmup-s", type=float, default=0.0,
                    help="Pre-attack clean benign warmup seconds (RFC 9411; e.g. 15s so LAPIS v4 reaches ready_wins>=3)")
+    p.add_argument("--max-warmup-s", type=float, default=None,
+                   help="Maximum pre-attack warmup seconds for ML readiness polling (default: max(warmup_s, 60.0) when warmup_s > 0, else 0.0)")
+    gate_grp = p.add_mutually_exclusive_group()
+    gate_grp.add_argument("--require-ml-ready", dest="require_ml_ready", action="store_true", default=None,
+                          help="Fail closed if lapis-v5-twotier/shadow does not reach ml_ready==1 during warmup (default: auto when warmup_s > 0)")
+    gate_grp.add_argument("--no-require-ml-ready", dest="require_ml_ready", action="store_false",
+                          help="Disable fail-closed ml_ready==1 warmup gate")
     p.add_argument("--xdp-filter-mode", choices=("oracle", "static_ports"), default=None,
                    help="Override xdp-filter mode (default: oracle in shared24, static_ports in disjoint)")
     p.add_argument("--shuffle-engines", action="store_true", help="Randomize engine order per repeat (seeded)")
@@ -735,14 +977,11 @@ def main(argv=None):
     args.runs_dir.mkdir(parents=True, exist_ok=True)
     summary_json = args.runs_dir / "multi5_summary.json"
     existing = {}
-    if summary_json.exists():
+    if args.resume and summary_json.exists():
         for row in json.loads(summary_json.read_text()):
-            ben_ok = args.no_benign or (
-                bool(row.get("benign_valid", True))
-                and (row.get("benign") or {}).get("min_sr_pct") is not None
-            )
-            if row.get("raw_tx_packets") is not None and ben_ok:
-                existing[row["run_id"]] = row
+            rid = row.get("run_id") if isinstance(row, dict) else None
+            if rid and _resume_row_valid(row, args.runs_dir / rid, args):
+                existing[rid] = row
 
     seed_base = args.seed_base if args.seed_base is not None else (5001 if args.repeats > 1 else None)
     tag = "max" if args.pps <= 0 else f"pps{args.pps}"
@@ -762,8 +1001,10 @@ def main(argv=None):
                 with_benign=not args.no_benign, no_dns=args.no_dns,
                 seed=rep_seed, rep_idx=rep_idx, repeats=args.repeats,
                 ip_mode=args.ip_mode, disjoint_ips=args.disjoint_ips,
-                warmup_s=args.warmup_s, xdp_filter_mode=args.xdp_filter_mode,
+                warmup_s=args.warmup_s, max_warmup_s=args.max_warmup_s,
+                require_ml_ready=args.require_ml_ready, xdp_filter_mode=args.xdp_filter_mode,
                 nfq_queues=args.nfq_queues, nfq_fail_open=args.nfq_fail_open,
+                recovery_s=args.recovery_s,
             )
             existing[row["run_id"]] = row
             rows = sorted(
@@ -790,7 +1031,8 @@ def main(argv=None):
                 "n2_cpu": row["n2_cpu_avg"],
                 "benign_sr_sched": row["benign"]["min_scheduled_sr_pct"],
                 "benign_sr_sub": row["benign"]["min_submitted_sr_pct"],
-                "benign_p99_ms": row["benign"]["max_censored_p99_ms"],
+                "benign_censored_p99_ms": row["benign"]["max_censored_p99_ms"],
+                "benign_max_success_p99_ms": row["benign"].get("max_p99_success_ms"),
                 "benign_degraded": row["benign_degraded"],
                 "cls_modes": {c: (row["lapis"]["per_class"][c]["max_mode"]) for c in CLS_NAMES} if row.get("lapis") else None,
             }), flush=True)

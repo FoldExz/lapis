@@ -15,6 +15,8 @@
 #include "telemetry.h"
 #include "async_log.h"
 #include "confirm_probe.h"
+#include "lapis_v4.h"
+#include "lapis_v5_persrc.h"
 
 static struct ctl_peer {
 	int active, fd;
@@ -28,15 +30,33 @@ static const char command_whitespace[] = " \t\r\n\v\f";
 
 static int async_commits;
 static struct {
-	int pending, cancelled, checkout, peer_valid;
+	int pending, cancelled, peer_valid, direct_mode;
+	enum trial_history history;
 	uid_t uid;
 	pid_t pid;
-	char actor[64];
-	__u32 seconds;
+	char actor[64], operation[33];
+	__u32 seconds, flags;
 	__u64 started_ns, draft_generation, base_generation;
 	struct rev_meta meta;
 	const char *error;
 } commit_preparation;
+
+static char trial_operation[33], confirmation_operation[33];
+static char rollback_operation[33];
+static int manual_rollback;
+
+static void audit_associated(const char *operation, const char *action, const char *result)
+{
+	if (!operation[0]) return;
+	char saved[33];
+	memcpy(saved, ctl_operation, sizeof(saved));
+	const int peer_valid = ctl_peer_valid;
+	ctl_peer_valid = 0;
+	memcpy(ctl_operation, operation, sizeof(ctl_operation));
+	audit(action, result);
+	memcpy(ctl_operation, saved, sizeof(ctl_operation));
+	ctl_peer_valid = peer_valid;
+}
 
 void enable_async_commits(void) { async_commits = 1; }
 int commit_preparation_pending(void) { return commit_preparation.pending; }
@@ -47,11 +67,16 @@ static const char *commit_preparation_state(void)
 	       commit_preparation.error ? commit_preparation.error : "idle";
 }
 
-static const char *activate_commit_trial(struct lapis_admin_tx *trial, __u32 seconds);
+static const char *activate_commit_trial(struct lapis_admin_tx *trial, __u32 seconds, int direct_mode);
 
 static int remote_confirmation_required(void)
 {
 	return g_xdp_attached && ctl_peer_valid && ctl_peer_uid != 0;
+}
+
+static int console_mode_allowed(void)
+{
+	return oob_mode_switch && async_commits && ctl_peer_valid && webui_uid && ctl_peer_uid == webui_uid;
 }
 
 static const char *confirmation_probe_status(void)
@@ -78,7 +103,8 @@ void format_config_with_meta(char *out, size_t n, const struct lapis_cfg *cfg,
 		"OK revision=%llu generation=%llu parent_revision=%llu tree_id=%.31s abi=%u mode=%s window_ms=%llu settle_ms=%llu flags=%u "
 		"ttl_ver=%u block0=%u blockmax=%u probation=%u flow_idle=%u escalate=%u hh_mult=%u "
 		"overload_pps=%u sketch_factor=%u mgmt_src=%s mgmt_dst=%s mgmt_port=%u mgmt_gcra=%llu,%llu "
-		"build_profile=%s model_max=%u\n",
+		"build_profile=%s v5_mode=%s macro_engine=%s blind_egress=%u rebaseline_seq=%u "
+		"v5_probation_ttl=%u v5_block_ttl=%u v5_ver_host_ttl=%u\n",
 		(unsigned long long)rev, (unsigned long long)candidate_generation,
 		(unsigned long long)parent_rev, tid, LAPIS_ABI,
 		(cfg->flags & F_ENFORCE)?"enforce":"observe",
@@ -88,22 +114,21 @@ void format_config_with_meta(char *out, size_t n, const struct lapis_cfg *cfg,
 		cfg->blockmax_s,cfg->probation_s,cfg->flow_idle_s,
 		cfg->escalate_windows,cfg->hh_mult, cfg->cpu_overload_pps, cfg->sketch_factor,
 		mgmt_src, mgmt_dst, cfg->mgmt.port, (unsigned long long)cfg->mgmt.limit.T_ns,
-		(unsigned long long)cfg->mgmt.limit.tau_ns, LAPIS_BUILD_PROFILE, LAPIS_MODEL_MAX);
+		(unsigned long long)cfg->mgmt.limit.tau_ns, LAPIS_BUILD_PROFILE,
+		v5_mode_name(cfg->v5_mode), v5_macro_engine_name(cfg->macro_active_eng),
+		(unsigned)cfg->blind_egress, cfg->rebaseline_seq,
+		cfg->v5_probation_ttl_s, cfg->v5_block_ttl_s, cfg->v5_ver_host_ttl_s);
 	for (int k = 0; k < C_N && !truncated; k++)
 		(void)lapis_appendf(out, n, &used, &truncated,
-			"class=%d model=%u floor=%u hh_min=%u l3=%u l4=%u reserve=%u "
-			"l1v=%llu,%llu l1u=%llu,%llu l2=%llu,%llu l3g=%llu,%llu l4g=%llu,%llu "
-			"rule=%d,%d,%d,%d,%d,%d\n",
-			k,cfg->model_sel[k],cfg->floor_pps[k],cfg->hh_min_pkts[k],
+			"class=%d floor=%u hh_min=%u l3=%u l4=%u reserve=%u "
+			"l1v=%llu,%llu l1u=%llu,%llu l2=%llu,%llu l3g=%llu,%llu l4g=%llu,%llu\n",
+			k,cfg->floor_pps[k],cfg->hh_min_pkts[k],
 			cfg->l3_rate[k],cfg->l4_rate[k],cfg->reserve_rate[k],
 			(unsigned long long)cfg->l1v[k].T_ns,(unsigned long long)cfg->l1v[k].tau_ns,
 			(unsigned long long)cfg->l1u[k].T_ns,(unsigned long long)cfg->l1u[k].tau_ns,
 			(unsigned long long)cfg->l2[k].T_ns,(unsigned long long)cfg->l2[k].tau_ns,
 			(unsigned long long)cfg->l3[k].T_ns,(unsigned long long)cfg->l3[k].tau_ns,
-			(unsigned long long)cfg->l4[k].T_ns,(unsigned long long)cfg->l4[k].tau_ns,
-			cfg->rule[k].atk_ratio_pm,cfg->rule[k].sus_ratio_pm,
-			cfg->rule[k].atk_vs_pm,cfg->rule[k].sus_vs_pm,
-			cfg->rule[k].atk_pool_pm,cfg->rule[k].sus_pool_pm);
+			(unsigned long long)cfg->l4[k].T_ns,(unsigned long long)cfg->l4[k].tau_ns);
 	static const char *const ip_names[] = {"protected", "gateway", "outside-net", "outside-mask", "inside-net", "inside-mask"};
 	const __u32 addresses[] = {cfg->protected_ip, cfg->gateway_ip, cfg->outside_net, cfg->outside_mask, cfg->inside_net, cfg->inside_mask};
 	for (size_t i = 0; i < sizeof(addresses) / sizeof(addresses[0]) && !truncated; i++) {
@@ -124,8 +149,8 @@ void format_config_with_meta(char *out, size_t n, const struct lapis_cfg *cfg,
 	if (!truncated)
 		(void)lapis_appendf(out, n, &used, &truncated, "l3_normal=%u l3_suspect=%u l3_attack=%u\n",
 		                    cfg->l3_scale_pm[0], cfg->l3_scale_pm[1], cfg->l3_scale_pm[2]);
-	static const char *const guards[] = {"arp-known", "dns-unmatched", "icmp-error", "icmp-unpaired", "challenge"};
-	const struct gcra_p *const buckets[] = {&cfg->arp_known, &cfg->dns_unm, &cfg->icmp_err, &cfg->icmp_unpaired, &cfg->chal};
+	static const char *const guards[] = {"arp-known", "dns-unmatched", "icmp-error", "icmp-unpaired", "ipv4-frag", "challenge", "probation-rl"};
+	const struct gcra_p *const buckets[] = {&cfg->arp_known, &cfg->dns_unm, &cfg->icmp_err, &cfg->icmp_unpaired, &cfg->ipv4_frag, &cfg->chal, &cfg->probation_rl};
 	for (size_t i = 0; i < sizeof(buckets) / sizeof(buckets[0]) && !truncated; i++)
 		(void)lapis_appendf(out, n, &used, &truncated, "%s=%llu,%llu\n", guards[i],
 		                    (unsigned long long)buckets[i]->T_ns, (unsigned long long)buckets[i]->tau_ns);
@@ -162,7 +187,8 @@ static void format_services_reply(char *why, size_t why_sz, const struct ctl_svc
 		char ipbuf[INET_ADDRSTRLEN];
 		inet_ntop(AF_INET, &addr, ipbuf, sizeof(ipbuf));
 		const char *role_s = (se->role == SVC_SERVER) ? "server" :
-		                     (se->role == SVC_CLIENT) ? "client" : "both";
+		                     (se->role == SVC_CLIENT) ? "client" :
+		                     (se->role == SVC_ONE_WAY) ? "one-way" : "both";
 		if (lapis_appendf(why, cap, &used, &truncated,
 		                  " ip=%s port=%u proto=%s role=%s",
 		                  ipbuf, (unsigned)sk->port,
@@ -175,28 +201,22 @@ static void format_services_reply(char *why, size_t why_sz, const struct ctl_svc
 	snprintf(why + used, why_sz - used, "\n");
 }
 
-/* Clear automatic decisions on either route when an operator unblocks a source. */
+/* Clear automatic decisions (flat blocked LRU + Tier 2B v5_src_policy) on unblock. */
 static int remove_auto_blocks(__u32 ip, int first, int last)
 {
-	struct lapis_tx_ctrl tx;
-	if (generation_status(&tx)) return -1;
-	int active = lapis_slot_open(policy_maps.blocks, lapis_active_slot(&tx));
-	if (active < 0) return -1;
-	int fallback = -1, rc = 0;
-	if (tx.state == TX_PENDING) {
-		fallback = lapis_slot_open(policy_maps.blocks, tx.fallback_slot);
-		if (fallback < 0) rc = -1;
-	}
-	int maps[] = {active, fallback};
-	for (unsigned n = 0; !rc && n < sizeof(maps) / sizeof(*maps) && maps[n] >= 0; n++) {
+	int rc = 0;
+	if (policy_maps.blocks >= 0) {
 		for (int cls = first; cls <= last; cls++) {
 			struct skey key = {.id = ip, .cls = cls};
-			if (bpf_map_delete_elem(maps[n], &key) && errno != ENOENT) rc = -1;
-			if (rc) break;
+			if (bpf_map_delete_elem(policy_maps.blocks, &key) && errno != ENOENT) {
+				rc = -1;
+				break;
+			}
 		}
 	}
-	if (fallback >= 0) close(fallback);
-	close(active);
+	if (!rc && v5_src_policy_fd >= 0) {
+		if (bpf_map_delete_elem(v5_src_policy_fd, &ip) && errno != ENOENT) rc = -1;
+	}
 	return rc;
 }
 
@@ -376,7 +396,7 @@ static int block_gate_fd = -1;
 static int scan_manual_block_maps(__u64 now, unsigned *total, __u64 *latest)
 {
 	return scan_blocks(manual_blocks_fd, MANUAL_BLOCK, now, 0, total, latest) ||
-	       scan_blocks(port_blocks_fd, PORT_BLOCK, now, 0, total, latest) ||
+	       scan_blocks(ingress_blocks_fd, PORT_BLOCK, now, 0, total, latest) ||
 	       scan_blocks(prefix_blocks_fd, PREFIX_BLOCK, now, 0, total, latest) ||
 	       scan_blocks(multi_blocks_fd, MULTI_BLOCK, now, 0, total, latest);
 }
@@ -414,28 +434,98 @@ static int count_blocks(unsigned *total)
 {
 	struct lapis_tx_ctrl tx;
 	if (read_operational_tx(&tx)) return -1;
-	int blocks = lapis_slot_open(policy_maps.blocks, lapis_active_slot(&tx));
-	if (blocks < 0) return -1;
+	if (policy_maps.blocks < 0) return -1;
 	__u64 now = mono_ns(), latest = 0;
 	__u64 rejected = tx.state == TX_EXPIRED ? tx.active_gen_id : 0;
 	const struct lapis_cfg *cfg = rejected && confirm_pending ? rollback_cfg : running_cfg;
 	*total = cfg ? cfg->acl_count : 0;
-	int rc = scan_blocks(blocks, AUTO_BLOCK, now, rejected, total, &latest);
-	close(blocks);
+	int rc = scan_blocks(policy_maps.blocks, AUTO_BLOCK, now, rejected, total, &latest);
 	return rc || scan_manual_block_maps(now, total, &latest) ||
 	       scan_blocks(v6_blocks_fd, IPV6_BLOCK, now, 0, total, &latest);
 }
 
+static void format_v5_status(char *why, size_t why_sz)
+{
+	const struct lapis_cfg *cfg = running_cfg;
+	__u32 zero = 0;
+	struct tstate ts = {};
+	struct v5_pop_state pop = {};
+	__u8 override_triggered = 0;
+	if (ts_fd >= 0) (void)bpf_map_lookup_elem(ts_fd, &zero, &ts);
+	if (v5_pop_fd >= 0) (void)bpf_map_lookup_elem(v5_pop_fd, &zero, &pop);
+	if (v5_macro_state_fd >= 0 && cfg) {
+		__u32 eng = cfg->macro_active_eng < V4_ENG_N ? cfg->macro_active_eng : V4_ENG_R_PLUS;
+		for (__u32 k = 0; k < C_N; k++) {
+			__u32 idx = eng * C_N + k;
+			struct v4_cls_state st = {};
+			if (!bpf_map_lookup_elem(v5_macro_state_fd, &idx, &st) && st.diag.override_triggered) {
+				override_triggered = 1;
+				break;
+			}
+		}
+	}
+	snprintf(why, why_sz,
+		"OK v5_mode=%s macro_engine=%s macro_eval_mask=%u blind_egress=%u "
+		"ml_ready=%u pop_ready_obs=%u pop_total_ref=%u "
+		"micro_probation_cnt=%u micro_blocked_cnt=%u rebaseline_seq=%u override_triggered=%u\n",
+		cfg ? v5_mode_name(cfg->v5_mode) : "macro-only",
+		cfg ? v5_macro_engine_name(cfg->macro_active_eng) : "r-plus",
+		cfg ? (unsigned)cfg->macro_eval_mask : 1U,
+		cfg ? (unsigned)cfg->blind_egress : 0U,
+		(unsigned)ts.ml_ready, pop.norm.ready_obs, (unsigned)pop.loda.total_ref,
+		ts.micro_probation_cnt, ts.micro_blocked_cnt,
+		cfg ? cfg->rebaseline_seq : 0U, (unsigned)override_triggered);
+}
+
+static void format_v5_sources(char *why, size_t why_sz)
+{
+	if (v5_src_policy_fd < 0) {
+		snprintf(why, why_sz, "ERR v5_src_policy map unavailable\n");
+		return;
+	}
+	__u64 now = mono_ns(), deadline = now + 5 * 1000000ULL;
+	size_t cap = why_sz - sizeof("(truncated)\n");
+	size_t used = 0;
+	int truncated = 0;
+	why[0] = '\0';
+	(void)lapis_appendf(why, cap, &used, &truncated, "OK\n");
+	__u32 key = 0, next = 0;
+	int have = 0;
+	while (!truncated && !bpf_map_get_next_key(v5_src_policy_fd, have ? &key : NULL, &next)) {
+		if (mono_ns() >= deadline) { truncated = 1; break; }
+		key = next;
+		have = 1;
+		struct v5_src_policy_ent ent;
+		if (bpf_map_lookup_elem(v5_src_policy_fd, &key, &ent)) continue;
+		if (ent.action == V5_ACT_PASS || ent.exp_ns <= now) continue;
+		struct in_addr addr = {.s_addr = key};
+		char ipbuf[INET_ADDRSTRLEN];
+		inet_ntop(AF_INET, &addr, ipbuf, sizeof(ipbuf));
+		__u64 rem_s = (ent.exp_ns - now + L_NS - 1) / L_NS;
+		(void)lapis_appendf(why, cap, &used, &truncated,
+			"ip=%s action=%s loda_score=%u cusum=%u ttl_rem_s=%llu\n",
+			ipbuf, v5_src_action_name(ent.action),
+			(unsigned)ent.last_score, ent.cusum, (unsigned long long)rem_s);
+	}
+	if (truncated) (void)snprintf(why + used, why_sz - used, "(truncated)\n");
+	else if (used == 3) (void)snprintf(why + used, why_sz - used, "(none)\n");
+}
+
 static void ctl_dispatch(char *line)
 {
-	char a[32], b[64], c[512], why[LAPIS_CTL_MAX_RESPONSE];
+	char c[512], why[LAPIS_CTL_MAX_RESPONSE];
 	if (!strcmp(line, "GET storage json")) {
 		format_storage_json(why, sizeof(why));
 		ctl_reply(why);
 		return;
 	}
-	if (!strcmp(line, "GET scaler") || !strcmp(line, "GET scaler json")) {
-		format_shadow_scaler(why, sizeof(why), !strcmp(line, "GET scaler json"));
+	if (!strcmp(line, "GET v5-status")) {
+		format_v5_status(why, sizeof(why));
+		ctl_reply(why);
+		return;
+	}
+	if (!strcmp(line, "GET v5-sources")) {
+		format_v5_sources(why, sizeof(why));
 		ctl_reply(why);
 		return;
 	}
@@ -493,9 +583,10 @@ static void ctl_dispatch(char *line)
 		size_t used = snprintf(why, sizeof(why),
 			"OK running_revision=%llu running_parent_revision=%llu running_tree_id=%.31s "
 			"candidate_base_revision=%llu mode=%s window_ms=%llu flags=%u "
-			"pending_confirm=%d confirm_remaining_s=%.1f running_gen=%llu "
+			"pending_confirm=%d confirm_remaining_s=%.1f running_gen=%llu candidate_generation=%llu "
 			"confirm_probe=%s confirm_recovery=%s persistence=%s persistence_age_ms=%llu "
-			"commit_preparing=%d commit_preparation=%s commit_preparation_age_ms=%llu commit_generation=%llu\n",
+			"commit_preparing=%d commit_preparation=%s commit_preparation_age_ms=%llu commit_generation=%llu "
+			"mode_commit=1 mode_switch=%d\n",
 			(unsigned long long)revision,
 			(unsigned long long)running_parent_rev,
 			running_tree_id[0] ? running_tree_id : "1",
@@ -503,11 +594,12 @@ static void ctl_dispatch(char *line)
 			(running_cfg && (running_cfg->flags & F_ENFORCE)) ? "enforce" : "observe",
 			running_cfg ? (unsigned long long)(running_cfg->window_ns / 1000000ULL) : 0ULL,
 			running_cfg ? running_cfg->flags : 0U,
-			confirm_pending, rem, (unsigned long long)bundle_gen, confirmation_probe_status(), recovery,
+			confirm_pending, rem, (unsigned long long)bundle_gen, (unsigned long long)candidate_generation,
+			confirmation_probe_status(), recovery,
 			confirmation_writer_state(), confirmation_writer_age_ms(),
 			commit_preparation.pending, commit_preparation_state(),
 			commit_preparation.pending ? (unsigned long long)((mono_ns() - commit_preparation.started_ns) / 1000000) : 0ULL,
-			(unsigned long long)commit_preparation.draft_generation);
+			(unsigned long long)commit_preparation.draft_generation, console_mode_allowed());
 		(void)used;
 		ctl_reply(why); return;
 	}
@@ -556,6 +648,25 @@ static void ctl_dispatch(char *line)
 		else ctl_reply(why);
 		return;
 	}
+	if (!strcmp(line, "GET identity")) {
+		snprintf(why, sizeof(why), "OK instance_id=%s boot_id=%s direction_counters=%d\n",
+		         daemon_instance, daemon_boot_id, verdict_side_fd >= 0);
+		ctl_reply(why);
+		return;
+	}
+	if (!strcmp(line, "GET directional-traffic")) {
+		char directions[768];
+		if (!g_xdp_attached || attachment_ready(why, sizeof(why), NULL) ||
+		    format_directional_verdicts(directions, sizeof(directions))) {
+			ctl_reply("ERR directional verdicts unavailable\n");
+			return;
+		}
+		snprintf(why, sizeof(why), "OK {\"attachment\":\"%.9f\",\"sample_ns\":\"%llu\","
+		         "\"instance_id\":\"%s\",\"directions\":%s}\n", attached_at,
+		         (unsigned long long)mono_ns(), daemon_instance, directions);
+		ctl_reply(why);
+		return;
+	}
 	if (!strcmp(line, "GET traffic")) {
 		__u64 totals[5];
 		if (!g_xdp_attached) { ctl_reply("ERR XDP is detached\n"); return; }
@@ -586,8 +697,7 @@ static void ctl_dispatch(char *line)
 		    bundle.cfg.acl_count > LAPIS_ACL_MAX) {
 			ctl_reply("ERR active block policy unavailable\n"); return;
 		}
-		int blocks = lapis_slot_open(policy_maps.blocks, slot);
-		if (blocks < 0) { ctl_reply("ERR blocked map unavailable\n"); return; }
+		if (policy_maps.blocks < 0) { ctl_reply("ERR blocked map unavailable\n"); return; }
 		__u64 now = mono_ns(), deadline = now + 5 * 1000000ULL;
 		/* Reserve trailing room for "(truncated)\n" / "(none)\n" so replies never overflow or split mid-line. */
 		size_t cap = sizeof(why) - sizeof("(truncated)\n");
@@ -595,8 +705,8 @@ static void ctl_dispatch(char *line)
 		int truncated = 0;
 		why[0] = '\0';
 		(void)lapis_appendf(why, cap, &used, &truncated, "OK\n");
-		format_port_blocks(prefix_blocks_fd, why, cap, &used, &truncated, now, deadline);
-		if (!truncated) format_port_blocks(port_blocks_fd, why, cap, &used, &truncated, now, deadline);
+		format_ingress_blocks(prefix_blocks_fd, why, cap, &used, &truncated, now, deadline);
+		if (!truncated) format_ingress_blocks(ingress_blocks_fd, why, cap, &used, &truncated, now, deadline);
 		for (unsigned i = 0; i < bundle.cfg.acl_count && !truncated; i++)
 			(void)lapis_append_acl_row(&bundle.cfg.acl[i], why, cap, &used, &truncated, "permanent", 0);
 		struct acl_rule acl_key, acl_next;
@@ -625,7 +735,7 @@ static void ctl_dispatch(char *line)
 				break;
 			}
 			__u32 count = BLOCK_BATCH;
-			int rc = bpf_map_lookup_batch(blocks, input, &cursor, keys, entries, &count, NULL);
+			int rc = bpf_map_lookup_batch(policy_maps.blocks, input, &cursor, keys, entries, &count, NULL);
 			if (rc && errno != ENOENT) { truncated = 1; break; }
 			for (unsigned row = 0; row < count && !truncated; row++) {
 				if (mono_ns() >= deadline) { truncated = 1; break; }
@@ -654,7 +764,6 @@ static void ctl_dispatch(char *line)
 			if (rc) break;
 			input = &cursor;
 		}
-		close(blocks);
 		if (truncated) (void)snprintf(why + used, sizeof(why) - used, "(truncated)\n");
 		else if (used == 3) (void)snprintf(why + used, sizeof(why) - used, "(none)\n");
 		ctl_reply(why); return;
@@ -670,7 +779,7 @@ static void ctl_dispatch(char *line)
 			format_interfaces_text(why, sizeof(why), list, count, 1);
 		ctl_reply(why); return;
 	}
-	if (!strcmp(line, "STATUS")) {
+	if (!strcmp(line, "STATUS") || !strcmp(line, "GET status")) {
 		const char *health_state = "standby";
 		char health_reason[128] = "none";
 		unsigned present = 0;
@@ -682,21 +791,25 @@ static void ctl_dispatch(char *line)
 			               last_window_at <= attached_at ? "warming" : "ready";
 			if (!strcmp(health_state, "ready")) strcpy(health_reason, "none");
 			else if (!strcmp(health_state, "warming")) strcpy(health_reason, "waiting_for_valid_windows");
+		} else if (attachment_ready(health_reason, sizeof(health_reason), NULL)) {
+			health_state = "degraded";
 		}
 		for (char *p = health_reason; *p; p++)
 			if (*p == ' ' || *p == '\t' || *p == '\n') *p = '_';
 		snprintf(why, sizeof(why), "OK running=%s attached=%s out=%s in=%s pending_confirm=%d health=%s abi=%u "
-		         "xdp_policy=%s xdp_out=%s xdp_in=%s native_fallback=%u port_blocks=%d protected=%s ingress_blocks=%d prefix_blocks=%d block_policy=%d topology=%s health_reason=%s logging=%s\n",
+		         "xdp_policy=%s xdp_out=%s xdp_in=%s native_fallback=%u port_blocks=%d protected=%s ingress_blocks=%d prefix_blocks=%d block_policy=%d topology=%s health_reason=%s logging=%s v5_mode=%s macro_engine=%s build_profile=%s\n",
 		         running_cfg ? "yes" : "no", present ? "yes" : "no",
 		         present & 1 ? g_ifnames[0] : "none",
 		         present & 2 ? g_ifnames[1] : "none", confirm_pending, health_state, LAPIS_ABI,
 		         g_require_native ? "native" : g_force_generic ? "generic" : "auto",
 		         !(present & 1) ? "none" : g_attached_flags[0] == XDP_FLAGS_DRV_MODE ? "native" : "generic",
 		         !(present & 2) ? "none" : g_attached_flags[1] == XDP_FLAGS_DRV_MODE ? "native" : "generic",
-		         (unsigned)g_native_fallback & present, port_blocks_fd >= 0, target_text, ingress_blocks_supported,
+		         (unsigned)g_native_fallback & present, ingress_blocks_fd >= 0, target_text, ingress_blocks_fd >= 0,
 		         prefix_blocks_fd >= 0, multi_blocks_fd >= 0,
 		         running_cfg && running_cfg->topology == TOPOLOGY_HOST ? "host" : "inline",
-		         health_reason, logging_problem() ? "degraded" : "ok");
+		         health_reason, logging_problem() ? "degraded" : "ok",
+		         running_cfg ? v5_mode_name(running_cfg->v5_mode) : "macro-only",
+		         running_cfg ? v5_macro_engine_name(running_cfg->macro_active_eng) : "r-plus", LAPIS_BUILD_PROFILE);
 		ctl_reply(why); return;
 	}
 	if (!strncmp(line, "ATTACH ", 7)) {
@@ -818,12 +931,7 @@ static void ctl_dispatch(char *line)
 			audit("restore", "rejected");
 			char msg[320]; snprintf(msg, sizeof(msg), "ERR %.300s\n", why_restore); ctl_reply(msg); return;
 		}
-		if (check_model_revision(meta.bundle_gen)) {
-			ctl_reply("ERR saved revision model invalid or unavailable\n"); return;
-		}
 		*candidate_cfg = restored;
-		discard_staged_ml_bank();
-		candidate_model_gen = meta.bundle_gen;
 		memcpy(candidate_services, restored_services, sizeof(candidate_services));
 		candidate_base_rev = want;
 		candidate_label[0] = '\0';
@@ -832,6 +940,28 @@ static void ctl_dispatch(char *line)
 	}
 	if (!strncmp(line, "SET block add ", 14)) { change_acl(line + 14, 1, 1); return; }
 	if (!strncmp(line, "SET block delete ", 17)) { change_acl(line + 17, 0, 1); return; }
+	if (!strncmp(line, "SET v5-mode ", 12)) {
+		__u8 mode = 0;
+		if (parse_v5_mode(line + 12, &mode)) {
+			ctl_reply("ERR v5-mode must be macro-only|two-tier|shadow\n"); return;
+		}
+		candidate_cfg->v5_mode = mode;
+		ctl_reply("OK candidate changed\n"); return;
+	}
+	if (!strncmp(line, "SET macro-engine ", 17)) {
+		__u8 eng = 0;
+		if (parse_v5_macro_engine(line + 17, &eng)) {
+			ctl_reply("ERR macro-engine must be r-plus|hst|loda\n"); return;
+		}
+		candidate_cfg->macro_active_eng = eng;
+		candidate_cfg->macro_eval_mask = (__u8)(1U << eng);
+		ctl_reply("OK candidate changed\n"); return;
+	}
+	if (!strcmp(line, "SET v5-rebaseline")) {
+		candidate_cfg->rebaseline_seq++;
+		if (!candidate_cfg->rebaseline_seq) candidate_cfg->rebaseline_seq = 1;
+		ctl_reply("OK candidate changed\n"); return;
+	}
 	if (!strncmp(line, "SET mode ", 9)) {
 		const char *value = line + 9;
 		if (!strcmp(value, "enforce")) candidate_cfg->flags |= F_ENFORCE;
@@ -861,6 +991,7 @@ static void ctl_dispatch(char *line)
 		else if (!strcmp(name,"host-dnat")) candidate_cfg->flags=value?(candidate_cfg->flags|F_HOST_DNAT):(candidate_cfg->flags&~F_HOST_DNAT);
 		else if (!strcmp(name,"ipv6-guard")) candidate_cfg->flags=value?(candidate_cfg->flags|F_IPV6_GUARD_L4):(candidate_cfg->flags&~F_IPV6_GUARD_L4);
 		else if (!strcmp(name,"ipv6-multicast")) candidate_cfg->flags=value?(candidate_cfg->flags|F_IPV6_MULTICAST):(candidate_cfg->flags&~F_IPV6_MULTICAST);
+		else if (!strcmp(name,"blind-egress")) candidate_cfg->blind_egress=(__u8)value;
 		else { ctl_reply("ERR unknown flag\n"); return; }
 		ctl_reply("OK candidate changed\n"); return;
 	}
@@ -950,7 +1081,9 @@ static void ctl_dispatch(char *line)
 			else if(!strcmp(target,"dns-unmatched")) g=&candidate_cfg->dns_unm;
 			else if(!strcmp(target,"icmp-error")) g=&candidate_cfg->icmp_err;
 			else if(!strcmp(target,"icmp-unpaired")) g=&candidate_cfg->icmp_unpaired;
+			else if(!strcmp(target,"ipv4-frag")) g=&candidate_cfg->ipv4_frag;
 			else if(!strcmp(target,"challenge")) g=&candidate_cfg->chal;
+			else if(!strcmp(target,"probation-rl")) g=&candidate_cfg->probation_rl;
 			else { ctl_reply("ERR unknown gcra target\n"); return; }
 			gcra_set(g,rate,burst); ctl_reply("OK candidate changed\n"); return;
 		}
@@ -972,7 +1105,10 @@ static void ctl_dispatch(char *line)
 		else if(!strcmp(name,"block-min")) candidate_cfg->block0_s=value;
 		else if(!strcmp(name,"block-max")) candidate_cfg->blockmax_s=value;
 		else if(!strcmp(name,"probation")) candidate_cfg->probation_s=value;
-		else {ctl_reply("ERR ttl name must be verified|block-min|block-max|probation\n");return;}
+		else if(!strcmp(name,"v5-probation")) candidate_cfg->v5_probation_ttl_s=value;
+		else if(!strcmp(name,"v5-block")) candidate_cfg->v5_block_ttl_s=value;
+		else if(!strcmp(name,"v5-ver-host")) candidate_cfg->v5_ver_host_ttl_s=value;
+		else {ctl_reply("ERR ttl name must be verified|block-min|block-max|probation|v5-probation|v5-block|v5-ver-host\n");return;}
 		ctl_reply("OK candidate changed\n");return;
 	}
 	if (!strncmp(line,"SET flow-idle ",14)) {
@@ -1016,21 +1152,6 @@ static void ctl_dispatch(char *line)
 		if(i<0){ctl_reply("ERR l3 scale level/permille\n");return;}
 		candidate_cfg->l3_scale_pm[i]=(unsigned short)value;ctl_reply("OK candidate changed\n");return;
 	}
-	if (!strncmp(line,"SET rule ",9)) {
-		char cls[16], field[24], val_s[32]; __s32 value = 0;
-		if(sscanf(line,"SET rule %15s %23s %31s %c",cls,field,val_s,&extra)!=3 ||
-		   parse_s32_decimal(val_s,INT32_MIN,INT32_MAX,&value)){ctl_reply("ERR rule syntax\n");return;}
-		int k=parse_class(cls); if(k<0){ctl_reply("ERR invalid class\n");return;}
-		struct rule_cfg *r=&candidate_cfg->rule[k];
-		if(!strcmp(field,"atk-ratio")) r->atk_ratio_pm=value;
-		else if(!strcmp(field,"sus-ratio")) r->sus_ratio_pm=value;
-		else if(!strcmp(field,"atk-vs")) r->atk_vs_pm=value;
-		else if(!strcmp(field,"sus-vs")) r->sus_vs_pm=value;
-		else if(!strcmp(field,"atk-pool")) r->atk_pool_pm=value;
-		else if(!strcmp(field,"sus-pool")) r->sus_pool_pm=value;
-		else {ctl_reply("ERR rule field invalid\n");return;}
-		ctl_reply("OK candidate changed\n");return;
-	}
 	if (!strncmp(line,"SET ip ",7)) {
 		char name[24], text[INET_ADDRSTRLEN]; __u32 ip;
 		if(sscanf(line,"SET ip %23s %15s %c",name,text,&extra)!=2||parse_ip(text,&ip)){ctl_reply("ERR ip syntax or address\n");return;}
@@ -1070,11 +1191,12 @@ static void ctl_dispatch(char *line)
 		if (!proto) { ctl_reply("ERR service protocol must be tcp|udp\n"); return; }
 		struct svc_key key = { .ip = ip, .port = (unsigned short)port, .proto = (unsigned char)proto };
 		if (!strcmp(action, "add")) {
-			if (nf != 5) { ctl_reply("ERR service add requires role (server|client|both)\n"); return; }
+			if (nf != 5) { ctl_reply("ERR service add requires role (server|client|both|one-way)\n"); return; }
 			unsigned role = !strcmp(role_text, "server") ? SVC_SERVER :
 			                (!strcmp(role_text, "client") ? SVC_CLIENT :
-			                (!strcmp(role_text, "both") ? (SVC_SERVER | SVC_CLIENT) : 0));
-			if (!role) { ctl_reply("ERR service role must be server|client|both\n"); return; }
+			                (!strcmp(role_text, "both") ? (SVC_SERVER | SVC_CLIENT) :
+			                (!strcmp(role_text, "one-way") ? SVC_ONE_WAY : 0)));
+			if (!role) { ctl_reply("ERR service role must be server|client|both|one-way\n"); return; }
 			if (set_service(candidate_services, &key, role)) { ctl_reply("ERR too many services\n"); return; }
 			ctl_reply("OK candidate changed\n"); return;
 		}
@@ -1086,90 +1208,24 @@ static void ctl_dispatch(char *line)
 		                                    : "ERR service action must be add|delete\n");
 		return;
 	}
-	if (!strncmp(line, "SET model ", 10) &&
-	    sscanf(line, "SET model %31s %63s %c", a, b, &extra) == 2) {
-		int k = parse_class(a);
-		int model = parse_model_value(b);
-		if (k < 0 || model < 0) { ctl_reply("ERR invalid class/model\n"); return; }
-		candidate_cfg->model_sel[k] = (__u8)model;
-		ctl_reply("OK candidate changed\n"); return;
-	}
 	/* Runtime dynamic blocklist ACL (MikroTik address-list / Palo Alto EDL / RFC 8782 DOTS-style
 	 * L7-to-XDP mitigation hook): operates directly on the operational `blocked` map without
 	 * touching the configuration datastore (RFC 8342 operational state separation). */
-	if (!strncmp(line, "BLOCK-IPV4 ", 11)) { change_port_block(line + 11, 1, 0); return; }
-	if (!strncmp(line, "UNBLOCK-IPV4 ", 13)) { change_port_block(line + 13, 0, 0); return; }
+	if (!strncmp(line, "BLOCK-IPV4 ", 11)) { change_ingress_block(line + 11, 1); return; }
+	if (!strncmp(line, "UNBLOCK-IPV4 ", 13)) { change_ingress_block(line + 13, 0); return; }
 	if (!strncmp(line, "BLOCK-IPV6 ", 11)) { change_ipv6_block(line + 11, 1); return; }
 	if (!strncmp(line, "UNBLOCK-IPV6 ", 13)) { change_ipv6_block(line + 13, 0); return; }
 	if (!strncmp(line, "BLOCK-MULTI ", 12)) { change_acl(line + 12, 1, 0); return; }
 	if (!strncmp(line, "UNBLOCK-MULTI ", 14)) { change_acl(line + 14, 0, 0); return; }
-	if (!strncmp(line, "BLOCK-PORT ", 11)) { change_port_block(line + 11, 1, 1); return; }
-	if (!strncmp(line, "UNBLOCK-PORT ", 13)) { change_port_block(line + 13, 0, 1); return; }
 	if (!strncmp(line, "BLOCK ", 6)) {
 		source_block_command(line + 6, 1); return;
 	}
 	if (!strncmp(line, "UNBLOCK ", 8)) {
 		source_block_command(line + 8, 0); return;
 	}
-	if (!strncmp(line, "IMPORT-ML ", 10)) {
-		if (confirm_pending) {
-			ctl_reply("ERR confirm or roll back the active trial before editing\n");
-			return;
-		}
-		char *cursor;
-		const char *ml_path = strtok_r(line + 10, command_whitespace, &cursor);
-		if (!ml_path || strtok_r(NULL, command_whitespace, &cursor)) {
-			ctl_reply("ERR syntax: IMPORT-ML PATH\n");
-			return;
-		}
-		if (import_ml_bank_file(ml_path, why, sizeof(why))) {
-			audit("import-ml", "rejected");
-			snprintf(c, sizeof(c), "ERR %.480s\n", why);
-			ctl_reply(c);
-			return;
-		}
-		candidate_generation++;
-		audit("import-ml", "staged");
-		ctl_reply("OK ML weights staged into candidate\n");
-		return;
-	}
-	if (!strcmp(line, "PROMOTE-SCALER") || !strncmp(line, "PROMOTE-SCALER ", 15)) {
-		if (confirm_pending) {
-			ctl_reply("ERR confirm or roll back the active trial before editing\n");
-			return;
-		}
-		int cls_filter = -1;
-		if (!strncmp(line, "PROMOTE-SCALER ", 15)) {
-			char *cursor;
-			const char *cls_name = strtok_r(line + 15, command_whitespace, &cursor);
-			if (!cls_name || strtok_r(NULL, command_whitespace, &cursor)) {
-				ctl_reply("ERR syntax: PROMOTE-SCALER [arp|icmp|tcp|udp|dns|all]\n");
-				return;
-			}
-			if (strcmp(cls_name, "all")) {
-				cls_filter = parse_class(cls_name);
-				if (cls_filter < 0) {
-					ctl_reply("ERR invalid class for PROMOTE-SCALER\n");
-					return;
-				}
-			}
-		}
-		if (promote_shadow_scaler(candidate_cfg, cls_filter, why, sizeof(why))) {
-			audit("promote-scaler", "rejected");
-			snprintf(c, sizeof(c), "ERR %.480s\n", why);
-			ctl_reply(c);
-			return;
-		}
-		candidate_generation++;
-		audit("promote-scaler", "staged");
-		ctl_reply("OK shadow scaler staged into candidate\n");
-		return;
-	}
 	if (!strcmp(line, "DISCARD")) {
 		/* RFC 6241 §8.3.4.2 <discard-changes>: revert uncommitted candidate to running. */
 		*candidate_cfg = *running_cfg;
-		discard_staged_ml_bank();
-		candidate_model_gen = bundle_gen;
 		memcpy(candidate_services, running_services, sizeof(candidate_services));
 		candidate_base_rev = revision;
 		candidate_label[0] = '\0';
@@ -1177,13 +1233,34 @@ static void ctl_dispatch(char *line)
 		audit("discard", "accepted");
 		ctl_reply("OK candidate discarded\n"); return;
 	}
-	if (!strcmp(line, "VALIDATE")) {
+	if (!strcmp(line, "VALIDATE") || !strncmp(line, "VALIDATE ", 9)) {
+		const int guarded = line[8] != '\0';
+		if (guarded) {
+			char generation[32], tail;
+			__u64 expected;
+			if (sscanf(line + 9, "IF %31s %c", generation, &tail) != 1 ||
+			    parse_u64_decimal(generation, 0, UINT64_MAX, &expected)) {
+				ctl_reply("ERR expected VALIDATE IF generation\n"); return;
+			}
+			if (expected != candidate_generation) {
+				audit("validate", "candidate-changed");
+				ctl_reply("ERR candidate_changed\n"); return;
+			}
+		}
 		if (validate_config(candidate_cfg, why, sizeof(why))) {
 			audit("validate", "rejected"); snprintf(c, sizeof(c), "ERR %.500s\n", why); ctl_reply(c);
-		} else { audit("validate", "accepted"); ctl_reply("OK valid\n"); }
+		} else {
+			audit("validate", "accepted");
+			if (guarded) {
+				snprintf(c, sizeof(c), "OK valid generation=%llu\n", (unsigned long long)candidate_generation);
+				ctl_reply(c);
+			} else ctl_reply("OK valid\n");
+		}
 		return;
 	}
 	if (!strcmp(line, "COMMIT") || !strncmp(line, "COMMIT ", 7)) {
+		int mode_only = !strncmp(line, "COMMIT MODE ", 12);
+		int enforce = 0, direct_mode = 0;
 		char *lbl_pos = strstr(line, " LABEL ");
 		char req_label[LAPIS_LABEL_MAX] = "";
 		if (lbl_pos) {
@@ -1194,7 +1271,29 @@ static void ctl_dispatch(char *line)
 		__u64 expected = 0;
 		char sec_s[32], gen_s[32], tail;
 		int conditional = 0, valid_syntax = 0;
-		if (!strcmp(line, "COMMIT")) {
+		if (mode_only) {
+			char mode_arg[8];
+			const char *requested = line + 12;
+			if (sscanf(requested, "%7s IF %31s %c", mode_arg, gen_s, &tail) == 2) {
+				direct_mode = conditional = 1;
+				requested = mode_arg;
+				if (!console_mode_allowed() || !ctl_operation[0]) {
+					ctl_reply("ERR direct mode switching requires the authorized out-of-band console\n"); return;
+				}
+				if (parse_u64_decimal(gen_s, 0, UINT64_MAX, &expected)) {
+					ctl_reply("ERR invalid mode switch generation\n"); return;
+				}
+			}
+			enforce = !strcmp(requested, "enforce");
+			if (lbl_pos || (!enforce && strcmp(requested, "observe"))) {
+				ctl_reply("ERR expected COMMIT MODE observe|enforce [IF generation]\n"); return;
+			}
+			if (!g_xdp_attached) {
+				ctl_reply("ERR Attach an XDP interface in Network → XDP Attachment first.\n"); return;
+			}
+			valid_syntax = 1;
+			seconds = 15;
+		} else if (!strcmp(line, "COMMIT")) {
 			valid_syntax = 1;
 		} else if (sscanf(line, "COMMIT %31s IF %31s %c", sec_s, gen_s, &tail) == 2) {
 			conditional = 1;
@@ -1206,12 +1305,26 @@ static void ctl_dispatch(char *line)
 		if (!valid_syntax) { ctl_reply("ERR expected COMMIT [seconds [IF generation]] [LABEL text]\n"); return; }
 		if (conditional && expected != candidate_generation) { ctl_reply("ERR draft changed; reload review\n"); return; }
 		if (confirm_pending) { ctl_reply("ERR confirm or rollback the pending commit first\n"); return; }
-		if (remote_confirmation_required() && !confirm_probe_enabled()) {
+		if (!direct_mode && remote_confirmation_required() && !confirm_probe_enabled()) {
 			ctl_reply("ERR configure the TCP confirmation probe or commit from the local root CLI\n"); return;
+		}
+		struct lapis_cfg mode_cfg;
+		const struct lapis_cfg *proposed = candidate_cfg;
+		if (mode_only) {
+			if (candidate_policy_dirty()) {
+				ctl_reply("ERR Staged changes exist in Commit. Apply or discard them first.\n"); return;
+			}
+			if (!!(running_cfg->flags & F_ENFORCE) == enforce) {
+				ctl_reply("OK unchanged\n"); return;
+			}
+			mode_cfg = *running_cfg;
+			if (enforce) mode_cfg.flags |= F_ENFORCE;
+			else mode_cfg.flags &= ~F_ENFORCE;
+			proposed = &mode_cfg;
 		}
 		if (seconds == 0) seconds = LAPIS_CTL_DEFAULT_CONFIRM_S;
 		if (seconds > 3600) { ctl_reply("ERR confirmation timeout must be <= 3600\n"); return; }
-		if (validate_config(candidate_cfg, why, sizeof(why))) {
+		if (validate_config(proposed, why, sizeof(why))) {
 			audit("commit", "rejected"); snprintf(c, sizeof(c), "ERR %.500s\n", why); ctl_reply(c); return;
 		}
 		if (g_xdp_attached && runtime_ready(why, sizeof(why), NULL)) {
@@ -1227,8 +1340,9 @@ static void ctl_dispatch(char *line)
 		snprintf(rollback_label, sizeof(rollback_label), "%s", running_label);
 		const char *label = req_label[0] ? req_label : candidate_label;
 
-		int pure_checkout = (!has_staged_ml_bank() &&
-		                     candidate_base_rev && candidate_base_rev != revision &&
+		/* A mode switch publishes a new bundle under the existing policy revision. */
+		trial_history = mode_only ? HISTORY_SKIP : HISTORY_SAVE;
+		int pure_checkout = (!mode_only && candidate_base_rev && candidate_base_rev != revision &&
 		                     !label[0] &&
 		                     cfg_matches_saved_rev(candidate_base_rev, candidate_cfg, candidate_services));
 		if (pure_checkout) {
@@ -1247,12 +1361,12 @@ static void ctl_dispatch(char *line)
 				running_parent_rev = target_meta.parent_rev;
 				snprintf(running_tree_id, sizeof(running_tree_id), "%.31s", target_meta.tree_id);
 				snprintf(running_label, sizeof(running_label), "%s", target_meta.label);
-				trial_is_checkout = 1;
+				trial_history = HISTORY_ENSURE;
 			} else {
 				pure_checkout = 0;
 			}
 		}
-		if (!pure_checkout) {
+		if (!pure_checkout && !mode_only) {
 			__u64 next_rev = next_history_rev(rollback_rev + 1);
 			if (next_rev <= rollback_rev) {
 				audit("commit", "cannot allocate a history revision");
@@ -1296,29 +1410,30 @@ static void ctl_dispatch(char *line)
 			running_parent_rev = parent_rev;
 			snprintf(running_tree_id, sizeof(running_tree_id), "%.31s", new_tree);
 			snprintf(running_label, sizeof(running_label), "%s", label);
-			trial_is_checkout = 0;
 		}
 		struct rev_meta meta = {.rev = revision, .parent_rev = running_parent_rev};
 		snprintf(meta.tree_id, sizeof(meta.tree_id), "%s", running_tree_id);
 		snprintf(meta.label, sizeof(meta.label), "%s", running_label);
 		if (async_commits) {
-			int checkout = trial_is_checkout;
+			enum trial_history history = trial_history;
 			/* Metadata above describes the proposed revision. Keep GET running
 			 * truthful while the worker prepares its recoverable journal. */
 			revision = rollback_rev;
 			running_parent_rev = rollback_parent_rev;
 			snprintf(running_tree_id, sizeof(running_tree_id), "%s", rollback_tree_id);
 			snprintf(running_label, sizeof(running_label), "%s", rollback_label);
-			trial_is_checkout = 0;
+			trial_history = HISTORY_SAVE;
 			commit_preparation.error = NULL;
-			if (begin_commit_generation(&meta)) {
+			if (begin_commit_generation(proposed, &meta, history)) {
 				commit_preparation.error = "failed";
 				audit("commit", "preparation-start-failed");
 				ctl_reply("ERR commit preparation could not start\n"); return;
 			}
 			commit_preparation.pending = 1;
 			commit_preparation.cancelled = 0;
-			commit_preparation.checkout = checkout;
+			commit_preparation.direct_mode = direct_mode;
+			commit_preparation.history = history;
+			commit_preparation.flags = proposed->flags;
 			commit_preparation.meta = meta;
 			commit_preparation.seconds = seconds;
 			commit_preparation.started_ns = mono_ns();
@@ -1328,31 +1443,38 @@ static void ctl_dispatch(char *line)
 			commit_preparation.uid = ctl_peer_uid;
 			commit_preparation.pid = ctl_peer_pid;
 			snprintf(commit_preparation.actor, sizeof(commit_preparation.actor), "%s", ctl_peer_actor);
+			snprintf(commit_preparation.operation, sizeof(commit_preparation.operation), "%s", ctl_operation);
 			audit("commit", "preparing");
-			ctl_reply("OK preparing-commit\n"); return;
+			if (mode_only) {
+				snprintf(c, sizeof(c), "OK preparing-commit generation=%llu\n",
+				         (unsigned long long)(candidate_generation + 1));
+				ctl_reply(c);
+			} else ctl_reply("OK preparing-commit\n");
+			return;
 		}
 		struct lapis_admin_tx trial;
 		const char *failure = NULL;
-		if (stage_generation(candidate_cfg, candidate_services, &meta, candidate_model_gen, &trial)) {
+		if (stage_generation(proposed, candidate_services, &meta, &trial)) {
 			failure = "bundle staging failed";
 		} else {
-			failure = activate_commit_trial(&trial, seconds);
+			failure = activate_commit_trial(&trial, seconds, 0);
 		}
 		if (failure) {
 			revision = rollback_rev;
 			running_parent_rev = rollback_parent_rev;
 			snprintf(running_tree_id, sizeof(running_tree_id), "%s", rollback_tree_id);
 			snprintf(running_label, sizeof(running_label), "%s", rollback_label);
-			trial_is_checkout = 0;
+			trial_history = HISTORY_SAVE;
 			audit("commit", failure);
 			snprintf(c, sizeof(c), "ERR %s\n", failure);
 			ctl_reply(c);
 			return;
 		}
 		bundle_gen = trial.gen_id;
-		discard_staged_ml_bank();
-		candidate_model_gen = bundle_gen;
-		*running_cfg = *candidate_cfg;
+		memcpy(trial_operation, ctl_operation, sizeof(trial_operation));
+		confirmation_operation[0] = 0;
+		*running_cfg = *proposed;
+		if (mode_only) candidate_cfg->flags = proposed->flags;
 		memcpy(running_services, candidate_services, sizeof(running_services));
 		sync_tcp_observer_scope();
 		candidate_base_rev = revision;
@@ -1360,7 +1482,13 @@ static void ctl_dispatch(char *line)
 		candidate_generation++;
 		confirm_deadline = (double)trial.deadline_boot_ns / L_NS;
 		confirm_pending = 1;
-		audit("commit", "accepted"); ctl_reply("OK committed-confirmed\n"); return;
+		audit("commit", "accepted");
+		if (mode_only) {
+			snprintf(c, sizeof(c), "OK committed-confirmed generation=%llu\n",
+			         (unsigned long long)candidate_generation);
+			ctl_reply(c);
+		} else ctl_reply("OK committed-confirmed\n");
+		return;
 	}
 	if (!strcmp(line, "CANCEL-COMMIT")) {
 		if (!commit_preparation.pending) { ctl_reply("ERR no commit preparation pending\n"); return; }
@@ -1390,28 +1518,45 @@ static void ctl_dispatch(char *line)
 				return;
 			}
 		}
+		if (!confirmation_operation[0]) memcpy(confirmation_operation, ctl_operation, sizeof(confirmation_operation));
 		int saved = finish_confirmation();
 		if (saved < 0) {
 			audit("confirm", "persist-failed");
-			ctl_reply("ERR kernel confirmed; persistence pending\n");
+			ctl_reply(ctl_operation[0] ? "OK confirmed persistence=pending\n" :
+			          "ERR kernel confirmed; persistence pending\n");
 			return;
 		}
 		audit("confirm", saved ? "saving" : "accepted");
 		ctl_reply(saved ? "OK confirmed persistence=pending\n" : "OK confirmed\n"); return;
 	}
 	if (!strcmp(line, "ROLLBACK")) {
+		if (manual_rollback) { ctl_reply("ERR rollback recovery already in progress\n"); return; }
 		if (!confirm_pending) { ctl_reply("ERR no pending confirmed commit\n"); return; }
 		struct lapis_admin_tx req = {.tx_id = bundle_gen};
 		int rc = generation_command(ADMIN_EXPIRE_TX, &req);
 		if (rc && rc != -ESTALE) { ctl_reply("ERR rollback activation failed\n"); return; }
-		if (sync_pending_trial()) { ctl_reply("ERR rollback service map update failed\n"); return; }
+		struct lapis_tx_ctrl tx;
+		int expired = !rc;
+		if (!expired && !generation_status(&tx))
+			expired = tx.tx_id == req.tx_id && tx.state == TX_EXPIRED && tx.fallback_gen_id == rollback_gen;
+		if (expired && !manual_rollback) {
+			manual_rollback = 1;
+			memcpy(rollback_operation, ctl_operation, sizeof(rollback_operation));
+		}
+		if (sync_pending_trial()) {
+			if (!expired) { ctl_reply("ERR rollback status unavailable\n"); return; }
+			audit("rollback", "restoring");
+			ctl_reply(ctl_operation[0] ? "OK rolled-back recovery=pending\n" :
+			          "ERR rollback service map update failed\n");
+			return;
+		}
 		if (bundle_gen == req.tx_id) { ctl_reply("ERR commit already confirmed\n"); return; }
-		audit("rollback", "accepted"); ctl_reply("OK rolled back\n"); return;
+		ctl_reply("OK rolled back\n"); return;
 	}
 	ctl_reply("ERR unknown command\n");
 }
 
-static const char *activate_commit_trial(struct lapis_admin_tx *trial, __u32 seconds)
+static const char *activate_commit_trial(struct lapis_admin_tx *trial, __u32 seconds, int direct_mode)
 {
 	char why[512];
 	if (reconcile_services(candidate_services)) {
@@ -1424,7 +1569,9 @@ static const char *activate_commit_trial(struct lapis_admin_tx *trial, __u32 sec
 	if (generation_command(ADMIN_ARM_TX, trial)) {
 		restore_running_services(); return "bundle activation failed";
 	}
-	if (g_xdp_attached && confirm_probe_start(trial->tx_id, trial->deadline_boot_ns, g_ifs[0], running_cfg->mgmt.src)) {
+	/* W4-05: arm confirmation probe with the candidate's management source IP
+	 * (running_cfg is not updated until after activate_commit_trial succeeds). */
+	if (!direct_mode && g_xdp_attached && confirm_probe_start(trial->tx_id, trial->deadline_boot_ns, g_ifs[0], candidate_cfg->mgmt.src)) {
 		int rc = generation_command(ADMIN_EXPIRE_TX, trial);
 		if (rc && rc != -ESTALE) control_fault = 1;
 		restore_running_services(); return "TCP confirmation probe could not start (check listener and operator allowlist)";
@@ -1437,13 +1584,16 @@ static void audit_commit_completion(const char *result)
 	int saved_valid = ctl_peer_valid;
 	uid_t saved_uid = ctl_peer_uid;
 	pid_t saved_pid = ctl_peer_pid;
-	char saved_actor[64];
+	char saved_actor[64], saved_operation[33];
+	memcpy(saved_operation, ctl_operation, sizeof(saved_operation));
 	snprintf(saved_actor, sizeof(saved_actor), "%s", ctl_peer_actor);
 	ctl_peer_valid = commit_preparation.peer_valid;
 	ctl_peer_uid = commit_preparation.uid;
 	ctl_peer_pid = commit_preparation.pid;
 	snprintf(ctl_peer_actor, sizeof(ctl_peer_actor), "%s", commit_preparation.actor);
+	memcpy(ctl_operation, commit_preparation.operation, sizeof(ctl_operation));
 	audit("commit", result);
+	memcpy(ctl_operation, saved_operation, sizeof(ctl_operation));
 	ctl_peer_valid = saved_valid;
 	ctl_peer_uid = saved_uid;
 	ctl_peer_pid = saved_pid;
@@ -1472,7 +1622,7 @@ void sync_pending_commit(void)
 	if (!failure && (!logger_audit_ready() || (g_xdp_attached && runtime_ready(why, sizeof(why), NULL))))
 		failure = "runtime-unavailable";
 	if (!failure && publish_commit_generation(&commit_preparation.meta, &trial)) failure = "staging-failed";
-	if (!failure) failure = activate_commit_trial(&trial, commit_preparation.seconds);
+	if (!failure) failure = activate_commit_trial(&trial, commit_preparation.seconds, commit_preparation.direct_mode);
 	if (failure) {
 		commit_preparation.error = "failed";
 		audit_commit_completion(failure); return;
@@ -1482,10 +1632,11 @@ void sync_pending_commit(void)
 	running_parent_rev = meta->parent_rev;
 	snprintf(running_tree_id, sizeof(running_tree_id), "%s", meta->tree_id);
 	snprintf(running_label, sizeof(running_label), "%s", meta->label);
-	trial_is_checkout = commit_preparation.checkout;
+	trial_history = commit_preparation.history;
 	bundle_gen = trial.gen_id;
-	discard_staged_ml_bank();
-	candidate_model_gen = bundle_gen;
+	memcpy(trial_operation, commit_preparation.operation, sizeof(trial_operation));
+	confirmation_operation[0] = 0;
+	if (trial_history == HISTORY_SKIP) candidate_cfg->flags = commit_preparation.flags;
 	*running_cfg = *candidate_cfg;
 	memcpy(running_services, candidate_services, sizeof(running_services));
 	sync_tcp_observer_scope();
@@ -1495,7 +1646,22 @@ void sync_pending_commit(void)
 	confirm_deadline = (double)trial.deadline_boot_ns / L_NS;
 	confirm_pending = 1;
 	commit_preparation.error = NULL;
+	if (commit_preparation.direct_mode) {
+		struct lapis_admin_tx req = {.tx_id = bundle_gen};
+		if (generation_command(ADMIN_CONFIRM_TX, &req)) {
+			commit_preparation.error = "failed";
+			int rc = generation_command(ADMIN_EXPIRE_TX, &req);
+			if ((!rc || rc == -ESTALE) && !sync_pending_trial()) {
+				audit_commit_completion("mode-confirmation-failed");
+				return;
+			}
+			control_fault = 1;
+			audit_commit_completion("mode-recovery-failed");
+			return;
+		}
+	}
 	audit_commit_completion("accepted");
+	if (commit_preparation.direct_mode) (void)finish_confirmation();
 }
 
 static int finish_confirmation(void)
@@ -1503,13 +1669,15 @@ static int finish_confirmation(void)
 	/* The terminal kernel decision has no confirmation timeout. */
 	confirm_deadline = 0;
 	confirm_probe_stop();
-	int saved = persist_confirmed_generation(!trial_is_checkout);
+	int saved = persist_confirmed_generation(trial_history);
 	if (saved) return saved;
 	confirm_pending = 0;
-	trial_is_checkout = 0;
+	trial_history = HISTORY_SAVE;
 	candidate_base_rev = revision;
-	candidate_model_gen = bundle_gen;
 	candidate_generation++;
+	audit_associated(trial_operation, "commit", "saved");
+	audit_associated(confirmation_operation, "confirm", "saved");
+	trial_operation[0] = confirmation_operation[0] = 0;
 	return 0;
 }
 
@@ -1536,21 +1704,34 @@ int sync_pending_trial(void)
 	sync_tcp_observer_scope();
 	revision = rollback_rev;
 	running_parent_rev = rollback_parent_rev;
-	discard_staged_ml_bank();
-	bundle_gen = candidate_model_gen = rollback_gen;
+	bundle_gen = rollback_gen;
 	candidate_base_rev = rollback_rev;
 	snprintf(running_tree_id, sizeof(running_tree_id), "%s", rollback_tree_id[0] ? rollback_tree_id : "1");
 	snprintf(running_label, sizeof(running_label), "%s", rollback_label);
 	candidate_label[0] = '\0';
-	trial_is_checkout = 0;
+	trial_history = HISTORY_SAVE;
 	confirm_pending = 0;
 	candidate_generation++;
-	audit("auto-rollback", "accepted");
+	if (manual_rollback) {
+		if (rollback_operation[0]) audit_associated(rollback_operation, "rollback", "restored");
+		else audit("rollback", "restored");
+	} else audit("auto-rollback", "accepted");
+	manual_rollback = 0;
+	rollback_operation[0] = 0;
+	audit_associated(trial_operation, "commit", "rolled-back");
+	trial_operation[0] = confirmation_operation[0] = 0;
 	return 0;
 }
 
 /* Stage a whole form in one daemon command. The main loop cannot process
  * another request until the batch is accepted or the draft is restored. */
+static void ctl_command_body(char *line);
+
+static int operation_hex(const char *token)
+{
+	return strlen(token) == 32 && strspn(token, "0123456789abcdef") == 32;
+}
+
 void ctl_command(char *line)
 {
 	if (!strncmp(line, "@actor=", 7)) {
@@ -1568,8 +1749,33 @@ void ctl_command(char *line)
 		line = sp + 1;
 		while (*line == ' ') line++;
 	}
-	if (ctl_peer_valid && ctl_peer_uid != 0 &&
-	    (!strcmp(line, "DETACH") || !strncmp(line, "IMPORT-ML ", 10))) {
+	if (!strncmp(line, "WITH ", 5)) {
+		char *rest = line + 5;
+		const char *instance = strsep(&rest, " ");
+		const char *operation = rest ? strsep(&rest, " ") : "";
+		if (!rest || !*rest || !operation_hex(instance) || !operation_hex(operation)) {
+			ctl_reply("ERR bad operation envelope\n");
+			return;
+		}
+		if (strcmp(instance, daemon_instance)) {
+			ctl_reply("ERR daemon instance changed\n");
+			return;
+		}
+		if (*rest == '@' || !strncmp(rest, "WITH ", 5) || !strncmp(rest, "ACTOR ", 6)) {
+			ctl_reply("ERR unsupported operation envelope\n");
+			return;
+		}
+		memcpy(ctl_operation, operation, sizeof(ctl_operation));
+		ctl_command_body(rest);
+		ctl_operation[0] = 0;
+		return;
+	}
+	ctl_command_body(line);
+}
+
+static void ctl_command_body(char *line)
+{
+	if (ctl_peer_valid && ctl_peer_uid != 0 && !strcmp(line, "DETACH")) {
 		audit("control-access", "denied");
 		ctl_reply("ERR root privileges required\n");
 		return;
@@ -1579,15 +1785,13 @@ void ctl_command(char *line)
 	if (strncmp(line, "CANCEL-COMMIT", 13)) sync_pending_commit();
 	if (commit_preparation.pending && (!strncmp(line, "SET ", 4) || !strncmp(line, "STAGE ", 6) ||
 	    !strncmp(line, "COMMIT", 6) || !strncmp(line, "ATTACH", 6) || !strcmp(line, "DETACH") ||
-	    !strncmp(line, "DELETE-REVISION ", 16) || !strncmp(line, "DISCARD", 7) || !strncmp(line, "IMPORT-ML ", 10) ||
-	    !strncmp(line, "PROMOTE-SCALER", 14))) {
+	    !strncmp(line, "DELETE-REVISION ", 16) || !strncmp(line, "DISCARD", 7))) {
 		ctl_reply("ERR commit preparation pending; cancel or wait\n"); return;
 	}
 	if (confirmation_writer_pending()) (void)sync_pending_trial();
 	if (confirmation_writer_pending() && (!strncmp(line, "SET ", 4) || !strncmp(line, "STAGE ", 6) ||
 	    !strncmp(line, "COMMIT", 6) || !strncmp(line, "ATTACH ", 7) ||
-	    !strncmp(line, "DELETE-REVISION ", 16) || !strncmp(line, "DISCARD", 7) || !strncmp(line, "IMPORT-ML ", 10) ||
-	    !strncmp(line, "PROMOTE-SCALER", 14))) {
+	    !strncmp(line, "DELETE-REVISION ", 16) || !strncmp(line, "DISCARD", 7))) {
 		ctl_reply("ERR configuration persistence pending; reload after saving\n");
 		return;
 	}
@@ -1597,8 +1801,7 @@ void ctl_command(char *line)
 	if (!logger_audit_ready() && ( !strncmp(line, "SET ", 4) || !strncmp(line, "STAGE ", 6) ||
 	    !strncmp(line, "COMMIT", 6) ||
 	    !strncmp(line, "ATTACH ", 7) || !strncmp(line, "DELETE-REVISION ", 16) ||
-	    !strcmp(line, "VALIDATE") || !strncmp(line, "IMPORT-ML ", 10) ||
-	    !strncmp(line, "PROMOTE-SCALER", 14))) {
+	    (!strcmp(line, "VALIDATE") || !strncmp(line, "VALIDATE ", 9)))) {
 		ctl_reply("ERR audit logging unavailable; policy change deferred\n");
 		return;
 	}
@@ -1638,12 +1841,9 @@ void ctl_command(char *line)
 	}
 	struct lapis_cfg previous = *candidate_cfg;
 	struct ctl_svc previous_services[LAPIS_CTL_MAX_SERVICES];
-	__u64 prev_base_rev = candidate_base_rev, prev_model = candidate_model_gen;
+	__u64 prev_base_rev = candidate_base_rev;
 	char prev_label[LAPIS_LABEL_MAX] = "";
-	struct lapis_ml_bank previous_ml;
-	int had_staged_ml = 0;
 	if (batch) {
-		save_staged_ml_snapshot(&had_staged_ml, &previous_ml);
 		memcpy(previous_services, candidate_services, sizeof(previous_services));
 		snprintf(prev_label, sizeof(prev_label), "%s", candidate_label);
 	}
@@ -1656,11 +1856,9 @@ void ctl_command(char *line)
 		captured_reply = NULL;
 		if (strncmp(reply, "OK ", 3)) {
 			if (batch) {
-				restore_staged_ml_snapshot(had_staged_ml, &previous_ml);
 				*candidate_cfg = previous;
 				memcpy(candidate_services, previous_services, sizeof(previous_services));
 				candidate_base_rev = prev_base_rev;
-				candidate_model_gen = prev_model;
 				snprintf(candidate_label, sizeof(candidate_label), "%s", prev_label);
 			}
 			ctl_reply(reply);
@@ -1671,11 +1869,9 @@ void ctl_command(char *line)
 	if (batch) {
 		char why[LAPIS_CTL_MAX_LINE];
 		if (validate_config(candidate_cfg, why, sizeof(why))) {
-			restore_staged_ml_snapshot(had_staged_ml, &previous_ml);
 			*candidate_cfg = previous;
 			memcpy(candidate_services, previous_services, sizeof(candidate_services));
 			candidate_base_rev = prev_base_rev;
-			candidate_model_gen = prev_model;
 			snprintf(candidate_label, sizeof(candidate_label), "%s", prev_label);
 			snprintf(reply, sizeof(reply), "ERR %.500s\n", why);
 			ctl_reply(reply);
@@ -1895,6 +2091,8 @@ static int recovery_command(const struct ctl_peer *peer, const char *newline)
 		if (!line) return 0;
 		while (line < newline && *line == ' ') line++;
 	}
+	if (newline - line > 71 && !memcmp(line, "WITH ", 5) && line[37] == ' ' && line[70] == ' ')
+		line += 71;
 	const char *prefixes[] = {"CONFIRM", "ROLLBACK", "CANCEL-COMMIT"};
 	for (unsigned i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
 		size_t n = strlen(prefixes[i]);

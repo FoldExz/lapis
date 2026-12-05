@@ -32,8 +32,8 @@ sudo ./build/lapis_run build/lapis.bpf.o --standby /var/log/lapis.jsonl \
 The default paths live under `/run/lapis` (root-owned tmpfs per FHS 3.0) so the
 control socket is never exposed in world-writable `/tmp`. Use `/run/lapis`,
 `/var/lib/lapis`, and `/var/log/lapis` with root-owned directories in production.
-Production enforcement uses LAPIS-R. DT, RF, and MLP remain available for
-production observe-mode evaluation.
+LAPIS v5 uses ABI 15. The daemon accepts `--macro-engine r-plus|hst|loda`
+and `--v5-mode macro-only|two-tier|shadow`.
 
 The configuration, revision snapshots, model records, and configuration lock
 must be regular files. Use the actual configuration path when starting
@@ -74,7 +74,7 @@ route in the main routing table. [Linux 6.8 rtnetlink link specification](https:
 ```sh
 sudo ./build/lapis_run build/lapis.bpf.o --host ens18 /var/log/lapis-host.jsonl \
   --config /var/lib/lapis/host.conf \
-  --pin-dir /sys/fs/bpf/lapis/abi10-host
+  --pin-dir /sys/fs/bpf/lapis/abi15-host
 ```
 
 Use a separate pin directory, control socket, and TC lease if another instance
@@ -173,7 +173,7 @@ in `/etc/lapis/lapisd.env` and restart `lapisd` during a maintenance window.
 
 1. Request a trial with **Apply temporarily** or `COMMIT`. Wait for preparation
    to finish and the confirmation countdown to appear.
-2. In **Commit**, select **Show TCP probe details**. CLI operators can use
+2. In **Change review**, select **Show TCP probe details**. CLI operators can use
    `GET confirm-probe` to read the endpoint and token.
 3. From the management client, open the displayed TCP connection and enter
    the token on its own line. Wait for `OK`. Commit then shows **TCP probe verified**.
@@ -370,8 +370,8 @@ matches and **Observe** counts them.
 - **Temporary** acts on the running system when you click **Apply now**.
   It expires after the specified duration. **Remove** ends it early.
   Policy rollback leaves these entries in place.
-- **Permanent** enters the candidate when you click **Stage for Commit**.
-  Review and apply the candidate in **Commit**, verify connectivity, then
+- **Permanent** enters the candidate when you click **Stage for review**.
+  Review and apply the candidate in **Change review**, verify connectivity, then
   choose **Confirm and save**. The saved rule survives restart. To delete
   it, stage removal and commit the change. Rollback restores the previous
   permanent rules and mode.
@@ -481,8 +481,8 @@ dengan daftar port masing-masing dibatasi 32 rule. Prioritas allow/deny,
 banyak zona, dan HA berada di luar cakupan ini.
 Simpan daftar aturan aktif dengan `lapisctl GET blocked` sebelum upgrade.
 Daemon tanpa pinning memulai dengan map runtime kosong setelah restart.
-Launcher lokal sekarang memakai pins tersendiri pada
-`/sys/fs/bpf/lapis/local-abi10`. Dengan pins, link Inline yang sudah dikonfirmasi
+Atur `LAPIS_LOCAL_PIN_DIR=/sys/fs/bpf/lapis/local-abi15` saat memakai
+launcher lokal dengan ABI 15. Dengan pinning, link Inline yang sudah dikonfirmasi
 bertahan saat proses mati dan diadopsi oleh proses berikutnya. Penghentian
 normal tetap melepas attachment. Lihat [pemulihan proses](CRASH-RECOVERY.md)
 untuk first attach, pemilihan konfigurasi, garbage collection dan batas pengujian.
@@ -624,9 +624,8 @@ The per-packet consistency and bounded-state considerations are discussed
 in [Reitblatt et al.](https://doi.org/10.1145/2342356.2342427) and
 [Wang et al.](https://doi.org/10.1145/3544912.3544914).
 
-LAPIS pins demo maps under `/sys/fs/bpf/lapis/abi10` and production maps
-under `/sys/fs/bpf/lapis/abi10-production`. The daemon checks the schema
-hash and map flags before reuse. When a build changes the schema, detach
+The generated LAPIS v5 service uses `/sys/fs/bpf/lapis/abi15` for BPF
+pins. The daemon checks the schema hash and map flags before reuse. When a build changes the schema, detach
 the running instance with its matching build and use a fresh pin directory.
 The daemon loads saved configuration and model revisions that pass validation.
 
@@ -634,17 +633,12 @@ The daemon loads saved configuration and model revisions that pass validation.
 
 Build dan instal dengan `make PROFILE=production all` serta
 `make PROFILE=production install`. Untuk menyiapkan paket tanpa memasang
-layanan, tambahkan `DESTDIR` pada perintah instalasi. Unit produksi memakai
-`/var/lib/lapis/config-production` dan `/sys/fs/bpf/lapis/abi10-production`.
-Profil `demo` memakai jalur instalasi default. Untuk beralih profil pada host
-yang sama, lepas attachment lama sebelum menjalankan unit yang baru.
+layanan, tambahkan `DESTDIR` pada perintah instalasi. Unit hasil build memakai
+`/var/lib/lapis/config-abi15` dan `/sys/fs/bpf/lapis/abi15`. Build default dan
+`PROFILE=production` memakai konfigurasi v5 yang sama dan menghasilkan `build/`.
 
-Gunakan daemon dan objek BPF dari profil yang sama. Konfigurasi baru akan
-membuat riwayat revisi untuk profil tersebut. Salin pengaturan kebijakan
-yang kompatibel ke konfigurasi produksi tanpa referensi `bundle_gen_id`
-dari store demo. Produksi menerima selector `r`, `dt`, `rf`, dan `mlp`.
-`GET config` menampilkan `build_profile` dan `model_max` untuk pilihan WebUI.
-Gunakan `LAPIS_TEST_OUT=build-production` saat menjalankan skrip uji live
+Gunakan daemon dan objek BPF dari build yang sama. `GET config` menampilkan
+`build_profile`, `v5_mode`, dan `macro_engine`. Jalankan skrip uji live
 `tests/lifecycle_recovery_live.py`, `tests/tcp_observer_live.py`, `tests/host_tc_egress_live.py`,
 dan `tests/overload_mgmt_live.py` dalam namespace privat.
 
@@ -725,6 +719,10 @@ nanosecond units.
 
 ## WebUI
 
+Buka `/` untuk melihat verdict XDP, memeriksa interval, dan membaca bukti keputusan V5.
+Gunakan **Access rules**, **Protection policy**, **Interfaces**, dan **Change review**
+dari menu konsol yang sama. Tautan `/admin` membuka Protection policy.
+
 ### Pemasangan WebUI
 
 Jalankan dari Node 2 setelah memasang profil yang sesuai. Untuk produksi,
@@ -741,6 +739,14 @@ sudo python3 ui/lapis_webui.py --auth-file /etc/lapis/admin.json --init-admin
 sudo systemctl daemon-reload
 sudo systemctl enable --now lapisd.service lapis-webui.service
 sudo tailscale serve --bg http://127.0.0.1:8080
+```
+
+Jika akun sudah ada, gunakan `--reset-admin` dengan berkas yang sama. Perintah
+ini meminta kata sandi baru dan konfirmasinya, lalu WebUI perlu dimulai ulang.
+
+```bash
+sudo python3 ui/lapis_webui.py --auth-file /etc/lapis/admin.json --reset-admin
+sudo systemctl restart lapis-webui.service
 ```
 
 Untuk upgrade saat daemon sudah aktif, jadwalkan restart `lapisd` agar mendapat
@@ -780,6 +786,9 @@ sudo python3 ui/lapis_webui.py --auth-file "$PWD/.webui-admin.json" \
   --bind 127.0.0.1:8080 --socket /run/lapis/lapisd.sock
 ```
 
+Untuk akun checkout yang sudah ada, jalankan
+`sudo python3 ui/lapis_webui.py --auth-file "$PWD/.webui-admin.json" --reset-admin`.
+
 Open `http://127.0.0.1:8080/` on the host, or use the Tailscale Serve command
 above for remote HTTPS access. For the installed service, use
 `sudo systemctl start lapis-webui`.
@@ -809,6 +818,44 @@ After changing only the WebUI source, restart the WebUI service. For the Node 2
 checkout launcher use `sudo systemctl restart lapis-webui-local.service`. For
 a service installed under `/usr/local`, deploy the updated WebUI first and
 restart `lapis-webui.service`.
+
+### LAPIS Operations Console
+
+Command Center links current vector state and XDP verdicts to Network, Threats,
+and History. The Outside and Inside hooks have separate verdict counters when
+the daemon and attached BPF object support them. Inside RX represents traffic
+arriving on the protected side. It can include return-path observations. XDP
+pass means delivery to the Linux network stack. Check the Inside TX counter or
+a service probe for evidence beyond the stack.
+
+History indexes the active telemetry file, audit file, and each stream's four
+`.lapis-N` archives into a local SQLite database. The installed WebUI unit uses
+`/var/lib/lapis-webui/operations.sqlite3`. Set `--telemetry-log`, `--audit-log`,
+and `--operations-db` for a custom launch. The default index retains at most
+seven days, subject to its record and disk budgets. The replay displays actual
+coverage and marks partial sources. Older rows without a UTC timestamp use
+relative time. The installed WebUI can display history while lapisd is down.
+
+The installed daemon unit uses `--console-logs` and the dedicated
+`lapis-webui` group to grant read access to event and audit files it opens.
+Standalone daemons use private 0600 logs unless explicitly started with
+`--console-logs`. The SQLite database stays private to the WebUI user.
+The Operations Console does not require Grafana.
+
+Change Observe or Enforce in **Policy & ML**, then review the change in
+**Commit**. Mutations sent from the console appear in the **Operation journal**.
+An accepted reply records that the daemon accepted the request. Review the
+last recorded phase for the outcome of a trial or a lifecycle change. When a
+reply is lost, the journal can reconcile the request from a matching audit
+record. A record with an unknown result stays visible across browser reloads.
+Check the effective state before making another change.
+
+Stage an update under a fresh `DESTDIR` and verify the daemon, BPF object,
+frontend, and units as a single package. The deployment script snapshots the
+previous software and ABI 15 configuration before upgrade. Its rollback
+restores the software, saved configuration, and revision tree. The WebUI
+history database is separate and remains available after re-upgrade. Check
+the selected review revision and attachment after rollback on the testbed.
 
 ### WebUI operator guide
 
@@ -938,11 +985,11 @@ rotation or when the daemon starts writing to another file.
 | **Enforce** | LAPIS applies mitigation decisions, including packet drops. |
 
 **DDoS policy** shows the two modes separately. Use **Candidate gates and
-presets** to edit gates or stage the strict preset. **Commit** lists changes
+presets** to edit gates or stage the strict preset. **Change review** lists changes
 even when both policies use the same mode.
 
 1. Edit **DDoS policy** and choose **Stage to candidate** where applicable.
-2. Open **Commit** and compare **Running** and **Candidate**. Use **Validate**
+2. Open **Change review** and compare **Running** and **Candidate**. Use **Validate**
    to check the candidate, then set a confirmation window and choose
    **Apply temporarily**.
 3. Complete the TCP probe if the console requests it, then test access to the

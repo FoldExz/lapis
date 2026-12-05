@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/random.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 #include "daemon_state.h"
@@ -25,20 +26,7 @@
 #include "egress.h"
 #include "lapis_load.h"
 #include "lapis_v4.h"
-
-static int parse_v4_engine(const char *name, int *enforce_out, __u8 *eng_out)
-{
-	if (!name) return -1;
-	if (!strcmp(name, "shadow")) { *enforce_out = 0; *eng_out = V4_ENG_R_PLUS; return 0; }
-	*enforce_out = 1;
-	if (!strcmp(name, "r-plus") || !strcmp(name, "lapis-r-plus")) { *eng_out = V4_ENG_R_PLUS; return 0; }
-	if (!strcmp(name, "dt") || !strcmp(name, "v4-dt")) { *eng_out = V4_ENG_DT; return 0; }
-	if (!strcmp(name, "rf") || !strcmp(name, "v4-rf")) { *eng_out = V4_ENG_RF; return 0; }
-	if (!strcmp(name, "mlp") || !strcmp(name, "v4-mlp")) { *eng_out = V4_ENG_MLP; return 0; }
-	if (!strcmp(name, "hst") || !strcmp(name, "v4a-hst")) { *eng_out = V4_ENG_HST; return 0; }
-	if (!strcmp(name, "loda") || !strcmp(name, "v4a-loda")) { *eng_out = V4_ENG_LODA; return 0; }
-	return -1;
-}
+#include "lapis_v5_persrc.h"
 
 static void read_start_boot_id(char id[37])
 {
@@ -83,12 +71,9 @@ static void print_usage(const char *prog)
 		"  %s OBJ --host IFACE LOG [OPTIONS...]\n"
 		"  %s --cleanup-tc LEASE\n"
 		"options: [--replace-log | --append-log] [--enforce] [--require-native] [--generic] [--seconds N]\n"
-		"         [--model " LAPIS_MODEL_NAMES "] [--v4-engine shadow|r-plus|dt|rf|mlp|hst|loda] [--window-ms MS]\n"
-#if LAPIS_ABI == 12
-		"         [--v3-off | --v3-observe | --v3-shadow (ABI 12 inline, one-second windows)]\n"
-		"         [--v3-arp-peer IPV4 MAC | --v3-arp-peer off] [--v3-udp-echo-port PORT]\n"
-#endif
-		"         [--control-socket PATH] [--control-user USER] [--config PATH] [--audit PATH] [--pin-dir PATH]\n"
+		"         [--v5-mode macro-only|two-tier|shadow] [--macro-engine r-plus|hst|loda] [--blind-egress] [--window-ms MS]\n"
+		"         [--control-socket PATH] [--control-user USER] [--config PATH] [--audit PATH] [--console-logs] [--pin-dir PATH]\n"
+		"         [--oob-mode-switch (trusted out-of-band WebUI only)]\n"
 		"         [--tc-clsact] [--tc-lease PATH] [--confirm-probe IPV4:PORT] [--confirm-probe-allow IPV4[/PREFIX]]\n"
 		"         [--tcp-observer-cgroup PATH (standby or host)]\n",
 		prog, prog, prog, prog, prog);
@@ -105,63 +90,36 @@ static int apply_startup_topology(struct lapis_cfg *cfg, int standby, int host, 
 	return 1;
 }
 
-#if LAPIS_ABI == 12
-static int parse_v3_peer(const char *address, const char *mac, struct lapis_v3_service_scope *scope)
-{
-	if (inet_pton(AF_INET, address, &scope->arp_peer_ip) != 1 || !scope->arp_peer_ip ||
-	    strlen(mac) != 17) return -1;
-	__u64 value = 0;
-	for (unsigned i = 0; i < 6; i++) {
-		const char *octet = mac + i * 3;
-		if (!isxdigit((unsigned char)octet[0]) || !isxdigit((unsigned char)octet[1]) ||
-		    (i < 5 && octet[2] != ':')) return -1;
-		char text[3] = {octet[0], octet[1], 0};
-		value = (value << 8) | strtoul(text, NULL, 16);
-	}
-	scope->arp_peer_mac = value;
-	return value ? 0 : -1;
-}
-
-static int apply_v3_scope(struct lapis_cfg *cfg, const struct lapis_v3_service_scope *requested,
-                          int peer_set, int port_set)
-{
-	struct lapis_v3_service_scope next = cfg->v3_scope;
-	if (peer_set) {
-		next.arp_peer_ip = requested->arp_peer_ip;
-		next.arp_peer_mac = requested->arp_peer_mac;
-	}
-	if (port_set) next.udp_echo_port = requested->udp_echo_port;
-	int changed = memcmp(&next, &cfg->v3_scope, sizeof(next)) != 0;
-	cfg->v3_scope = next;
-	return changed;
-}
-#endif
-
-static int apply_startup_flags(struct lapis_cfg *cfg, int enforce, __u64 window_ms, int model, int v3_observe)
+static int apply_startup_flags(struct lapis_cfg *cfg, int enforce, __u64 window_ms,
+                               int v5_mode_set, __u8 v5_mode,
+                               int macro_eng_set, __u8 macro_eng,
+                               int blind_egress)
 {
 	int changed = enforce && !(cfg->flags & F_ENFORCE);
 	if (enforce) cfg->flags |= F_ENFORCE;
-#if LAPIS_ABI == 12
-	__u32 flags = v3_observe == 2 ? F_V3_OBSERVE | F_V3_SHADOW :
-	              v3_observe == 1 ? F_V3_OBSERVE : 0;
-	if (v3_observe) {
-		changed |= (cfg->flags & (F_V3_OBSERVE | F_V3_SHADOW)) != flags;
-		cfg->flags = (cfg->flags & ~(F_V3_OBSERVE | F_V3_SHADOW)) | flags;
-	}
-#else
-	(void)v3_observe;
-#endif
 	if (window_ms && cfg->window_ns != window_ms * 1000000ULL) {
 		cfg->window_ns = window_ms * 1000000ULL;
 		cfg->recip_sub = (16ULL << 32) / cfg->window_ns;
 		changed = 1;
 	}
-	if (model >= 0) {
-		for (int k = 0; k < C_N; k++) {
-			changed |= cfg->model_sel[k] != model;
-			cfg->model_sel[k] = (__u8)model;
-		}
-	} else changed |= cfg_safe_production_models(cfg);
+	if (v5_mode_set && cfg->v5_mode != v5_mode) {
+		cfg->v5_mode = v5_mode;
+		changed = 1;
+	}
+	if (macro_eng_set && cfg->macro_active_eng != macro_eng) {
+		cfg->macro_active_eng = macro_eng;
+		changed = 1;
+	}
+	/* W4-01: evaluate ONLY the active macro engine (never V4_EVAL_MASK_ALL). */
+	__u8 want_mask = (__u8)(1U << (cfg->macro_active_eng < V4_ENG_N ? cfg->macro_active_eng : V4_ENG_R_PLUS));
+	if (cfg->macro_eval_mask != want_mask) {
+		cfg->macro_eval_mask = want_mask;
+		changed = 1;
+	}
+	if (blind_egress && !cfg->blind_egress) {
+		cfg->blind_egress = 1;
+		changed = 1;
+	}
 	return changed;
 }
 
@@ -226,6 +184,11 @@ int main(int argc, char **argv)
 	int host = (argc >= 5 && !strcmp(argv[2], "--host"));
 	int opt_start = standby ? 4 : 5;
 	if ((standby && argc < 4) || (!standby && argc < 5)) { print_usage(argv[0]); return 2; }
+	unsigned char nonce[16];
+	if (getentropy(nonce, sizeof(nonce))) { perror("daemon instance ID"); return 2; }
+	for (unsigned i = 0; i < sizeof(nonce); i++)
+		snprintf(daemon_instance + i * 2, 3, "%02x", (unsigned)nonce[i]);
+	read_start_boot_id(daemon_boot_id);
 	const char *obj_arg = argv[1];
 	const char *out_arg = standby ? NULL : host ? argv[3] : argv[2];
 	const char *in_arg  = standby || host ? NULL : argv[3];
@@ -235,14 +198,10 @@ int main(int argc, char **argv)
 	const char *probe = NULL, *probe_allow = NULL;
 	int force_clsact = 0;
 
-	int enforce = 0, require_native = 0, force_generic = 0, replace_log = 0, model_sel = -1; double seconds = 0; __u64 window_ms = 0;
-	int v4_enforce = 0;
-	__u8 v4_engine = V4_ENG_R_PLUS;
-	int v3_observe = 0;
-#if LAPIS_ABI == 12
-	struct lapis_v3_service_scope requested_v3_scope = {};
-	int v3_peer_set = 0, v3_port_set = 0;
-#endif
+	int enforce = 0, require_native = 0, force_generic = 0, replace_log = 0, blind_egress = 0;
+	int v5_mode_set = 0, macro_eng_set = 0;
+	__u8 v5_mode = V5_MODE_TWOTIER, macro_eng = V4_ENG_R_PLUS;
+	double seconds = 0; __u64 window_ms = 0;
 	snprintf(ctl_socket_path, sizeof(ctl_socket_path), "%s", LAPIS_CTL_DEFAULT_SOCKET);
 	snprintf(config_path, sizeof(config_path), "%s", LAPIS_CTL_DEFAULT_CONFIG);
 	snprintf(audit_path, sizeof(audit_path), "%s", LAPIS_CTL_DEFAULT_AUDIT);
@@ -255,32 +214,9 @@ int main(int argc, char **argv)
 			}
 			replace_log = choice;
 		}
+		else if (!strcmp(argv[i], "--console-logs")) console_logs = 1;
+		else if (!strcmp(argv[i], "--oob-mode-switch")) oob_mode_switch = 1;
 		else if (!strcmp(argv[i], "--enforce")) enforce = 1;
-#if LAPIS_ABI == 12
-		else if (!strcmp(argv[i], "--v3-observe")) v3_observe = 1;
-		else if (!strcmp(argv[i], "--v3-shadow")) v3_observe = 2;
-		else if (!strcmp(argv[i], "--v3-off")) v3_observe = -1;
-		else if (!strcmp(argv[i], "--v3-arp-peer") && i + 1 < argc) {
-			const char *address = argv[++i];
-			if (!strcmp(address, "off")) {
-				requested_v3_scope.arp_peer_ip = 0;
-				requested_v3_scope.arp_peer_mac = 0;
-			} else if (i + 1 >= argc || parse_v3_peer(address, argv[++i], &requested_v3_scope)) {
-				fprintf(stderr, "invalid --v3-arp-peer (expected IPv4 and MAC or off)\n");
-				return 2;
-			}
-			v3_peer_set = 1;
-		}
-		else if (!strcmp(argv[i], "--v3-udp-echo-port") && i + 1 < argc) {
-			__u32 port;
-			if (parse_u32_decimal(argv[++i], 0, UINT16_MAX, &port) || port == 53) {
-				fprintf(stderr, "invalid --v3-udp-echo-port (use 0 to disable)\n");
-				return 2;
-			}
-			requested_v3_scope.udp_echo_port = (__u16)port;
-			v3_port_set = 1;
-		}
-#endif
 		else if (!strcmp(argv[i], "--require-native")) require_native = 1;
 		else if (!strcmp(argv[i], "--generic")) force_generic = 1;
 		else if (!strcmp(argv[i], "--tc-clsact")) force_clsact = 1;
@@ -289,16 +225,21 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--confirm-probe-allow") && i + 1 < argc) probe_allow = argv[++i];
 		else if ((standby || host) && !strcmp(argv[i], "--tcp-observer-cgroup") && i + 1 < argc)
 			observer_cgroup = argv[++i];
-		else if (!strcmp(argv[i], "--model") && i + 1 < argc) {
-			model_sel = parse_model_sel(argv[++i]);
-			if (model_sel < 0) { fprintf(stderr, "invalid --model (expected " LAPIS_MODEL_NAMES ")\n"); return 2; }
-		}
-		else if (!strcmp(argv[i], "--v4-engine") && i + 1 < argc) {
-			if (parse_v4_engine(argv[++i], &v4_enforce, &v4_engine)) {
-				fprintf(stderr, "invalid --v4-engine (expected shadow|r-plus|dt|rf|mlp|hst|loda)\n");
+		else if (!strcmp(argv[i], "--v5-mode") && i + 1 < argc) {
+			if (parse_v5_mode(argv[++i], &v5_mode)) {
+				fprintf(stderr, "invalid --v5-mode (expected macro-only|two-tier|shadow)\n");
 				return 2;
 			}
+			v5_mode_set = 1;
 		}
+		else if (!strcmp(argv[i], "--macro-engine") && i + 1 < argc) {
+			if (parse_v5_macro_engine(argv[++i], &macro_eng)) {
+				fprintf(stderr, "invalid --macro-engine (expected r-plus|hst|loda)\n");
+				return 2;
+			}
+			macro_eng_set = 1;
+		}
+		else if (!strcmp(argv[i], "--blind-egress")) blind_egress = 1;
 		else if (!strcmp(argv[i], "--window-ms") && i + 1 < argc) {
 			char *end; errno = 0; unsigned long long w = strtoull(argv[++i], &end, 10);
 			if (errno || *end || w < 100 || w > 60000) { fprintf(stderr, "invalid --window-ms (expected 100..60000)\n"); return 2; }
@@ -323,6 +264,10 @@ int main(int argc, char **argv)
 			if (!strcmp(path, "/sys/fs/bpf/lapis")) path = LAPIS_PIN_DIR;
 			if (snprintf(pin_dir, sizeof(pin_dir), "%s", path) >= (int)sizeof(pin_dir)) { fprintf(stderr, "pin dir path too long\n"); return 2; }
 		} else { fprintf(stderr, "unknown/incomplete option: %s\n", argv[i]); return 2; }
+	}
+	if (oob_mode_switch && !webui_uid) {
+		fprintf(stderr, "--oob-mode-switch requires a dedicated --control-user\n");
+		return 2;
 	}
 	char path_error[256];
 	if (validate_storage_paths(obj_arg, log_arg, tc_lease, path_error, sizeof(path_error))) {
@@ -399,7 +344,12 @@ int main(int argc, char **argv)
 	if (bpf_object__load(o)) { fprintf(stderr, "load failed\n"); bpf_object__close(o); return 2; }
 	struct bpf_program *in_p = bpf_object__find_program_by_name(o, "lapis_in");
 	struct bpf_program *adm = bpf_object__find_program_by_name(o, "lapis_admin");
-	struct bpf_map *m_bundle = bpf_object__find_map_by_name(o, "bundle_outer");
+	struct bpf_program *eg_tcx = bpf_object__find_program_by_name(o, "lapis_egress");
+	struct bpf_program *eg_tc = bpf_object__find_program_by_name(o, "lapis_egress_tc");
+	int has_egress_prog = (eg_tcx && bpf_program__fd(eg_tcx) >= 0) ||
+	                      (eg_tc && bpf_program__fd(eg_tc) >= 0);
+	if (host && !has_egress_prog) blind_egress = 1; /* W2-10: host without egress hook */
+	struct bpf_map *m_bundle = bpf_object__find_map_by_name(o, "cfg_bundles");
 	struct bpf_map *m_tx = bpf_object__find_map_by_name(o, "tx_ctrl");
 	struct bpf_map *m_meta = bpf_object__find_map_by_name(o, "abi_meta");
 	struct bpf_map *m_glob = bpf_object__find_map_by_name(o, "glob_bud");
@@ -409,7 +359,6 @@ int main(int argc, char **argv)
 	struct bpf_map *m_svc = bpf_object__find_map_by_name(o, "svc_policy");
 	struct bpf_map *m_blk = bpf_object__find_map_by_name(o, "blocked");
 	struct bpf_map *m_manual = bpf_object__find_map_by_name(o, "manual_blocks");
-	struct bpf_map *m_proof = bpf_object__find_map_by_name(o, "proof_bud");
 	struct bpf_map *m_unv = bpf_object__find_map_by_name(o, "unv_bud");
 	struct bpf_map *m_ver = bpf_object__find_map_by_name(o, "ver_bud");
 	struct bpf_map *m_pfx = bpf_object__find_map_by_name(o, "pfx_bud");
@@ -418,13 +367,18 @@ int main(int argc, char **argv)
 	struct bpf_map *m_prefix = bpf_object__find_map_by_name(o, "ingress_prefix");
 	struct bpf_map *m_multi = bpf_object__find_map_by_name(o, "ingress_multi");
 	struct bpf_map *m_v6blk = bpf_object__find_map_by_name(o, "v6_blocks");
-	struct bpf_map *m_ports = m_ingress ? m_ingress : bpf_object__find_map_by_name(o, "port_blocks");
 	struct bpf_map *m_mode = bpf_object__find_map_by_name(o, "mode_map");
+	struct bpf_map *m_v5_pop = bpf_object__find_map_by_name(o, "v5_pop_state");
+	struct bpf_map *m_v5_pol = bpf_object__find_map_by_name(o, "v5_src_policy");
+	struct bpf_map *m_v5_st = bpf_object__find_map_by_name(o, "v5_src_state");
+	struct bpf_map *m_v5_macro = bpf_object__find_map_by_name(o, "v5_macro_state");
 	if (!in_p || !adm || !m_bundle || !m_tx || !m_meta || !m_glob || !m_ts || !m_ev || !m_svc || !m_blk || !m_mode ||
-	    !m_scope || !m_manual || !m_multi || !!m_proof != LAPIS_COMPAT_PROOF_MAP || !m_unv || !m_ver || !m_pfx || !m_tcp_cps ||
+	    !m_scope || !m_manual || !m_ingress || !m_prefix || !m_multi || !m_unv || !m_ver || !m_pfx || !m_tcp_cps ||
+	    !m_v5_pop || !m_v5_pol || !m_v5_st || !m_v5_macro ||
+	    bpf_map__value_size(m_bundle) != sizeof(struct lapis_gen_bundle) ||
 	    bpf_map__value_size(m_tx) != sizeof(struct lapis_tx_ctrl) ||
 	    bpf_map__value_size(m_glob) != sizeof(struct slice) || bpf_map__value_size(m_ver) != sizeof(lapis_meter)) {
-		fprintf(stderr, "incompatible LAPIS object or configuration map; use the matching build\n"); bpf_object__close(o); return 2;
+		fprintf(stderr, "incompatible LAPIS ABI 15 object or configuration map; use the matching build\n"); bpf_object__close(o); return 2;
 	}
 	g_in_prog = in_p; g_adm_prog = adm; g_require_native = require_native; g_force_generic = force_generic;
 
@@ -434,6 +388,8 @@ int main(int argc, char **argv)
 	struct bpf_map *m_verd = bpf_object__find_map_by_name(o, "verdict_cnt"), *m_why = bpf_object__find_map_by_name(o, "why_cnt");
 	if (!m_verd || !m_why) { fprintf(stderr, "missing verdict_cnt or why_cnt map (rebuild the object)\n"); bpf_object__close(o); return 2; }
 	verdict_fd = bpf_map__fd(m_verd); why_fd = bpf_map__fd(m_why);
+	struct bpf_map *m_side = bpf_object__find_map_by_name(o, "verdict_side");
+	if (m_side) verdict_side_fd = bpf_map__fd(m_side);
 	/* Configuration precedence: compiled defaults (observe) < persisted config file < explicit CLI flags. */
 	struct lapis_cfg c, candidate, previous;
 	cfg_defaults(&c, ifo, ifi, (unsigned)ncpu);
@@ -446,7 +402,6 @@ int main(int argc, char **argv)
 	if (load_config(&c, &config_present)) { fprintf(stderr, "invalid or unreadable config: %s\n", config_path); bpf_object__close(o); return 2; }
 	char cfg_err[256];
 	(void)apply_startup_topology(&c, standby, host, ifo, ifi);
-	(void)cfg_safe_production_models(&c);
 	if (validate_config(&c, cfg_err, sizeof(cfg_err))) { fprintf(stderr, "invalid config: %s\n", cfg_err); bpf_object__close(o); return 2; }
 	if (config_present && !history_has_snapshot(revision)) {
 		struct rev_meta seed_meta = { .rev = revision, .parent_rev = running_parent_rev, .bundle_gen = bundle_gen };
@@ -456,10 +411,7 @@ int main(int argc, char **argv)
 		if (save_history_snapshot(&c, candidate_services, revision, &seed_meta))
 			fprintf(stderr, "warning: could not record revision history next to %s\n", config_path);
 	}
-	(void)apply_startup_flags(&c, enforce, window_ms, model_sel, v3_observe);
-#if LAPIS_ABI == 12
-	(void)apply_v3_scope(&c, &requested_v3_scope, v3_peer_set, v3_port_set);
-#endif
+	(void)apply_startup_flags(&c, enforce, window_ms, v5_mode_set, v5_mode, macro_eng_set, macro_eng, blind_egress);
 	if (validate_config(&c, cfg_err, sizeof(cfg_err))) { fprintf(stderr, "invalid startup override: %s\n", cfg_err); bpf_object__close(o); return 2; }
 	if (cfg_seed_secret(&c)) { perror("getrandom challenge key"); bpf_object__close(o); return 2; }
 	candidate = c; previous = c; running_cfg = &c; candidate_cfg = &candidate; rollback_cfg = &previous;
@@ -467,39 +419,23 @@ int main(int argc, char **argv)
 	svc_fd = bpf_map__fd(m_svc);
 	ts_fd = bpf_map__fd(m_ts);
 	local_scope_fd = bpf_map__fd(m_scope);
+	v5_pop_fd = bpf_map__fd(m_v5_pop);
+	v5_src_policy_fd = bpf_map__fd(m_v5_pol);
+	v5_src_state_fd = bpf_map__fd(m_v5_st);
+	v5_macro_state_fd = bpf_map__fd(m_v5_macro);
 	policy_maps = (struct lapis_policy_maps){
-		.blocks = bpf_map__fd(m_blk), .proof = m_proof ? bpf_map__fd(m_proof) : -1,
+		.blocks = bpf_map__fd(m_blk),
 		.unverified = bpf_map__fd(m_unv), .verified = bpf_map__fd(m_ver), .prefix = bpf_map__fd(m_pfx),
 		.mode = bpf_map__fd(m_mode), .budgets = bpf_map__fd(m_glob), .ncpu = (unsigned)ncpu,
 		.tcp_cps = bpf_map__fd(m_tcp_cps),
 	};
-	port_blocks_fd = m_ports ? bpf_map__fd(m_ports) : -1;
+	ingress_blocks_fd = bpf_map__fd(m_ingress);
 	manual_blocks_fd = bpf_map__fd(m_manual);
 	v6_blocks_fd = m_v6blk ? bpf_map__fd(m_v6blk) : -1;
-	prefix_blocks_fd = m_prefix ? bpf_map__fd(m_prefix) : -1;
+	prefix_blocks_fd = bpf_map__fd(m_prefix);
 	multi_blocks_fd = bpf_map__fd(m_multi);
 	struct bpf_map *gate = bpf_object__find_map_by_name(o, "block_gate");
 	init_block_gate(gate ? bpf_map__fd(gate) : -1);
-	struct bpf_map *m_v4_ctrl = bpf_object__find_map_by_name(o, "v4_ctrl");
-	if (m_v4_ctrl) {
-		__u32 v4z = 0;
-		struct v4_ctrl_cfg vc = {
-			.enforce_enable = (__u8)v4_enforce,
-			.active_engine = v4_engine,
-			.eval_mask = V4_EVAL_MASK_ALL,
-			.rebaseline_seq = 0U,
-		};
-		if (bpf_map_update_elem(bpf_map__fd(m_v4_ctrl), &v4z, &vc, BPF_ANY)) {
-			perror("v4_ctrl init");
-			bpf_object__close(o);
-			return 2;
-		}
-	} else if (v4_enforce) {
-		fprintf(stderr, "missing v4_ctrl map in BPF object\n");
-		bpf_object__close(o);
-		return 2;
-	}
-	ingress_blocks_supported = m_ingress && port_blocks_fd >= 0;
 	__u16 udp_ports[16];
 	int n_udp = cfg_default_udp_ports(udp_ports, 16);
 	if (!config_present) {
@@ -518,12 +454,7 @@ int main(int argc, char **argv)
 		}
 	}
 	if (init_generation(&c, running_services)) {
-		fprintf(stderr, "cannot initialize or recover LAPIS generation");
-#if LAPIS_ABI == 12
-		if (c.flags & F_V3_SHADOW)
-			fprintf(stderr, " (v3 shadow requires a built bank with matching interfaces, IPs, binding and L3 rate)");
-#endif
-		fputc('\n', stderr);
+		fprintf(stderr, "cannot initialize or recover LAPIS generation\n");
 		bpf_object__close(o); return 2;
 	}
 	candidate = previous = c;
@@ -537,12 +468,12 @@ int main(int argc, char **argv)
 		fprintf(stderr, "cannot recover pinned startup links: %s\n", strerror(-recovered));
 		bpf_object__close(o); return 2;
 	}
+	if (host && g_xdp_attached && egress_check(g_ifs[0]) != 0)
+		blind_egress = 1;
 	candidate = c;
 	int topology_changed = apply_startup_topology(&candidate, standby, host, ifo, ifi);
-	int flags_changed = apply_startup_flags(&candidate, enforce, window_ms, model_sel, v3_observe);
-#if LAPIS_ABI == 12
-	flags_changed |= apply_v3_scope(&candidate, &requested_v3_scope, v3_peer_set, v3_port_set);
-#endif
+	int flags_changed = apply_startup_flags(&candidate, enforce, window_ms,
+	                                        v5_mode_set, v5_mode, macro_eng_set, macro_eng, blind_egress);
 	if (flags_changed || topology_changed) {
 		if (validate_config(&candidate, cfg_err, sizeof(cfg_err))) {
 			fprintf(stderr, "invalid startup override on recovered generation: %s\n", cfg_err);
@@ -605,39 +536,27 @@ int main(int argc, char **argv)
 	maintain_logs();
 	audit("start", g_xdp_attached ? "accepted" : "standby");
 
-	char start_boot_id[37];
-	read_start_boot_id(start_boot_id);
+
 	if (telemetry_begin_record(log_file)) {
 		if (g_xdp_attached) {
 			fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"out\":\"%s\",\"in\":\"%s\",\"enforce\":%d,\"cpus\":%d,"
-			              "\"counter_scope\":\"attachment_all_ingress\",\"xdp\":[\"%s\",\"%s\"]", LAPIS_ABI, mono(), start_boot_id, g_ifnames[0], g_ifnames[1], !!(running_cfg->flags & F_ENFORCE), ncpu,
-			        g_attached_flags[0] == XDP_FLAGS_DRV_MODE ? "native" : "generic", g_attached_flags[1] == XDP_FLAGS_DRV_MODE ? "native" : "generic");
-#if LAPIS_ABI == 12
-			fprintf(log_file, ",\"v3_observe\":%s,\"v3_shadow\":%s,\"configured_generation\":%llu,\"configured_models\":[",
-			        (running_cfg->flags & F_V3_OBSERVE) ? "true" : "false",
-			        (running_cfg->flags & F_V3_SHADOW) ? "true" : "false",
-			        (unsigned long long)bundle_gen);
-			for (int k = 0; k < C_N; k++)
-				fprintf(log_file, "%s%u", k ? "," : "", running_cfg->model_sel[k]);
-			fputc(']', log_file);
-#endif
-			fputs("}\n", log_file);
+			              "\"counter_scope\":\"attachment_all_ingress\",\"xdp\":[\"%s\",\"%s\"],"
+			              "\"v5_mode\":\"%s\",\"macro_engine\":\"%s\",\"blind_egress\":%u}\n",
+			        LAPIS_ABI, mono(), daemon_boot_id, g_ifnames[0], g_ifnames[1], !!(running_cfg->flags & F_ENFORCE), ncpu,
+			        g_attached_flags[0] == XDP_FLAGS_DRV_MODE ? "native" : "generic", g_attached_flags[1] == XDP_FLAGS_DRV_MODE ? "native" : "generic",
+			        v5_mode_name(running_cfg->v5_mode), v5_macro_engine_name(running_cfg->macro_active_eng), (unsigned)running_cfg->blind_egress);
 		} else {
-			fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"standby\":true,\"enforce\":%d,\"cpus\":%d}\n",
-			        LAPIS_ABI, mono(), start_boot_id, !!(running_cfg->flags & F_ENFORCE), ncpu);
+			fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"standby\":true,\"enforce\":%d,\"cpus\":%d,"
+			              "\"v5_mode\":\"%s\",\"macro_engine\":\"%s\",\"blind_egress\":%u}\n",
+			        LAPIS_ABI, mono(), daemon_boot_id, !!(running_cfg->flags & F_ENFORCE), ncpu,
+			        v5_mode_name(running_cfg->v5_mode), v5_macro_engine_name(running_cfg->macro_active_eng), (unsigned)running_cfg->blind_egress);
 		}
 		telemetry_flush(log_file);
 	}
 
-	unsigned events_remaining;
+	/* W4-03: explicitly initialize events_remaining before ringbuf registration & drain. */
+	unsigned events_remaining = EVENT_BATCH;
 	struct ring_buffer *rb = ring_buffer__new(bpf_map__fd(m_ev), bounded_event, &events_remaining, NULL);
-#if LAPIS_ABI == 12
-	struct bpf_map *v3_events = bpf_object__find_map_by_name(o, "v3_events");
-	if (rb && (!v3_events || ring_buffer__add(rb, bpf_map__fd(v3_events), bounded_event, &events_remaining))) {
-		ring_buffer__free(rb);
-		rb = NULL;
-	}
-#endif
 	if (!rb) {
 		fprintf(stderr, "ring buffer failed\n");
 		control_close();
@@ -721,7 +640,6 @@ int main(int argc, char **argv)
 			}
 		}
 		if (!confirm_pending) next_trial_sync = 0;
-		release_retained_bundles(0);
 		if (seconds > 0 && mono() - t0 >= seconds) break;
 		if (g_xdp_attached && mono() - last_health >= 5.0) {
 			health(m_ts, !!(running_cfg->flags & F_ENFORCE), 0, running_cfg->window_ns / 1e9);
@@ -737,8 +655,9 @@ int main(int argc, char **argv)
 	}
 	if (observer_link >= 0) close(observer_link);
 	for (;;) {
+		events_remaining = EVENT_BATCH;
 		int rc = ring_buffer__poll(rb, 0);
-		if (rc == -EINTR) continue;
+		if (rc == -EINTR || rc == -EAGAIN) continue;
 		if (rc < 0) runtime_error = 1;
 		if (rc <= 0) break;
 	}
@@ -752,11 +671,10 @@ int main(int argc, char **argv)
 	int config_failed = stop_confirmation_writer(2000) || commit_failed;
 	if (config_failed) runtime_error = 1;
 	if (telemetry_begin_record(log_file))
-		fprintf(log_file, "{\"t\":%.3f,\"ev\":\"stop\",\"window_events\":%llu,\"invalid\":%llu,\"blocks\":%llu,\"verdict_read_errors\":%llu,\"runtime_error\":%d,\"active_tail_excluded\":true}\n", mono(), n_window_events, n_invalid, n_blocks, verdict_errors, runtime_error);
+		fprintf(log_file, "{\"t\":%.3f,\"ev\":\"stop\",\"window_events\":%llu,\"invalid\":%llu,\"blocks\":%llu,\"v5_src_events\":%llu,\"verdict_read_errors\":%llu,\"runtime_error\":%d,\"active_tail_excluded\":true}\n", mono(), n_window_events, n_invalid, n_blocks, n_v5_src, verdict_errors, runtime_error);
 	telemetry_flush(log_file);
 	int log_failed = stop_async_logs(2000);
 	if (log_failed) runtime_error = 1;
-	release_retained_bundles(1);
 	/* A timed-out worker may still hold the captured map and storage FDs. */
 	if (log_failed || config_failed) _Exit(1);
 	if (pin_lock >= 0) close(pin_lock);

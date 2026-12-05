@@ -6,19 +6,19 @@
 
 void refresh_prefix_block_gate(__u64 now);
 void refresh_multi_block_gate(__u64 now);
-void reap_port_blocks(int fd, __u64 now);
+void reap_ingress_blocks(int fd, __u64 now);
 int parse_acl(char *text, struct acl_rule *rule, unsigned *seconds);
 void format_acl(const struct acl_rule *rule, char *out, size_t size);
 int acl_gateway_conflict(const struct acl_rule *rule, const struct lapis_cfg *cfg);
-void change_port_block(char *args, int add, int legacy);
+void change_ingress_block(char *args, int add);
 void change_acl(char *args, int add, int permanent);
 size_t format_acl_row(const struct acl_rule *rule, char *out, size_t size,
                       const char *kind, unsigned long long ttl);
 int lapis_append_acl_row(const struct acl_rule *rule, char *out, size_t size,
                          size_t *used, int *truncated, const char *kind,
                          unsigned long long ttl);
-void format_port_blocks(int fd, char *out, size_t size, size_t *used,
-                        int *truncated, __u64 now, __u64 deadline);
+void format_ingress_blocks(int fd, char *out, size_t size, size_t *used,
+                           int *truncated, __u64 now, __u64 deadline);
 void change_ipv6_block(char *args, int add);
 void format_ipv6_blocks(char *out, size_t size, size_t *used,
                         int *truncated, __u64 now, __u64 deadline);

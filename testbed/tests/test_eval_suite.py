@@ -564,6 +564,811 @@ class EvalSuiteTests(unittest.TestCase):
         node3_service._write_state_file(st_path, {"ok": True})
         self.assertEqual(st_path.stat().st_mode & 0o777, 0o644)
 
+    def test_lapis_v5_engines_cli_jsonl_and_status_summary(self):
+        v5_args = multi_attack_bench.build_parser().parse_args([
+            "--engines", "lapis-v5-macro", "lapis-v5-twotier", "lapis-v5-shadow",
+        ])
+        self.assertEqual(v5_args.engines, ["lapis-v5-macro", "lapis-v5-twotier", "lapis-v5-shadow"])
+        for eng, (mode, macro_eng) in (
+            ("lapis-v5-macro", ("macro-only", "r-plus")),
+            ("lapis-v5-twotier", ("two-tier", "r-plus")),
+            ("lapis-v5-shadow", ("shadow", "r-plus")),
+        ):
+            cmd = multi_attack_bench._build_lapis_cmd(
+                eng, "ens18", "ens20", "build/lapis.bpf.o", "build/lapis_run",
+                self.tmp / "ev.jsonl", self.tmp / "ctl.sock", 20,
+            )
+            self.assertIn("--enforce", cmd)
+            self.assertIn("--v5-mode", cmd)
+            self.assertEqual(cmd[cmd.index("--v5-mode") + 1], mode)
+            self.assertIn("--macro-engine", cmd)
+            self.assertEqual(cmd[cmd.index("--macro-engine") + 1], macro_eng)
+            self.assertNotIn("--model", cmd)
+            self.assertNotIn("--v4-engine", cmd)
+
+        log = self.tmp / "v5-events.jsonl"
+        log.write_text("\n".join([
+            json.dumps({"ev": "window", "abi": 15, "cls": 2, "valid": 1, "mode": 2, "v5_mode": "two-tier",
+                        "macro_engine": "r-plus", "ml_ready": 1, "override_triggered": 1,
+                        "micro_probation_cnt": 3, "micro_blocked_cnt": 12, "macro_r_score": 820,
+                        "macro_cusum": 1400, "off_pkts": 5000, "would_drop": 4800, "cb_ns": 12000}),
+            json.dumps({"ev": "v5_src", "abi": 15, "src_ip": "198.18.1.9", "src_action": "block",
+                        "prev_src_action": "probation", "loda_score": 710, "src_cusum": 1100, "src_pkts": 50}),
+            json.dumps({"ev": "verdict", "rx": 10000, "pass": 200, "drop": 9800, "tx": 0,
+                        "ml_block_drop": 4000, "ml_probation_drop": 120}),
+        ]) + "\n")
+        parsed = multi_attack_bench._parse_lapis_5class(log)
+        self.assertEqual(parsed["ml_block_drop"], 4000)
+        self.assertEqual(parsed["ml_probation_drop"], 120)
+        self.assertEqual(parsed["v5"]["v5_src_block_events"], 1)
+        st = breaking_point._summarize_v5_status(
+            "lapis-v5-twotier",
+            {"v5_mode": "two-tier", "macro_engine": "r-plus", "ml_ready": 0, "pop_ready_obs": 64,
+             "pop_total_ref": 0, "micro_probation_cnt": 0, "micro_blocked_cnt": 0,
+             "rebaseline_seq": 0, "override_triggered": 0},
+            [{"t_s": 10, "status": {"v5_mode": "two-tier", "macro_engine": "r-plus", "ml_ready": 1,
+                                    "pop_ready_obs": 256, "pop_total_ref": 128, "micro_probation_cnt": 4,
+                                    "micro_blocked_cnt": 15, "rebaseline_seq": 0, "override_triggered": 1}}],
+            [{"t_s": 10, "sources": [{"ip": "198.18.1.9", "action": "block", "loda_score": 710, "cusum": 1100}]}],
+            parsed,
+            benign_ips={"192.168.10.100", "192.168.10.101"},
+        )
+        self.assertEqual(st["ml_ready"], 1)
+        self.assertEqual(st["override_triggered"], 1)
+        self.assertEqual(st["micro_probation_max"], 4)
+        self.assertEqual(st["micro_blocked_max"], 15)
+        self.assertEqual(st["benign_false_blk"], 0)
+        self.assertEqual(st["v5_src_block_events"], 1)
+
+    def test_m3_per_proto_and_censored_vs_success_p99_aggregation(self):
+        b1 = self.tmp / "b1.json"
+        b1.write_text(json.dumps({
+            "protocols": {
+                "arp": {"during": {"requested": 50, "outcomes": {"success": 50}, "p95_success_ms": 1.0, "p99_success_ms": 2.0}},
+                "dns": {"during": {"requested": 100, "outcomes": {"success": 100}, "p95_success_ms": 10.0, "p99_success_ms": 20.0}},
+                "http": {"during": {"requested": 100, "outcomes": {"success": 100}, "p95_success_ms": 30.0, "p99_success_ms": 50.0}},
+                "https": {"during": {"requested": 100, "outcomes": {"success": 100}, "p95_success_ms": 40.0, "p99_success_ms": 80.0}},
+                "icmp": {"during": {"requested": 100, "outcomes": {"success": 100}, "p95_success_ms": 8.0, "p99_success_ms": 15.0}},
+                "ssh": {"during": {"requested": 75, "outcomes": {"success": 75}, "p95_success_ms": 120.0, "p99_success_ms": 210.0}},
+                "udp": {"during": {"requested": 100, "outcomes": {"success": 98, "timeout": 2}, "p95_success_ms": 90.0, "p99_success_ms": 172.0, "deadline_ms": 3000}},
+            }
+        }))
+        b2 = self.tmp / "b2.json"
+        b2.write_text(json.dumps({
+            "protocols": {
+                "arp": {"during": {"requested": 50, "outcomes": {"success": 50}, "p95_success_ms": 1.0, "p99_success_ms": 2.0}},
+                "dns": {"during": {"requested": 100, "outcomes": {"success": 100}, "p95_success_ms": 12.0, "p99_success_ms": 22.0}},
+                "http": {"during": {"requested": 100, "outcomes": {"success": 100}, "p95_success_ms": 32.0, "p99_success_ms": 54.0}},
+                "https": {"during": {"requested": 100, "outcomes": {"success": 100}, "p95_success_ms": 42.0, "p99_success_ms": 84.0}},
+                "icmp": {"during": {"requested": 100, "outcomes": {"success": 100}, "p95_success_ms": 9.0, "p99_success_ms": 17.0}},
+                "ssh": {"during": {"requested": 75, "outcomes": {"success": 75}, "p95_success_ms": 110.0, "p99_success_ms": 190.0}},
+                "udp": {"during": {"requested": 100, "outcomes": {"success": 100}, "p95_success_ms": 80.0, "p99_success_ms": 150.0, "deadline_ms": 3000}},
+            }
+        }))
+        s1 = breaking_point._summarize_benign(b1)
+        s2 = breaking_point._summarize_benign(b2)
+        self.assertTrue(s1["any_p99_censored"])
+        self.assertFalse(s2["any_p99_censored"])
+        self.assertEqual(s1["max_censored_p99_ms"], 3000.0)
+        self.assertEqual(s1["max_p99_success_ms"], 210.0)
+
+        ma_rows = [
+            {"run_id": "r1", "engine": "lapis-v5-twotier", "target_pps": 50000, "raw_tx_pps": 50000.0,
+             "n2_rx_pps_avg": 50000.0, "n2_fwd_pps_avg": 200.0, "n2_cpu_avg": 20.0, "benign": s1},
+            {"run_id": "r2", "engine": "lapis-v5-twotier", "target_pps": 50000, "raw_tx_pps": 50000.0,
+             "n2_rx_pps_avg": 50000.0, "n2_fwd_pps_avg": 200.0, "n2_cpu_avg": 22.0, "benign": s2},
+        ]
+        ma_agg = multi_attack_bench.aggregate_repeats(ma_rows)
+        self.assertEqual(len(ma_agg), 1)
+        a0 = ma_agg[0]
+        self.assertEqual(a0["benign_max_p99_ms"]["mean"], 1595.0)
+        self.assertEqual(a0["benign_max_success_p99_ms"]["mean"], 200.0)
+        self.assertEqual(a0["benign_any_p99_censored_runs"], 1)
+        for proto in ("arp", "dns", "http", "https", "icmp", "ssh", "udp"):
+            self.assertIn(proto, a0["per_proto"])
+        self.assertEqual(a0["per_proto"]["udp"]["sr_pct"]["mean"], 99.0)
+        self.assertEqual(a0["per_proto"]["udp"]["p99_success_ms"]["mean"], 161.0)
+        self.assertEqual(a0["per_proto"]["udp"]["censored_p99_ms"]["mean"], 1575.0)
+        self.assertEqual(a0["per_proto"]["udp"]["p99_censored_runs"], 1)
+        self.assertEqual(a0["per_proto"]["ssh"]["p99_censored_runs"], 0)
+        ma_md = multi_attack_bench.render_agg_markdown(ma_agg)
+        self.assertIn("Success P99 ms", ma_md)
+        self.assertIn("Censored P99 ms", ma_md)
+        self.assertIn("Per-Protocol Benign Summary", ma_md)
+
+        bp_rows = [
+            {"profile": "mix", "engine": "lapis-v5-twotier", "target_pps": 50000, "tx_achieved_pps": 50000.0,
+             "n2_rx_pps_avg": 50000.0, "n2_fwd_pps_avg": 200.0, "attack_reduction_pct": 99.6,
+             "n2_cpu_avg": 20.0, "n3_cpu_pct": 5.0, "n2_softnet_drop_tot": 0, "benign": s1},
+            {"profile": "mix", "engine": "lapis-v5-twotier", "target_pps": 50000, "tx_achieved_pps": 50000.0,
+             "n2_rx_pps_avg": 50000.0, "n2_fwd_pps_avg": 200.0, "attack_reduction_pct": 99.6,
+             "n2_cpu_avg": 22.0, "n3_cpu_pct": 5.0, "n2_softnet_drop_tot": 0, "benign": s2},
+        ]
+        bp_agg = breaking_point.aggregate_breaking_repeats(bp_rows)
+        self.assertEqual(bp_agg[0]["benign_max_success_p99_ms"]["mean"], 200.0)
+        self.assertEqual(bp_agg[0]["benign_any_p99_censored_runs"], 1)
+        self.assertEqual(bp_agg[0]["per_proto"]["udp"]["p99_censored_runs"], 1)
+        bp_md = breaking_point.render_agg_markdown(bp_agg)
+        self.assertIn("Success P99 ms", bp_md)
+        self.assertIn("Per-Protocol Benign Summary", bp_md)
+
+    def _fake_cfg(self):
+        return {
+            "node1": "node1",
+            "node3": "node3",
+            "node1_iface": "ens18",
+            "outside": "ens18",
+            "inside": "ens20",
+            "dst_mac": "02:11:22:33:44:55",
+            "remote_dir": "/tmp/lapis_remote",
+            "lapis_obj": "/tmp/lapis.bpf.o",
+            "lapis_run": "/tmp/lapis_run",
+            "node3_state": "/run/lapis-node3.json",
+        }
+
+    def test_m3_ml_ready_warmup_gate_extension_failure_and_resume(self):
+        # 1. CLI flags
+        ma_args = multi_attack_bench.build_parser().parse_args([
+            "--warmup-s", "25", "--max-warmup-s", "75", "--no-require-ml-ready",
+        ])
+        self.assertEqual(ma_args.max_warmup_s, 75.0)
+        self.assertIs(ma_args.require_ml_ready, False)
+        bp_args = breaking_point.build_parser().parse_args([
+            "--warmup-s", "25", "--max-warmup-s", "80", "--require-ml-ready",
+        ])
+        self.assertEqual(bp_args.max_warmup_s, 80.0)
+        self.assertIs(bp_args.require_ml_ready, True)
+
+        # 2. Extension slices succeed on second poll & verify lapis_run --seconds budget + immediate _stop_proc
+        class FastRunner(RecordingRunner):
+            def sleep(self, seconds):
+                pass
+
+        cfg = self._fake_cfg()
+        statuses = iter([
+            {"v5_mode": "two-tier", "macro_engine": "r-plus", "ml_ready": 0, "pop_ready_obs": 96},
+            {"v5_mode": "two-tier", "macro_engine": "r-plus", "ml_ready": 1, "pop_ready_obs": 144},
+        ])
+        fake_atk = mock.Mock()
+        fake_atk.poll.return_value = 0
+        fake_atk.returncode = 0
+        fake_atk.communicate.return_value = ("", "")
+        fake_ben = mock.Mock()
+        fake_ben.poll.return_value = 0
+        fake_ben.returncode = 0
+        fake_ben.communicate.return_value = ("", "")
+
+        def fake_get(host, remote, local):
+            p = Path(local)
+            if p.name == "attack.json":
+                p.write_text(json.dumps({"duration_s": 10.0, "raw_tx_packets": 1000, "raw_achieved_pps": 100.0}))
+            elif p.name == "benign.json":
+                p.write_text(json.dumps({
+                    "protocols": {"http": {"during": {"requested": 10, "outcomes": {"success": 10}, "p95_success_ms": 5.0, "p99_success_ms": 9.0}}}
+                }))
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        r_ok = FastRunner()
+        r_ok.get = fake_get
+        runs_ok = self.tmp / "runs_ok"
+        with mock.patch.object(multi_attack_bench, "_sample_v5_status", side_effect=lambda *a, **kw: next(statuses, {"ml_ready": 1, "pop_ready_obs": 144})), \
+             mock.patch.object(multi_attack_bench, "_sample_v5_sources", return_value=[]), \
+             mock.patch.object(breaking_point, "_node3_snapshot", return_value=None), \
+             mock.patch.object(breaking_point, "capture_ethtool_snapshot", return_value={}), \
+             mock.patch.object(lc, "recover_between_passes"), \
+             mock.patch.object(breaking_point, "_stop_proc") as stop_mock, \
+             mock.patch.object(multi_attack_bench.subprocess, "Popen", side_effect=[fake_ben, fake_atk]), \
+             mock.patch.object(multi_attack_bench.time, "sleep"):
+            # Pre-create lapis-events.jsonl so _activate_engine does not wait 10s
+            (runs_ok / "multi5-pps50000-lapis-v5-twotier").mkdir(parents=True)
+            (runs_ok / "multi5-pps50000-lapis-v5-twotier" / "lapis-events.jsonl").write_text("")
+            summary = multi_attack_bench.run_one(
+                cfg, "lapis-v5-twotier", 50000, 30, runs_ok,
+                warmup_s=25.0, max_warmup_s=60.0, ip_mode="shared24", runner=r_ok,
+            )
+        self.assertTrue(summary["ml_ready_gate_ok"])
+        self.assertEqual(summary["warmup_ml_ready"], 1)
+        self.assertEqual(summary["warmup_pop_ready_obs"], 144)
+        self.assertIn("warmup_actual_s", summary)
+        self.assertTrue((runs_ok / "multi5-pps50000-lapis-v5-twotier" / "warmup-ext-job.json").exists())
+        self.assertEqual(stop_mock.call_count, 1)
+        lapis_calls = [c for c in r_ok.calls if "/tmp/lapis_run" in c]
+        self.assertTrue(lapis_calls and "--seconds 110" in lapis_calls[0], f"unexpected lapis_run cmd: {lapis_calls}")
+
+        # 3. Fail-closed gate persists summary.json with ml_ready_gate_ok=False before raising RuntimeError (multi_attack_bench + breaking_point)
+        r_fail = FastRunner()
+        runs_fail = self.tmp / "runs_fail"
+        with mock.patch.object(multi_attack_bench, "_sample_v5_status", return_value={"v5_mode": "two-tier", "macro_engine": "r-plus", "ml_ready": 0, "pop_ready_obs": 88}), \
+             mock.patch.object(breaking_point, "capture_ethtool_snapshot", return_value={}), \
+             mock.patch.object(lc, "recover_between_passes"), \
+             mock.patch.object(breaking_point, "_stop_proc"), \
+             mock.patch.object(multi_attack_bench.subprocess, "Popen") as popen_mock:
+            with self.assertRaises(RuntimeError):
+                multi_attack_bench.run_one(
+                    cfg, "lapis-v5-twotier", 50000, 30, runs_fail,
+                    warmup_s=10.0, max_warmup_s=20.0, ip_mode="shared24", runner=r_fail,
+                )
+            popen_mock.assert_not_called()
+        fail_sum = json.loads((runs_fail / "multi5-pps50000-lapis-v5-twotier" / "summary.json").read_text())
+        self.assertFalse(fail_sum["ml_ready_gate_ok"])
+        self.assertEqual(fail_sum["warmup_ml_ready"], 0)
+        self.assertEqual(fail_sum["warmup_pop_ready_obs"], 88)
+        self.assertIn("warmup_actual_s", fail_sum)
+
+        r_bp_fail = FastRunner()
+        runs_bp_fail = self.tmp / "runs_bp_fail"
+        with mock.patch.object(breaking_point, "_sample_v5_status", return_value={"v5_mode": "two-tier", "macro_engine": "r-plus", "ml_ready": 0, "pop_ready_obs": 77}), \
+             mock.patch.object(breaking_point, "capture_ethtool_snapshot", return_value={}), \
+             mock.patch.object(lc, "recover_between_passes"), \
+             mock.patch.object(breaking_point, "_stop_proc"), \
+             mock.patch.object(breaking_point.subprocess, "Popen") as bp_popen_mock:
+            with self.assertRaises(RuntimeError):
+                breaking_point.run_one(
+                    cfg, "lapis-v5-twotier", "mix", 50000, 30, runs_bp_fail,
+                    warmup_s=10.0, max_warmup_s=20.0, ip_mode="shared24", runner=r_bp_fail,
+                )
+            bp_popen_mock.assert_not_called()
+        bp_fail_sum = json.loads((runs_bp_fail / "bp-mix-shared24-30s-pps50000-lapis-v5-twotier" / "summary.json").read_text())
+        self.assertFalse(bp_fail_sum["ml_ready_gate_ok"])
+        self.assertEqual(bp_fail_sum["warmup_ml_ready"], 0)
+        self.assertEqual(bp_fail_sum["warmup_pop_ready_obs"], 77)
+
+        # 4. DryRunner does not hang or fail when ctl_sock is absent
+        dry_lines = []
+        dry = lc.DryRunner(out=dry_lines.append)
+        with breaking_point._activate_defense(
+            "lapis-v5-twotier", self.tmp / "dry_bp", "ens18", "ens20", dry,
+            "/tmp/lapis.bpf.o", "/tmp/lapis_run", 60, ip_mode="disjoint",
+        ):
+            pass
+        self.assertTrue(any("SET allow 0 198.18.0.0 255.255.0.0" in x for x in dry_lines))
+
+        # 5. --resume rejects rows where ml_ready_gate_ok is False
+        ma_resume_dir = self.tmp / "ma_resume"
+        ma_resume_dir.mkdir(parents=True)
+        (ma_resume_dir / "multi5_summary.json").write_text(json.dumps([
+            {"run_id": "multi5-pps50000-none", "engine": "none", "target_pps": 50000,
+             "raw_tx_packets": 1000, "n2_cpu_avg": 15.0, "n2_cpu_peak": 18.0,
+             "benign_valid": True, "ml_ready_gate_ok": True,
+             "benign": {"min_sr_pct": 100.0, "min_scheduled_sr_pct": 100.0, "min_submitted_sr_pct": 100.0,
+                        "max_censored_p99_ms": 10.0, "max_p99_ms": 10.0, "max_p99_success_ms": 10.0}},
+            {"run_id": "multi5-pps50000-lapis-v5-twotier", "engine": "lapis-v5-twotier", "target_pps": 50000,
+             "raw_tx_packets": 1000, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0,
+             "benign_valid": True, "ml_ready_gate_ok": False,
+             "benign": {"min_sr_pct": 100.0, "min_scheduled_sr_pct": 100.0, "min_submitted_sr_pct": 100.0,
+                        "max_censored_p99_ms": 10.0, "max_p99_ms": 10.0, "max_p99_success_ms": 10.0}},
+        ]))
+        called_ma = []
+        def fake_ma_run_one(cfg_, eng_, *a, **kw):
+            called_ma.append(eng_)
+            return {
+                "run_id": f"multi5-pps50000-{eng_}", "engine": eng_, "target_pps": 50000,
+                "repeat": 1, "seed": 1, "raw_tx_packets": 1000, "offered_l3_tx_pps": 50000.0,
+                "rx_gap_pct": 0.0, "l3_attack_reduction_pct": 99.0, "dns_queries_tx": 0,
+                "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0, "n3_cpu_pct": 2.0, "benign_degraded": False,
+                "ml_ready_gate_ok": True, "lapis": None,
+                "benign": {"min_sr_pct": 100.0, "min_scheduled_sr_pct": 100.0, "min_submitted_sr_pct": 100.0,
+                           "max_censored_p95_ms": 5.0, "max_censored_p99_ms": 10.0, "max_p99_ms": 10.0, "max_p99_success_ms": 10.0},
+            }
+        with mock.patch.object(os, "geteuid", return_value=1000), \
+             mock.patch.object(multi_attack_bench.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+             mock.patch.object(breaking_point, "check_monitoring_stopped"), \
+             mock.patch.object(multi_attack_bench, "_sync_node1_generator"), \
+             mock.patch.object(lc, "validate_cfg", return_value=cfg), \
+             mock.patch.object(multi_attack_bench, "run_one", side_effect=fake_ma_run_one):
+            multi_attack_bench.main([
+                "--engines", "none", "lapis-v5-twotier", "--pps", "50000", "--seconds", "10",
+                "--runs-dir", str(ma_resume_dir), "--resume", "--isolated-confirmed",
+            ])
+        self.assertEqual(called_ma, ["lapis-v5-twotier"])
+
+        bp_resume_dir = self.tmp / "bp_resume"
+        bp_resume_dir.mkdir(parents=True)
+        (bp_resume_dir / "breaking_summary.json").write_text(json.dumps([
+            {"run_id": "bp-mix-disjoint-30s-pps50000-none", "profile": "mix", "engine": "none", "target_pps": 50000,
+             "tx_achieved_pps": 50000.0, "n2_cpu_avg": 15.0, "n2_cpu_peak": 18.0, "n2_softnet_drop_tot": 0,
+             "benign_valid": True, "ml_ready_gate_ok": True,
+             "benign": {"min_sr_pct": 100.0}},
+            {"run_id": "bp-mix-disjoint-30s-pps50000-lapis-v5-twotier", "profile": "mix", "engine": "lapis-v5-twotier",
+             "target_pps": 50000, "tx_achieved_pps": 50000.0, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0,
+             "n2_softnet_drop_tot": 0, "benign_valid": True, "ml_ready_gate_ok": False,
+             "benign": {"min_sr_pct": 100.0}},
+        ]))
+        called_bp = []
+        def fake_bp_run_one(cfg_, eng_, *a, **kw):
+            called_bp.append(eng_)
+            return {
+                "run_id": f"bp-mix-disjoint-30s-pps50000-{eng_}", "profile": "mix", "engine": eng_, "target_pps": 50000,
+                "repeat": 1, "tx_achieved_pps": 50000.0, "offered_l3_tx_pps": 50000.0,
+                "rx_gap_pct": 0.0, "l3_attack_reduction_pct": 99.0, "n2_rx_drop_virtio_incl_xdp": 0,
+                "n2_softnet_drop_tot": 0, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0, "n3_cpu_pct": 2.0,
+                "benign_degraded": False, "ml_ready_gate_ok": True,
+                "benign": {"min_sr_pct": 100.0, "min_scheduled_sr_pct": 100.0, "min_submitted_sr_pct": 100.0,
+                           "max_censored_p95_ms": 5.0, "max_censored_p99_ms": 10.0, "max_p99_ms": 10.0, "max_p99_success_ms": 10.0},
+            }
+        with mock.patch.object(os, "geteuid", return_value=1000), \
+             mock.patch.object(breaking_point.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+             mock.patch.object(breaking_point, "check_monitoring_stopped"), \
+             mock.patch.object(breaking_point, "_sync_node1_burst_sender"), \
+             mock.patch.object(lc, "validate_cfg", return_value=cfg), \
+             mock.patch.object(breaking_point, "run_one", side_effect=fake_bp_run_one):
+            breaking_point.main([
+                "--engines", "none", "lapis-v5-twotier", "--pps-list", "50000", "--profile", "mix",
+                "--ip-mode", "disjoint", "--seconds", "30", "--runs-dir", str(bp_resume_dir),
+                "--resume", "--isolated-confirmed",
+            ])
+        self.assertEqual(called_bp, ["lapis-v5-twotier"])
+
+    def test_m3_campaign_runner_flags_detach_forwarding_and_protected_dirs(self):
+        # 1. run_v5_final_campaigns.sh --detach --results-dir eval_results_v5_1 forwarding & path derivation
+        res = subprocess.run(
+            [
+                "bash", str(ROOT / "eval_suite" / "run_v5_final_campaigns.sh"),
+                "--dry-run", "--detach", "--results-dir", "eval_results_v5_1",
+                "--skip-4b", "--min-warmup-s", "30", "--max-warmup-s", "75",
+                "--require-ml-ready", "--engines", "none", "lapis-v5-twotier",
+            ],
+            cwd=str(ROOT), capture_output=True, text=True, check=True,
+        )
+        out = res.stdout
+        self.assertIn(f"OUT_ROOT={ROOT / 'eval_results_v5_1'}", out)
+        self.assertIn(f"OUT_4A={ROOT / 'eval_results_v5_1' / 'campaign_4a_50k_disjoint'}", out)
+        self.assertIn(f"LOG={ROOT / 'eval_results_v5_1' / 'final_orchestrator.log'}", out)
+        self.assertIn(f"PID_FILE={ROOT / 'eval_results_v5_1' / 'final_orchestrator.pid'}", out)
+        self.assertIn("DRY_REEXEC:", out)
+        self.assertIn("--results-dir", out)
+        self.assertIn("--skip-4b", out)
+        self.assertIn("--warmup-s 30", out)
+        self.assertIn("--max-warmup-s 75", out)
+        self.assertIn("--require-ml-ready", out)
+        self.assertIn("--engines none lapis-v5-twotier", out)
+        self.assertNotIn(f"{ROOT / 'eval_results_v5'}/", out)
+
+        # 2. Protected directories eval_results_v{2,4,5} are rejected
+        for prot in ("eval_results_v2", "eval_results_v4", "eval_results_v5", "eval_results_v5/sub"):
+            bad = subprocess.run(
+                ["bash", str(ROOT / "eval_suite" / "run_v5_final_campaigns.sh"), "--dry-run", "--results-dir", prot],
+                cwd=str(ROOT), capture_output=True, text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0, f"expected rejection for {prot}")
+            self.assertIn("protected", bad.stderr.lower())
+
+        # 3. run_multi_attack_10m.sh & run_breaking_point.sh --min-warmup-s / --max-warmup-s / --no-require-ml-ready forwarding
+        for script in ("run_multi_attack_10m.sh", "run_breaking_point.sh"):
+            for extra in (["--detach"], []):
+                r = subprocess.run(
+                    [
+                        "bash", str(ROOT / "eval_suite" / script),
+                        "--dry-run", *extra, "--out-dir", str(self.tmp / "out"),
+                        "--min-warmup-s", "20", "--max-warmup-s", "65", "--no-require-ml-ready",
+                    ],
+                    cwd=str(ROOT), capture_output=True, text=True, check=True,
+                )
+                self.assertIn("--warmup-s 20", r.stdout)
+                self.assertIn("--max-warmup-s 65", r.stdout)
+                self.assertIn("--no-require-ml-ready", r.stdout)
+
+    def test_v5_live_ablation_short_ctl_sock_with_deep_out_dir(self):
+        from argparse import Namespace
+        from eval_suite import v5_live_ablation
+
+        deep_run_dir = self.tmp / ("deep_segment_" * 10) / "phase3_live_ablation" / "s1_lowrate_pulsing__lapis-v5-twotier__r1_s8001"
+        self.assertGreater(len(str(deep_run_dir)), 120)
+
+        class AblationRunner(RecordingRunner):
+            def __init__(self):
+                super().__init__()
+                self.popen_cmds = []
+
+            def run(self, argv, timeout=120):
+                cmd = " ".join(map(str, argv))
+                self.calls.append(cmd)
+                if "v5-status" in cmd:
+                    return subprocess.CompletedProcess(
+                        argv, 0, "OK v5_mode=two-tier macro_engine=r-plus ml_ready=1 pop_ready_obs=130", ""
+                    )
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            def popen(self, argv, stderr_path=None, stdout_path=None, cwd=None):
+                self.popen_cmds.append(list(argv))
+                self.calls.append(" ".join(map(str, argv)))
+                p = mock.Mock()
+                p.pid = 99999
+                p.poll.return_value = 0
+                p.wait.return_value = 0
+                return p
+
+            def sleep(self, seconds):
+                pass
+
+            def get(self, host, remote, local):
+                Path(local).write_text(json.dumps({
+                    "bots": {"count": 16, "total_tx_pkts": 100},
+                    "benign": {"by_phase": {"sustain": {
+                        "all_benign": {"attempted": 100, "sr_pct": 100.0, "censored_p95_ms": 5.0, "censored_p99_ms": 10.0},
+                        "normal": {"sr_pct": 100.0},
+                        "power_user": {"sr_pct": 100.0},
+                    }}},
+                }))
+                return subprocess.CompletedProcess([], 0, "", "")
+
+        runner = AblationRunner()
+        cfg = {
+            **self._fake_cfg(),
+            "protected_ip": "192.168.20.3",
+        }
+        args = Namespace(
+            dry_run=False,
+            sustain_s=1,
+            s3_sustain_s=1,
+            recovery_s=0,
+            min_warmup_s=0.0,
+            max_warmup_s=1.0,
+            s1_bot_pps=10,
+            s2_bot_pps=10,
+        )
+        fake_cpu = {"total": 1000, "active": 100, "softirq": 10, "steal": 0}
+        with mock.patch.object(v5_live_ablation, "read_proc_stat", return_value=fake_cpu), \
+             mock.patch.object(v5_live_ablation, "_node3_reset_and_snap", return_value={"cpu": fake_cpu, "services": {}}):
+            res = v5_live_ablation._run_single(
+                cfg, "s1_lowrate_pulsing", "lapis-v5-twotier", 1, 8001, args, deep_run_dir, runner
+            )
+
+        self.assertTrue(res["valid"], res)
+        self.assertTrue((deep_run_dir / "result.json").is_file())
+        lapis_cmds = [c for c in runner.popen_cmds if cfg["lapis_run"] in c]
+        self.assertEqual(len(lapis_cmds), 1)
+        ctl_sock = lapis_cmds[0][lapis_cmds[0].index("--control-socket") + 1]
+        self.assertLess(len(ctl_sock), 100)
+        self.assertTrue(ctl_sock.endswith("/ctl.sock"))
+        self.assertFalse(Path(ctl_sock).parent.exists())
+
+    def test_r3_twotier_warmup_engines_membership_and_gate(self):
+        for eng in ("lapis-v5-twotier", "lapis-v5-shadow", "lapis-v5-twotier-hst", "lapis-v5-twotier-loda"):
+            self.assertIn(eng, breaking_point.TWOTIER_WARMUP_ENGINES)
+
+        class FastRunner(RecordingRunner):
+            def sleep(self, seconds):
+                pass
+
+        cfg = self._fake_cfg()
+        for eng in ("lapis-v5-twotier-hst", "lapis-v5-twotier-loda"):
+            runs_ma = self.tmp / f"ma_{eng}"
+            with mock.patch.object(multi_attack_bench, "_sample_v5_status", return_value={"v5_mode": "two-tier", "ml_ready": 0, "pop_ready_obs": 140}), \
+                 mock.patch.object(breaking_point, "capture_ethtool_snapshot", return_value={}), \
+                 mock.patch.object(lc, "recover_between_passes"), \
+                 mock.patch.object(breaking_point, "_stop_proc"), \
+                 mock.patch.object(multi_attack_bench.subprocess, "Popen") as popen_mock:
+                with self.assertRaises(RuntimeError):
+                    multi_attack_bench.run_one(
+                        cfg, eng, 50000, 30, runs_ma,
+                        warmup_s=10.0, max_warmup_s=20.0, ip_mode="shared24", runner=FastRunner(),
+                    )
+                popen_mock.assert_not_called()
+            ma_sum = json.loads((runs_ma / f"multi5-pps50000-{eng}" / "summary.json").read_text())
+            self.assertFalse(ma_sum["ml_ready_gate_ok"])
+
+            runs_bp = self.tmp / f"bp_{eng}"
+            with mock.patch.object(breaking_point, "_sample_v5_status", return_value={"v5_mode": "two-tier", "ml_ready": 0, "pop_ready_obs": 140}), \
+                 mock.patch.object(breaking_point, "capture_ethtool_snapshot", return_value={}), \
+                 mock.patch.object(lc, "recover_between_passes"), \
+                 mock.patch.object(breaking_point, "_stop_proc"), \
+                 mock.patch.object(breaking_point.subprocess, "Popen") as bp_popen_mock:
+                with self.assertRaises(RuntimeError):
+                    breaking_point.run_one(
+                        cfg, eng, "mix", 50000, 30, runs_bp,
+                        warmup_s=10.0, max_warmup_s=20.0, ip_mode="shared24", runner=FastRunner(),
+                    )
+                bp_popen_mock.assert_not_called()
+            bp_sum = json.loads((runs_bp / f"bp-mix-shared24-30s-pps50000-{eng}" / "summary.json").read_text())
+            self.assertFalse(bp_sum["ml_ready_gate_ok"])
+
+    def test_r3_require_ml_ready_with_zero_warmup_or_no_benign(self):
+        class FastRunner(RecordingRunner):
+            def sleep(self, seconds):
+                pass
+
+        cfg = self._fake_cfg()
+        # 1. Two-tier fails closed when require_ml_ready=True even with warmup_s=0 or with_benign=False
+        for label, kw in (
+            ("warmup0", {"with_benign": True, "warmup_s": 0.0}),
+            ("nobenign", {"with_benign": False, "warmup_s": 10.0}),
+        ):
+            runs_ma = self.tmp / f"ma_req_{label}"
+            with mock.patch.object(multi_attack_bench, "_sample_v5_status", return_value={"v5_mode": "two-tier", "ml_ready": 0, "pop_ready_obs": 0}), \
+                 mock.patch.object(breaking_point, "capture_ethtool_snapshot", return_value={}), \
+                 mock.patch.object(lc, "recover_between_passes"), \
+                 mock.patch.object(breaking_point, "_stop_proc"), \
+                 mock.patch.object(multi_attack_bench.subprocess, "Popen") as popen_mock:
+                with self.assertRaises(RuntimeError):
+                    multi_attack_bench.run_one(
+                        cfg, "lapis-v5-twotier", 50000, 10, runs_ma,
+                        require_ml_ready=True, ip_mode="shared24", runner=FastRunner(), **kw,
+                    )
+                popen_mock.assert_not_called()
+            ma_sum = json.loads((runs_ma / "multi5-pps50000-lapis-v5-twotier" / "summary.json").read_text())
+            self.assertFalse(ma_sum["ml_ready_gate_ok"])
+
+            runs_bp = self.tmp / f"bp_req_{label}"
+            with mock.patch.object(breaking_point, "_sample_v5_status", return_value={"v5_mode": "two-tier", "ml_ready": 0, "pop_ready_obs": 0}), \
+                 mock.patch.object(breaking_point, "capture_ethtool_snapshot", return_value={}), \
+                 mock.patch.object(lc, "recover_between_passes"), \
+                 mock.patch.object(breaking_point, "_stop_proc"), \
+                 mock.patch.object(breaking_point.subprocess, "Popen") as bp_popen_mock:
+                with self.assertRaises(RuntimeError):
+                    breaking_point.run_one(
+                        cfg, "lapis-v5-twotier", "mix", 50000, 10, runs_bp,
+                        require_ml_ready=True, ip_mode="shared24", runner=FastRunner(), **kw,
+                    )
+                bp_popen_mock.assert_not_called()
+            bp_sum = json.loads((runs_bp / "bp-mix-shared24-10s-pps50000-lapis-v5-twotier" / "summary.json").read_text())
+            self.assertFalse(bp_sum["ml_ready_gate_ok"])
+
+        # 2. Non-twotier engines (lapis-v5-macro, none) do NOT fail when require_ml_ready=True with warmup_s=0 & with_benign=False
+        def fake_get_ma(host, remote, local):
+            p = Path(local)
+            if p.name == "attack.json":
+                p.write_text(json.dumps({"duration_s": 1.0, "raw_tx_packets": 100, "raw_achieved_pps": 100.0}))
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        def fake_get_bp(host, remote, local):
+            p = Path(local)
+            if p.name == "blast.json":
+                p.write_text(json.dumps({"duration_s": 1.0, "tx_packets": 100, "achieved_pps": 100.0}))
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        for eng in ("lapis-v5-macro", "none"):
+            fake_atk = mock.Mock()
+            fake_atk.poll.return_value = 0
+            fake_atk.returncode = 0
+            fake_atk.communicate.return_value = ("", "")
+            r_ma = FastRunner()
+            r_ma.get = fake_get_ma
+            runs_ma_ok = self.tmp / f"ma_non_tt_{eng}"
+            (runs_ma_ok / f"multi5-pps50000-{eng}").mkdir(parents=True)
+            (runs_ma_ok / f"multi5-pps50000-{eng}" / "lapis-events.jsonl").write_text("")
+            with mock.patch.object(multi_attack_bench, "_sample_v5_status", return_value={"v5_mode": "macro-only", "ml_ready": 0, "pop_ready_obs": 0}), \
+                 mock.patch.object(multi_attack_bench, "_sample_v5_sources", return_value=[]), \
+                 mock.patch.object(breaking_point, "_node3_snapshot", return_value=None), \
+                 mock.patch.object(breaking_point, "capture_ethtool_snapshot", return_value={}), \
+                 mock.patch.object(lc, "recover_between_passes"), \
+                 mock.patch.object(breaking_point, "_stop_proc"), \
+                 mock.patch.object(multi_attack_bench.subprocess, "Popen", return_value=fake_atk), \
+                 mock.patch.object(multi_attack_bench.time, "sleep"):
+                row_ma = multi_attack_bench.run_one(
+                    cfg, eng, 50000, 1, runs_ma_ok,
+                    with_benign=False, warmup_s=0.0, require_ml_ready=True, ip_mode="shared24", runner=r_ma,
+                )
+            self.assertTrue(row_ma["ml_ready_gate_ok"])
+
+            fake_blast = mock.Mock()
+            fake_blast.poll.return_value = 0
+            fake_blast.returncode = 0
+            fake_blast.communicate.return_value = ("", "")
+            r_bp = FastRunner()
+            r_bp.get = fake_get_bp
+            runs_bp_ok = self.tmp / f"bp_non_tt_{eng}"
+            (runs_bp_ok / f"bp-mix-shared24-1s-pps50000-{eng}").mkdir(parents=True)
+            (runs_bp_ok / f"bp-mix-shared24-1s-pps50000-{eng}" / "lapis-events.jsonl").write_text("")
+            with mock.patch.object(breaking_point, "_sample_v5_status", return_value={"v5_mode": "macro-only", "ml_ready": 0, "pop_ready_obs": 0}), \
+                 mock.patch.object(breaking_point, "_sample_v5_sources", return_value=[]), \
+                 mock.patch.object(breaking_point, "_node3_snapshot", return_value=None), \
+                 mock.patch.object(breaking_point, "capture_ethtool_snapshot", return_value={}), \
+                 mock.patch.object(lc, "recover_between_passes"), \
+                 mock.patch.object(breaking_point, "_stop_proc"), \
+                 mock.patch.object(breaking_point.subprocess, "Popen", return_value=fake_blast), \
+                 mock.patch.object(breaking_point.time, "sleep"):
+                row_bp = breaking_point.run_one(
+                    cfg, eng, "mix", 50000, 1, runs_bp_ok,
+                    with_benign=False, warmup_s=0.0, require_ml_ready=True, ip_mode="shared24", runner=r_bp,
+                )
+            self.assertTrue(row_bp["ml_ready_gate_ok"])
+
+    def test_r3_pop_ready_obs_below_128_fails_closed(self):
+        class FastRunner(RecordingRunner):
+            def sleep(self, seconds):
+                pass
+
+        cfg = self._fake_cfg()
+        status = {"v5_mode": "two-tier", "macro_engine": "r-plus", "ml_ready": 1, "pop_ready_obs": 127}
+
+        runs_ma = self.tmp / "ma_pop127"
+        with mock.patch.object(multi_attack_bench, "_sample_v5_status", return_value=status), \
+             mock.patch.object(breaking_point, "capture_ethtool_snapshot", return_value={}), \
+             mock.patch.object(lc, "recover_between_passes"), \
+             mock.patch.object(breaking_point, "_stop_proc"), \
+             mock.patch.object(multi_attack_bench.subprocess, "Popen") as popen_mock:
+            with self.assertRaises(RuntimeError):
+                multi_attack_bench.run_one(
+                    cfg, "lapis-v5-twotier", 50000, 30, runs_ma,
+                    warmup_s=10.0, max_warmup_s=20.0, ip_mode="shared24", runner=FastRunner(),
+                )
+            popen_mock.assert_not_called()
+        ma_sum = json.loads((runs_ma / "multi5-pps50000-lapis-v5-twotier" / "summary.json").read_text())
+        self.assertFalse(ma_sum["ml_ready_gate_ok"])
+        self.assertEqual(ma_sum["warmup_ml_ready"], 1)
+        self.assertEqual(ma_sum["warmup_pop_ready_obs"], 127)
+
+        runs_bp = self.tmp / "bp_pop127"
+        with mock.patch.object(breaking_point, "_sample_v5_status", return_value=status), \
+             mock.patch.object(breaking_point, "capture_ethtool_snapshot", return_value={}), \
+             mock.patch.object(lc, "recover_between_passes"), \
+             mock.patch.object(breaking_point, "_stop_proc"), \
+             mock.patch.object(breaking_point.subprocess, "Popen") as bp_popen_mock:
+            with self.assertRaises(RuntimeError):
+                breaking_point.run_one(
+                    cfg, "lapis-v5-twotier", "mix", 50000, 30, runs_bp,
+                    warmup_s=10.0, max_warmup_s=20.0, ip_mode="shared24", runner=FastRunner(),
+                )
+            bp_popen_mock.assert_not_called()
+        bp_sum = json.loads((runs_bp / "bp-mix-shared24-30s-pps50000-lapis-v5-twotier" / "summary.json").read_text())
+        self.assertFalse(bp_sum["ml_ready_gate_ok"])
+        self.assertEqual(bp_sum["warmup_ml_ready"], 1)
+        self.assertEqual(bp_sum["warmup_pop_ready_obs"], 127)
+
+    def test_r3_resume_legacy_rows_per_run_summary_and_no_resume(self):
+        cfg = self._fake_cfg()
+        ben_ok = {
+            "min_sr_pct": 100.0, "min_scheduled_sr_pct": 100.0, "min_submitted_sr_pct": 100.0,
+            "max_censored_p95_ms": 5.0, "max_censored_p99_ms": 10.0, "max_p99_ms": 10.0, "max_p99_success_ms": 10.0,
+        }
+
+        # --- A. multi_attack_bench --resume ---
+        # Legacy rows missing ml_ready_gate_ok:
+        #   - lapis-v5-twotier: ml_ready=0 -> reject
+        #   - lapis-v5-twotier-hst: ml_ready=1, pop_ready_obs=127 -> reject
+        #   - lapis-v5-twotier-loda: ml_ready=1, pop_ready_obs=128 -> accept
+        # Stale top-level True overridden by per-run summary.json False:
+        #   - lapis-v5-shadow -> reject
+        ma_dir = self.tmp / "ma_r3_resume"
+        ma_dir.mkdir(parents=True)
+        (ma_dir / "multi5-pps50000-lapis-v5-shadow").mkdir(parents=True)
+        (ma_dir / "multi5-pps50000-lapis-v5-shadow" / "summary.json").write_text(json.dumps({"ml_ready_gate_ok": False}))
+        (ma_dir / "multi5_summary.json").write_text(json.dumps([
+            {"run_id": "multi5-pps50000-lapis-v5-twotier", "engine": "lapis-v5-twotier", "target_pps": 50000,
+             "raw_tx_packets": 1000, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0, "benign_valid": True,
+             "warmup_ml_ready": 0, "warmup_pop_ready_obs": 140, "benign": ben_ok},
+            {"run_id": "multi5-pps50000-lapis-v5-twotier-hst", "engine": "lapis-v5-twotier-hst", "target_pps": 50000,
+             "raw_tx_packets": 1000, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0, "benign_valid": True,
+             "warmup_ml_ready": 1, "warmup_pop_ready_obs": 127, "benign": ben_ok},
+            {"run_id": "multi5-pps50000-lapis-v5-twotier-loda", "engine": "lapis-v5-twotier-loda", "target_pps": 50000,
+             "raw_tx_packets": 1000, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0, "benign_valid": True,
+             "warmup_ml_ready": 1, "warmup_pop_ready_obs": 128, "benign": ben_ok},
+            {"run_id": "multi5-pps50000-lapis-v5-shadow", "engine": "lapis-v5-shadow", "target_pps": 50000,
+             "raw_tx_packets": 1000, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0, "benign_valid": True,
+             "ml_ready_gate_ok": True, "benign": ben_ok},
+            {"run_id": "multi5-pps100000-none", "engine": "none", "target_pps": 100000,
+             "raw_tx_packets": 1000, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0, "benign_valid": True,
+             "ml_ready_gate_ok": True, "benign": ben_ok},
+        ]))
+
+        called_ma = []
+        def fake_ma_run_one(cfg_, eng_, pps_, *a, **kw):
+            called_ma.append(eng_)
+            return {
+                "run_id": f"multi5-pps{pps_}-{eng_}", "engine": eng_, "target_pps": pps_,
+                "repeat": 1, "seed": 1, "raw_tx_packets": 1000, "offered_l3_tx_pps": float(pps_),
+                "rx_gap_pct": 0.0, "l3_attack_reduction_pct": 99.0, "dns_queries_tx": 0,
+                "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0, "n3_cpu_pct": 2.0, "benign_degraded": False,
+                "ml_ready_gate_ok": True, "lapis": None, "benign": ben_ok,
+            }
+
+        with mock.patch.object(os, "geteuid", return_value=1000), \
+             mock.patch.object(multi_attack_bench.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+             mock.patch.object(breaking_point, "check_monitoring_stopped"), \
+             mock.patch.object(multi_attack_bench, "_sync_node1_generator"), \
+             mock.patch.object(lc, "validate_cfg", return_value=cfg), \
+             mock.patch.object(multi_attack_bench, "run_one", side_effect=fake_ma_run_one):
+            multi_attack_bench.main([
+                "--engines", "lapis-v5-twotier", "lapis-v5-twotier-hst", "lapis-v5-twotier-loda", "lapis-v5-shadow",
+                "--pps", "50000", "--seconds", "10", "--warmup-s", "25",
+                "--runs-dir", str(ma_dir), "--resume", "--isolated-confirmed",
+            ])
+        self.assertEqual(called_ma, ["lapis-v5-twotier", "lapis-v5-twotier-hst", "lapis-v5-shadow"])
+
+        # Running WITHOUT --resume must NOT skip or merge prior rows
+        called_ma_nores = []
+        def fake_ma_run_one_nores(cfg_, eng_, pps_, *a, **kw):
+            called_ma_nores.append(eng_)
+            return {
+                "run_id": f"multi5-pps{pps_}-{eng_}", "engine": eng_, "target_pps": pps_,
+                "repeat": 1, "seed": 1, "raw_tx_packets": 1000, "offered_l3_tx_pps": float(pps_),
+                "rx_gap_pct": 0.0, "l3_attack_reduction_pct": 0.0, "dns_queries_tx": 0,
+                "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0, "n3_cpu_pct": 2.0, "benign_degraded": False,
+                "ml_ready_gate_ok": True, "lapis": None, "benign": ben_ok,
+            }
+
+        with mock.patch.object(os, "geteuid", return_value=1000), \
+             mock.patch.object(multi_attack_bench.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+             mock.patch.object(breaking_point, "check_monitoring_stopped"), \
+             mock.patch.object(multi_attack_bench, "_sync_node1_generator"), \
+             mock.patch.object(lc, "validate_cfg", return_value=cfg), \
+             mock.patch.object(multi_attack_bench, "run_one", side_effect=fake_ma_run_one_nores):
+            multi_attack_bench.main([
+                "--engines", "none", "--pps", "50000", "--seconds", "10",
+                "--runs-dir", str(ma_dir), "--isolated-confirmed",
+            ])
+        self.assertEqual(called_ma_nores, ["none"])
+        ma_nores_rows = json.loads((ma_dir / "multi5_summary.json").read_text())
+        self.assertEqual([r["run_id"] for r in ma_nores_rows], ["multi5-pps50000-none"])
+
+        # --- B. breaking_point --resume ---
+        bp_dir = self.tmp / "bp_r3_resume"
+        bp_dir.mkdir(parents=True)
+        (bp_dir / "bp-mix-disjoint-30s-pps50000-lapis-v5-shadow").mkdir(parents=True)
+        (bp_dir / "bp-mix-disjoint-30s-pps50000-lapis-v5-shadow" / "summary.json").write_text(json.dumps({"ml_ready_gate_ok": False}))
+        (bp_dir / "breaking_summary.json").write_text(json.dumps([
+            {"run_id": "bp-mix-disjoint-30s-pps50000-lapis-v5-twotier", "profile": "mix", "engine": "lapis-v5-twotier",
+             "target_pps": 50000, "tx_achieved_pps": 50000.0, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0,
+             "n2_softnet_drop_tot": 0, "benign_valid": True,
+             "warmup_ml_ready": 0, "warmup_pop_ready_obs": 140, "benign": ben_ok},
+            {"run_id": "bp-mix-disjoint-30s-pps50000-lapis-v5-twotier-hst", "profile": "mix", "engine": "lapis-v5-twotier-hst",
+             "target_pps": 50000, "tx_achieved_pps": 50000.0, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0,
+             "n2_softnet_drop_tot": 0, "benign_valid": True,
+             "warmup_ml_ready": 1, "warmup_pop_ready_obs": 127, "benign": ben_ok},
+            {"run_id": "bp-mix-disjoint-30s-pps50000-lapis-v5-twotier-loda", "profile": "mix", "engine": "lapis-v5-twotier-loda",
+             "target_pps": 50000, "tx_achieved_pps": 50000.0, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0,
+             "n2_softnet_drop_tot": 0, "benign_valid": True,
+             "warmup_ml_ready": 1, "warmup_pop_ready_obs": 128, "benign": ben_ok},
+            {"run_id": "bp-mix-disjoint-30s-pps50000-lapis-v5-shadow", "profile": "mix", "engine": "lapis-v5-shadow",
+             "target_pps": 50000, "tx_achieved_pps": 50000.0, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0,
+             "n2_softnet_drop_tot": 0, "benign_valid": True, "ml_ready_gate_ok": True, "benign": ben_ok},
+            {"run_id": "bp-mix-disjoint-30s-pps100000-none", "profile": "mix", "engine": "none",
+             "target_pps": 100000, "tx_achieved_pps": 100000.0, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0,
+             "n2_softnet_drop_tot": 0, "benign_valid": True, "ml_ready_gate_ok": True, "benign": ben_ok},
+        ]))
+
+        called_bp = []
+        def fake_bp_run_one(cfg_, eng_, prof_, pps_, *a, **kw):
+            called_bp.append(eng_)
+            return {
+                "run_id": f"bp-{prof_}-disjoint-30s-pps{pps_}-{eng_}", "profile": prof_, "engine": eng_, "target_pps": pps_,
+                "repeat": 1, "tx_achieved_pps": float(pps_), "offered_l3_tx_pps": float(pps_),
+                "rx_gap_pct": 0.0, "l3_attack_reduction_pct": 99.0, "n2_rx_drop_virtio_incl_xdp": 0,
+                "n2_softnet_drop_tot": 0, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0, "n3_cpu_pct": 2.0,
+                "benign_degraded": False, "ml_ready_gate_ok": True, "benign": ben_ok,
+            }
+
+        with mock.patch.object(os, "geteuid", return_value=1000), \
+             mock.patch.object(breaking_point.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+             mock.patch.object(breaking_point, "check_monitoring_stopped"), \
+             mock.patch.object(breaking_point, "_sync_node1_burst_sender"), \
+             mock.patch.object(lc, "validate_cfg", return_value=cfg), \
+             mock.patch.object(breaking_point, "run_one", side_effect=fake_bp_run_one):
+            breaking_point.main([
+                "--engines", "lapis-v5-twotier", "lapis-v5-twotier-hst", "lapis-v5-twotier-loda", "lapis-v5-shadow",
+                "--pps-list", "50000", "--profile", "mix", "--ip-mode", "disjoint",
+                "--seconds", "30", "--warmup-s", "25", "--runs-dir", str(bp_dir),
+                "--resume", "--isolated-confirmed",
+            ])
+        self.assertEqual(called_bp, ["lapis-v5-twotier", "lapis-v5-twotier-hst", "lapis-v5-shadow"])
+
+        # Running WITHOUT --resume must NOT skip or merge prior rows
+        called_bp_nores = []
+        def fake_bp_run_one_nores(cfg_, eng_, prof_, pps_, *a, **kw):
+            called_bp_nores.append(eng_)
+            return {
+                "run_id": f"bp-{prof_}-disjoint-30s-pps{pps_}-{eng_}", "profile": prof_, "engine": eng_, "target_pps": pps_,
+                "repeat": 1, "tx_achieved_pps": float(pps_), "offered_l3_tx_pps": float(pps_),
+                "rx_gap_pct": 0.0, "l3_attack_reduction_pct": 0.0, "n2_rx_drop_virtio_incl_xdp": 0,
+                "n2_softnet_drop_tot": 0, "n2_cpu_avg": 10.0, "n2_cpu_peak": 12.0, "n3_cpu_pct": 2.0,
+                "benign_degraded": False, "ml_ready_gate_ok": True, "benign": ben_ok,
+            }
+
+        with mock.patch.object(os, "geteuid", return_value=1000), \
+             mock.patch.object(breaking_point.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+             mock.patch.object(breaking_point, "check_monitoring_stopped"), \
+             mock.patch.object(breaking_point, "_sync_node1_burst_sender"), \
+             mock.patch.object(lc, "validate_cfg", return_value=cfg), \
+             mock.patch.object(breaking_point, "run_one", side_effect=fake_bp_run_one_nores):
+            breaking_point.main([
+                "--engines", "none", "--pps-list", "50000", "--profile", "mix", "--ip-mode", "disjoint",
+                "--seconds", "30", "--runs-dir", str(bp_dir), "--isolated-confirmed",
+            ])
+        self.assertEqual(called_bp_nores, ["none"])
+        bp_nores_rows = json.loads((bp_dir / "breaking_summary.json").read_text())
+        self.assertEqual([r["run_id"] for r in bp_nores_rows], ["bp-mix-disjoint-30s-pps50000-none"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -390,7 +390,7 @@ def v4_extract_shared10_int(obs: Dict[str, Any]) -> Tuple[List[int], List[int], 
     elif cls == C_TCP:
         T = obs["rev_synack_tx"] & U64_MASK
         F = (T - obs["hs_ack_matched"]) if T > obs["hs_ack_matched"] else 0
-        raw2 = v4_q_div(F, T) if (T >= 4 and N >= 4) else 0
+        raw2 = v4_q_div(F, T) if (T >= 16 and N >= 16) else 0
     elif cls == C_DNS:
         T = off_pkts
         F = obs["dns_bad_or_incomp"] & U64_MASK
@@ -855,7 +855,30 @@ def build_edge_episodes() -> List[List[Dict[str, Any]]]:
            szh=[100, 0, 0, 0, 0, 0, 0, 0], sub_unv=[100] + [0] * 15)
         for _ in range(6)
     ]
-    return [ep1, ep2, ep3]
+    # Ep 4: C_TCP X_HS_FAIL cohort floor (T >= 16 and N >= 16)
+    ep4 = [
+        # N=6, T=16, hs_ack_matched=6 -> raw2 == 0 (benign bursty warmup immunity)
+        mk(cls=C_TCP, off_pkts=60, off_struct_ok=60, off_ver_pre=54, off_opener=16,
+           rev_synack_tx=16, hs_ack_matched=6, l3_rate=1000, floor_pps=500,
+           szh=[60, 0, 0, 0, 0, 0, 0, 0], sub_unv=[6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        # N=15, T=16, hs_ack_matched=0 -> raw2 == 0 (just below N=16 floor)
+        mk(cls=C_TCP, off_pkts=60, off_struct_ok=60, off_ver_pre=45, off_opener=16,
+           rev_synack_tx=16, hs_ack_matched=0, l3_rate=1000, floor_pps=500,
+           szh=[60, 0, 0, 0, 0, 0, 0, 0], sub_unv=[15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        # N=16, T=15, hs_ack_matched=0 -> raw2 == 0 (just below T=16 floor)
+        mk(cls=C_TCP, off_pkts=60, off_struct_ok=60, off_ver_pre=44, off_opener=16,
+           rev_synack_tx=15, hs_ack_matched=0, l3_rate=1000, floor_pps=500,
+           szh=[60, 0, 0, 0, 0, 0, 0, 0], sub_unv=[16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        # N=16, T=16, hs_ack_matched=0 -> raw2 == 16384 (SYN flood sensitivity preserved)
+        mk(cls=C_TCP, off_pkts=60, off_struct_ok=60, off_ver_pre=44, off_opener=16,
+           rev_synack_tx=16, hs_ack_matched=0, l3_rate=1000, floor_pps=500,
+           szh=[60, 0, 0, 0, 0, 0, 0, 0], sub_unv=[16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        # N=16, T=16, hs_ack_matched=8 -> raw2 == 8192 (partial handshake failure)
+        mk(cls=C_TCP, off_pkts=60, off_struct_ok=60, off_ver_pre=44, off_opener=16,
+           rev_synack_tx=16, hs_ack_matched=8, l3_rate=1000, floor_pps=500,
+           szh=[60, 0, 0, 0, 0, 0, 0, 0], sub_unv=[16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ]
+    return [ep1, ep2, ep3, ep4]
 
 
 def load_gate0_modules(gate0_dir: pathlib.Path) -> Tuple[Any, Any]:
@@ -1002,12 +1025,20 @@ def main() -> int:
 
         with bin_path.open("wb") as bf:
             # 1. Edge vectors (all 6 engines)
+            ep4_expected_raw2 = (0, 0, 0, Q14, Q14 // 2)
             for eng in range(V4_ENG_N):
                 for ep_idx, ep in enumerate(build_edge_episodes()):
                     ctrl = CanonicalV4Controller(engine=eng)
                     for w_idx, obs_d in enumerate(ep):
                         reset = (w_idx == 0)
                         check_c_vs_py(lib, c_st, c_obs, obs_d, ctrl, eng, reset, f"edge/e{eng}/ep{ep_idx}/w{w_idx}")
+                        if ep_idx == 3:
+                            exp_r2 = ep4_expected_raw2[w_idx]
+                            if ctrl.last_diag["z10"][2] != exp_r2 or c_st.diag.raw10[2] != exp_r2:
+                                raise AssertionError(
+                                    f"edge/e{eng}/ep3/w{w_idx}: X_HS_FAIL cohort floor mismatch "
+                                    f"py={ctrl.last_diag['z10'][2]} c={c_st.diag.raw10[2]} exp={exp_r2}"
+                                )
                         bf.write(pack_parity_rec(1 if reset else 0, eng, obs_d, ctrl))
                         total_steps += 1
                         counts_by_suite["edge"] += 1

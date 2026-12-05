@@ -37,10 +37,68 @@ V4_ENGINE_CLI_MAP = {
     "lapis-v4a-hst": "hst",
     "lapis-v4a-loda": "loda",
 }
+V5_ENGINE_CLI_MAP = {
+    "lapis-v5-macro": ("macro-only", "r-plus"),
+    "lapis-v5-twotier": ("two-tier", "r-plus"),
+    "lapis-v5-shadow": ("shadow", "r-plus"),
+    "lapis-v5-macro-hst": ("macro-only", "hst"),
+    "lapis-v5-macro-loda": ("macro-only", "loda"),
+    "lapis-v5-twotier-hst": ("two-tier", "hst"),
+    "lapis-v5-twotier-loda": ("two-tier", "loda"),
+}
 _T_CRIT_95 = {
     1: 12.7062, 2: 4.3027, 3: 3.1824, 4: 2.7764, 5: 2.5706,
     6: 2.4469, 7: 2.3646, 8: 2.3060, 9: 2.2622, 10: 2.2281,
 }
+BENIGN_PROTOS = ("arp", "dns", "http", "https", "icmp", "ssh", "udp")
+TWOTIER_WARMUP_ENGINES = ("lapis-v5-twotier", "lapis-v5-shadow", "lapis-v5-twotier-hst", "lapis-v5-twotier-loda")
+
+
+def _resume_gate_ok(row, run_dir, args):
+    """Verify per-run summary.json and ml_ready gate fields before reusing a resumed row."""
+    per_run = None
+    per_run_path = Path(run_dir) / "summary.json"
+    if per_run_path.exists():
+        try:
+            per_run = json.loads(per_run_path.read_text())
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            return False
+        if not isinstance(per_run, dict) or per_run.get("ml_ready_gate_ok") is False:
+            return False
+    if "ml_ready_gate_ok" in row:
+        return bool(row["ml_ready_gate_ok"])
+    gate_req = bool(args.require_ml_ready) if args.require_ml_ready is not None else (float(args.warmup_s) > 0)
+    if row.get("engine") in TWOTIER_WARMUP_ENGINES and gate_req:
+        v5_st = row.get("v5_status") or (per_run.get("v5_status") if isinstance(per_run, dict) else None) or {}
+        pre_st = v5_st.get("pre_attack_status") if isinstance(v5_st, dict) else None
+        ml_ready = row.get("warmup_ml_ready")
+        if ml_ready is None and isinstance(v5_st, dict):
+            ml_ready = v5_st.get("ml_ready")
+        pop_obs = row.get("warmup_pop_ready_obs")
+        if pop_obs is None and isinstance(v5_st, dict):
+            pop_obs = v5_st.get("pop_ready_obs")
+            if pop_obs is None and isinstance(pre_st, dict):
+                pop_obs = pre_st.get("pop_ready_obs")
+        try:
+            if ml_ready is None or int(ml_ready) != 1:
+                return False
+            if pop_obs is None or int(pop_obs) < 128:
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
+def _resume_row_valid(row, run_dir, args):
+    if not isinstance(row, dict) or not row.get("run_id"):
+        return False
+    ben_ok = args.no_benign or (
+        bool(row.get("benign_valid", True))
+        and (row.get("benign") or {}).get("min_sr_pct") is not None
+    )
+    if row.get("tx_achieved_pps") is None or not ben_ok:
+        return False
+    return _resume_gate_ok(row, run_dir, args)
 
 
 def check_monitoring_stopped(allow_monitoring=False):
@@ -191,6 +249,128 @@ def _summarize_v4_diag(pre_snap, samples):
             "fused_mean": round(sum(r["fused"] for r in rows) / len(rows), 1),
         }
     return {"pre_attack_ready_wins": pre_ready, "samples": len(samples), "per_class": per_cls}
+
+
+def _parse_kv_line(text):
+    """Parse `OK k=v k2=v2 ...` line from lapisctl into a typed dict."""
+    out = {}
+    for tok in (text or "").strip().split():
+        if "=" not in tok:
+            continue
+        k, v = tok.split("=", 1)
+        try:
+            out[k] = int(v)
+        except ValueError:
+            out[k] = v
+    return out
+
+
+def _sample_v5_status(runner, lapis_run, ctl_sock):
+    """Query live ABI 15 `GET v5-status` via lapisctl."""
+    if not ctl_sock or not Path(ctl_sock).exists():
+        return None
+    lapisctl = str(Path(lapis_run).resolve().parent / "lapisctl")
+    res = runner.run(["sudo", "-n", lapisctl, "--socket", str(ctl_sock), "GET", "v5-status"], timeout=5)
+    if res.returncode != 0:
+        return None
+    txt = (res.stdout or "").strip()
+    if not txt.startswith("OK "):
+        return None
+    return _parse_kv_line(txt[3:])
+
+
+def _sample_v5_sources(runner, lapis_run, ctl_sock):
+    """Query live ABI 15 `GET v5-sources` via lapisctl."""
+    if not ctl_sock or not Path(ctl_sock).exists():
+        return None
+    lapisctl = str(Path(lapis_run).resolve().parent / "lapisctl")
+    res = runner.run(["sudo", "-n", lapisctl, "--socket", str(ctl_sock), "GET", "v5-sources"], timeout=5)
+    if res.returncode != 0:
+        return None
+    lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+    if not lines or not lines[0].startswith("OK"):
+        return None
+    rows = []
+    for ln in lines[1:]:
+        if ln in ("(none)", "(truncated)"):
+            continue
+        rec = _parse_kv_line(ln)
+        if "ip" in rec:
+            rows.append(rec)
+    return rows
+
+
+def _benign_ip_set():
+    raw = env.get_env("LAPIS_BENIGN_SOURCES", "192.168.10.100,192.168.10.101,192.168.10.102,192.168.10.103,192.168.10.104,192.168.10.105,192.168.10.106,192.168.10.107")
+    return {s.strip() for s in (raw or "").split(",") if s.strip()}
+
+
+def _summarize_v5_status(engine, pre_snap, status_samples, sources_samples, lapis_stats=None, benign_ips=None):
+    """Aggregate ABI 15 v5_status telemetry, EV_WINDOW, EV_V5_SRC, and benign false-block verification."""
+    if engine not in V5_ENGINE_CLI_MAP and not pre_snap and not status_samples:
+        return None
+    v5_mode, macro_eng = V5_ENGINE_CLI_MAP.get(engine, (None, None))
+    b_ips = set(benign_ips) if benign_ips is not None else _benign_ip_set()
+    all_snaps = ([pre_snap] if pre_snap else []) + [s["status"] for s in (status_samples or []) if isinstance(s.get("status"), dict)]
+    lap = lapis_stats or {}
+    v5_log = lap.get("v5") or {}
+
+    ml_ready = max(
+        [int(s.get("ml_ready", 0)) for s in all_snaps] + [int(v5_log.get("ml_ready_max", 0))],
+        default=0,
+    )
+    override_trig = max(
+        [int(s.get("override_triggered", 0)) for s in all_snaps] + [int(v5_log.get("override_triggered_max", 0))],
+        default=0,
+    )
+    pop_ready_obs_max = max([int(s.get("pop_ready_obs", 0)) for s in all_snaps], default=0)
+    pop_total_ref_max = max([int(s.get("pop_total_ref", 0)) for s in all_snaps], default=0)
+    micro_prob_max = max(
+        [int(s.get("micro_probation_cnt", 0)) for s in all_snaps] + [int(v5_log.get("micro_probation_max", 0))],
+        default=0,
+    )
+    micro_blk_max = max(
+        [int(s.get("micro_blocked_cnt", 0)) for s in all_snaps] + [int(v5_log.get("micro_blocked_max", 0))],
+        default=0,
+    )
+    rebaseline_seq = max([int(s.get("rebaseline_seq", 0)) for s in all_snaps], default=0)
+
+    blocked_ips = set(v5_log.get("v5_src_blocked_ips") or []) | set(lap.get("block_ips") or [])
+    prob_ips = set(v5_log.get("v5_src_probation_ips") or [])
+    for sample in (sources_samples or []):
+        for row in (sample.get("sources") or []):
+            ip = row.get("ip")
+            act = str(row.get("action") or "")
+            if ip and act == "block":
+                blocked_ips.add(ip)
+            elif ip and act == "probation":
+                prob_ips.add(ip)
+    benign_false_blk_ips = sorted(blocked_ips & b_ips)
+    benign_false_prob_ips = sorted(prob_ips & b_ips)
+
+    return {
+        "v5_mode": (all_snaps[-1].get("v5_mode") if all_snaps else None) or v5_mode,
+        "macro_engine": (all_snaps[-1].get("macro_engine") if all_snaps else None) or macro_eng,
+        "ml_ready": int(ml_ready),
+        "override_triggered": int(override_trig),
+        "override_windows": int(v5_log.get("override_windows", 0)),
+        "pop_ready_obs_max": int(pop_ready_obs_max),
+        "pop_total_ref_max": int(pop_total_ref_max),
+        "micro_probation_max": int(micro_prob_max),
+        "micro_blocked_max": int(micro_blk_max),
+        "rebaseline_seq": int(rebaseline_seq),
+        "v5_src_events": int(v5_log.get("v5_src_events", 0)),
+        "v5_src_probation_events": int(v5_log.get("v5_src_probation_events", 0)),
+        "v5_src_block_events": int(v5_log.get("v5_src_block_events", 0)),
+        "ml_block_drop": int(lap.get("ml_block_drop", 0)),
+        "ml_probation_drop": int(lap.get("ml_probation_drop", 0)),
+        "benign_false_blk": len(benign_false_blk_ips),
+        "benign_false_blk_ips": benign_false_blk_ips,
+        "benign_false_prob": len(benign_false_prob_ips),
+        "benign_false_prob_ips": benign_false_prob_ips,
+        "pre_attack_status": pre_snap,
+        "samples": len(status_samples or []),
+    }
 
 
 def _summarize_node3_delta(before, after):
@@ -351,9 +531,11 @@ def _stop_proc(runner, proc):
 
 def _configure_lapis_disjoint_allow(runner, lapis_run, ctl_sock):
     lapisctl = str(Path(lapis_run).resolve().parent / "lapisctl")
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline and not Path(ctl_sock).exists():
-        time.sleep(0.1)
+    is_dry = isinstance(runner, lc.DryRunner)
+    if not is_dry:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not Path(ctl_sock).exists():
+            runner.sleep(0.1)
     res_set = runner.run(
         ["sudo", "-n", lapisctl, "--socket", str(ctl_sock), "SET", "allow", "0", "198.18.0.0", "255.255.0.0"],
         timeout=10,
@@ -363,6 +545,10 @@ def _configure_lapis_disjoint_allow(runner, lapis_run, ctl_sock):
     res_com = runner.run(["sudo", "-n", lapisctl, "--socket", str(ctl_sock), "COMMIT"], timeout=10)
     if res_com.returncode != 0:
         raise RuntimeError(f"lapisctl COMMIT failed: {res_com.stdout} {res_com.stderr}")
+    if is_dry:
+        runner.run(["sudo", "-n", lapisctl, "--socket", str(ctl_sock), "CONFIRM"], timeout=10)
+        runner.run(["sudo", "-n", lapisctl, "--socket", str(ctl_sock), "GET", "running-config"], timeout=10)
+        return
     cfm_deadline = time.monotonic() + 10.0
     confirmed = False
     last_cfm = ""
@@ -372,7 +558,7 @@ def _configure_lapis_disjoint_allow(runner, lapis_run, ctl_sock):
         if res_cfm.returncode == 0:
             confirmed = True
             break
-        time.sleep(0.15)
+        runner.sleep(0.15)
     if not confirmed:
         raise RuntimeError(f"lapisctl CONFIRM never succeeded after COMMIT: {last_cfm}")
     res_rc = runner.run(["sudo", "-n", lapisctl, "--socket", str(ctl_sock), "GET", "running-config"], timeout=10)
@@ -383,32 +569,45 @@ def _configure_lapis_disjoint_allow(runner, lapis_run, ctl_sock):
 
 @contextmanager
 def _activate_defense(engine, run_dir, outside_if, inside_if, runner, lapis_obj, lapis_run, seconds,
-                      *, ip_mode="shared24", xdp_filter_mode="oracle", nfq_queues=2, nfq_fail_open=False):
+                      *, ip_mode="shared24", xdp_filter_mode="oracle", nfq_queues=2, nfq_fail_open=False,
+                      ctl_info=None):
     if engine == "none":
         yield None, None
         return
     if engine.startswith("lapis-"):
         is_generic = "generic-" in engine
+        v5_spec = V5_ENGINE_CLI_MAP.get(engine)
         v4_cli = V4_ENGINE_CLI_MAP.get(engine)
-        if v4_cli is not None:
-            model = "r"
-        else:
-            model = engine.replace("lapis-generic-", "").replace("lapis-", "")
-            if model == "observe":
-                model = "r"
         log_path = Path(run_dir) / "lapis-events.jsonl"
         log_path.unlink(missing_ok=True)
         ctl_dir = Path(tempfile.mkdtemp(prefix="lapis-bp-ctl-"))
         ctl_sock = ctl_dir / "ctl.sock"
-        cmd = [
-            "sudo", "-n", lapis_run, lapis_obj, outside_if, inside_if, str(log_path),
-            "--enforce", "--model", model, "--seconds", str(int(seconds + 8)),
-            "--control-socket", str(ctl_sock),
-        ]
-        if ip_mode == "disjoint":
+        if ctl_info is not None:
+            ctl_info["ctl_sock"] = ctl_sock
+        if v5_spec is not None:
+            v5_mode, macro_eng = v5_spec
+            cmd = [
+                "sudo", "-n", lapis_run, lapis_obj, outside_if, inside_if, str(log_path),
+                "--enforce", "--v5-mode", v5_mode, "--macro-engine", macro_eng,
+                "--seconds", str(int(seconds + 8)),
+                "--control-socket", str(ctl_sock),
+            ]
+        else:
+            if v4_cli is not None:
+                model = "r"
+            else:
+                model = engine.replace("lapis-generic-", "").replace("lapis-", "")
+                if model == "observe":
+                    model = "r"
+            cmd = [
+                "sudo", "-n", lapis_run, lapis_obj, outside_if, inside_if, str(log_path),
+                "--enforce", "--model", model, "--seconds", str(int(seconds + 8)),
+                "--control-socket", str(ctl_sock),
+            ]
+            if v4_cli is not None:
+                cmd += ["--v4-engine", v4_cli]
+        if ip_mode == "disjoint" or v5_spec is not None:
             cmd += ["--config", str(ctl_dir / "lapis.conf"), "--audit", str(ctl_dir / "audit.log")]
-        if v4_cli is not None:
-            cmd += ["--v4-engine", v4_cli]
         if is_generic:
             cmd.append("--generic")
         stderr_path = Path(run_dir) / "lapis-stderr.txt"
@@ -416,19 +615,23 @@ def _activate_defense(engine, run_dir, outside_if, inside_if, runner, lapis_obj,
         pstats = None
         try:
             deadline = time.monotonic() + 10.0
-            while time.monotonic() < deadline:
+            polls = 0
+            while time.monotonic() < deadline and polls < 50:
+                polls += 1
+                if proc is None:
+                    break
                 if proc.poll() is not None:
                     err = stderr_path.read_text(errors="replace") if stderr_path.exists() else ""
                     raise RuntimeError(f"lapis_run exited early ({proc.returncode}): {err}")
                 if log_path.exists() and log_path.stat().st_size > 0:
                     break
-                time.sleep(0.2)
-            time.sleep(0.5)
+                runner.sleep(0.2)
+            runner.sleep(0.5)
             if ip_mode == "disjoint":
                 _configure_lapis_disjoint_allow(runner, lapis_run, ctl_sock)
-                time.sleep(0.3)
+                runner.sleep(0.3)
             yield proc, log_path
-            pstats = read_proc_tree_stats(proc.pid)
+            pstats = read_proc_tree_stats(proc.pid) if proc is not None and isinstance(getattr(proc, "pid", None), int) else None
         finally:
             if pstats:
                 save(Path(run_dir) / "engine-proc.json", pstats)
@@ -450,6 +653,22 @@ def _activate_defense(engine, run_dir, outside_if, inside_if, runner, lapis_obj,
 def _parse_lapis_jsonl(log_path):
     verdicts = []
     cb_ns = []
+    block_ips = set()
+    v5_src_events = 0
+    v5_src_prob_events = 0
+    v5_src_blk_events = 0
+    v5_src_blocked_ips = set()
+    v5_src_probation_ips = set()
+    ml_ready_max = 0
+    override_max = 0
+    override_windows = 0
+    micro_prob_max = 0
+    micro_blk_max = 0
+    macro_r_score_max = 0
+    macro_cusum_max = 0
+    v5_abi = None
+    v5_mode = None
+    macro_engine = None
     if not log_path or not Path(log_path).exists():
         return {"verdicts": [], "cb_ns_p95": None, "xdp_pass": 0, "xdp_drop": 0, "xdp_tx": 0}
     for line in Path(log_path).read_text().splitlines():
@@ -459,10 +678,49 @@ def _parse_lapis_jsonl(log_path):
             rec = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if rec.get("ev") == "verdict":
+        ev = rec.get("ev")
+        if ev == "verdict":
             verdicts.append(rec)
-        elif rec.get("ev") == "window" and rec.get("cb_ns") is not None:
-            cb_ns.append(int(rec["cb_ns"]))
+        elif ev == "window":
+            if rec.get("cb_ns") is not None:
+                cb_ns.append(int(rec["cb_ns"]))
+            if rec.get("abi") is not None:
+                v5_abi = int(rec["abi"])
+            if rec.get("v5_mode") is not None:
+                v5_mode = rec["v5_mode"]
+            if rec.get("macro_engine") is not None:
+                macro_engine = rec["macro_engine"]
+            if rec.get("ml_ready") is not None:
+                ml_ready_max = max(ml_ready_max, int(rec["ml_ready"]))
+            if rec.get("override_triggered") is not None:
+                ov = int(rec["override_triggered"])
+                override_max = max(override_max, ov)
+                if ov:
+                    override_windows += 1
+            if rec.get("micro_probation_cnt") is not None:
+                micro_prob_max = max(micro_prob_max, int(rec["micro_probation_cnt"]))
+            if rec.get("micro_blocked_cnt") is not None:
+                micro_blk_max = max(micro_blk_max, int(rec["micro_blocked_cnt"]))
+            if rec.get("macro_r_score") is not None:
+                macro_r_score_max = max(macro_r_score_max, int(rec["macro_r_score"]))
+            if rec.get("macro_cusum") is not None:
+                macro_cusum_max = max(macro_cusum_max, int(rec["macro_cusum"]))
+        elif ev == "v5_src":
+            v5_src_events += 1
+            act = str(rec.get("src_action") or "")
+            sip = rec.get("src_ip")
+            if act == "block":
+                v5_src_blk_events += 1
+                if sip:
+                    v5_src_blocked_ips.add(sip)
+            elif act == "probation":
+                v5_src_prob_events += 1
+                if sip:
+                    v5_src_probation_ips.add(sip)
+        elif ev == "block":
+            ip = rec.get("ip")
+            if ip:
+                block_ips.add(ip)
     cb_sorted = sorted(cb_ns)
     p95 = cb_sorted[int(0.95 * (len(cb_sorted) - 1))] if cb_sorted else None
     last = verdicts[-1] if verdicts else {}
@@ -474,6 +732,26 @@ def _parse_lapis_jsonl(log_path):
         "xdp_drop": last.get("drop", 0),
         "xdp_tx": last.get("tx", 0),
         "challenge_tx": last.get("challenge_tx", 0),
+        "ml_block_drop": last.get("ml_block_drop", 0),
+        "ml_probation_drop": last.get("ml_probation_drop", 0),
+        "block_ips": sorted(block_ips),
+        "v5": {
+            "abi": v5_abi,
+            "v5_mode": v5_mode,
+            "macro_engine": macro_engine,
+            "ml_ready_max": ml_ready_max,
+            "override_triggered_max": override_max,
+            "override_windows": override_windows,
+            "micro_probation_max": micro_prob_max,
+            "micro_blocked_max": micro_blk_max,
+            "macro_r_score_max": macro_r_score_max,
+            "macro_cusum_max": macro_cusum_max,
+            "v5_src_events": v5_src_events,
+            "v5_src_probation_events": v5_src_prob_events,
+            "v5_src_block_events": v5_src_blk_events,
+            "v5_src_blocked_ips": sorted(v5_src_blocked_ips),
+            "v5_src_probation_ips": sorted(v5_src_probation_ips),
+        },
     }
 
 
@@ -632,10 +910,108 @@ def _bp_run_id(profile, ip_mode, seconds, tag, engine, rep_idx=1, repeats=1):
     return f"{base_id}-r{rep_idx}" if repeats > 1 else base_id
 
 
+def _run_recovery_phase(
+    runner,
+    cfg,
+    engine,
+    run_dir,
+    node1_ssh,
+    ctl_info,
+    *,
+    recovery_s,
+    with_benign,
+    seed,
+    v5_status_samples,
+    v5_sources_samples,
+):
+    """Run post-attack clean recovery window to verify mode return & zero stuck blocks."""
+    rec_s = float(recovery_s or 0.0)
+    if rec_s <= 0.0:
+        return {
+            "recovery_s": 0.0,
+            "recovery_benign_sr_pct": None,
+            "recovery_final_mode": None,
+            "recovery_stuck_blocks": None,
+        }
+
+    ben_sr = None
+    p_rec = None
+    remote_rec_job = f"/tmp/lapis_rec_job_{os.getpid()}.json"
+    remote_rec_out = f"/tmp/lapis_rec_ben_{os.getpid()}.json"
+    if with_benign:
+        rec_job = {
+            "id": f"{run_dir.name}-rec",
+            "arm": "control",
+            "profile": "control",
+            "phase_seconds": max(1, int(rec_s)),
+            "benign_pattern": "burst",
+            "benign_scale": 1,
+            "benign_sources": 8,
+            **({"seed": int(seed) + 9001} if seed is not None else {}),
+        }
+        rec_job_local = run_dir / "rec-benign-job.json"
+        save(rec_job_local, rec_job)
+        runner.put(node1_ssh, rec_job_local, remote_rec_job)
+        rec_remote = shlex.join([
+            "sudo", "-n", "python3", f"{cfg['remote_dir']}/node1_gen.py",
+            "benign", "--job", remote_rec_job, "--out", remote_rec_out, "--isolated-confirmed",
+        ])
+        p_rec = subprocess.Popen(
+            ["ssh", "-o", "BatchMode=yes", "--", node1_ssh, rec_remote],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+
+    final_mode = None
+    final_stuck = None
+    try:
+        n_ticks = max(1, int(math.ceil(rec_s)))
+        for sec_idx in range(1, n_ticks + 1):
+            time.sleep(min(1.0, max(0.05, rec_s - (sec_idx - 1))))
+            if engine in V5_ENGINE_CLI_MAP and ctl_info:
+                st = _sample_v5_status(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                if st:
+                    v5_status_samples.append({"t_s": sec_idx, "phase": "recovery", "status": st})
+                    if "mode" in st:
+                        final_mode = st["mode"]
+                srcs = _sample_v5_sources(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                if srcs is not None:
+                    v5_sources_samples.append({"t_s": sec_idx, "phase": "recovery", "sources": srcs})
+                    final_stuck = sum(1 for r in srcs if r.get("act") in (2, "BLOCK"))
+        if p_rec is not None:
+            p_rec.communicate(timeout=30)
+            local_rec = run_dir / "recovery_benign.json"
+            runner.run(
+                ["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
+                 f"sudo -n chmod 644 {shlex.quote(remote_rec_out)} 2>/dev/null || true"],
+                timeout=8,
+            )
+            r_get = runner.get(node1_ssh, remote_rec_out, local_rec)
+            if r_get.returncode == 0 and local_rec.exists():
+                ben_sum = _summarize_benign(local_rec)
+                ben_sr = ben_sum.get("min_scheduled_sr_pct")
+    finally:
+        if p_rec is not None and p_rec.poll() is None:
+            p_rec.terminate()
+        if with_benign:
+            runner.run(
+                ["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
+                 f"sudo -n rm -f {shlex.quote(remote_rec_job)} {shlex.quote(remote_rec_out)} 2>/dev/null || true"],
+                timeout=8,
+            )
+
+    return {
+        "recovery_s": rec_s,
+        "recovery_benign_sr_pct": ben_sr,
+        "recovery_final_mode": final_mode,
+        "recovery_stuck_blocks": final_stuck,
+    }
+
+
 def run_one(cfg, engine, profile, target_pps, seconds, runs_dir, with_benign=True,
             *, ip_mode="shared24", rep_idx=1, repeats=1, seed=None, xdp_filter_mode=None,
-            warmup_s=0.0, nfq_queues=2, nfq_fail_open=False):
-    runner = lc.Runner()
+            warmup_s=0.0, max_warmup_s=None, require_ml_ready=None,
+            nfq_queues=2, nfq_fail_open=False, recovery_s=0.0, runner=None):
+    runner = runner or lc.Runner()
     tag = "max" if target_pps <= 0 else f"pps{target_pps}"
     run_id = _bp_run_id(profile, ip_mode, seconds, tag, engine, rep_idx=rep_idx, repeats=repeats)
     run_dir = Path(runs_dir) / run_id
@@ -647,7 +1023,12 @@ def run_one(cfg, engine, profile, target_pps, seconds, runs_dir, with_benign=Tru
     node3_ssh = cfg["node3"]
     remote_dir = cfg["remote_dir"]
     eff_xdp_mode = xdp_filter_mode or ("static_ports" if ip_mode == "disjoint" else "oracle")
-    eng_seconds = seconds + (warmup_s + 8.0 if warmup_s > 0 else 4.0)
+    is_twotier_gate = engine in TWOTIER_WARMUP_ENGINES
+    eff_max_warmup_s = max(float(warmup_s), float(max_warmup_s) if max_warmup_s is not None else 60.0) if warmup_s > 0 else 0.0
+    if warmup_s > 0:
+        eng_seconds = seconds + float(recovery_s or 0.0) + (eff_max_warmup_s + 12.0 if is_twotier_gate else warmup_s + 8.0)
+    else:
+        eng_seconds = seconds + float(recovery_s or 0.0) + 4.0
 
     ethtool_snap = capture_ethtool_snapshot((outside_if, inside_if))
     save(run_dir / "ethtool.json", ethtool_snap)
@@ -655,13 +1036,15 @@ def run_one(cfg, engine, profile, target_pps, seconds, runs_dir, with_benign=Tru
     # Clean old state between steps (including Node 3 SIGUSR2 counter reset)
     lc.recover_between_passes(cfg, runner, cooldown_s=1.0)
     runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh, "sudo -n ip neigh flush all || true"], timeout=8)
-    time.sleep(1.5)
+    runner.sleep(1.5)
 
     remote_job = f"/tmp/bp-benign-{run_id}.json"
     remote_ben_out = f"/tmp/bp-benign-out-{run_id}.json"
     remote_blast_out = f"/tmp/bp-blast-out-{run_id}.json"
     remote_warm_job = f"/tmp/bp-warm-{run_id}.json"
     remote_warm_out = f"/tmp/bp-warm-out-{run_id}.json"
+    remote_warm_ext_job = f"/tmp/bp-warm-ext-{run_id}.json"
+    remote_warm_ext_out = f"/tmp/bp-warm-ext-out-{run_id}.json"
     if with_benign:
         benign_job = {
             "id": run_id, "arm": "control", "profile": "control",
@@ -684,108 +1067,243 @@ def run_one(cfg, engine, profile, target_pps, seconds, runs_dir, with_benign=Tru
     timeseries = []
     v4_pre_snap = None
     v4_diag_samples = []
+    v5_pre_snap = None
+    v5_status_samples = []
+    v5_sources_samples = []
+    ctl_info = {}
     n3_before = None
     benign_rc = None
+    recovery_summary = _run_recovery_phase(
+        runner, cfg, engine, run_dir, node1_ssh, ctl_info,
+        recovery_s=0.0, with_benign=with_benign, seed=seed,
+        v5_status_samples=v5_status_samples, v5_sources_samples=v5_sources_samples,
+    )
+    warmup_actual_s = 0.0
+    warmup_ml_ready = 0 if engine in V5_ENGINE_CLI_MAP else None
+    warmup_pop_ready_obs = 0 if engine in V5_ENGINE_CLI_MAP else None
+    gate_enabled = is_twotier_gate and (bool(require_ml_ready) if require_ml_ready is not None else (warmup_s > 0))
+    ml_ready_gate_ok = True
+    gate_failed = False
+    lapis_log_path = None
     with _activate_defense(
         engine, run_dir, outside_if, inside_if, runner, cfg["lapis_obj"], cfg["lapis_run"], eng_seconds,
         ip_mode=ip_mode, xdp_filter_mode=eff_xdp_mode, nfq_queues=nfq_queues, nfq_fail_open=nfq_fail_open,
+        ctl_info=ctl_info,
     ) as (_, lapis_log):
+        lapis_log_path = lapis_log
         if with_benign and warmup_s > 0:
+            t_warm0 = time.monotonic()
             warm_remote = shlex.join([
                 "sudo", "-n", "python3", f"{remote_dir}/node1_gen.py", "benign",
                 "--job", remote_warm_job, "--out", remote_warm_out, "--isolated-confirmed",
             ])
             runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh, warm_remote], timeout=int(warmup_s) + 45)
-            time.sleep(0.5)
+            runner.sleep(0.5)
+            sim_elapsed = float(warmup_s)
+            if engine in V5_ENGINE_CLI_MAP:
+                st = _sample_v5_status(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                if st:
+                    v5_pre_snap = st
+                    warmup_ml_ready = int(st.get("ml_ready", 0))
+                    warmup_pop_ready_obs = int(st.get("pop_ready_obs", 0))
+                    v5_status_samples.append({"t_s": round(time.monotonic() - t_warm0, 2), "phase": "warmup", "status": st})
+                if is_twotier_gate and not isinstance(runner, lc.DryRunner):
+                    ext_idx = 0
+                    while (
+                        (warmup_ml_ready != 1 or warmup_pop_ready_obs < 128)
+                        and sim_elapsed < eff_max_warmup_s
+                        and (time.monotonic() - t_warm0) < eff_max_warmup_s
+                    ):
+                        ext_idx += 1
+                        cur_elapsed = max(sim_elapsed, time.monotonic() - t_warm0)
+                        slice_s = max(1, min(5, int(round(eff_max_warmup_s - cur_elapsed))))
+                        ext_job = {
+                            "id": f"{run_id}-warm-ext-{ext_idx}", "arm": "control", "profile": "control",
+                            "phase_seconds": slice_s, "benign_pattern": "burst", "benign_scale": 1, "benign_sources": 8,
+                            **({"seed": int(seed) + 10000 + ext_idx} if seed is not None else {}),
+                        }
+                        local_warm_ext = run_dir / "warmup-ext-job.json"
+                        save(local_warm_ext, ext_job)
+                        runner.put(node1_ssh, local_warm_ext, remote_warm_ext_job)
+                        ext_remote = shlex.join([
+                            "sudo", "-n", "python3", f"{remote_dir}/node1_gen.py", "benign",
+                            "--job", remote_warm_ext_job, "--out", remote_warm_ext_out, "--isolated-confirmed",
+                        ])
+                        runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh, ext_remote], timeout=slice_s + 45)
+                        runner.sleep(0.5)
+                        sim_elapsed += slice_s
+                        st = _sample_v5_status(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                        if st:
+                            v5_pre_snap = st
+                            warmup_ml_ready = int(st.get("ml_ready", 0))
+                            warmup_pop_ready_obs = int(st.get("pop_ready_obs", 0))
+                            v5_status_samples.append({"t_s": round(time.monotonic() - t_warm0, 2), "phase": "warmup", "status": st})
+            warmup_actual_s = round(time.monotonic() - t_warm0, 2)
         if engine in V4_ENGINE_CLI_MAP:
             v4_pre_snap = _sample_v4_state(runner, engine)
-        # Snapshot Node 3 AFTER defense activation + warmup so delta reflects measurement window only (W1-08)
-        n3_before = _node3_snapshot(runner, node3_ssh, cfg["node3_state"])
+        if engine in V5_ENGINE_CLI_MAP and v5_pre_snap is None:
+            v5_pre_snap = _sample_v5_status(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+            if v5_pre_snap:
+                warmup_ml_ready = int(v5_pre_snap.get("ml_ready", 0))
+                warmup_pop_ready_obs = int(v5_pre_snap.get("pop_ready_obs", 0))
+        if gate_enabled and not isinstance(runner, lc.DryRunner) and (
+            warmup_ml_ready != 1 or (warmup_pop_ready_obs or 0) < 128
+        ):
+            ml_ready_gate_ok = False
+            gate_failed = True
+        if not gate_failed:
+            # Snapshot Node 3 AFTER defense activation + warmup so delta reflects measurement window only (W1-08)
+            n3_before = _node3_snapshot(runner, node3_ssh, cfg["node3_state"])
 
-        # Launch benign first so preflight READY checks settle cleanly before wire-rate burst
-        p_ben = None
-        if with_benign:
-            ben_remote = shlex.join([
-                "sudo", "-n", "python3", f"{remote_dir}/node1_gen.py", "benign",
-                "--job", remote_job, "--out", remote_ben_out, "--isolated-confirmed",
-            ])
-            ben_cmd = ["ssh", "-o", "BatchMode=yes", "--", node1_ssh, ben_remote]
-            p_ben = subprocess.Popen(ben_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            time.sleep(2.5)
-        blast_argv = [
-            "sudo", "-n", "python3", f"{remote_dir}/burst_sender.py",
-            "--iface", cfg["node1_iface"], "--dst-mac", cfg["dst_mac"],
-            "--profile", profile, "--ip-mode", ip_mode,
-            "--pps", str(int(target_pps)), "--seconds", str(float(seconds)),
-        ]
-        if seed is not None:
-            blast_argv += ["--seed", str(int(seed))]
-        blast_argv += ["--isolated-confirmed", "--out", remote_blast_out]
-        blast_cmd = ["ssh", "-o", "BatchMode=yes", "--", node1_ssh, shlex.join(blast_argv)]
-        p_blast = subprocess.Popen(blast_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            # Launch benign first so preflight READY checks settle cleanly before wire-rate burst
+            p_ben = None
+            if with_benign:
+                ben_remote = shlex.join([
+                    "sudo", "-n", "python3", f"{remote_dir}/node1_gen.py", "benign",
+                    "--job", remote_job, "--out", remote_ben_out, "--isolated-confirmed",
+                ])
+                ben_cmd = ["ssh", "-o", "BatchMode=yes", "--", node1_ssh, ben_remote]
+                p_ben = subprocess.Popen(ben_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                time.sleep(2.5)
+            blast_argv = [
+                "sudo", "-n", "python3", f"{remote_dir}/burst_sender.py",
+                "--iface", cfg["node1_iface"], "--dst-mac", cfg["dst_mac"],
+                "--profile", profile, "--ip-mode", ip_mode,
+                "--pps", str(int(target_pps)), "--seconds", str(float(seconds)),
+            ]
+            if seed is not None:
+                blast_argv += ["--seed", str(int(seed))]
+            blast_argv += ["--isolated-confirmed", "--out", remote_blast_out]
+            blast_cmd = ["ssh", "-o", "BatchMode=yes", "--", node1_ssh, shlex.join(blast_argv)]
+            p_blast = subprocess.Popen(blast_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-        # Sample 1 Hz historical telemetry on Node 2 while burst runs (zero pcap)
-        prev_h = read_host_metrics()
-        prev_out = _read_iface_stats(outside_if)
-        prev_in = _read_iface_stats(inside_if)
-        prev_sn = _read_softnet()
-        t0 = time.monotonic()
-        prev_mono = t0
-        t_stop = t0 + seconds + 1.0
-        sec_idx = 0
-        try:
-            while time.monotonic() < t_stop:
-                if p_blast.poll() is not None and (p_ben is None or p_ben.poll() is not None):
-                    break
-                time.sleep(1.0)
-                cur_mono = time.monotonic()
-                dt = max(1e-3, cur_mono - prev_mono)
-                sec_idx += 1
-                cur_h = read_host_metrics()
-                cur_out = _read_iface_stats(outside_if)
-                cur_in = _read_iface_stats(inside_if)
-                cur_sn = _read_softnet()
-                cd = _cpu_delta_pct(prev_h["cpu"], cur_h["cpu"])
-                rec = {
-                    "t_s": sec_idx,
-                    "n2_cpu_pct": cd["cpu_pct"],
-                    "n2_softirq_pct": cd["softirq_pct"],
-                    "n2_steal_pct": cd["steal_pct"],
-                    "n2_mem_pct": _mem_used_pct(cur_h["mem"]),
-                    "outside_rx_pps": round((cur_out["rx_packets"] - prev_out["rx_packets"]) / dt, 1),
-                    "outside_rx_drop_s": cur_out["rx_dropped"] - prev_out["rx_dropped"],
-                    "outside_rx_miss_s": cur_out["rx_missed_errors"] - prev_out["rx_missed_errors"],
-                    "inside_tx_pps": round((cur_in["tx_packets"] - prev_in["tx_packets"]) / dt, 1),
-                    "softnet_proc_s": cur_sn["processed"] - prev_sn["processed"],
-                    "softnet_drop_s": cur_sn["dropped"] - prev_sn["dropped"],
-                    "softnet_squeeze_s": cur_sn["time_squeeze"] - prev_sn["time_squeeze"],
-                }
-                timeseries.append(rec)
-                if engine in V4_ENGINE_CLI_MAP and (sec_idx in (5, 10) or sec_idx % 15 == 0):
-                    snap = _sample_v4_state(runner, engine)
-                    if snap:
-                        v4_diag_samples.append({"t_s": sec_idx, "classes": snap})
-                prev_h, prev_out, prev_in, prev_sn, prev_mono = cur_h, cur_out, cur_in, cur_sn, cur_mono
+            # Sample 1 Hz historical telemetry on Node 2 while burst runs (zero pcap)
+            prev_h = read_host_metrics()
+            prev_out = _read_iface_stats(outside_if)
+            prev_in = _read_iface_stats(inside_if)
+            prev_sn = _read_softnet()
+            t0 = time.monotonic()
+            prev_mono = t0
+            t_stop = t0 + seconds + 1.0
+            sec_idx = 0
+            try:
+                while time.monotonic() < t_stop:
+                    if p_blast.poll() is not None and (p_ben is None or p_ben.poll() is not None):
+                        break
+                    time.sleep(1.0)
+                    cur_mono = time.monotonic()
+                    dt = max(1e-3, cur_mono - prev_mono)
+                    sec_idx += 1
+                    cur_h = read_host_metrics()
+                    cur_out = _read_iface_stats(outside_if)
+                    cur_in = _read_iface_stats(inside_if)
+                    cur_sn = _read_softnet()
+                    cd = _cpu_delta_pct(prev_h["cpu"], cur_h["cpu"])
+                    rec = {
+                        "t_s": sec_idx,
+                        "n2_cpu_pct": cd["cpu_pct"],
+                        "n2_softirq_pct": cd["softirq_pct"],
+                        "n2_steal_pct": cd["steal_pct"],
+                        "n2_mem_pct": _mem_used_pct(cur_h["mem"]),
+                        "outside_rx_pps": round((cur_out["rx_packets"] - prev_out["rx_packets"]) / dt, 1),
+                        "outside_rx_drop_s": cur_out["rx_dropped"] - prev_out["rx_dropped"],
+                        "outside_rx_miss_s": cur_out["rx_missed_errors"] - prev_out["rx_missed_errors"],
+                        "inside_tx_pps": round((cur_in["tx_packets"] - prev_in["tx_packets"]) / dt, 1),
+                        "softnet_proc_s": cur_sn["processed"] - prev_sn["processed"],
+                        "softnet_drop_s": cur_sn["dropped"] - prev_sn["dropped"],
+                        "softnet_squeeze_s": cur_sn["time_squeeze"] - prev_sn["time_squeeze"],
+                    }
+                    timeseries.append(rec)
+                    if engine in V4_ENGINE_CLI_MAP and (sec_idx in (5, 10) or sec_idx % 15 == 0):
+                        snap = _sample_v4_state(runner, engine)
+                        if snap:
+                            v4_diag_samples.append({"t_s": sec_idx, "classes": snap})
+                    if engine in V5_ENGINE_CLI_MAP and (sec_idx in (5, 10, 15, 20) or sec_idx % 10 == 0):
+                        st = _sample_v5_status(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                        if st:
+                            v5_status_samples.append({"t_s": sec_idx, "status": st})
+                        srcs = _sample_v5_sources(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                        if srcs is not None:
+                            v5_sources_samples.append({"t_s": sec_idx, "sources": srcs})
+                    prev_h, prev_out, prev_in, prev_sn, prev_mono = cur_h, cur_out, cur_in, cur_sn, cur_mono
 
-            blast_out, blast_err = p_blast.communicate(timeout=30)
-            (run_dir / "blast-stdout.log").write_text(blast_out or "")
-            if blast_err:
-                (run_dir / "blast-stderr.log").write_text(blast_err)
-            if p_ben is not None:
-                ben_out, ben_err = p_ben.communicate(timeout=60)
-                benign_rc = p_ben.returncode
-                (run_dir / "ben-stdout.log").write_text(ben_out or "")
-                if ben_err:
-                    (run_dir / "ben-stderr.log").write_text(ben_err)
-                if benign_rc != 0:
-                    print(f"[WARN] benign exited rc={benign_rc}: {(ben_err or '')[-240:]}", file=sys.stderr)
-        finally:
-            for p in (p_blast, p_ben):
-                if p is not None and p.poll() is None:
-                    p.terminate()
-            if (p_blast.poll() is None) or (p_ben is not None and p_ben.poll() is None):
-                runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
-                            "sudo -n pkill -TERM -f burst_sender.py || true; sudo -n pkill -TERM -f node1_gen.py || true"], timeout=8)
+                if engine in V5_ENGINE_CLI_MAP:
+                    st = _sample_v5_status(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                    if st:
+                        v5_status_samples.append({"t_s": sec_idx + 1, "phase": "post_attack", "status": st})
+                    srcs = _sample_v5_sources(runner, cfg["lapis_run"], ctl_info.get("ctl_sock"))
+                    if srcs is not None:
+                        v5_sources_samples.append({"t_s": sec_idx + 1, "phase": "post_attack", "sources": srcs})
+
+                blast_out, blast_err = p_blast.communicate(timeout=30)
+                (run_dir / "blast-stdout.log").write_text(blast_out or "")
+                if blast_err:
+                    (run_dir / "blast-stderr.log").write_text(blast_err)
+                if p_ben is not None:
+                    ben_out, ben_err = p_ben.communicate(timeout=60)
+                    benign_rc = p_ben.returncode
+                    (run_dir / "ben-stdout.log").write_text(ben_out or "")
+                    if ben_err:
+                        (run_dir / "ben-stderr.log").write_text(ben_err)
+                    if benign_rc != 0:
+                        print(f"[WARN] benign exited rc={benign_rc}: {(ben_err or '')[-240:]}", file=sys.stderr)
+                if float(recovery_s or 0.0) > 0.0:
+                    recovery_summary = _run_recovery_phase(
+                        runner, cfg, engine, run_dir, node1_ssh, ctl_info,
+                        recovery_s=recovery_s, with_benign=with_benign, seed=seed,
+                        v5_status_samples=v5_status_samples, v5_sources_samples=v5_sources_samples,
+                    )
+            finally:
+                for p in (p_blast, p_ben):
+                    if p is not None and p.poll() is None:
+                        p.terminate()
+                if (p_blast.poll() is None) or (p_ben is not None and p_ben.poll() is None):
+                    runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
+                                "sudo -n pkill -TERM -f burst_sender.py || true; sudo -n pkill -TERM -f node1_gen.py || true"], timeout=8)
+
+    if gate_failed:
+        if v5_status_samples or v5_pre_snap or v5_sources_samples:
+            with (run_dir / "v5-diag.jsonl").open("w") as f:
+                if v5_pre_snap:
+                    f.write(json.dumps({"t_s": 0, "phase": "pre_attack", "status": v5_pre_snap}) + "\n")
+                for row in v5_status_samples:
+                    f.write(json.dumps({"phase": "warmup", **row}) + "\n")
+        rm_warm = ([remote_job] if with_benign else []) + ([remote_warm_job, remote_warm_out, remote_warm_ext_job, remote_warm_ext_out] if with_benign and warmup_s > 0 else [])
+        if rm_warm:
+            runner.run(
+                ["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
+                 "sudo -n rm -f " + " ".join(shlex.quote(p) for p in rm_warm) + " 2>/dev/null || true"],
+                timeout=8,
+            )
+        lapis_stats = _parse_lapis_jsonl(lapis_log_path) if engine.startswith("lapis-") else None
+        fail_summary = {
+            "run_id": run_id,
+            "engine": engine,
+            "v4_engine": V4_ENGINE_CLI_MAP.get(engine),
+            "profile": profile,
+            "ip_mode": ip_mode,
+            "warmup_s": warmup_s,
+            "max_warmup_s": eff_max_warmup_s,
+            "warmup_actual_s": warmup_actual_s,
+            "warmup_ml_ready": warmup_ml_ready,
+            "warmup_pop_ready_obs": warmup_pop_ready_obs,
+            "ml_ready_gate_ok": False,
+            "repeat": rep_idx,
+            "seed": seed,
+            "target_pps": target_pps,
+            "seconds": seconds,
+            "benign_valid": False,
+            "benign_degraded": True,
+            "benign": _empty_benign_summary(),
+            "lapis": lapis_stats,
+            "v5_status": _summarize_v5_status(engine, v5_pre_snap, v5_status_samples, v5_sources_samples, lapis_stats),
+            "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        save(run_dir / "summary.json", fail_summary)
+        raise RuntimeError(
+            f"{engine} failed ml_ready==1 warmup gate after {warmup_actual_s}s "
+            f"(ml_ready={warmup_ml_ready}, pop_ready_obs={warmup_pop_ready_obs}, max_warmup_s={eff_max_warmup_s})"
+        )
 
     n3_after = _node3_snapshot(runner, node3_ssh, cfg["node3_state"])
     with (run_dir / "timeseries.jsonl").open("w") as f:
@@ -797,6 +1315,14 @@ def run_one(cfg, engine, profile, target_pps, seconds, runs_dir, with_benign=Tru
                 f.write(json.dumps({"t_s": 0, "phase": "pre_attack", "classes": v4_pre_snap}) + "\n")
             for row in v4_diag_samples:
                 f.write(json.dumps({"phase": "attack", **row}) + "\n")
+    if v5_status_samples or v5_pre_snap or v5_sources_samples:
+        with (run_dir / "v5-diag.jsonl").open("w") as f:
+            if v5_pre_snap:
+                f.write(json.dumps({"t_s": 0, "phase": "pre_attack", "status": v5_pre_snap}) + "\n")
+            for row in v5_status_samples:
+                f.write(json.dumps({"phase": "attack", **row}) + "\n")
+            for row in v5_sources_samples:
+                f.write(json.dumps({"kind": "sources", **row}) + "\n")
 
     # Fetch blast & benign JSONs (ensure root-owned remote outputs are readable)
     remote_outs = [remote_blast_out] + ([remote_ben_out] if with_benign else [])
@@ -828,7 +1354,7 @@ def run_one(cfg, engine, profile, target_pps, seconds, runs_dir, with_benign=Tru
     rm_paths = (
         [remote_blast_out]
         + ([remote_job, remote_ben_out] if with_benign else [])
-        + ([remote_warm_job, remote_warm_out] if with_benign and warmup_s > 0 else [])
+        + ([remote_warm_job, remote_warm_out, remote_warm_ext_job, remote_warm_ext_out] if with_benign and warmup_s > 0 else [])
     )
     runner.run(
         ["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
@@ -879,6 +1405,11 @@ def run_one(cfg, engine, profile, target_pps, seconds, runs_dir, with_benign=Tru
         "profile": profile,
         "ip_mode": ip_mode,
         "warmup_s": warmup_s,
+        "max_warmup_s": eff_max_warmup_s,
+        "warmup_actual_s": warmup_actual_s,
+        "warmup_ml_ready": warmup_ml_ready,
+        "warmup_pop_ready_obs": warmup_pop_ready_obs,
+        "ml_ready_gate_ok": ml_ready_gate_ok,
         "xdp_filter_mode": eff_xdp_mode if engine == "xdp-filter" else None,
         "repeat": rep_idx,
         "seed": seed,
@@ -914,6 +1445,8 @@ def run_one(cfg, engine, profile, target_pps, seconds, runs_dir, with_benign=Tru
         "benign": benign_summary,
         "lapis": lapis_stats,
         "v4_diag": _summarize_v4_diag(v4_pre_snap, v4_diag_samples),
+        "v5_status": _summarize_v5_status(engine, v5_pre_snap, v5_status_samples, v5_sources_samples, lapis_stats),
+        "recovery": recovery_summary,
         "baseline_diag": baseline_diag,
         "ethtool": {k: {"offloads": v.get("offloads"), "channels": v.get("channels")} for k, v in ethtool_snap.items()},
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -962,6 +1495,29 @@ def _mean_ci95(values):
     }
 
 
+def _aggregate_benign_per_proto(grp, stat_fn):
+    extra_protos = set()
+    for r in grp:
+        pp = (r.get("benign") or {}).get("per_proto") or {}
+        extra_protos.update(k for k in pp.keys() if k not in BENIGN_PROTOS)
+    out = {}
+    for proto in (*BENIGN_PROTOS, *sorted(extra_protos)):
+        p_rows = []
+        for r in grp:
+            pr = ((r.get("benign") or {}).get("per_proto") or {}).get(proto)
+            if isinstance(pr, dict):
+                p_rows.append(pr)
+        if not p_rows:
+            continue
+        out[proto] = {
+            "sr_pct": stat_fn([pr.get("sr_pct", pr.get("scheduled_sr_pct")) for pr in p_rows]),
+            "p99_success_ms": stat_fn([pr.get("p99_success_ms") for pr in p_rows]),
+            "censored_p99_ms": stat_fn([pr.get("censored_p99_ms", pr.get("p99_ms")) for pr in p_rows]),
+            "p99_censored_runs": sum(1 for pr in p_rows if pr.get("p99_right_censored")),
+        }
+    return out
+
+
 def aggregate_breaking_repeats(rows):
     grouped = {}
     for r in rows:
@@ -986,6 +1542,9 @@ def aggregate_breaking_repeats(rows):
             "benign_min_submitted_sr_pct": _mean_ci95([(r.get("benign") or {}).get("min_submitted_sr_pct") for r in grp]),
             "benign_max_p95_ms": _mean_ci95([(r.get("benign") or {}).get("max_p95_ms") for r in grp]),
             "benign_max_p99_ms": _mean_ci95([(r.get("benign") or {}).get("max_p99_ms") for r in grp]),
+            "benign_max_success_p99_ms": _mean_ci95([(r.get("benign") or {}).get("max_p99_success_ms") for r in grp]),
+            "benign_any_p99_censored_runs": sum(1 for r in grp if (r.get("benign") or {}).get("any_p99_censored")),
+            "per_proto": _aggregate_benign_per_proto(grp, _mean_ci95),
             "n2_softnet_drop_tot": _mean_ci95([r.get("n2_softnet_drop_tot") for r in grp]),
         })
     return agg
@@ -993,18 +1552,36 @@ def aggregate_breaking_repeats(rows):
 
 def render_agg_markdown(agg_rows):
     lines = [
-        "| Profile | Engine | Target PPS | Runs | Offered L3 PPS | rx_gap% | L3 Red.% | N2 CPU% | N3 CPU% | Sched SR% (Mean±CI95) | Censored P99 ms |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Profile | Engine | Target PPS | Runs | Offered L3 PPS | rx_gap% | L3 Red.% | N2 CPU% | N3 CPU% | Sched SR% (Mean±CI95) | Success P99 ms | Censored P99 ms | Censored Runs |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     def f(st):
         return f"{st['mean']}±{st['ci95']}" if st else "-"
     for r in agg_rows:
         tgt = "wire-max" if r["target_pps"] <= 0 else str(r["target_pps"])
+        cens_runs = r.get("benign_any_p99_censored_runs", 0)
         lines.append(
             f"| {r['profile']} | {r['engine']} | {tgt} | {r['repeats']} | {f(r['offered_l3_tx_pps'])} | "
             f"{f(r['rx_gap_pct'])} | {f(r['l3_attack_reduction_pct'])} | "
-            f"{f(r['n2_cpu_avg'])} | {f(r['n3_cpu_pct'])} | {f(r['benign_min_sr_pct'])} | {f(r['benign_max_p99_ms'])} |"
+            f"{f(r['n2_cpu_avg'])} | {f(r['n3_cpu_pct'])} | {f(r['benign_min_sr_pct'])} | "
+            f"{f(r.get('benign_max_success_p99_ms'))} | {f(r['benign_max_p99_ms'])} | {cens_runs}/{r['repeats']} |"
         )
+    if any(r.get("per_proto") for r in agg_rows):
+        lines.extend([
+            "",
+            "### Per-Protocol Benign Summary",
+            "",
+            "| Profile | Engine | Target PPS | Proto | SR% (Mean±CI95) | Success P99 ms | Censored P99 ms | Censored Runs |",
+            "|---|---|---:|---|---:|---:|---:|---:|",
+        ])
+        for r in agg_rows:
+            tgt = "wire-max" if r["target_pps"] <= 0 else str(r["target_pps"])
+            for proto, pr in (r.get("per_proto") or {}).items():
+                lines.append(
+                    f"| {r['profile']} | {r['engine']} | {tgt} | {proto} | {f(pr.get('sr_pct'))} | "
+                    f"{f(pr.get('p99_success_ms'))} | {f(pr.get('censored_p99_ms'))} | "
+                    f"{pr.get('p99_censored_runs', 0)}/{r['repeats']} |"
+                )
     return "\n".join(lines) + "\n"
 
 
@@ -1027,9 +1604,17 @@ def build_parser():
     p.add_argument("--ip-mode", choices=("shared24", "disjoint"), default="shared24")
     p.add_argument("--xdp-filter-mode", choices=("oracle", "static_ports"), default=None)
     p.add_argument("--warmup-s", type=float, default=0.0, help="Pre-attack clean benign warmup seconds (RFC 9411)")
+    p.add_argument("--max-warmup-s", type=float, default=None,
+                   help="Maximum pre-attack warmup seconds for ML readiness polling (default: max(warmup_s, 60.0) when warmup_s > 0, else 0.0)")
+    gate_grp = p.add_mutually_exclusive_group()
+    gate_grp.add_argument("--require-ml-ready", dest="require_ml_ready", action="store_true", default=None,
+                          help="Fail closed if lapis-v5-twotier/shadow does not reach ml_ready==1 during warmup (default: auto when warmup_s > 0)")
+    gate_grp.add_argument("--no-require-ml-ready", dest="require_ml_ready", action="store_false",
+                          help="Disable fail-closed ml_ready==1 warmup gate")
     p.add_argument("--repeats", type=int, default=1)
     p.add_argument("--seed-base", type=int, default=None)
     p.add_argument("--seconds", type=float, default=15.0)
+    p.add_argument("--recovery-s", type=float, default=0.0, help="Post-attack clean recovery seconds (RFC 9411 ramp-down/recovery)")
     p.add_argument("--shuffle-engines", action="store_true", help="Randomize engine order per repeat (seeded)")
     p.add_argument("--nfq-queues", type=int, default=2, help="NFQ queue count for Suricata/Snort3 fanout")
     p.add_argument("--nfq-fail-open", action="store_true", help="Enable NFQ fail-open/bypass (default: fail-closed)")
@@ -1081,14 +1666,11 @@ def main(argv=None):
     args.runs_dir.mkdir(parents=True, exist_ok=True)
     summary_json = args.runs_dir / "breaking_summary.json"
     existing = {}
-    if summary_json.exists():
+    if args.resume and summary_json.exists():
         for row in json.loads(summary_json.read_text()):
-            ben_ok = args.no_benign or (
-                bool(row.get("benign_valid", True))
-                and (row.get("benign") or {}).get("min_sr_pct") is not None
-            )
-            if row.get("tx_achieved_pps") is not None and ben_ok:
-                existing[row["run_id"]] = row
+            rid = row.get("run_id") if isinstance(row, dict) else None
+            if rid and _resume_row_valid(row, args.runs_dir / rid, args):
+                existing[rid] = row
 
     seed_base = args.seed_base if args.seed_base is not None else (6001 if args.repeats > 1 else None)
     for rep_idx in range(1, args.repeats + 1):
@@ -1107,7 +1689,9 @@ def main(argv=None):
                     with_benign=not args.no_benign, ip_mode=args.ip_mode,
                     rep_idx=rep_idx, repeats=args.repeats, seed=rep_seed,
                     xdp_filter_mode=args.xdp_filter_mode, warmup_s=args.warmup_s,
+                    max_warmup_s=args.max_warmup_s, require_ml_ready=args.require_ml_ready,
                     nfq_queues=args.nfq_queues, nfq_fail_open=args.nfq_fail_open,
+                    recovery_s=args.recovery_s,
                 )
                 existing[row["run_id"]] = row
                 rows = sorted(
@@ -1124,7 +1708,8 @@ def main(argv=None):
                     "run_id": row["run_id"], "repeat": rep_idx, "offered_l3_pps": row["offered_l3_tx_pps"],
                     "rx_gap_pct": row["rx_gap_pct"], "l3_red_pct": row["l3_attack_reduction_pct"],
                     "n2_cpu": row["n2_cpu_avg"], "benign_sr": row["benign"]["min_scheduled_sr_pct"],
-                    "benign_p99_ms": row["benign"]["max_censored_p99_ms"],
+                    "benign_censored_p99_ms": row["benign"]["max_censored_p99_ms"],
+                    "benign_max_success_p99_ms": row["benign"].get("max_p99_success_ms"),
                     "benign_degraded": row["benign_degraded"],
                 }), flush=True)
 

@@ -14,14 +14,12 @@
 #include "cfg_store.h"
 #include "acl_blocks.h"
 #include "lapis_bundle.h"
-#include "lapis_ml_defaults.h"
 #include "local_scope.h"
 #include "netif_xdp.h"
 
 #define CONFIG_RECORD_MAX (1024U * 1024U)
 #define CONFIG_RECORD_HEADER "storage_format=2\n"
 #define CONFIG_RECORD_TRAILER "record_crc32="
-#define MODEL_RECORD_V2_MAGIC 0x324c444f4d53504cULL
 
 /* Last completed file transaction; retry start does not erase its failure.
  * Workers publish errno only. The main loop formats operator-facing status. */
@@ -230,12 +228,11 @@ int save_config_to(const char *path, const struct lapis_cfg *c,
 	        !!(c->flags & F_DROP_UNSUP));
 	fprintf(f, "strict_sockets=%u\nhost_dnat=%u\nipv6_guard=%u\nipv6_multicast=%u\n", !!(c->flags & F_STRICT_SOCKETS),
 	        !!(c->flags & F_HOST_DNAT), !!(c->flags & F_IPV6_GUARD_L4), !!(c->flags & F_IPV6_MULTICAST));
-#if LAPIS_ABI == 12
-	fprintf(f, "v3_observe=%u\n", !!(c->flags & F_V3_OBSERVE));
-	fprintf(f, "v3_shadow=%u\n", !!(c->flags & F_V3_SHADOW));
-	fprintf(f, "v3_scope=%u,%llu,%u\n", c->v3_scope.arp_peer_ip,
-	        (unsigned long long)c->v3_scope.arp_peer_mac, c->v3_scope.udp_echo_port);
-#endif
+	fprintf(f, "v5_mode=%s\nblind_egress=%u\nmacro_eval_mask=%u\nmacro_active_eng=%u\nrebaseline_seq=%u\n",
+	        v5_mode_name(c->v5_mode), (unsigned)c->blind_egress,
+	        (unsigned)c->macro_eval_mask, (unsigned)c->macro_active_eng, c->rebaseline_seq);
+	fprintf(f, "v5_probation_ttl_s=%u\nv5_block_ttl_s=%u\nv5_ver_host_ttl_s=%u\n",
+	        c->v5_probation_ttl_s, c->v5_block_ttl_s, c->v5_ver_host_ttl_s);
 	fprintf(f, "ttl_ver_s=%u\nblock0_s=%u\nblockmax_s=%u\nprobation_s=%u\n",
 	        c->ttl_ver_s, c->block0_s, c->blockmax_s, c->probation_s);
 	fprintf(f, "flow_idle_s=%u\nsettle_ms=%llu\nescalate_windows=%u\nhh_mult=%u\n",
@@ -250,7 +247,6 @@ int save_config_to(const char *path, const struct lapis_cfg *c,
 	}
 	for (int k = 0; k < C_N; k++)
 	{
-		fprintf(f, "model_%d=%u\n", k, (unsigned)c->model_sel[k]);
 		fprintf(f, "floor_%d=%u\n", k, c->floor_pps[k]);
 		fprintf(f, "hh_min_%d=%u\n", k, c->hh_min_pkts[k]);
 		fprintf(f, "l3_rate_%d=%u\nl4_rate_%d=%u\nreserve_%d=%u\n",
@@ -262,18 +258,16 @@ int save_config_to(const char *path, const struct lapis_cfg *c,
 		fprintf(f, "l3_%d=%llu,%llu\nl4_%d=%llu,%llu\n",
 		        k, (unsigned long long)c->l3[k].T_ns, (unsigned long long)c->l3[k].tau_ns,
 		        k, (unsigned long long)c->l4[k].T_ns, (unsigned long long)c->l4[k].tau_ns);
-		fprintf(f, "rule_%d=%d,%d,%d,%d,%d,%d\n", k,
-		        c->rule[k].atk_ratio_pm, c->rule[k].sus_ratio_pm,
-		        c->rule[k].atk_vs_pm, c->rule[k].sus_vs_pm,
-		        c->rule[k].atk_pool_pm, c->rule[k].sus_pool_pm);
 	}
 	fprintf(f, "arp_known=%llu,%llu\ndns_unm=%llu,%llu\n",
 	        (unsigned long long)c->arp_known.T_ns, (unsigned long long)c->arp_known.tau_ns,
 	        (unsigned long long)c->dns_unm.T_ns, (unsigned long long)c->dns_unm.tau_ns);
-	fprintf(f, "icmp_err=%llu,%llu\nicmp_unpaired=%llu,%llu\nchal=%llu,%llu\n",
+	fprintf(f, "icmp_err=%llu,%llu\nicmp_unpaired=%llu,%llu\nipv4_frag=%llu,%llu\nchal=%llu,%llu\nprobation_rl=%llu,%llu\n",
 	        (unsigned long long)c->icmp_err.T_ns, (unsigned long long)c->icmp_err.tau_ns,
 	        (unsigned long long)c->icmp_unpaired.T_ns, (unsigned long long)c->icmp_unpaired.tau_ns,
-	        (unsigned long long)c->chal.T_ns, (unsigned long long)c->chal.tau_ns);
+	        (unsigned long long)c->ipv4_frag.T_ns, (unsigned long long)c->ipv4_frag.tau_ns,
+	        (unsigned long long)c->chal.T_ns, (unsigned long long)c->chal.tau_ns,
+	        (unsigned long long)c->probation_rl.T_ns, (unsigned long long)c->probation_rl.tau_ns);
 	fprintf(f, "l3_scale=%u,%u,%u\n",
 	        c->l3_scale_pm[0], c->l3_scale_pm[1], c->l3_scale_pm[2]);
 	fprintf(f, "protected_ip=%u\ngateway_ip=%u\noutside_net=%u\noutside_mask=%u\ninside_net=%u\ninside_mask=%u\n",
@@ -432,41 +426,14 @@ static int config_u64_fields(char *value, __u64 *fields, size_t count, __u64 max
 	return value ? -EINVAL : 0;
 }
 
-static int config_rule(char *value, struct rule_cfg *rule)
-{
-	__s32 *fields[] = {
-		&rule->atk_ratio_pm, &rule->sus_ratio_pm, &rule->atk_vs_pm,
-		&rule->sus_vs_pm, &rule->atk_pool_pm, &rule->sus_pool_pm,
-	};
-	for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); i++)
-		if (parse_s32_decimal(strsep(&value, ","), INT32_MIN, INT32_MAX, fields[i]))
-			return -EINVAL;
-	return value ? -EINVAL : 0;
-}
-
 static int config_field(struct lapis_cfg *c, struct ctl_svc *services, __u64 *rev,
                         struct rev_meta *meta, const char *key, char *value)
 {
 	if (!strcmp(key, "storage_format") || !strcmp(key, "record_crc32")) return -EINVAL;
-#if LAPIS_ABI == 12
-	if (!strcmp(key, "v3_scope")) {
-		__u64 fields[3];
-		if (config_u64_fields(value, fields, 3, UINT64_MAX) || fields[0] > UINT32_MAX ||
-		    fields[1] > 0xffffffffffffULL || fields[2] > UINT16_MAX) return -EINVAL;
-		c->v3_scope = (struct lapis_v3_service_scope){
-			.arp_peer_ip = (__u32)fields[0], .arp_peer_mac = fields[1], .udp_echo_port = (__u16)fields[2],
-		};
-		return 0;
-	}
-#endif
 	const struct { const char *name; __u32 flag; } flags[] = {
 		{"challenge", F_CHALLENGE}, {"udp_defdrop", F_UDP_DEFDROP}, {"drop_unsup", F_DROP_UNSUP},
 		{"strict_sockets", F_STRICT_SOCKETS}, {"host_dnat", F_HOST_DNAT},
 		{"ipv6_guard", F_IPV6_GUARD_L4}, {"ipv6_multicast", F_IPV6_MULTICAST},
-#if LAPIS_ABI == 12
-		{"v3_observe", F_V3_OBSERVE},
-		{"v3_shadow", F_V3_SHADOW},
-#endif
 	};
 	for (size_t i = 0; i < sizeof(flags) / sizeof(*flags); i++) {
 		if (strcmp(key, flags[i].name)) continue;
@@ -481,6 +448,10 @@ static int config_field(struct lapis_cfg *c, struct ctl_svc *services, __u64 *re
 		{"protected_ip", &c->protected_ip}, {"gateway_ip", &c->gateway_ip},
 		{"outside_net", &c->outside_net}, {"outside_mask", &c->outside_mask},
 		{"inside_net", &c->inside_net}, {"inside_mask", &c->inside_mask},
+		{"rebaseline_seq", &c->rebaseline_seq},
+		{"v5_probation_ttl_s", &c->v5_probation_ttl_s},
+		{"v5_block_ttl_s", &c->v5_block_ttl_s},
+		{"v5_ver_host_ttl_s", &c->v5_ver_host_ttl_s},
 	};
 	for (size_t i = 0; i < sizeof(unsigned_fields) / sizeof(*unsigned_fields); i++)
 		if (!strcmp(key, unsigned_fields[i].name))
@@ -501,7 +472,8 @@ static int config_field(struct lapis_cfg *c, struct ctl_svc *services, __u64 *re
 
 	const struct { const char *name; struct gcra_p *limit; } gcra_fields[] = {
 		{"arp_known", &c->arp_known}, {"dns_unm", &c->dns_unm}, {"icmp_err", &c->icmp_err},
-		{"icmp_unpaired", &c->icmp_unpaired}, {"chal", &c->chal},
+		{"icmp_unpaired", &c->icmp_unpaired}, {"ipv4_frag", &c->ipv4_frag},
+		{"chal", &c->chal}, {"probation_rl", &c->probation_rl},
 	};
 	for (size_t i = 0; i < sizeof(gcra_fields) / sizeof(*gcra_fields); i++) {
 		if (strcmp(key, gcra_fields[i].name)) continue;
@@ -535,8 +507,7 @@ static int config_field(struct lapis_cfg *c, struct ctl_svc *services, __u64 *re
 		c->acl_count++;
 	} else if (!strcmp(key, "version")) {
 		__u32 version;
-		if (parse_u32_decimal(value, 0, UINT32_MAX, &version) ||
-		    (version != 8 && version != 9 && version != LAPIS_ABI)) return -EINVAL;
+		if (parse_u32_decimal(value, 0, UINT32_MAX, &version) || version != LAPIS_ABI) return -EINVAL;
 	} else if (!strcmp(key, "revision")) {
 		return parse_u64_decimal(value, 0, UINT64_MAX, rev);
 	} else if (!strcmp(key, "bundle_gen_id")) {
@@ -556,6 +527,20 @@ static int config_field(struct lapis_cfg *c, struct ctl_svc *services, __u64 *re
 		else if (!strcmp(value, "observe")) c->flags &= ~F_ENFORCE;
 		else return -EINVAL;
 		snprintf(meta->mode, sizeof(meta->mode), "%.15s", value);
+	} else if (!strcmp(key, "v5_mode")) {
+		if (parse_v5_mode(value, &c->v5_mode)) return -EINVAL;
+	} else if (!strcmp(key, "blind_egress")) {
+		__u32 v;
+		if (parse_u32_decimal(value, 0, 1, &v)) return -EINVAL;
+		c->blind_egress = (__u8)v;
+	} else if (!strcmp(key, "macro_eval_mask")) {
+		__u32 v;
+		if (parse_u32_decimal(value, 0, V4_EVAL_MASK_ALL, &v)) return -EINVAL;
+		c->macro_eval_mask = (__u8)v;
+	} else if (!strcmp(key, "macro_active_eng")) {
+		__u32 v;
+		if (parse_u32_decimal(value, 0, V4_ENG_N - 1, &v)) return -EINVAL;
+		c->macro_active_eng = (__u8)v;
 	} else if (!strcmp(key, "window_ms")) {
 		__u64 ms;
 		if (parse_u64_decimal(value, 100, 60000, &ms)) return -EINVAL;
@@ -565,11 +550,6 @@ static int config_field(struct lapis_cfg *c, struct ctl_svc *services, __u64 *re
 		__u64 ms;
 		if (parse_u64_decimal(value, 0, UINT64_MAX / 1000000ULL, &ms)) return -EINVAL;
 		c->settle_ns = ms * 1000000ULL;
-	} else if (!strncmp(key, "model_", 6)) {
-		__u32 index, model;
-		if (parse_u32_decimal(key + 6, 0, C_N - 1, &index) ||
-		    parse_u32_decimal(value, 0, LAPIS_MODEL_MAX, &model)) return -EINVAL;
-		c->model_sel[index] = (__u8)model;
 	} else if (!strcmp(key, "overload")) {
 		__u64 fields[2];
 		if (config_u64_fields(value, fields, 2, UINT32_MAX) ||
@@ -590,10 +570,6 @@ static int config_field(struct lapis_cfg *c, struct ctl_svc *services, __u64 *re
 		__u32 dst = (__u32)fields[0], port = (__u32)fields[1];
 		if (lapis_cps_index(c, lapis_cps_key(dst, port)) >= 0 ||
 		    cfg_set_tcp_cps(c, dst, port, (__u32)fields[2], (__u32)fields[3])) return -EINVAL;
-	} else if (!strncmp(key, "rule_", 5)) {
-		__u32 index;
-		if (parse_u32_decimal(key + 5, 0, C_N - 1, &index)) return -EINVAL;
-		return config_rule(value, &c->rule[index]);
 	} else if (!strncmp(key, "allow_", 6)) {
 		__u32 index;
 		__u64 fields[2];
@@ -607,8 +583,7 @@ static int config_field(struct lapis_cfg *c, struct ctl_svc *services, __u64 *re
 		if (parse_u32_decimal(key + 4, 0, LAPIS_CTL_MAX_SERVICES - 1, &index) ||
 		    config_u64_fields(value, fields, 4, UINT32_MAX) ||
 		    fields[1] > UINT16_MAX || fields[2] > UINT8_MAX ||
-		    (fields[3] != SVC_SERVER && fields[3] != SVC_CLIENT &&
-		     fields[3] != (SVC_SERVER | SVC_CLIENT))) return -EINVAL;
+		    !fields[3] || (fields[3] & ~(SVC_SERVER | SVC_CLIENT | SVC_ONE_WAY))) return -EINVAL;
 		services[index] = (struct ctl_svc){
 			.used = 1, .key = {.ip = (__u32)fields[0], .port = (__u16)fields[1], .proto = (__u8)fields[2]},
 			.ent = {.role = (__u32)fields[3]},
@@ -672,7 +647,7 @@ int load_config(struct lapis_cfg *c, int *present)
 	if (!rc && *present) {
 		if (!revision) revision = 1;
 		running_parent_rev = meta.parent_rev;
-		bundle_gen = rollback_gen = candidate_model_gen = meta.bundle_gen;
+		bundle_gen = rollback_gen = meta.bundle_gen;
 		candidate_base_rev = revision;
 		rollback_rev = revision;
 		rollback_parent_rev = meta.parent_rev;
@@ -682,7 +657,7 @@ int load_config(struct lapis_cfg *c, int *present)
 		snprintf(running_label, sizeof(running_label), "%s", meta.label);
 		snprintf(rollback_label, sizeof(rollback_label), "%s", meta.label);
 		candidate_label[0] = '\0';
-		trial_is_checkout = 0;
+		trial_history = HISTORY_SAVE;
 	}
 	return rc;
 }
@@ -711,7 +686,7 @@ int history_has_snapshot(__u64 rev)
 }
 
 static int numbered_file(const char *name, const char *prefix, __u64 *number, const char **suffix);
-static void clean_generation_records(const struct lapis_tx_ctrl *tx, __u64 model_gen);
+static void clean_generation_records(const struct lapis_tx_ctrl *tx);
 
 static int history_entry_rev(DIR *dir, const struct dirent *entry, __u64 *rev)
 {
@@ -818,7 +793,7 @@ int delete_history_snapshot(__u64 rev, char *why, size_t size)
 		rc = 0;
 	}
 	close(dir);
-	if (!rc) clean_generation_records(&tx, bundle_gen);
+	if (!rc) clean_generation_records(&tx);
 	return rc;
 }
 
@@ -999,20 +974,25 @@ static int cfg_policy_equal(const struct lapis_cfg *a, const struct lapis_cfg *b
 	    a->cpu_overload_pps != b->cpu_overload_pps || a->sketch_factor != b->sketch_factor ||
 	    memcmp(&a->mgmt, &b->mgmt, sizeof(a->mgmt)) ||
 	    a->tcp_cps_count != b->tcp_cps_count || memcmp(a->tcp_cps, b->tcp_cps, sizeof(a->tcp_cps)) ||
+	    a->v5_mode != b->v5_mode || a->blind_egress != b->blind_egress ||
+	    a->macro_eval_mask != b->macro_eval_mask || a->macro_active_eng != b->macro_active_eng ||
+	    a->rebaseline_seq != b->rebaseline_seq ||
+	    a->v5_probation_ttl_s != b->v5_probation_ttl_s || a->v5_block_ttl_s != b->v5_block_ttl_s ||
+	    a->v5_ver_host_ttl_s != b->v5_ver_host_ttl_s ||
 	    a->acl_count != b->acl_count)
 		return 0;
 	for (int i = 0; i < 3; i++)
 		if (a->l3_scale_pm[i] != b->l3_scale_pm[i]) return 0;
-	const struct gcra_p *ga[] = {&a->arp_known, &a->dns_unm, &a->icmp_err, &a->icmp_unpaired, &a->chal};
-	const struct gcra_p *gb[] = {&b->arp_known, &b->dns_unm, &b->icmp_err, &b->icmp_unpaired, &b->chal};
-	for (int i = 0; i < 5; i++)
+	const struct gcra_p *ga[] = {&a->arp_known, &a->dns_unm, &a->icmp_err, &a->icmp_unpaired, &a->ipv4_frag, &a->chal, &a->probation_rl};
+	const struct gcra_p *gb[] = {&b->arp_known, &b->dns_unm, &b->icmp_err, &b->icmp_unpaired, &b->ipv4_frag, &b->chal, &b->probation_rl};
+	for (int i = 0; i < 7; i++)
 		if (ga[i]->T_ns != gb[i]->T_ns || ga[i]->tau_ns != gb[i]->tau_ns) return 0;
 	for (int i = 0; i < NBOGON_ALLOW; i++)
 		if (a->allow_net[i] != b->allow_net[i] || a->allow_mask[i] != b->allow_mask[i]) return 0;
 	for (int i = 0; i < NREFL; i++)
 		if (a->refl_port[i] != b->refl_port[i]) return 0;
 	for (int k = 0; k < C_N; k++) {
-		if (a->model_sel[k] != b->model_sel[k] || a->floor_pps[k] != b->floor_pps[k] ||
+		if (a->floor_pps[k] != b->floor_pps[k] ||
 		    a->hh_min_pkts[k] != b->hh_min_pkts[k] || a->l3_rate[k] != b->l3_rate[k] ||
 		    a->l4_rate[k] != b->l4_rate[k] || a->reserve_rate[k] != b->reserve_rate[k])
 			return 0;
@@ -1020,11 +1000,17 @@ static int cfg_policy_equal(const struct lapis_cfg *a, const struct lapis_cfg *b
 		const struct gcra_p *cb[] = {&b->l1v[k], &b->l1u[k], &b->l2[k], &b->l3[k], &b->l4[k]};
 		for (int g = 0; g < 5; g++)
 			if (ca[g]->T_ns != cb[g]->T_ns || ca[g]->tau_ns != cb[g]->tau_ns) return 0;
-		if (memcmp(&a->rule[k], &b->rule[k], sizeof(a->rule[k]))) return 0;
 	}
 	for (unsigned i = 0; i < a->acl_count; i++)
 		if (!acl_equal(&a->acl[i], &b->acl[i])) return 0;
 	return 1;
+}
+
+int candidate_policy_dirty(void)
+{
+	return candidate_label[0] || candidate_base_rev != revision ||
+	       !cfg_policy_equal(candidate_cfg, running_cfg) ||
+	       !services_equal(candidate_services, running_services);
 }
 
 int cfg_matches_saved_rev(__u64 rev, const struct lapis_cfg *cfg,
@@ -1241,8 +1227,13 @@ int validate_config(const struct lapis_cfg *c, char *why, size_t n)
 	    c->flow_idle_s < 1 || c->flow_idle_s > 86400 ||
 	    c->escalate_windows < 1 || c->escalate_windows > 360 ||
 	    c->hh_mult < 1 || c->hh_mult > 100 ||
-	    !c->settle_ns || c->settle_ns >= c->window_ns) {
-		snprintf(why, n, "invalid ttl/backoff/window guard values");
+	    !c->settle_ns || c->settle_ns >= c->window_ns ||
+	    c->v5_mode > V5_MODE_SHADOW || c->blind_egress > 1 ||
+	    c->macro_active_eng >= V4_ENG_N ||
+	    !c->v5_probation_ttl_s || c->v5_probation_ttl_s > 86400 ||
+	    !c->v5_block_ttl_s || c->v5_block_ttl_s > 86400 ||
+	    !c->v5_ver_host_ttl_s || c->v5_ver_host_ttl_s > 86400) {
+		snprintf(why, n, "invalid ttl/backoff/window/v5 guard values");
 		return -1;
 	}
 	for (int k = 0; k < C_N; k++) {
@@ -1272,36 +1263,12 @@ int validate_config(const struct lapis_cfg *c, char *why, size_t n)
 				return -1;
 			}
 		}
-		if (c->rule[k].sus_ratio_pm >= 0 && c->rule[k].atk_ratio_pm >= 0 &&
-		    c->rule[k].sus_ratio_pm > c->rule[k].atk_ratio_pm) {
-			snprintf(why, n, "class %d: suspect ratio threshold exceeds attack threshold", k);
-			return -1;
-		}
-		if (c->rule[k].sus_pool_pm >= 0 && c->rule[k].atk_pool_pm >= 0 &&
-		    c->rule[k].sus_pool_pm > c->rule[k].atk_pool_pm) {
-			snprintf(why, n, "class %d: suspect pool threshold exceeds attack threshold", k);
-			return -1;
-		}
-		/* Verification success (F_VS) triggers when <= threshold, so attack <= suspect. */
-		if (c->rule[k].atk_vs_pm >= 0 && c->rule[k].sus_vs_pm >= 0 &&
-		    c->rule[k].atk_vs_pm > c->rule[k].sus_vs_pm) {
-			snprintf(why, n, "class %d: attack verif-success threshold exceeds suspect threshold", k);
-			return -1;
-		}
-		if ((c->rule[k].atk_ratio_pm < -1 || c->rule[k].atk_ratio_pm > 100000) ||
-		    (c->rule[k].sus_ratio_pm < -1 || c->rule[k].sus_ratio_pm > 100000) ||
-		    (c->rule[k].atk_vs_pm < -1 || c->rule[k].atk_vs_pm > 1000) ||
-		    (c->rule[k].sus_vs_pm < -1 || c->rule[k].sus_vs_pm > 1000) ||
-		    (c->rule[k].atk_pool_pm < -1 || c->rule[k].atk_pool_pm > 1000) ||
-		    (c->rule[k].sus_pool_pm < -1 || c->rule[k].sus_pool_pm > 1000)) {
-			snprintf(why, n, "class %d: LAPIS-R threshold out of range", k);
-			return -1;
-		}
 	}
-	const struct gcra_p *special_gcra[5] = {
-		&c->arp_known, &c->dns_unm, &c->icmp_err, &c->icmp_unpaired, &c->chal
+	const struct gcra_p *special_gcra[7] = {
+		&c->arp_known, &c->dns_unm, &c->icmp_err, &c->icmp_unpaired,
+		&c->ipv4_frag, &c->chal, &c->probation_rl
 	};
-	for (int i = 0; i < 5; i++)
+	for (int i = 0; i < 7; i++)
 		if (special_gcra[i]->T_ns > L_NS || special_gcra[i]->tau_ns > 24ULL * L_NS ||
 		    (!special_gcra[i]->T_ns && special_gcra[i]->tau_ns)) {
 			snprintf(why, n, "special GCRA has invalid timing");
@@ -1440,46 +1407,9 @@ static int read_generation_ref(int dir, const char *name, __u64 *gen, int allow_
 	return closed || rc < 0 ? -1 : 0;
 }
 
-static int collect_history_models(__u64 **models, size_t *count)
-{
-	char path[PATH_MAX];
-	if (history_dir(path, sizeof(path))) return -1;
-	DIR *dir = opendir(path);
-	if (!dir) return errno == ENOENT ? 0 : -1;
-	int rc = 0;
-	size_t capacity = 0;
-	for (;;) {
-		errno = 0;
-		struct dirent *item = readdir(dir);
-		if (!item) { rc = errno ? -1 : 0; break; }
-		const char *suffix;
-		__u64 rev, gen;
-		if (!numbered_file(item->d_name, "rev-", &rev, &suffix) || strcmp(suffix, ".conf")) continue;
-		if (read_generation_ref(dirfd(dir), item->d_name, &gen, 0)) { rc = -1; break; }
-		if (!gen) continue;
-		if (*count == capacity) {
-			capacity = capacity ? capacity * 2 : LAPIS_HISTORY_MAX;
-			__u64 *resized = reallocarray(*models, capacity, sizeof(**models));
-			if (!resized) { rc = -1; break; }
-			*models = resized;
-		}
-		(*models)[(*count)++] = gen;
-	}
-	closedir(dir);
-	return rc;
-}
-
-static int model_referenced(__u64 gen, const __u64 *models, size_t count)
-{
-	for (size_t i = 0; i < count; i++)
-		if (models[i] == gen) return 1;
-	return 0;
-}
-
 /* Before creating another candidate, remove only files owned by this journal.
- * A generation may still be needed by a kernel route or a saved revision. */
-static int prune_generation_records(const struct lapis_tx_ctrl *tx, __u64 model_gen,
-                                    __u64 running_gen, __u64 draft_gen)
+ * A generation may still be needed by a kernel route or the persisted config. */
+static int prune_generation_records(const struct lapis_tx_ctrl *tx, __u64 running_gen)
 {
 	char parent[PATH_MAX], prefix[PATH_MAX];
 	const char *slash = strrchr(config_path, '/');
@@ -1493,9 +1423,6 @@ static int prune_generation_records(const struct lapis_tx_ctrl *tx, __u64 model_
 	int dfd = dirfd(dir);
 	__u64 disk_gen;
 	int rc = read_generation_ref(dfd, base, &disk_gen, 1);
-	__u64 *models = NULL;
-	size_t count = 0;
-	if (!rc) rc = collect_history_models(&models, &count);
 	int changed = 0;
 	while (!rc) {
 		errno = 0;
@@ -1505,15 +1432,13 @@ static int prune_generation_records(const struct lapis_tx_ctrl *tx, __u64 model_
 		const char *suffix;
 		if (!numbered_file(item->d_name, prefix, &gen, &suffix) || gen > LAPIS_GEN_MAX) continue;
 		if (!strncmp(suffix, ".conf", 5)) suffix += 5;
-		else if (!strncmp(suffix, ".ml", 3)) suffix += 3;
 		else continue;
 		int temp = strncmp(suffix, ".tmp.", 5) == 0 && strlen(suffix + 5) == 6 &&
 		           strspn(suffix + 5, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == 6;
 		if (*suffix && !temp) continue;
-		if (!temp && (gen == disk_gen || gen == running_gen || gen == model_gen ||
-		    gen == draft_gen || gen == tx->fallback_gen_id ||
-		    (tx->state != TX_EXPIRED && gen == tx->active_gen_id) ||
-		    model_referenced(gen, models, count))) continue;
+		if (!temp && (gen == disk_gen || gen == running_gen ||
+		    gen == tx->fallback_gen_id ||
+		    (tx->state != TX_EXPIRED && gen == tx->active_gen_id))) continue;
 		struct stat st;
 		if (fstatat(dfd, item->d_name, &st, AT_SYMLINK_NOFOLLOW)) { rc = -1; break; }
 		if (!S_ISREG(st.st_mode)) continue;
@@ -1521,525 +1446,14 @@ static int prune_generation_records(const struct lapis_tx_ctrl *tx, __u64 model_
 		changed = 1;
 	}
 	if (changed && fsync(dfd)) rc = -1;
-	free(models);
 	closedir(dir);
 	return rc;
 }
 
-static void clean_generation_records(const struct lapis_tx_ctrl *tx, __u64 model_gen)
+static void clean_generation_records(const struct lapis_tx_ctrl *tx)
 {
-	if (config_path[0] && prune_generation_records(tx, model_gen, bundle_gen, candidate_model_gen))
+	if (config_path[0] && prune_generation_records(tx, bundle_gen))
 		fprintf(stderr, "could not prune obsolete LAPIS generation records\n");
-}
-
-struct model_revision {
-	__u64 schema_hash, gen_id;
-	struct lapis_ml_bank ml;
-};
-_Static_assert(sizeof(struct model_revision) == 2 * sizeof(__u64) + sizeof(struct lapis_ml_bank),
-               "model record must have no trailing padding");
-
-static struct lapis_ml_bank g_staged_ml;
-static int g_has_staged_ml;
-
-void discard_staged_ml_bank(void) { g_has_staged_ml = 0; }
-int has_staged_ml_bank(void) { return g_has_staged_ml; }
-void save_staged_ml_snapshot(int *has_out, struct lapis_ml_bank *bank_out)
-{
-	*has_out = g_has_staged_ml;
-	if (g_has_staged_ml) *bank_out = g_staged_ml;
-}
-void restore_staged_ml_snapshot(int has_in, const struct lapis_ml_bank *bank_in)
-{
-	g_has_staged_ml = has_in;
-	if (has_in) g_staged_ml = *bank_in;
-}
-
-static const char *json_skip_ws(const char *p)
-{
-	while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-	return p;
-}
-
-static const char *json_find_key(const char *obj, const char *end, const char *key)
-{
-	size_t klen = strlen(key);
-	const char *p = json_skip_ws(obj);
-	if (p >= end || *p != '{') return NULL;
-	p++;
-	int depth = 0, in_str = 0;
-	for (; p < end; p++) {
-		char c = *p;
-		if (in_str) {
-			if (c == '\\' && p + 1 < end) { p++; continue; }
-			if (c == '"') in_str = 0;
-			continue;
-		}
-		if (c == '"') {
-			if (depth == 0 && (size_t)(end - (p + 1)) > klen + 1 &&
-			    !memcmp(p + 1, key, klen) && p[1 + klen] == '"') {
-				const char *colon = json_skip_ws(p + 1 + klen + 1);
-				if (colon < end && *colon == ':') return json_skip_ws(colon + 1);
-			}
-			in_str = 1;
-		} else if (c == '{' || c == '[') {
-			depth++;
-		} else if (c == '}' || c == ']') {
-			if (depth == 0) break;
-			depth--;
-		}
-	}
-	return NULL;
-}
-
-static const char *json_span_end(const char *p, const char *end)
-{
-	p = json_skip_ws(p);
-	if (p >= end) return NULL;
-	char open = *p;
-	if (open != '{' && open != '[') return NULL;
-	char close = open == '{' ? '}' : ']';
-	int depth = 0, in_str = 0;
-	for (; p < end; p++) {
-		char c = *p;
-		if (in_str) {
-			if (c == '\\' && p + 1 < end) { p++; continue; }
-			if (c == '"') in_str = 0;
-			continue;
-		}
-		if (c == '"') in_str = 1;
-		else if (c == open) depth++;
-		else if (c == close && --depth == 0) return p + 1;
-	}
-	return NULL;
-}
-
-static int json_parse_i64(const char **cursor, const char *end, long long *out)
-{
-	const char *p = json_skip_ws(*cursor);
-	if (p >= end) return -1;
-	char *next = NULL;
-	errno = 0;
-	long long v = strtoll(p, &next, 10);
-	if (errno || next == p) return -1;
-	*out = v;
-	*cursor = next;
-	return 0;
-}
-
-static int json_parse_u64(const char **cursor, const char *end, unsigned long long *out)
-{
-	const char *p = json_skip_ws(*cursor);
-	if (p >= end || *p == '-') return -1;
-	char *next = NULL;
-	errno = 0;
-	unsigned long long v = strtoull(p, &next, 10);
-	if (errno || next == p) return -1;
-	*out = v;
-	*cursor = next;
-	return 0;
-}
-
-static int json_next_elem(const char **p, const char *arr_end, int first)
-{
-	const char *cur = json_skip_ws(*p);
-	if (cur >= arr_end) return -1;
-	if (first) {
-		if (*cur != '[') return -1;
-		cur = json_skip_ws(cur + 1);
-		if (cur < arr_end && *cur == ']') { *p = cur + 1; return 0; }
-		*p = cur;
-		return 1;
-	}
-	if (*cur == ',') {
-		*p = json_skip_ws(cur + 1);
-		return 1;
-	}
-	if (*cur == ']') {
-		*p = cur + 1;
-		return 0;
-	}
-	return -1;
-}
-
-static int json_parse_tree(const char *obj, const char *end, struct lapis_ml_tree *tree)
-{
-	memset(tree, 0, sizeof(*tree));
-	const char *obj_end = json_span_end(obj, end);
-	if (!obj_end) return -1;
-	const char *cnt_p = json_find_key(obj, obj_end, "count");
-	if (!cnt_p) return -1;
-	unsigned long long cnt = 0;
-	if (json_parse_u64(&cnt_p, obj_end, &cnt) || cnt > MAX_NODES) return -1;
-	tree->count = (__u32)cnt;
-	const char *fmt = json_find_key(obj, obj_end, "format");
-	unsigned long long format = 0;
-	if (fmt && (json_parse_u64(&fmt, obj_end, &format) || format > UINT32_MAX)) return -1;
-	tree->reserved = (__u32)format;
-	const char *nodes_p = json_find_key(obj, obj_end, "nodes");
-	if (!nodes_p) return cnt == 0 ? 0 : -1;
-	const char *nodes_end = json_span_end(nodes_p, obj_end);
-	if (!nodes_end) return -1;
-	__u32 idx = 0;
-	int step;
-	while ((step = json_next_elem(&nodes_p, nodes_end, idx == 0)) == 1) {
-		if (idx >= cnt || idx >= MAX_NODES) return -1;
-		const char *n_end = json_span_end(nodes_p, nodes_end);
-		if (!n_end) return -1;
-		const char *fp = json_find_key(nodes_p, n_end, "feature");
-		const char *tp = json_find_key(nodes_p, n_end, "threshold");
-		const char *lp = json_find_key(nodes_p, n_end, "left");
-		const char *rp = json_find_key(nodes_p, n_end, "right");
-		const char *lbp = json_find_key(nodes_p, n_end, "label");
-		unsigned long long f = 0, t = 0, l = 0, r = 0, lb = 0;
-		if (!fp || json_parse_u64(&fp, n_end, &f) || f > 255) return -1;
-		if (tp && json_parse_u64(&tp, n_end, &t)) return -1;
-		if (lp && (json_parse_u64(&lp, n_end, &l) || l > 255)) return -1;
-		if (rp && (json_parse_u64(&rp, n_end, &r) || r > 255)) return -1;
-		if (lbp && (json_parse_u64(&lbp, n_end, &lb) || lb > 255)) return -1;
-		tree->nodes[idx++] = (struct lapis_ml_node){
-			.threshold = (__u64)t, .feature = (__u8)f,
-			.left = (__u8)l, .right = (__u8)r, .label = (__u8)lb,
-		};
-		nodes_p = n_end;
-	}
-	return (step == 0 && idx == cnt) ? 0 : -1;
-}
-
-static int json_parse_s32_array(const char *arr, const char *end, __s32 *out, int count)
-{
-	const char *arr_end = json_span_end(arr, end);
-	if (!arr_end) return -1;
-	for (int i = 0; i < count; i++) {
-		if (json_next_elem(&arr, arr_end, i == 0) != 1) return -1;
-		long long v = 0;
-		if (json_parse_i64(&arr, arr_end, &v) || v < INT32_MIN || v > INT32_MAX) return -1;
-		out[i] = (__s32)v;
-	}
-	return json_next_elem(&arr, arr_end, 0) == 0 ? 0 : -1;
-}
-
-#if LAPIS_ENABLE_PROPOSAL
-static int json_parse_u32_array(const char *arr, const char *end, __u32 *out, int count)
-{
-	const char *arr_end = json_span_end(arr, end);
-	if (!arr_end) return -1;
-	for (int i = 0; i < count; i++) {
-		if (json_next_elem(&arr, arr_end, i == 0) != 1) return -1;
-		unsigned long long v = 0;
-		if (json_parse_u64(&arr, arr_end, &v) || v > UINT32_MAX) return -1;
-		out[i] = (__u32)v;
-	}
-	return json_next_elem(&arr, arr_end, 0) == 0 ? 0 : -1;
-}
-#endif
-
-static int json_parse_s16_matrix(const char *arr, const char *end, __s16 *out, int rows, int cols, int wide)
-{
-	const char *arr_end = json_span_end(arr, end);
-	if (!arr_end) return -1;
-	for (int r = 0; r < rows; r++) {
-		if (json_next_elem(&arr, arr_end, r == 0) != 1) return -1;
-		const char *row_end = json_span_end(arr, arr_end);
-		if (!row_end) return -1;
-		const char *row_p = arr;
-		for (int c = 0; c < cols; c++) {
-			if (json_next_elem(&row_p, row_end, c == 0) != 1) return -1;
-			long long v = 0;
-			if (json_parse_i64(&row_p, row_end, &v) || !cfg_ml_weight_valid(v, wide)) return -1;
-			out[r * cols + c] = (__s16)v;
-		}
-		if (json_next_elem(&row_p, row_end, 0) != 0) return -1;
-		arr = row_end;
-	}
-	return json_next_elem(&arr, arr_end, 0) == 0 ? 0 : -1;
-}
-
-static int parse_ml_bank_json(const char *buf, size_t len, struct lapis_ml_bank *bank)
-{
-	*bank = lapis_default_ml;
-	const char *end = buf + len;
-	const char *root = json_skip_ws(buf);
-	const char *root_end = json_span_end(root, end);
-	if (!root_end) return -1;
-
-	const char *pc = json_find_key(root, root_end, "per_class");
-	int parsed_any = 0;
-	if (pc) {
-		const char *pc_end = json_span_end(pc, root_end);
-		if (!pc_end) return -1;
-		for (int k = 0; k < C_N; k++) {
-			if (json_next_elem(&pc, pc_end, k == 0) != 1) return -1;
-			const char *c_end = json_span_end(pc, pc_end);
-			if (!c_end) return -1;
-			struct lapis_ml_class *mc = &bank->per_class[k];
-			memset(mc, 0, sizeof(*mc));
-			const char *dt_p = json_find_key(pc, c_end, "dt");
-			if (!dt_p || json_parse_tree(dt_p, c_end, &mc->dt)) return -1;
-			const char *rfc_p = json_find_key(pc, c_end, "rf_count");
-			unsigned long long rfc = 0;
-			if (!rfc_p || json_parse_u64(&rfc_p, c_end, &rfc) || rfc > ML_RF_TREES) return -1;
-			mc->rf_count = (__u32)rfc;
-			const char *rf_p = json_find_key(pc, c_end, "rf");
-			if (!rf_p) return -1;
-			const char *rf_end = json_span_end(rf_p, c_end);
-			if (!rf_end) return -1;
-			for (__u32 t = 0; t < mc->rf_count; t++) {
-				if (json_next_elem(&rf_p, rf_end, t == 0) != 1) return -1;
-				const char *t_end = json_span_end(rf_p, rf_end);
-				if (!t_end || json_parse_tree(rf_p, t_end, &mc->rf[t])) return -1;
-				rf_p = t_end;
-			}
-			if (json_next_elem(&rf_p, rf_end, mc->rf_count == 0) != 0) return -1;
-			const char *mr_p = json_find_key(pc, c_end, "mlp_ready");
-			unsigned long long mr = 1;
-			if (mr_p && (json_parse_u64(&mr_p, c_end, &mr) || mr > 1)) return -1;
-			mc->mlp_ready = (__u32)mr;
-			const char *mlp_p = json_find_key(pc, c_end, "mlp");
-			if (mc->mlp_ready) {
-				if (!mlp_p) return -1;
-				const char *mlp_end = json_span_end(mlp_p, c_end);
-				if (!mlp_end) return -1;
-				const char *sp = json_find_key(mlp_p, mlp_end, "scale");
-				const char *bp = json_find_key(mlp_p, mlp_end, "bias");
-				const char *op = json_find_key(mlp_p, mlp_end, "output");
-				const char *ip = json_find_key(mlp_p, mlp_end, "intercept");
-				const char *wp = json_find_key(mlp_p, mlp_end, "weight");
-				long long ic = 0;
-				if (!sp || !bp || !op || !ip || !wp ||
-				    json_parse_s32_array(sp, mlp_end, mc->mlp.scale, ML_INPUTS) ||
-				    json_parse_s32_array(bp, mlp_end, mc->mlp.bias, ML_HIDDEN) ||
-				    json_parse_s32_array(op, mlp_end, mc->mlp.output, ML_HIDDEN) ||
-				    json_parse_i64(&ip, mlp_end, &ic) || ic < INT32_MIN || ic > INT32_MAX ||
-				    json_parse_s16_matrix(wp, mlp_end, &mc->mlp.weight[0][0], ML_HIDDEN, ML_INPUTS, mc->dt.reserved & ML_E13_P2))
-					return -1;
-				mc->mlp.intercept = (__s32)ic;
-			}
-			pc = c_end;
-		}
-		if (json_next_elem(&pc, pc_end, 0) != 0) return -1;
-		parsed_any = 1;
-	}
-
-	const char *prop_root = json_find_key(root, root_end, "proposal");
-	const char *prop_end = prop_root ? json_span_end(prop_root, root_end) : NULL;
-	if (!prop_root && json_find_key(root, root_end, "prop_dt")) {
-		prop_root = root;
-		prop_end = root_end;
-	}
-	if (prop_root && prop_end) {
-#if LAPIS_ENABLE_PROPOSAL
-		memset(&bank->prop_dt, 0, sizeof(bank->prop_dt));
-		memset(bank->prop_rf, 0, sizeof(bank->prop_rf));
-		memset(&bank->prop_mlp, 0, sizeof(bank->prop_mlp));
-		const char *dt_p = json_find_key(prop_root, prop_end, "prop_dt");
-		if (!dt_p || json_parse_tree(dt_p, prop_end, &bank->prop_dt)) return -1;
-		const char *rfc_p = json_find_key(prop_root, prop_end, "prop_rf_count");
-		unsigned long long rfc = 0;
-		if (!rfc_p || json_parse_u64(&rfc_p, prop_end, &rfc) || rfc > ML_PROP_RF_TREES) return -1;
-		bank->prop_rf_count = (__u32)rfc;
-		const char *rf_p = json_find_key(prop_root, prop_end, "prop_rf");
-		if (!rf_p) return -1;
-		const char *rf_end = json_span_end(rf_p, prop_end);
-		if (!rf_end) return -1;
-		for (__u32 t = 0; t < bank->prop_rf_count; t++) {
-			if (json_next_elem(&rf_p, rf_end, t == 0) != 1) return -1;
-			const char *t_end = json_span_end(rf_p, rf_end);
-			if (!t_end || json_parse_tree(rf_p, t_end, &bank->prop_rf[t])) return -1;
-			rf_p = t_end;
-		}
-		if (json_next_elem(&rf_p, rf_end, bank->prop_rf_count == 0) != 0) return -1;
-		const char *mr_p = json_find_key(prop_root, prop_end, "prop_mlp_ready");
-		unsigned long long mr = 1;
-		if (mr_p && (json_parse_u64(&mr_p, prop_end, &mr) || mr > 1)) return -1;
-		bank->prop_mlp_ready = (__u32)mr;
-		const char *mlp_p = json_find_key(prop_root, prop_end, "prop_mlp");
-		if (bank->prop_mlp_ready) {
-			if (!mlp_p) return -1;
-			const char *mlp_end = json_span_end(mlp_p, prop_end);
-			if (!mlp_end) return -1;
-			const char *cp = json_find_key(mlp_p, mlp_end, "clip");
-			const char *mp = json_find_key(mlp_p, mlp_end, "mean");
-			const char *sp = json_find_key(mlp_p, mlp_end, "scale");
-			const char *bp = json_find_key(mlp_p, mlp_end, "bias");
-			const char *ip = json_find_key(mlp_p, mlp_end, "intercept");
-			const char *wp = json_find_key(mlp_p, mlp_end, "weight");
-			const char *op = json_find_key(mlp_p, mlp_end, "output");
-			if (!cp || !mp || !sp || !bp || !ip || !wp || !op ||
-			    json_parse_u32_array(cp, mlp_end, bank->prop_mlp.clip, ML_PROP_INPUTS) ||
-			    json_parse_u32_array(mp, mlp_end, bank->prop_mlp.mean, ML_PROP_INPUTS) ||
-			    json_parse_u32_array(sp, mlp_end, bank->prop_mlp.scale, ML_PROP_INPUTS) ||
-			    json_parse_s32_array(bp, mlp_end, bank->prop_mlp.bias, ML_PROP_HIDDEN) ||
-			    json_parse_s32_array(ip, mlp_end, bank->prop_mlp.intercept, ML_PROP_CLASSES) ||
-			    json_parse_s16_matrix(wp, mlp_end, &bank->prop_mlp.weight[0][0], ML_PROP_HIDDEN, ML_PROP_INPUTS, bank->prop_dt.reserved & ML_PROP_P2) ||
-			    json_parse_s16_matrix(op, mlp_end, &bank->prop_mlp.output[0][0], ML_PROP_CLASSES, ML_PROP_HIDDEN, 1))
-				return -1;
-		}
-		parsed_any = 1;
-#else
-		return -1;
-#endif
-	}
-	return parsed_any ? 0 : -1;
-}
-
-int import_ml_bank_file(const char *path, char *why, size_t n)
-{
-	if (!path || !*path) {
-		snprintf(why, n, "empty ML path");
-		return -1;
-	}
-	int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-	if (fd < 0) {
-		snprintf(why, n, "cannot open ML file: %s", strerror(errno));
-		return -1;
-	}
-	struct stat st;
-	if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 4 * 1024 * 1024) {
-		close(fd);
-		snprintf(why, n, "ML path must be a regular file (<= 4 MiB)");
-		return -1;
-	}
-	size_t fsize = (size_t)st.st_size;
-	char *buf = malloc(fsize + 1);
-	if (!buf) {
-		close(fd);
-		snprintf(why, n, "out of memory reading ML file");
-		return -1;
-	}
-	size_t off = 0;
-	while (off < fsize) {
-		ssize_t r = read(fd, buf + off, fsize - off);
-		if (r <= 0) {
-			if (r < 0 && errno == EINTR) continue;
-			break;
-		}
-		off += (size_t)r;
-	}
-	close(fd);
-	if (off != fsize) {
-		free(buf);
-		snprintf(why, n, "incomplete read of ML file");
-		return -1;
-	}
-	buf[fsize] = '\0';
-
-	struct lapis_ml_bank imported;
-	int parsed = -1;
-	const char *first_non_ws = json_skip_ws(buf);
-	if (*first_non_ws == '{') {
-		parsed = parse_ml_bank_json(buf, fsize, &imported);
-		if (parsed) {
-			free(buf);
-			snprintf(why, n, "invalid canonical ML JSON structure or profile mismatch");
-			return -1;
-		}
-	} else if (fsize == sizeof(struct lapis_ml_bank)) {
-		memcpy(&imported, buf, sizeof(imported));
-		parsed = 0;
-	} else if (fsize == sizeof(__u64) + sizeof(struct model_revision) + sizeof(__u32)) {
-		__u64 magic;
-		struct model_revision rec;
-		__u32 expected;
-		memcpy(&magic, buf, sizeof(magic));
-		memcpy(&rec, buf + sizeof(magic), sizeof(rec));
-		memcpy(&expected, buf + sizeof(magic) + sizeof(rec), sizeof(expected));
-		uLong crc = crc32(crc32(0L, Z_NULL, 0), (const Bytef *)&magic, sizeof(magic));
-		crc = crc32(crc, (const Bytef *)&rec, sizeof(rec));
-		if (magic == MODEL_RECORD_V2_MAGIC && rec.schema_hash == LAPIS_MODEL_RECORD_SCHEMA &&
-		    (__u32)crc == expected) {
-			imported = rec.ml;
-			parsed = 0;
-		}
-	} else if (fsize == sizeof(struct model_revision)) {
-		struct model_revision rec;
-		memcpy(&rec, buf, sizeof(rec));
-		if (rec.schema_hash == LAPIS_MODEL_RECORD_SCHEMA) {
-			imported = rec.ml;
-			parsed = 0;
-		}
-	}
-	free(buf);
-	if (parsed) {
-		snprintf(why, n, "unrecognized ML file format or incompatible model record schema");
-		return -1;
-	}
-#if LAPIS_ABI == 12
-	/* The scoped model is installed by the build with its artifact digest.
-	 * E13/proposal imports cannot replace or relabel it. */
-	imported.v3_shadow = lapis_default_ml.v3_shadow;
-#endif
-	if (cfg_check_ml_bank(&imported)) {
-		snprintf(why, n, "ML bank failed DAG or Q14 bounds validation");
-		return -1;
-	}
-	g_staged_ml = imported;
-	g_has_staged_ml = 1;
-	candidate_model_gen = 0;
-	return 0;
-}
-
-static int save_model_revision(__u64 gen, const struct lapis_ml_bank *ml)
-{
-	char path[PATH_MAX], tmp[PATH_MAX];
-	if (generation_file(path, sizeof(path), gen, "ml") || ensure_parent_dir(path, 0750)) return -1;
-	if (snprintf(tmp, sizeof(tmp), "%s.tmp.XXXXXX", path) >= (int)sizeof(tmp)) return -1;
-	int fd = mkstemp(tmp);
-	if (fd < 0) return -1;
-	FILE *f = fdopen(fd, "wb");
-	if (!f) { int saved = errno; close(fd); unlink(tmp); errno = saved; return -1; }
-	__u64 header[] = {MODEL_RECORD_V2_MAGIC, LAPIS_MODEL_RECORD_SCHEMA, gen};
-	__u32 crc;
-	int rc = (fwrite(header, sizeof(header), 1, f) != 1 ||
-	          fwrite(ml, sizeof(*ml), 1, f) != 1 || flushed_record_crc(f, &crc));
-	if (!rc) rc = fwrite(&crc, sizeof(crc), 1, f) != 1 || fflush(f) || ferror(f) || fsync(fd);
-	int saved = errno;
-	if (fclose(f) && !rc) { rc = -1; saved = errno; }
-	if (!rc && rename(tmp, path)) { rc = -1; saved = errno; }
-	if (rc) { unlink(tmp); errno = saved; return -1; }
-	return fsync_parent_dir(path);
-}
-
-static int load_model_revision(__u64 gen, struct lapis_ml_bank *ml)
-{
-	if (!gen && g_has_staged_ml) {
-		*ml = g_staged_ml;
-		return cfg_check_ml_bank(ml);
-	}
-	if (!gen || !config_path[0]) {
-		*ml = lapis_default_ml;
-		return cfg_check_ml_bank(ml);
-	}
-	char path[PATH_MAX];
-	if (generation_file(path, sizeof(path), gen, "ml")) return -1;
-	FILE *f = open_record(AT_FDCWD, path, NULL);
-	if (!f) return -1;
-	struct model_revision record;
-	__u64 first;
-	int rc = fread(&first, sizeof(first), 1, f) != 1;
-	if (!rc && first == MODEL_RECORD_V2_MAGIC) {
-		rc = fread(&record, sizeof(record), 1, f) != 1;
-		__u32 expected;
-		if (!rc) rc = fread(&expected, sizeof(expected), 1, f) != 1;
-		uLong crc = crc32(crc32(0L, Z_NULL, 0), (const Bytef *)&first, sizeof(first));
-		if (!rc) rc = (__u32)crc32(crc, (const Bytef *)&record, sizeof(record)) != expected;
-	} else if (!rc) {
-		record.schema_hash = first;
-		rc = fread(&record.gen_id, sizeof(record.gen_id), 1, f) != 1 ||
-		     fread(&record.ml, sizeof(record.ml), 1, f) != 1;
-	}
-	if (!rc) rc = fgetc(f) != EOF || ferror(f);
-	if (fclose(f)) rc = -1;
-	if (rc || record.schema_hash != LAPIS_MODEL_RECORD_SCHEMA || record.gen_id != gen ||
-	    cfg_check_ml_bank(&record.ml)) return -1;
-	*ml = record.ml;
-	return 0;
-}
-
-int check_model_revision(__u64 gen)
-{
-	struct lapis_ml_bank ml;
-	return load_model_revision(gen, &ml);
 }
 
 static int save_generation(const struct lapis_gen_bundle *bundle, const struct ctl_svc *services,
@@ -2047,8 +1461,7 @@ static int save_generation(const struct lapis_gen_bundle *bundle, const struct c
 {
 	if (!config_path[0]) return 0;
 	char path[PATH_MAX];
-	if (generation_file(path, sizeof(path), bundle->gen_id, "conf") ||
-	    save_model_revision(bundle->gen_id, &bundle->ml)) return -1;
+	if (generation_file(path, sizeof(path), bundle->gen_id, "conf")) return -1;
 	return save_config_to(path, desired_cfg, services, meta->rev, meta);
 }
 
@@ -2061,7 +1474,7 @@ static __u64 next_generation(__u64 base)
 	while (config_path[0] && gen && gen <= LAPIS_GEN_MAX) {
 		char path[PATH_MAX];
 		struct stat st;
-		if (generation_file(path, sizeof(path), gen, "ml")) return 0;
+		if (generation_file(path, sizeof(path), gen, "conf")) return 0;
 		if (lstat(path, &st)) {
 			if (errno != ENOENT) return 0;
 			break;
@@ -2072,8 +1485,9 @@ static __u64 next_generation(__u64 base)
 }
 
 static int prepare_bundle(struct lapis_gen_bundle *b, __u64 gen, const struct lapis_cfg *cfg,
-                          const struct ctl_svc *services, __u64 model_gen)
+                          const struct ctl_svc *services)
 {
+	memset(b, 0, sizeof(*b));
 	b->gen_id = gen;
 	b->schema_hash = LAPIS_SCHEMA_HASH;
 	b->cfg = *cfg;
@@ -2083,10 +1497,6 @@ static int prepare_bundle(struct lapis_gen_bundle *b, __u64 gen, const struct la
 	for (unsigned i = 0; i < LAPIS_CTL_MAX_SERVICES; i++)
 		if (services[i].used && cfg_add_service(&b->cfg, &services[i].key, services[i].ent.role))
 			return -1;
-	if (load_model_revision(model_gen, &b->ml)) return -1;
-#if LAPIS_ABI == 12
-	if (cfg_check_v3_deployment(&b->cfg, &b->ml)) return -1;
-#endif
 	return 0;
 }
 
@@ -2100,77 +1510,13 @@ int generation_status(struct lapis_tx_ctrl *tx)
 	return lapis_tx_read(tx_fd, tx);
 }
 
-struct retained_bundle {
-	struct retained_bundle *next;
-	int fd, blocks;
-};
-
-static struct retained_bundle *retained;
-
-void release_retained_bundles(int shutdown)
+/* Wait out any concurrent XDP reader that may still hold an excluded slot index
+ * before overwriting that slot in flat 2-slot cfg_bundles / per-slot arrays. */
+static int sync_excluded_slot(int attached)
 {
-	if (!retained) return;
-	if (!shutdown && g_xdp_attached) {
-		struct tstate state;
-		struct lapis_tx_ctrl tx;
-		__u32 zero = 0;
-		if (generation_status(&tx) || bpf_map_lookup_elem(ts_fd, &zero, &state)) return;
-		__u64 active = tx.state == TX_EXPIRED ? tx.fallback_gen_id : tx.active_gen_id;
-		if (state.last_rebal_gen_id != active) return;
-	}
-	while (retained) {
-		struct retained_bundle *entry = retained;
-		retained = entry->next;
-		if (entry->fd >= 0) close(entry->fd);
-		if (entry->blocks >= 0) close(entry->blocks);
-		free(entry);
-	}
-}
-
-static int collect_retired_slot(int outer, int block_outer, __u32 slot, int attached,
-                                struct retained_bundle **result)
-{
-	int fd = lapis_slot_open(outer, slot);
-	if (fd < 0 && fd != -ENOENT && errno != ENOENT) return -1;
-	int blocks = lapis_slot_open(block_outer, slot);
-	if (blocks < 0 && blocks != -ENOENT && errno != ENOENT) {
-		if (fd >= 0) close(fd);
+	if (attached && syscall(SYS_membarrier, MEMBARRIER_CMD_GLOBAL, 0, 0))
 		return -1;
-	}
-	if (fd < 0 && blocks < 0) return 0;
-	/* The route already excludes this slot. Wait out readers that may still
-	 * have its old bank indices before reseeding the slot's shared arrays. */
-	if (attached && syscall(SYS_membarrier, MEMBARRIER_CMD_GLOBAL, 0, 0)) {
-		int error = errno;
-		if (fd >= 0) close(fd);
-		if (blocks >= 0) close(blocks);
-		errno = error;
-		return -1;
-	}
-	struct retained_bundle *entry = malloc(sizeof(*entry));
-	if (!entry) {
-		if (fd >= 0) close(fd);
-		if (blocks >= 0) close(blocks);
-		return -1;
-	}
-	*entry = (struct retained_bundle){.fd = fd, .blocks = blocks};
-	*result = entry;
 	return 0;
-}
-
-static void keep_retired_slot(struct retained_bundle *entry)
-{
-	if (!entry) return;
-	entry->next = retained;
-	retained = entry;
-}
-
-static int retain_slot(__u32 slot)
-{
-	struct retained_bundle *entry = NULL;
-	int rc = collect_retired_slot(bundle_fd, policy_maps.blocks, slot, g_xdp_attached, &entry);
-	keep_retired_slot(entry);
-	return rc;
 }
 
 static struct rev_meta running_meta(void)
@@ -2182,31 +1528,31 @@ static struct rev_meta running_meta(void)
 }
 
 static int stage_generation_policy(const struct lapis_cfg *cfg, const struct ctl_svc *services,
-                                   struct rev_meta *meta, __u64 model_gen,
-                                   struct lapis_admin_tx *req, int passive)
+                                   struct rev_meta *meta, struct lapis_admin_tx *req, int passive)
 {
 	struct lapis_tx_ctrl tx;
 	if (generation_status(&tx)) return -1;
 	if (tx.state == TX_PENDING) return -EBUSY;
-	clean_generation_records(&tx, model_gen);
+	clean_generation_records(&tx);
 	__u32 slot = lapis_staging_slot(&tx);
 	if (slot >= LAPIS_BUNDLE_SLOTS) return -EPROTO;
 	__u64 gen = next_generation(tx.active_gen_id);
 	if (!gen) return -EOVERFLOW;
 	struct lapis_gen_bundle b;
 	meta->bundle_gen = gen;
-	if (prepare_bundle(&b, gen, cfg, services, model_gen)) return -1;
+	if (prepare_bundle(&b, gen, cfg, services)) return -1;
 	if (passive) b.cfg.flags = (b.cfg.flags & ~F_ENFORCE) | F_PASSIVE;
 	if (save_generation(&b, services, meta, cfg) ||
-	    retain_slot(slot) || lapis_stage_generation(bundle_fd, &policy_maps, lapis_active_slot(&tx), slot, &b)) return -1;
+	    sync_excluded_slot(g_xdp_attached) ||
+	    lapis_stage_generation(bundle_fd, &policy_maps, lapis_active_slot(&tx), slot, &b)) return -1;
 	*req = (struct lapis_admin_tx){.tx_id = gen, .gen_id = gen, .slot = slot};
 	return 0;
 }
 
 int stage_generation(const struct lapis_cfg *cfg, const struct ctl_svc *services,
-                     struct rev_meta *meta, __u64 model_gen, struct lapis_admin_tx *req)
+                     struct rev_meta *meta, struct lapis_admin_tx *req)
 {
-	return stage_generation_policy(cfg, services, meta, model_gen, req, 0);
+	return stage_generation_policy(cfg, services, meta, req, 0);
 }
 
 /* The main loop owns this payload until pthread_create and regains it after
@@ -2220,12 +1566,9 @@ static struct {
 	struct rev_meta meta, old_meta;
 	struct lapis_tx_ctrl tx;
 	struct lapis_gen_bundle bundle;
-	__u64 model_gen;
-	int has_staged_ml;
-	struct lapis_ml_bank staged_ml;
 	struct lapis_policy_maps maps;
-	struct retained_bundle *retired;
 	int outer, control, attached, stage_error;
+	enum trial_history history;
 	__u32 slot;
 } commit_writer;
 
@@ -2245,8 +1588,7 @@ static int stage_commit_slot(void)
 		return ESTALE;
 	__u32 slot = lapis_staging_slot(&tx);
 	if (slot >= LAPIS_BUNDLE_SLOTS) return EPROTO;
-	if (collect_retired_slot(commit_writer.outer, commit_writer.maps.blocks, slot,
-	                         commit_writer.attached, &commit_writer.retired))
+	if (sync_excluded_slot(commit_writer.attached))
 		return errno ? errno : EIO;
 	int rc = lapis_stage_generation(commit_writer.outer, &commit_writer.maps, lapis_active_slot(&tx),
 	                                slot, &commit_writer.bundle);
@@ -2263,38 +1605,16 @@ static void *write_commit_journal(void *unused)
 	int rc = 0;
 	if (config_path[0]) {
 		/* Pruning is best effort, as on the synchronous startup path. */
-		(void)prune_generation_records(&commit_writer.tx, commit_writer.model_gen,
-		                               commit_writer.old_meta.bundle_gen, commit_writer.model_gen);
-		if (!history_has_snapshot(commit_writer.old_meta.rev))
+		(void)prune_generation_records(&commit_writer.tx, commit_writer.old_meta.bundle_gen);
+		if (commit_writer.history != HISTORY_SKIP && !history_has_snapshot(commit_writer.old_meta.rev))
 			rc = save_history_snapshot_protected(&commit_writer.old_cfg, commit_writer.old_services,
 			        commit_writer.old_meta.rev, &commit_writer.old_meta, commit_writer.old_meta.rev);
 	}
 	__u64 gen = rc ? 0 : next_generation(commit_writer.tx.active_gen_id);
 	if (!rc && !gen) { errno = EOVERFLOW; rc = -1; }
 	commit_writer.meta.bundle_gen = gen;
-	if (!rc) {
-		if (!commit_writer.model_gen && commit_writer.has_staged_ml) {
-			commit_writer.bundle.gen_id = gen;
-			commit_writer.bundle.schema_hash = LAPIS_SCHEMA_HASH;
-			commit_writer.bundle.cfg = commit_writer.cfg;
-			cfg_prepare_slices(&commit_writer.bundle.cfg);
-			commit_writer.bundle.cfg.service_count = 0;
-			memset(commit_writer.bundle.cfg.services, 0, sizeof(commit_writer.bundle.cfg.services));
-			for (unsigned i = 0; i < LAPIS_CTL_MAX_SERVICES; i++)
-				if (commit_writer.services[i].used &&
-				    cfg_add_service(&commit_writer.bundle.cfg, &commit_writer.services[i].key,
-				                    commit_writer.services[i].ent.role))
-					rc = -1;
-			commit_writer.bundle.ml = commit_writer.staged_ml;
-			if (!rc) rc = cfg_check_ml_bank(&commit_writer.bundle.ml);
-#if LAPIS_ABI == 12
-			if (!rc) rc = cfg_check_v3_deployment(&commit_writer.bundle.cfg, &commit_writer.bundle.ml);
-#endif
-		} else {
-			rc = prepare_bundle(&commit_writer.bundle, gen, &commit_writer.cfg,
-			                    commit_writer.services, commit_writer.model_gen);
-		}
-	}
+	if (!rc)
+		rc = prepare_bundle(&commit_writer.bundle, gen, &commit_writer.cfg, commit_writer.services);
 	if (!rc) rc = save_generation(&commit_writer.bundle, commit_writer.services,
 	                              &commit_writer.meta, &commit_writer.cfg);
 	int error = rc ? (errno ? errno : EIO) : 0;
@@ -2305,26 +1625,25 @@ static void *write_commit_journal(void *unused)
 	return NULL;
 }
 
-int begin_commit_generation(const struct rev_meta *meta)
+int begin_commit_generation(const struct lapis_cfg *cfg, const struct rev_meta *meta,
+                            enum trial_history history)
 {
 	if (commit_writer.active) { errno = EBUSY; return -1; }
 	if (generation_status(&commit_writer.tx) || commit_writer.tx.state == TX_PENDING) {
 		errno = EBUSY; return -1;
 	}
-	commit_writer.cfg = *candidate_cfg;
+	commit_writer.cfg = *cfg;
 	commit_writer.old_cfg = *running_cfg;
 	memcpy(commit_writer.services, candidate_services, sizeof(candidate_services));
 	memcpy(commit_writer.old_services, running_services, sizeof(running_services));
 	commit_writer.meta = *meta;
 	commit_writer.old_meta = running_meta();
-	commit_writer.model_gen = candidate_model_gen;
-	commit_writer.has_staged_ml = g_has_staged_ml;
+	commit_writer.history = history;
 	commit_writer.maps = policy_maps;
 	commit_writer.outer = bundle_fd;
 	commit_writer.control = tx_fd;
 	commit_writer.attached = g_xdp_attached;
 	commit_writer.stage_error = 0;
-	if (g_has_staged_ml) commit_writer.staged_ml = g_staged_ml;
 	atomic_store(&commit_writer.done, 0);
 	atomic_store(&commit_writer.error, 0);
 	int rc = pthread_create(&commit_writer.thread, NULL, write_commit_journal, NULL);
@@ -2341,8 +1660,6 @@ int poll_commit_generation(void)
 	if (rc == EBUSY) return 1;
 	if (rc) { errno = rc; return -1; }
 	commit_writer.active = 0;
-	keep_retired_slot(commit_writer.retired);
-	commit_writer.retired = NULL;
 	if (atomic_load(&commit_writer.error)) { errno = atomic_load(&commit_writer.error); return -1; }
 	return 0;
 }
@@ -2371,8 +1688,6 @@ int stop_commit_writer(unsigned timeout_ms)
 		int rc = pthread_tryjoin_np(commit_writer.thread, NULL);
 		if (!rc) {
 			commit_writer.active = 0;
-			keep_retired_slot(commit_writer.retired);
-			commit_writer.retired = NULL;
 			return 0;
 		}
 		if (rc != EBUSY) { errno = rc; return -1; }
@@ -2408,7 +1723,7 @@ static struct {
 	struct rev_meta meta;
 	__u64 started_ns;
 	__u64 retry_after_ns;
-	int snapshot;
+	enum trial_history history;
 } confirmation_writer;
 
 static void *write_confirmation(void *unused)
@@ -2419,7 +1734,8 @@ static void *write_confirmation(void *unused)
 	if (config_path[0]) {
 		rc = save_config_to(config_path, &confirmation_writer.cfg, confirmation_writer.services,
 		                    confirmation_writer.meta.rev, &confirmation_writer.meta);
-		if (!rc && (confirmation_writer.snapshot || !history_has_snapshot(confirmation_writer.meta.rev)))
+		if (!rc && (confirmation_writer.history == HISTORY_SAVE ||
+		    (confirmation_writer.history == HISTORY_ENSURE && !history_has_snapshot(confirmation_writer.meta.rev))))
 			rc = save_history_snapshot_protected(&confirmation_writer.cfg, confirmation_writer.services,
 			                                      confirmation_writer.meta.rev, &confirmation_writer.meta,
 			                                      confirmation_writer.meta.rev);
@@ -2465,10 +1781,11 @@ static int finish_confirmation_writer(void)
 	return 0;
 }
 
-int persist_confirmed_generation(int snapshot)
+int persist_confirmed_generation(enum trial_history history)
 {
 	if (!confirmation_writer.enabled) {
-		if (!snapshot && config_path[0]) snapshot = !history_has_snapshot(revision);
+		int snapshot = history == HISTORY_SAVE ||
+		               (history == HISTORY_ENSURE && config_path[0] && !history_has_snapshot(revision));
 		return persist_generation(snapshot);
 	}
 	if (confirmation_writer.active) {
@@ -2494,7 +1811,7 @@ int persist_confirmed_generation(int snapshot)
 	confirmation_writer.cfg = *running_cfg;
 	memcpy(confirmation_writer.services, running_services, sizeof(running_services));
 	confirmation_writer.meta = running_meta();
-	confirmation_writer.snapshot = snapshot;
+	confirmation_writer.history = history;
 	confirmation_writer.started_ns = mono_ns();
 	atomic_store(&confirmation_writer.done, 0);
 	atomic_store(&confirmation_writer.error, 0);
@@ -2541,19 +1858,19 @@ int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 	if (generation_status(&tx)) return -1;
 	struct lapis_gen_bundle b;
 	if (!tx.state) {
-		clean_generation_records(&tx, bundle_gen);
+		clean_generation_records(&tx);
 		__u64 gen = next_generation(bundle_gen);
-		if (!gen || prepare_bundle(&b, gen, cfg, services, bundle_gen)) return -1;
+		if (!gen || prepare_bundle(&b, gen, cfg, services)) return -1;
 		struct rev_meta meta = running_meta();
 		meta.bundle_gen = gen;
 		if (save_generation(&b, services, &meta, cfg) || lapis_bundle_bootstrap(bundle_fd, tx_fd, &policy_maps, &b)) return -1;
 		struct lapis_abi_meta abi = {
 			.abi_version = LAPIS_ABI, .schema_hash = LAPIS_SCHEMA_HASH,
-			.map_flags_mask = LAPIS_INNER_FLAGS, .active_gen_id = gen,
+			.map_flags_mask = 0, .active_gen_id = gen,
 		};
 		if (getrandom(abi.instance_uuid, sizeof(abi.instance_uuid), 0) != sizeof(abi.instance_uuid) ||
 		    bpf_map_update_elem(meta_fd, &(__u32){0}, &abi, BPF_ANY)) return -1;
-		bundle_gen = candidate_model_gen = gen;
+		bundle_gen = gen;
 		return 0;
 	}
 	if (tx.state == TX_PENDING) {
@@ -2565,20 +1882,8 @@ int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 	if (tx.state != TX_CONFIRMED && tx.state != TX_EXPIRED) return -1;
 	__u32 slot = lapis_active_slot(&tx);
 	__u64 gen = tx.state == TX_EXPIRED ? tx.fallback_gen_id : tx.active_gen_id;
-	if (lapis_bundle_read(bundle_fd, slot, &b) || b.gen_id != gen || cfg_check_ml_bank(&b.ml)
-#if LAPIS_ABI == 12
-	    || cfg_check_v3_deployment(&b.cfg, &b.ml)
-#endif
-	)
+	if (lapis_bundle_read(bundle_fd, slot, &b) || b.gen_id != gen)
 		return -1;
-	int blocks = lapis_slot_open(policy_maps.blocks, slot);
-	if (blocks < 0) return -1;
-	close(blocks);
-#if LAPIS_COMPAT_PROOF_MAP
-	int proof = lapis_slot_open(policy_maps.proof, slot);
-	if (proof < 0) return -1;
-	close(proof);
-#endif
 	__u32 desired_mode = cfg->flags & F_ENFORCE;
 	*cfg = b.cfg;
 	if (cfg->service_count > LAPIS_MAX_SERVICES) return -1;
@@ -2594,7 +1899,7 @@ int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 		int present = 0;
 		if (generation_file(path, sizeof(path), gen, "conf") ||
 		    load_config_file(path, &disk, services, &rev, &meta, &present) ||
-		    !present || meta.bundle_gen != gen || check_model_revision(gen)) return -1;
+		    !present || meta.bundle_gen != gen) return -1;
 		desired_mode = disk.flags & F_ENFORCE;
 		revision = candidate_base_rev = rev;
 		running_parent_rev = meta.parent_rev;
@@ -2607,10 +1912,10 @@ int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 		__u64 encoded = cfg->services[i].key;
 		struct svc_key key = {.ip = encoded >> 24, .port = encoded, .proto = encoded >> 16};
 		__u32 role = cfg->services[i].role;
-		if (!role || role > (SVC_SERVER | SVC_CLIENT) || set_service(services, &key, role))
+		if (!role || (role & ~(SVC_SERVER | SVC_CLIENT | SVC_ONE_WAY)) || set_service(services, &key, role))
 			return -1;
 	}
-	bundle_gen = candidate_model_gen = gen;
+	bundle_gen = gen;
 	__u32 zero = 0;
 	struct lapis_abi_meta abi;
 	if (bpf_map_lookup_elem(meta_fd, &zero, &abi)) return -1;
@@ -2621,7 +1926,7 @@ int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 	} else if (abi.active_gen_id != gen && persist_generation(0)) {
 		return -1;
 	}
-	clean_generation_records(&tx, gen);
+	clean_generation_records(&tx);
 	return 0;
 }
 
@@ -2636,7 +1941,7 @@ int commit_startup_override(const struct lapis_cfg *cfg)
 	compute_next_tree_id(entries, count, running_tree_id, revision, meta.tree_id, sizeof(meta.tree_id));
 	snprintf(meta.label, sizeof(meta.label), "Startup override");
 	struct lapis_admin_tx req;
-	if (stage_generation(cfg, running_services, &meta, bundle_gen, &req)) return -1;
+	if (stage_generation(cfg, running_services, &meta, &req)) return -1;
 	req.deadline_boot_ns = boot_ns() + 30 * L_NS;
 	int rc = generation_command(ADMIN_ARM_TX, &req);
 	if (!rc) rc = generation_command(ADMIN_CONFIRM_TX, &req);
@@ -2644,7 +1949,7 @@ int commit_startup_override(const struct lapis_cfg *cfg)
 	*running_cfg = *cfg;
 	revision = candidate_base_rev = meta.rev;
 	running_parent_rev = meta.parent_rev;
-	bundle_gen = candidate_model_gen = req.gen_id;
+	bundle_gen = req.gen_id;
 	snprintf(running_tree_id, sizeof(running_tree_id), "%s", meta.tree_id);
 	snprintf(running_label, sizeof(running_label), "%s", meta.label);
 	return persist_generation(1);
@@ -2663,7 +1968,7 @@ int arm_attachment(const struct lapis_cfg *cfg, struct lapis_admin_tx *req)
 	struct rev_meta meta = running_meta();
 	if (!(selected.cfg.flags & F_PASSIVE)) {
 		struct lapis_admin_tx passive;
-		if (stage_generation_policy(running_cfg, running_services, &meta, bundle_gen, &passive, 1)) return -1;
+		if (stage_generation_policy(running_cfg, running_services, &meta, &passive, 1)) return -1;
 		passive.deadline_boot_ns = boot_ns() + 30 * L_NS;
 		int rc = generation_command(ADMIN_ARM_TX, &passive);
 		if (!rc) rc = confirm_attachment(&passive);
@@ -2672,7 +1977,7 @@ int arm_attachment(const struct lapis_cfg *cfg, struct lapis_admin_tx *req)
 			return rc;
 		}
 	}
-	if (stage_generation(cfg, running_services, &meta, bundle_gen, req)) return -1;
+	if (stage_generation(cfg, running_services, &meta, req)) return -1;
 	req->first_attach = 1;
 	req->deadline_boot_ns = boot_ns() + 30 * L_NS;
 	return generation_command(ADMIN_ARM_TX, req);
@@ -2683,7 +1988,6 @@ int confirm_attachment(const struct lapis_admin_tx *req)
 	if (!req->tx_id) return 0;
 	int rc = generation_command(ADMIN_CONFIRM_TX, req);
 	if (rc) return rc;
-	if (candidate_model_gen == bundle_gen) candidate_model_gen = req->gen_id;
 	bundle_gen = req->gen_id;
 	return 0;
 }
@@ -2706,7 +2010,7 @@ int activate_recovered_bundle(unsigned ifindex, unsigned inside)
 	active.inside_if = inside;
 	struct rev_meta meta = running_meta();
 	struct lapis_admin_tx req;
-	if (stage_generation(&active, running_services, &meta, bundle_gen, &req))
+	if (stage_generation(&active, running_services, &meta, &req))
 		return -EINVAL;
 	req.deadline_boot_ns = boot_ns() + 30 * L_NS;
 	rc = generation_command(ADMIN_ARM_TX, &req);

@@ -1,3 +1,6 @@
+/* LAPIS v5 (ABI 15) 2-slot flat bundle selection & atomic transaction control.
+ * Flat cfg_bundles[2] + flat blocked LRU eliminate ARRAY_OF_MAPS blocked copy races (W4-04).
+ */
 #ifndef LAPIS_BPF_BUNDLE_H
 #define LAPIS_BPF_BUNDLE_H
 #include <linux/errno.h>
@@ -5,10 +8,8 @@
 
 static __always_inline const struct lapis_gen_bundle *bundle_lookup(__u32 slot)
 {
-	__u32 zero = 0;
 	if (slot >= LAPIS_BUNDLE_SLOTS) return 0;
-	void *inner = bpf_map_lookup_elem(&bundle_outer, &slot);
-	return inner ? bpf_map_lookup_elem(inner, &zero) : 0;
+	return bpf_map_lookup_elem(&cfg_bundles, &slot);
 }
 
 static __always_inline void tx_publish(struct lapis_tx_ctrl *tx)
@@ -44,8 +45,6 @@ static __always_inline const struct lapis_gen_bundle *bundle_select(__u64 now, s
 	__u64 route = L_READ_ONCE(tx->route);
 	__u64 fallback = 0;
 	__u32 state = 0;
-	/* The state/slot/generation are one load. Recheck when reading an
-	 * accompanying deadline or rejected generation from the same snapshot. */
 #pragma clang loop unroll(disable)
 	for (__u32 retry = 0; retry < 3; retry++) {
 		state = (route >> 2) & 3;
@@ -95,11 +94,7 @@ static __always_inline int admin_tx(__u32 cmd, const struct lapis_admin_tx *req,
 	__u64 passive_gen = 0;
 	if (cmd == ADMIN_ARM_TX) {
 		const struct lapis_gen_bundle *b = bundle_lookup(req->slot);
-		__u32 slot = req->slot;
-		if (!b || !bpf_map_lookup_elem(&blocked, &slot) ||
-#if LAPIS_COMPAT_PROOF_MAP
-		    !bpf_map_lookup_elem(&proof_bud, &slot) ||
-#endif
+		if (!b || req->slot >= LAPIS_BUNDLE_SLOTS ||
 		    !req->tx_id || !req->gen_id || req->gen_id > LAPIS_GEN_MAX ||
 		    b->gen_id != req->gen_id || b->schema_hash != LAPIS_SCHEMA_HASH ||
 		    b->cfg.abi != LAPIS_ABI || req->first_attach > 1 ||
@@ -120,8 +115,9 @@ static __always_inline int admin_tx(__u32 cmd, const struct lapis_admin_tx *req,
 		tx_publish(tx);
 	}
 	if (cmd == ADMIN_ARM_TX) {
+		__u32 live_slot = tx->state == TX_EXPIRED ? tx->fallback_slot : tx->cur_slot;
 		if (tx->state == TX_PENDING) error = -EBUSY;
-		else if (!tx->state || req->slot == tx->cur_slot || req->slot == tx->fallback_slot ||
+		else if (!tx->state || req->slot >= LAPIS_BUNDLE_SLOTS || req->slot == live_slot ||
 		         req->tx_id <= tx->tx_id || req->gen_id <= tx->active_gen_id)
 			error = -EINVAL;
 		else if (req->first_attach && (tx->fallback_slot != passive_slot ||

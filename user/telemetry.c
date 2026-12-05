@@ -10,7 +10,7 @@
 #include "telemetry.h"
 #include "async_log.h"
 
-static const char *EVNAME[] = { "", "window", "mode", "block", "summary", "a" };
+static const char *EVNAME[] = { "", "window", "mode", "block", "summary", "v5_src" };
 
 enum { LOG_EVENT, LOG_AUDIT, LOG_COUNT };
 #define LOG_ARCHIVES LAPIS_LOG_ARCHIVES
@@ -107,258 +107,15 @@ static struct {
 	int verdict_failed;
 } telemetry_state;
 
-#define SCALER_FLOOR_MIN_ABS 50U
-#define SCALER_CEIL_MAX_ABS  500000U
-
-static struct {
-	__u64 ewma_ver_pps[C_N];
-	__u64 ewma_pass_ver_pps[C_N];
-	__u64 ewma_off_pps[C_N];
-	__u32 rec_floor_pps[C_N];
-	__u32 rec_l3_rate[C_N];
-	__u32 rec_l4_rate[C_N];
-	__u64 clean_windows[C_N];
-	__u64 total_windows;
-	__u64 frozen_windows;
-	__u64 last_epoch;
-	__u64 last_sk_established;
-	__u32 last_event_drops;
-	__u32 tainted_epoch;
-	int has_tainted_epoch;
-	unsigned class_freeze_mask;
-	int frozen;
-	char frozen_reason[32];
-} shadow_scaler;
-
-void reset_shadow_scaler(void)
-{
-	memset(&shadow_scaler, 0, sizeof(shadow_scaler));
-	snprintf(shadow_scaler.frozen_reason, sizeof(shadow_scaler.frozen_reason), "none");
-}
-
 void reset_telemetry_health(void)
 {
 	memset(&telemetry_state, 0, sizeof(telemetry_state));
-	reset_shadow_scaler();
 	last_window_at = 0;
 	__u32 zero = 0;
 	struct tstate ts;
 	/* Pinned counters include event losses from earlier attachments. */
-	if (ts_fd >= 0 && !bpf_map_lookup_elem(ts_fd, &zero, &ts)) {
+	if (ts_fd >= 0 && !bpf_map_lookup_elem(ts_fd, &zero, &ts))
 		telemetry_state.event_drops = ts.ev_drops;
-		shadow_scaler.last_event_drops = ts.ev_drops;
-	}
-}
-
-static void refresh_scaler_sk_established(void)
-{
-	if (sk_established_fd < 0 || g_ncpu <= 0) return;
-	__u32 zero = 0;
-	__u64 counts[LAPIS_MAXCPU] = {0};
-	if (bpf_map_lookup_elem(sk_established_fd, &zero, counts)) return;
-	__u64 total = 0;
-	for (int cpu = 0; cpu < g_ncpu && cpu < LAPIS_MAXCPU; cpu++)
-		total += counts[cpu];
-	shadow_scaler.last_sk_established = total;
-}
-
-/* Shadow-first adaptive scaler & local calibrator (ARSITEKTUR-DUAL-MODE-DAN-ADAPTIVE-ML.md §4.2):
- * Computes recommended floor_pps, l3_rate, and l4_rate from pre-policy off_ver (to prevent
- * post-policy downward spiral) while freezing updates without downward decay whenever
- * attack/suspect mode is active, event_drops > 0, overload sampling is active, or egress
- * observation quality degrades (pass_ver < 90% of off_ver). Never mutates active LAPIS-R. */
-void shadow_scaler_observe(const struct lapis_event *e)
-{
-	if (!e || e->type != EV_WINDOW || e->cls >= C_N) return;
-	if (!shadow_scaler.frozen_reason[0])
-		snprintf(shadow_scaler.frozen_reason, sizeof(shadow_scaler.frozen_reason), "none");
-	shadow_scaler.total_windows++;
-	shadow_scaler.last_epoch = e->epoch;
-	refresh_scaler_sk_established();
-
-	const char *freeze = NULL;
-	unsigned cls_bit = 1U << e->cls;
-	int class_taint = 0;
-	if (!e->valid || e->sketch_history_invalid) {
-		freeze = "invalid_window";
-	} else if (e->aux0 != shadow_scaler.last_event_drops) {
-		shadow_scaler.last_event_drops = e->aux0;
-		freeze = "event_drops";
-	} else if (e->sampled_cpus > 0 || e->sketch_factor > 1 || e->sketch_history_sampled) {
-		freeze = "overload_sampling";
-	} else if (e->mode != M_NORMAL || e->prev_mode != M_NORMAL) {
-		freeze = "attack_mode";
-		class_taint = 1;
-	} else if (e->off_ver > 0 && e->pass_ver * 100ULL < e->off_ver * 90ULL) {
-		freeze = "egress_degraded";
-		class_taint = 1;
-	}
-
-	if (freeze) {
-		if (class_taint) shadow_scaler.class_freeze_mask |= cls_bit;
-		shadow_scaler.tainted_epoch = e->epoch;
-		shadow_scaler.has_tainted_epoch = 1;
-		shadow_scaler.frozen = 1;
-		shadow_scaler.frozen_windows++;
-		snprintf(shadow_scaler.frozen_reason, sizeof(shadow_scaler.frozen_reason), "%s", freeze);
-		return;
-	}
-
-	shadow_scaler.class_freeze_mask &= ~cls_bit;
-	if (shadow_scaler.class_freeze_mask ||
-	    (shadow_scaler.has_tainted_epoch && e->epoch == shadow_scaler.tainted_epoch)) {
-		shadow_scaler.frozen = 1;
-		shadow_scaler.frozen_windows++;
-		return;
-	}
-
-	shadow_scaler.frozen = 0;
-	snprintf(shadow_scaler.frozen_reason, sizeof(shadow_scaler.frozen_reason), "none");
-
-	unsigned k = e->cls;
-	__u64 win_ms = running_cfg && running_cfg->window_ns >= 100000000ULL ?
-	               running_cfg->window_ns / 1000000ULL : 1000ULL;
-	if (e->end_ns > e->start_ns && (e->end_ns - e->start_ns) >= 100000000ULL)
-		win_ms = (e->end_ns - e->start_ns) / 1000000ULL;
-
-	__u64 ver_pps = (e->off_ver * 1000ULL) / win_ms;
-	__u64 pass_ver_pps = (e->pass_ver * 1000ULL) / win_ms;
-	__u64 off_pps = (e->off_pkts * 1000ULL) / win_ms;
-
-	if (shadow_scaler.clean_windows[k] == 0) {
-		shadow_scaler.ewma_ver_pps[k] = ver_pps;
-		shadow_scaler.ewma_pass_ver_pps[k] = pass_ver_pps;
-		shadow_scaler.ewma_off_pps[k] = off_pps;
-	} else {
-		shadow_scaler.ewma_ver_pps[k] = (shadow_scaler.ewma_ver_pps[k] * 7ULL + ver_pps) / 8ULL;
-		shadow_scaler.ewma_pass_ver_pps[k] = (shadow_scaler.ewma_pass_ver_pps[k] * 7ULL + pass_ver_pps) / 8ULL;
-		shadow_scaler.ewma_off_pps[k] = (shadow_scaler.ewma_off_pps[k] * 7ULL + off_pps) / 8ULL;
-	}
-	shadow_scaler.clean_windows[k]++;
-
-	/* Strictly derive floor recommendations from verified offered traffic (shadow_profile.py). */
-	__u64 base_pps = shadow_scaler.ewma_ver_pps[k];
-
-	__u64 rec_floor = base_pps * 2ULL;
-	if (rec_floor < SCALER_FLOOR_MIN_ABS) rec_floor = SCALER_FLOOR_MIN_ABS;
-	if (rec_floor > SCALER_CEIL_MAX_ABS) rec_floor = SCALER_CEIL_MAX_ABS;
-	shadow_scaler.rec_floor_pps[k] = (__u32)rec_floor;
-
-	__u64 rec_l3 = rec_floor;
-	if (rec_l3 < SCALER_FLOOR_MIN_ABS) rec_l3 = SCALER_FLOOR_MIN_ABS;
-	if (rec_l3 > SCALER_CEIL_MAX_ABS) rec_l3 = SCALER_CEIL_MAX_ABS;
-	shadow_scaler.rec_l3_rate[k] = (__u32)rec_l3;
-
-	__u64 min_l4 = running_cfg ? (__u64)running_cfg->reserve_rate[k] * 2ULL : 1000ULL;
-	__u64 rec_l4 = rec_l3 * 4ULL;
-	if (rec_l4 < min_l4) rec_l4 = min_l4;
-	if (rec_l4 < SCALER_FLOOR_MIN_ABS * 4ULL) rec_l4 = SCALER_FLOOR_MIN_ABS * 4ULL;
-	if (rec_l4 > SCALER_CEIL_MAX_ABS * 4ULL) rec_l4 = SCALER_CEIL_MAX_ABS * 4ULL;
-	shadow_scaler.rec_l4_rate[k] = (__u32)rec_l4;
-}
-
-void format_shadow_scaler(char *out, size_t size, int as_json)
-{
-	if (!out || !size) return;
-	if (!shadow_scaler.frozen_reason[0])
-		snprintf(shadow_scaler.frozen_reason, sizeof(shadow_scaler.frozen_reason), "none");
-	refresh_scaler_sk_established();
-	size_t used = 0;
-	int truncated = 0;
-	out[0] = '\0';
-	if (as_json) {
-		(void)lapis_appendf(out, size, &used, &truncated,
-		                    "OK {\"mode\":\"shadow\",\"frozen\":%s,\"frozen_reason\":\"%s\","
-		                    "\"total_windows\":%llu,\"frozen_windows\":%llu,\"sk_established\":%llu,\"classes\":[",
-		                    shadow_scaler.frozen ? "true" : "false",
-		                    shadow_scaler.frozen_reason,
-		                    (unsigned long long)shadow_scaler.total_windows,
-		                    (unsigned long long)shadow_scaler.frozen_windows,
-		                    (unsigned long long)shadow_scaler.last_sk_established);
-		for (int k = 0; k < C_N && !truncated; k++) {
-			__u32 run_floor = running_cfg ? running_cfg->floor_pps[k] : 0;
-			__u32 run_l3 = running_cfg ? running_cfg->l3_rate[k] : 0;
-			__u32 run_l4 = running_cfg ? running_cfg->l4_rate[k] : 0;
-			(void)lapis_appendf(out, size, &used, &truncated,
-			                    "%s{\"class\":\"%s\",\"clean_windows\":%llu,\"ewma_ver_pps\":%llu,"
-			                    "\"ewma_pass_ver_pps\":%llu,\"ewma_off_pps\":%llu,"
-			                    "\"running_floor_pps\":%u,\"rec_floor_pps\":%u,"
-			                    "\"running_l3_rate\":%u,\"rec_l3_rate\":%u,"
-			                    "\"running_l4_rate\":%u,\"rec_l4_rate\":%u}",
-			                    k ? "," : "", CLSNAME[k],
-			                    (unsigned long long)shadow_scaler.clean_windows[k],
-			                    (unsigned long long)shadow_scaler.ewma_ver_pps[k],
-			                    (unsigned long long)shadow_scaler.ewma_pass_ver_pps[k],
-			                    (unsigned long long)shadow_scaler.ewma_off_pps[k],
-			                    run_floor, shadow_scaler.rec_floor_pps[k],
-			                    run_l3, shadow_scaler.rec_l3_rate[k],
-			                    run_l4, shadow_scaler.rec_l4_rate[k]);
-		}
-		(void)lapis_appendf(out, size, &used, &truncated, "]}\n");
-		return;
-	}
-	(void)lapis_appendf(out, size, &used, &truncated,
-	                    "OK mode=shadow frozen=%d frozen_reason=%s total_windows=%llu frozen_windows=%llu sk_established=%llu\n",
-	                    shadow_scaler.frozen, shadow_scaler.frozen_reason,
-	                    (unsigned long long)shadow_scaler.total_windows,
-	                    (unsigned long long)shadow_scaler.frozen_windows,
-	                    (unsigned long long)shadow_scaler.last_sk_established);
-	for (int k = 0; k < C_N && !truncated; k++) {
-		__u32 run_floor = running_cfg ? running_cfg->floor_pps[k] : 0;
-		__u32 run_l3 = running_cfg ? running_cfg->l3_rate[k] : 0;
-		__u32 run_l4 = running_cfg ? running_cfg->l4_rate[k] : 0;
-		(void)lapis_appendf(out, size, &used, &truncated,
-		                    "class=%s clean_windows=%llu ewma_ver_pps=%llu ewma_pass_ver_pps=%llu ewma_off_pps=%llu "
-		                    "running_floor=%u rec_floor=%u running_l3=%u rec_l3=%u running_l4=%u rec_l4=%u\n",
-		                    CLSNAME[k],
-		                    (unsigned long long)shadow_scaler.clean_windows[k],
-		                    (unsigned long long)shadow_scaler.ewma_ver_pps[k],
-		                    (unsigned long long)shadow_scaler.ewma_pass_ver_pps[k],
-		                    (unsigned long long)shadow_scaler.ewma_off_pps[k],
-		                    run_floor, shadow_scaler.rec_floor_pps[k],
-		                    run_l3, shadow_scaler.rec_l3_rate[k],
-		                    run_l4, shadow_scaler.rec_l4_rate[k]);
-	}
-}
-
-int promote_shadow_scaler(struct lapis_cfg *cand, int cls_filter, char *why, size_t n)
-{
-	if (!cand) {
-		if (why && n) snprintf(why, n, "candidate configuration unavailable");
-		return -1;
-	}
-	if (shadow_scaler.frozen) {
-		if (why && n) snprintf(why, n, "shadow scaler is frozen (%s)", shadow_scaler.frozen_reason);
-		return -1;
-	}
-	int first = cls_filter >= 0 ? cls_filter : 0;
-	int last = cls_filter >= 0 ? cls_filter : C_N - 1;
-	if (first < 0 || last >= C_N || first > last) {
-		if (why && n) snprintf(why, n, "invalid class selector");
-		return -1;
-	}
-	int updated = 0;
-	struct lapis_cfg backup = *cand;
-	for (int k = first; k <= last; k++) {
-		if (!shadow_scaler.clean_windows[k] || !shadow_scaler.rec_floor_pps[k]) continue;
-		cand->floor_pps[k] = shadow_scaler.rec_floor_pps[k];
-		cand->l3_rate[k] = shadow_scaler.rec_l3_rate[k];
-		gcra_set(&cand->l3[k], cand->l3_rate[k], cand->l3_rate[k] * 2U);
-		cand->l4_rate[k] = shadow_scaler.rec_l4_rate[k];
-		if (cand->reserve_rate[k] > cand->l4_rate[k])
-			cand->l4_rate[k] = cand->reserve_rate[k];
-		gcra_set(&cand->l4[k], cand->l4_rate[k], cand->l4_rate[k] * 2U);
-		updated++;
-	}
-	if (!updated) {
-		if (why && n) snprintf(why, n, "no clean shadow windows observed for requested class");
-		return -1;
-	}
-	if (validate_config(cand, why, n)) {
-		*cand = backup;
-		return -1;
-	}
-	return 0;
 }
 
 const char *telemetry_problem(const struct tstate *ts)
@@ -392,6 +149,13 @@ static void note_valid_window(const struct lapis_event *event)
 		(void)telemetry_problem(&ts);
 }
 
+/* Opt-in group read for the dedicated console service. Only update the
+ * already verified file descriptor, including every newly rotated stream. */
+static int allow_console_read(int fd)
+{
+	return console_logs && (fchown(fd, (uid_t)-1, getegid()) || fchmod(fd, 0640)) ? -1 : 0;
+}
+
 static FILE *open_log_at(int dirfd, const char *path, int flags, const char *mode)
 {
 	/* A rotation can leave a different inode at the path. Check the opened
@@ -405,7 +169,7 @@ static FILE *open_log_at(int dirfd, const char *path, int flags, const char *mod
 		errno = EINVAL;
 		goto fail;
 	}
-	if ((flags & O_TRUNC) && ftruncate(fd, 0)) goto fail;
+	if (allow_console_read(fd) || ((flags & O_TRUNC) && ftruncate(fd, 0))) goto fail;
 	FILE *stream = fdopen(fd, mode);
 	if (stream) return stream;
 
@@ -830,7 +594,7 @@ int open_event_log(const char *path, int standby, int replace)
 	}
 	int fd = mkostemps(log_path, (int)strlen(suffix), O_CLOEXEC);
 	if (fd < 0) return -1;
-	log_file = fdopen(fd, "w");
+	log_file = allow_console_read(fd) ? NULL : fdopen(fd, "w");
 	if (!log_file) {
 		int saved = errno;
 		close(fd);
@@ -862,6 +626,32 @@ int read_verdict_totals(__u64 totals[5])
 	return 0;
 }
 
+/* Snapshot all directions for one verified attachment. A failure omits the
+ * complete set so callers never treat missing counters as a measured zero. */
+int format_directional_verdicts(char *buf, size_t size)
+{
+	if (verdict_side_fd < 0 || !g_xdp_attached || !g_ifs[0]) return -1;
+	static const char *const names[] = {"outside", "inside", "unknown"};
+	static const char *const actions[] = {"aborted", "drop", "pass", "tx", "redirect"};
+	size_t used = 0;
+	int truncated = 0;
+	(void)lapis_appendf(buf, size, &used, &truncated, "{");
+	for (unsigned side = 0; side < VERDICT_SIDE_COUNT; side++) {
+		unsigned ifindex = side == VERDICT_OUTSIDE ? g_ifs[0] : side == VERDICT_INSIDE ? g_ifs[1] : 0;
+		(void)lapis_appendf(buf, size, &used, &truncated, "%s\"%s\":{\"ifindex\":%u",
+		                    side ? "," : "", names[side], ifindex);
+		for (unsigned action = XDP_ABORTED; action <= XDP_REDIRECT; action++) {
+			__u64 count;
+			if (sum_percpu_u64(verdict_side_fd, side * LAPIS_VERDICT_STRIDE + action, &count)) return -1;
+			(void)lapis_appendf(buf, size, &used, &truncated, ",\"%s\":\"%llu\"",
+			                    actions[action], (unsigned long long)count);
+		}
+		(void)lapis_appendf(buf, size, &used, &truncated, "}");
+	}
+	(void)lapis_appendf(buf, size, &used, &truncated, "}");
+	return truncated ? -1 : 0;
+}
+
 /* One record per window: the verdicts LAPIS actually returned (verdict_cnt, independent of every guard and window counter)
  * plus the challenge counters from why_cnt. Values are cumulative since attach; d_* is the change since the previous record.
  * The read happens when the window event is consumed, so it is not aligned to start_ns/end_ns: difference the cumulative
@@ -875,7 +665,8 @@ void emit_verdict(unsigned long long epoch)
 	struct why_s *w = calloc((size_t)g_ncpu, sizeof(*w));
 	if (!w) { telemetry_state.verdict_failed = 1; verdict_errors++; return; }
 	__u32 z = 0; __u64 ch_tx = 0, ch_ok = 0, dns_incomplete = 0, dns_budget = 0, mgmt_pass = 0, mgmt_drop = 0;
-	__u64 tcp_cps_reject = 0;
+	__u64 tcp_cps_reject = 0, ml_block_drop = 0, ml_probation_drop = 0;
+	__u64 blocklist = 0, rate_budget = 0, udp_guard = 0, strict_invalid = 0;
 	telemetry_state.verdict_failed = !!bpf_map_lookup_elem(why_fd, &z, w);
 	if (telemetry_state.verdict_failed) verdict_errors++;
 	else for (int i = 0; i < g_ncpu; i++) {
@@ -886,101 +677,46 @@ void emit_verdict(unsigned long long epoch)
 		mgmt_pass += w[i].c[C_TCP * W_N + W_PASS_MGMT];
 		mgmt_drop += w[i].c[C_TCP * W_N + W_DROP_MGMT];
 		tcp_cps_reject += w[i].c[C_TCP * W_N + W_DROP_TCP_CPS];
+		/* C_N is the unclassified bucket. UDP guard includes DefDrop and
+		 * other W_DROP_GUARD paths, so DefDrop cannot be isolated here. */
+		udp_guard += w[i].c[C_UDP * W_N + W_DROP_GUARD];
+		for (int k = 0; k <= C_N; k++) {
+			const __u64 *why = &w[i].c[k * W_N];
+			ml_block_drop += why[W_DROP_ML_BLOCK];
+			ml_probation_drop += why[W_DROP_ML_PROBATION];
+			blocklist += why[W_DROP_BLOCKED];
+			rate_budget += why[W_DROP_L1] + why[W_DROP_L2] + why[W_DROP_L3] + why[W_DROP_L4];
+			strict_invalid += why[W_DROP_MALFORMED] + why[W_DROP_SPOOF] + why[W_DROP_BOGON] +
+			                  why[W_DROP_FLAGS] + why[W_DROP_ICMPT] + why[W_DROP_FRAG] +
+			                  why[W_DROP_PROTO] + why[W_DROP_IPV6_EXT];
+		}
 	}
 	free(w);
 	fprintf(log_file, "{\"t\":%.3f,\"ev\":\"verdict\",\"epoch\":%llu,\"rx\":%llu,\"pass\":%llu,\"drop\":%llu,\"tx\":%llu,\"aborted\":%llu,\"redirect\":%llu,"
 	        "\"d_pass\":%llu,\"d_drop\":%llu,\"d_tx\":%llu,\"d_aborted\":%llu,\"d_redirect\":%llu,\"challenge_tx\":%llu,\"challenge_ok\":%llu,"
-	        "\"obs_dns_incomplete\":%llu,\"pass_dns_budget\":%llu,\"mgmt_pass\":%llu,\"mgmt_quota_reject\":%llu,\"tcp_cps_reject\":%llu}\n",
+	        "\"obs_dns_incomplete\":%llu,\"pass_dns_budget\":%llu,\"mgmt_pass\":%llu,\"mgmt_quota_reject\":%llu,\"tcp_cps_reject\":%llu,"
+	        "\"ml_block_drop\":%llu,\"ml_probation_drop\":%llu",
 	        mono(), epoch, cur[0] + cur[1] + cur[2] + cur[3] + cur[4], cur[2], cur[1], cur[3], cur[0], cur[4],
 	        cur[2] - prev_act[2], cur[1] - prev_act[1], cur[3] - prev_act[3], cur[0] - prev_act[0],
-	        cur[4] - prev_act[4], ch_tx, ch_ok, dns_incomplete, dns_budget, mgmt_pass, mgmt_drop, tcp_cps_reject);
+	        cur[4] - prev_act[4], ch_tx, ch_ok, dns_incomplete, dns_budget, mgmt_pass, mgmt_drop, tcp_cps_reject,
+	        ml_block_drop, ml_probation_drop);
+	char directional[768];
+	if (!format_directional_verdicts(directional, sizeof(directional)))
+		fprintf(log_file, ",\"directions\":%s", directional);
+	log_frame_context(log_file);
+	if (!telemetry_state.verdict_failed)
+		fprintf(log_file, ",\"policy_matches\":{\"blocklist\":%llu,\"rate_budget\":%llu,\"udp_guard\":%llu,"
+		        "\"strict_invalid\":%llu,\"v5_block\":%llu,\"v5_probation\":%llu,\"syn_challenge\":%llu}",
+		        blocklist, rate_budget + tcp_cps_reject + mgmt_drop, udp_guard, strict_invalid,
+		        ml_block_drop, ml_probation_drop, ch_tx);
+	fputs("}\n", log_file);
 	for (int a = 0; a < 5; a++) prev_act[a] = cur[a];
 	telemetry_flush(log_file);
 }
 
-#if LAPIS_ABI == 12
-static void print_v3_counts(FILE *stream, const struct v3_capture_counts *c)
-{
-	fprintf(stream, "{\"packets\":%llu,\"bytes\":%llu,\"malformed\":%llu,\"opener\":%llu,\"unknown\":%llu,"
-	        "\"verified\":%llu,\"context_errors\":%llu,"
-	        "\"first_ns\":%llu,\"last_ns\":%llu,\"synack\":%llu,\"rst\":%llu,\"dns_query\":%llu,"
-	        "\"echo_request\":%llu,\"echo_reply\":%llu,\"arp_acd\":%llu,\"arp_unbound_reply\":%llu,"
-	        "\"udp_echo_outside_scope\":%llu,\"unmatched\":%llu,\"outside_scope\":%llu,\"size\":[",
-	        (unsigned long long)c->packets, (unsigned long long)c->bytes,
-	        (unsigned long long)c->malformed, (unsigned long long)c->opener, (unsigned long long)c->unknown,
-	        (unsigned long long)c->verified, (unsigned long long)c->context_errors,
-	        (unsigned long long)c->first_ns, (unsigned long long)c->last_ns,
-	        (unsigned long long)c->synack, (unsigned long long)c->rst, (unsigned long long)c->dns_query,
-	        (unsigned long long)c->echo_request, (unsigned long long)c->echo_reply,
-	        (unsigned long long)c->arp_acd, (unsigned long long)c->arp_unbound_reply,
-	        (unsigned long long)c->udp_echo_outside_scope,
-	        (unsigned long long)c->unmatched, (unsigned long long)c->outside_scope);
-	for (unsigned i = 0; i < 8; i++) fprintf(stream, "%s%llu", i ? "," : "", (unsigned long long)c->size[i]);
-	fprintf(stream, "],\"port_mask\":%llu,\"sub_nonverified\":[", (unsigned long long)c->port_mask);
-	for (unsigned i = 0; i < 16; i++)
-		fprintf(stream, "%s%llu", i ? "," : "", (unsigned long long)c->sub_nonverified[i]);
-	fprintf(stream, "]}");
-}
-
-static void log_v3_capture(const struct v3_capture_event *e)
-{
-	static const char *const reasons[] = {
-		[V3_SHADOW_DISABLED] = "disabled", [V3_SHADOW_SCORED] = "",
-		[V3_SHADOW_OUTSIDE_ROLE] = "outside_role", [V3_SHADOW_BANK_MISMATCH] = "bank_mismatch",
-		[V3_SHADOW_CAPTURE] = "capture_quality", [V3_SHADOW_JITTER] = "epoch_jitter",
-		[V3_SHADOW_UNKNOWN] = "unknown_evidence", [V3_SHADOW_COUNTERS] = "counter_invariant",
-		[V3_SHADOW_HISTORY] = "history", [V3_SHADOW_NO_TRAFFIC] = "no_traffic",
-		[V3_SHADOW_SAMPLES] = "insufficient_samples",
-	};
-	if (e->schema != V3_CAPTURE_SCHEMA || e->cls >= C_N || !begin_record(log_file, 32)) return;
-	int scored = e->shadow_status == V3_SHADOW_SCORED;
-	const char *reason = e->shadow_status < sizeof(reasons) / sizeof(*reasons) ?
-	                     reasons[e->shadow_status] : "invalid_status";
-	fprintf(log_file, "{\"abi\":%u,\"ev\":\"v3_capture\",\"schema\":%u,\"cls\":%u,\"quality\":%u,"
-	        "\"score_eligible\":%s,\"scored\":%s,\"effective_mode\":%u,\"generation\":%llu,\"epoch\":%llu,"
-	        "\"start_ns\":%llu,\"end_ns\":%llu,\"capture_drops\":%llu,"
-	        "\"sources\":%llu,\"new_sources\":%llu,\"new_sources_valid\":%s,\"top8_nonverified\":%llu,\"ingress\":",
-	        e->abi, e->schema, e->cls, e->quality, scored ? "true" : "false",
-	        scored ? "true" : "false", e->effective_mode,
-	        (unsigned long long)e->generation, (unsigned long long)e->epoch,
-	        (unsigned long long)e->start_ns, (unsigned long long)e->end_ns,
-	        (unsigned long long)e->capture_drops, (unsigned long long)e->sources,
-	        (unsigned long long)e->new_sources, e->new_sources_valid ? "true" : "false",
-	        (unsigned long long)e->top8_nonverified);
-	print_v3_counts(log_file, &e->ingress);
-	fprintf(log_file, ",\"reverse\":");
-	print_v3_counts(log_file, &e->reverse);
-	if (!scored) fprintf(log_file, ",\"abstain_reason\":\"%s\"", reason);
-	if (e->role == V3_ROLE_ARP_GATEWAY) {
-		fprintf(log_file, ",\"role\":\"arp-gateway\",\"feature_schema\":%u,\"l3_rate\":%u,"
-		        "\"transactions\":%llu,\"failed_transactions\":%llu,\"prev_nonest_pps\":%llu,"
-		        "\"mode_source\":\"lapis-r\",\"rule_mode\":%u,\"valid_mask\":%u,\"model_hash\":\"",
-		        e->feature_schema, e->shadow_l3_rate, (unsigned long long)e->transactions,
-		        (unsigned long long)e->failed_transactions, (unsigned long long)e->prev_nonest_pps,
-		        e->effective_mode, e->valid_mask);
-		for (unsigned i = 0; i < sizeof(e->model_hash); i++) fprintf(log_file, "%02x", e->model_hash[i]);
-		fputc('"', log_file);
-	}
-	if (scored) {
-		fprintf(log_file, ",\"margin_q10\":%d,\"shadow_mode\":%u,\"q14\":[", e->margin_q10, e->shadow_mode);
-		for (unsigned i = 0; i < V3_N_FEATS; i++) fprintf(log_file, "%s%u", i ? "," : "", e->q14[i]);
-		fputc(']', log_file);
-	}
-	fprintf(log_file, "}\n");
-	telemetry_flush(log_file);
-}
-#endif
-
 int on_event(void *ctx, void *data, size_t len)
 {
 	(void)ctx;
-#if LAPIS_ABI == 12
-	if (len == sizeof(struct v3_capture_event)) {
-		const struct v3_capture_event *capture = data;
-		if (capture->abi == LAPIS_ABI && capture->type == EV_V3_CAPTURE) log_v3_capture(capture);
-		return 0;
-	}
-#endif
 	const struct lapis_event *e = data;
 	if (len < sizeof(*e) || e->abi != LAPIS_ABI) return 0;
 	if (e->type == EV_WINDOW && e->cls == 0) emit_verdict(e->epoch);   /* once per window, ahead of the per-class records */
@@ -989,35 +725,63 @@ int on_event(void *ctx, void *data, size_t len)
 		last_window_at = mono();
 		if (!e->valid) n_invalid++;
 		note_valid_window(e);
-		shadow_scaler_observe(e);
 	}
 	if (e->type == EV_BLOCK) n_blocks++;
 	if (e->type == EV_MODE) n_modes++;
+	if (e->type == EV_V5_SRC) n_v5_src++;
 	/* Keep eight slots for transitions and a further 24 for window records. */
 	if (!begin_record(log_file, e->type == EV_MODE ? 0 : e->type == EV_WINDOW ? 8 : 32)) return 0;
 	unsigned t = e->type < 6 ? e->type : 0;
+	if (e->type == EV_V5_SRC) {
+		struct in_addr a = { .s_addr = (__u32)e->ip };
+		char ip[INET_ADDRSTRLEN] = "0.0.0.0";
+		(void)inet_ntop(AF_INET, &a, ip, sizeof(ip));
+		fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"%s\",\"cls\":%u,\"valid\":%u,\"enforce\":%u,"
+		        "\"v5_mode\":\"%s\",\"ml_ready\":%u,\"epoch\":%llu,\"end_ns\":%llu,"
+		        "\"src_ip\":\"%s\",\"src_action\":\"%s\",\"prev_src_action\":\"%s\","
+		        "\"loda_score\":%u,\"src_cusum\":%u,\"src_pkts\":%llu",
+		        e->abi, mono(), EVNAME[t], e->cls, e->valid, e->enforce,
+		        v5_mode_name(e->v5_mode), (unsigned)e->ml_ready,
+		        (unsigned long long)e->epoch, (unsigned long long)e->end_ns,
+		        ip, v5_src_action_name(e->src_action), v5_src_action_name(e->prev_src_action),
+		        e->loda_score, e->src_cusum, (unsigned long long)e->off_pkts);
+		log_frame_context(log_file);
+		fputs("}\n", log_file);
+		telemetry_flush(log_file);
+		return 0;
+	}
 	fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"%s\",\"cls\":%u,\"valid\":%u,\"mode\":%u,\"prev_mode\":%u,\"enforce\":%u,"
 	              "\"epoch\":%llu,\"start_ns\":%llu,\"end_ns\":%llu,\"off_pkts\":%llu,\"would_drop\":%llu",
 	        e->abi, mono(), EVNAME[t], e->cls, e->valid, e->mode, e->prev_mode, e->enforce,
 	        (unsigned long long)e->epoch, (unsigned long long)e->start_ns, (unsigned long long)e->end_ns,
 	        (unsigned long long)e->off_pkts, (unsigned long long)e->drops);
+	if (e->type == EV_MODE) {
+		fprintf(log_file, ",\"macro_engine\":\"%s\",\"v5_mode\":\"%s\",\"ml_ready\":%u,\"override_triggered\":%u",
+		        v5_macro_engine_name(e->macro_engine), v5_mode_name(e->v5_mode),
+		        (unsigned)e->ml_ready, (unsigned)e->override_triggered);
+	}
 	if (e->type == EV_BLOCK) {
-  if (e->cls == C_ARP) {
-   fprintf(log_file, ",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\"", (unsigned)(e->ip>>40)&255,
-    (unsigned)(e->ip>>32)&255, (unsigned)(e->ip>>24)&255, (unsigned)(e->ip>>16)&255,
-    (unsigned)(e->ip>>8)&255, (unsigned)e->ip&255);
-  } else {
-   struct in_addr a = { .s_addr = (__u32)e->ip }; char ip[INET_ADDRSTRLEN];
-   if (inet_ntop(AF_INET,&a,ip,sizeof(ip))) fprintf(log_file, ",\"ip\":\"%s\"",ip);
-  }
- }
+		if (e->cls == C_ARP) {
+			fprintf(log_file, ",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\"", (unsigned)(e->ip>>40)&255,
+				(unsigned)(e->ip>>32)&255, (unsigned)(e->ip>>24)&255, (unsigned)(e->ip>>16)&255,
+				(unsigned)(e->ip>>8)&255, (unsigned)e->ip&255);
+		} else {
+			struct in_addr a = { .s_addr = (__u32)e->ip }; char ip[INET_ADDRSTRLEN];
+			if (inet_ntop(AF_INET,&a,ip,sizeof(ip))) fprintf(log_file, ",\"ip\":\"%s\"",ip);
+		}
+		fprintf(log_file, ",\"block_reason\":%u", (unsigned)e->block_reason);
+	}
 	if (e->type == EV_WINDOW) {
+		fprintf(log_file, ",\"macro_engine\":\"%s\",\"v5_mode\":\"%s\",\"ml_ready\":%u,\"override_triggered\":%u,"
+		        "\"micro_probation_cnt\":%u,\"micro_blocked_cnt\":%u,\"macro_r_score\":%u,\"macro_cusum\":%u",
+		        v5_macro_engine_name(e->macro_engine), v5_mode_name(e->v5_mode),
+		        (unsigned)e->ml_ready, (unsigned)e->override_triggered,
+		        e->micro_probation_cnt, e->micro_blocked_cnt,
+		        e->macro_r_score, e->macro_cusum);
 		fprintf(log_file, ",\"raw\":[");
 		for (int i = 0; i < NFEAT; i++) fprintf(log_file, "%s%llu", i ? "," : "", (unsigned long long)e->raw[i]);
-		fprintf(log_file, "],\"enc\":[");
-  for (int i=0;i<16;i++) fprintf(log_file,"%s%u",i?",":"",e->enc[i]);
-  fprintf(log_file, "],\"off_unver\":%llu,\"model_sel\":%u,\"cb_ns\":%llu,\"cand_over\":%u",
-    (unsigned long long)e->off_unver,e->model_sel,(unsigned long long)e->cb_ns,e->aux1);
+		fprintf(log_file, "],\"off_unver\":%llu,\"cb_ns\":%llu,\"cand_over\":%u",
+		        (unsigned long long)e->off_unver, (unsigned long long)e->cb_ns, e->aux1);
 		fprintf(log_file, ",\"off_ver\":%llu,\"pass_ver\":%llu",
 		        (unsigned long long)e->off_ver, (unsigned long long)e->pass_ver);
 		fprintf(log_file, ",\"window_gen_id\":%llu,\"event_drops\":%u,\"sketch_factor\":%u,\"sampled_cpus\":%u,"
@@ -1028,7 +792,8 @@ int on_event(void *ctx, void *data, size_t len)
 			fprintf(log_file, ",\"hs_ack_matched\":%llu,\"hs_ack_admitted\":%llu",
 			        (unsigned long long)e->hs_ack_matched, (unsigned long long)e->hs_ack_admitted);
 	}
-	fprintf(log_file, "}\n");
+	log_frame_context(log_file);
+	fputs("}\n", log_file);
 	telemetry_flush(log_file);
 	return 0;
 }

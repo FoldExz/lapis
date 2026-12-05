@@ -30,13 +30,32 @@ def _open_regular(path: Path, *, follow_symlinks: bool):
         yield fh, info
 
 
+def _is_safe_autodiscovery_file(path: Path, info: os.stat_result) -> bool:
+    """Reject auto-discovered files in world-writable dirs not owned by root or current euid (W4-06)."""
+    try:
+        parent_info = path.parent.stat()
+    except OSError:
+        return False
+    if parent_info.st_mode & stat.S_IWOTH:
+        if info.st_uid not in (0, os.geteuid()):
+            return False
+    return True
+
+
 def _find_telemetry_log(explicit_path: str = "") -> Path | None:
     """Locate active LAPIS JSONL telemetry log for native History views."""
     if explicit_path:
         p = Path(explicit_path)
         return p if p.is_file() else None
     repo_root = Path(__file__).resolve().parent.parent.parent
-    candidates = [Path("/var/log/lapis/lapis.jsonl"), Path("/tmp/lapis.jsonl")]
+    candidates = [
+        Path("/run/lapis/lapis.jsonl"),
+        Path("/var/log/lapis/lapis.jsonl"),
+        Path("/tmp/lapis.jsonl"),
+    ]
+    for log_dir in (Path("/run/lapis"), Path("/var/log/lapis")):
+        if log_dir.is_dir():
+            candidates.extend(log_dir.glob("lapis.*.jsonl"))
     demo_dir = repo_root / "build" / "demo"
     if demo_dir.is_dir():
         candidates.append(demo_dir / "live-background" / "telemetry.jsonl")
@@ -47,7 +66,8 @@ def _find_telemetry_log(explicit_path: str = "") -> Path | None:
     for p in candidates:
         try:
             info = p.lstat()
-            if stat.S_ISREG(info.st_mode) and info.st_size > 0 and info.st_mtime_ns > newest_mtime:
+            if (stat.S_ISREG(info.st_mode) and info.st_size > 0 and
+                    _is_safe_autodiscovery_file(p, info) and info.st_mtime_ns > newest_mtime):
                 newest = p
                 newest_mtime = info.st_mtime_ns
         except OSError:
@@ -205,6 +225,7 @@ def _read_history(log_path: Path | None, window_s: int = 900, max_points: int = 
                 "mode": mode,
                 "offered": int(w.get("off_pkts", 0)),
                 "would_drop": int(w.get("would_drop", 0)),
+                **({"enforce": w["enforce"]} if type(w.get("enforce")) is int and w["enforce"] in (0, 1) else {}),
             })
 
     return {
@@ -227,6 +248,7 @@ def _read_history(log_path: Path | None, window_s: int = 900, max_points: int = 
         },
         "series": series,
         "vectors": [vec_stats[i] for i in sorted(vec_stats)],
+        "incident_count": len(incidents),
         "incidents": incidents[-25:][::-1],
     }
 
@@ -253,7 +275,8 @@ def _find_probe_report(explicit_path: str = "", telemetry_path: str = "") -> Pat
     for p in candidates:
         try:
             info = p.lstat()
-            if stat.S_ISREG(info.st_mode) and 0 < info.st_size <= _MAX_PROBE_BYTES and info.st_mtime_ns > newest_mtime:
+            if (stat.S_ISREG(info.st_mode) and 0 < info.st_size <= _MAX_PROBE_BYTES and
+                    _is_safe_autodiscovery_file(p, info) and info.st_mtime_ns > newest_mtime):
                 newest = p
                 newest_mtime = info.st_mtime_ns
         except OSError:
@@ -357,6 +380,46 @@ def _read_service_probe(probe_path: Path | None, *, follow_symlinks: bool = Fals
     }
 
 
+_VERDICT_KEYS = ("pass", "drop", "tx", "redirect", "aborted")
+_POLICY_MATCH_KEYS = ("blocklist", "rate_budget", "udp_guard", "strict_invalid",
+                      "v5_block", "v5_probation", "syn_challenge")
+
+
+def _event_counters(record, keys):
+    return {key: record[key] for key in keys
+            if type(record.get(key)) is int and 0 <= record[key] < 2**64}
+
+
+def verdict_breakdown(events: list, traffic: dict | None, window_ms: str) -> dict | None:
+    """Difference consecutive log snapshots from this attachment only."""
+    if not traffic:
+        return None
+    try:
+        attached_at = float(traffic["attachment"])
+        sampled_at = int(traffic["sample_ns"]) / 1e9
+        window_s = int(window_ms) / 1000
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    verdicts = [event for event in events if event["ev"] == "verdict" and
+                attached_at <= event["t"] <= sampled_at + 1]
+    if len(verdicts) < 2:
+        return None
+    previous, latest = verdicts[-2:]
+    elapsed = latest["t"] - previous["t"]
+    if window_s <= 0 or not 0 < elapsed <= 2 * window_s + 4 or sampled_at - latest["t"] > 2 * window_s + 4:
+        return None
+    actions = _counter_deltas(previous["actions"], latest["actions"])
+    if not all(key in actions for key in ("pass", "drop", "tx")):
+        return None
+    return {"elapsed_s": round(elapsed, 3), "actions": actions,
+            "reasons": _counter_deltas(previous["policy_matches"], latest["policy_matches"])}
+
+
+def _counter_deltas(previous, latest):
+    return {key: value - previous[key] for key, value in latest.items()
+            if key in previous and value >= previous[key]}
+
+
 def _read_recent_events(log_path: Path | None, limit: int = 16, *, follow_symlinks: bool = False) -> list:
     """Read the most recent curated verdict/mode/block/window records from the telemetry JSONL tail."""
     if not log_path or limit <= 0:
@@ -398,9 +461,10 @@ def _read_recent_events(log_path: Path | None, limit: int = 16, *, follow_symlin
                 "ev": "verdict",
                 "t": round(float(t), 3),
                 "epoch": rec.get("epoch", 0),
-                "d_pass": int(rec.get("d_pass", 0)),
-                "d_drop": int(rec.get("d_drop", 0)),
-                "d_tx": int(rec.get("d_tx", 0)),
+                **_event_counters(rec, ("d_pass", "d_drop", "d_tx")),
+                "actions": _event_counters(rec, _VERDICT_KEYS),
+                "policy_matches": _event_counters(rec["policy_matches"], _POLICY_MATCH_KEYS)
+                if isinstance(rec.get("policy_matches"), dict) else {},
             })
         else:
             cls_id = rec.get("cls")
@@ -415,8 +479,14 @@ def _read_recent_events(log_path: Path | None, limit: int = 16, *, follow_symlin
             if ev == "block" and isinstance(rec.get("ip") or rec.get("mac"), str):
                 item["source"] = rec.get("ip") or rec.get("mac")
             elif ev == "window":
-                item["off_pkts"] = int(rec.get("off_pkts", 0))
-                item["would_drop"] = int(rec.get("would_drop", 0))
+                item.update(_event_counters(rec, ("off_pkts", "would_drop", "enforce", "valid")))
+                if all(type(rec.get(key)) is int for key in ("start_ns", "end_ns")):
+                    elapsed = rec["end_ns"] - rec["start_ns"]
+                    if 0 < elapsed <= 24 * 3600 * 10**9:
+                        item["duration_s"] = elapsed / 1e9
+                        item["window_end_s"] = rec["end_ns"] / 1e9
+                if type(rec.get("window_gen_id")) is int:
+                    item["generation"] = str(rec["window_gen_id"])
             events.append(item)
     events.reverse()
     return events

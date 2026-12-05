@@ -38,7 +38,7 @@ LPP int lapis_quic_undersized_initial(const unsigned char *l4, const unsigned ch
 /* FNV-1a over a single uncompressed question: label lengths + lower-cased labels
  * + qtype + qclass. With 128 name bytes at most, anything else is
  * "partial" (qcomplete = 0), never a verdict by itself. */
-#if defined(__BPF__) && LAPIS_ABI == 12
+#ifdef __BPF__
 /* One callback argument per byte lets the verifier check the bounded
  * transition without exploring all combinations of label lengths. */
 struct dns_question_cursor {
@@ -179,6 +179,7 @@ LPP int lapis_parse_ipv4_prefix(const unsigned char *data, const unsigned char *
 	if (data + 14 > end)
 		return -1;
 	o->len = wire_len;
+	o->eth_bcast = (data[0] & data[1] & data[2] & data[3] & data[4] & data[5]) == 0xff;
 	__builtin_memcpy(o->smac, data + 6, 6);
 	__u16 eth = rd16(data + 12);
 	const unsigned char *l3 = data + 14;
@@ -203,9 +204,7 @@ LPP int lapis_parse_ipv4_prefix(const unsigned char *data, const unsigned char *
 		o->dst = o->tpa;
 		o->arpop = (__u8)op;
 		o->is_arp = 1;
-#if LAPIS_ABI == 12
 		o->l3_off = (__u8)(l3 - data);
-#endif
 		return 1;
 	}
 	if (eth != 0x0800)

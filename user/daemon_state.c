@@ -11,6 +11,8 @@
 #include "daemon_state.h"
 #include "telemetry.h"
 #include "lapis_bundle.h"
+#include "lapis_v4.h"
+#include "lapis_v5_persrc.h"
 
 volatile sig_atomic_t stop_req;
 volatile sig_atomic_t reopen_req;
@@ -24,9 +26,29 @@ const char *CLSNAME[C_N] = { "arp", "icmp", "tcp", "udp", "dns" };
 const char *MODENAME[M_N] = { "NORMAL", "SUSPECT", "ATTACK" };
 FILE *log_file;
 char log_path[PATH_MAX];
-unsigned long long n_window_events, n_invalid, n_blocks, n_modes;
+unsigned long long n_window_events, n_invalid, n_blocks, n_modes, n_v5_src;
 double last_window_at;
-int verdict_fd = -1, why_fd = -1, g_ncpu;
+int verdict_fd = -1, verdict_side_fd = -1, why_fd = -1, g_ncpu;
+int console_logs;
+int oob_mode_switch;
+char daemon_instance[33], daemon_boot_id[37], ctl_operation[33];
+
+__u64 realtime_ms(void)
+{
+	struct timespec stamp;
+	if (clock_gettime(CLOCK_REALTIME, &stamp)) return 0;
+	return (__u64)stamp.tv_sec * 1000 + (__u64)stamp.tv_nsec / 1000000;
+}
+
+/* Each record can be interpreted even after its stream's start marker rotates out. */
+void log_frame_context(FILE *stream)
+{
+	fprintf(stream, ",\"wall_ms\":%llu,\"mono_ns\":\"%llu\",\"instance_id\":\"%s\","
+	        "\"boot_id\":\"%s\",\"attachment\":\"%.9f\",\"running_gen\":\"%llu\"",
+	        (unsigned long long)realtime_ms(), (unsigned long long)mono_ns(),
+	        daemon_instance, daemon_boot_id, g_xdp_attached ? attached_at : 0.0,
+	        (unsigned long long)bundle_gen);
+}
 int sk_established_fd = -1;
 int sockobs_scope_fd = -1;
 __u64 sockobs_netns_cookie;
@@ -44,23 +66,23 @@ char pin_dir[PATH_MAX];
 struct lapis_cfg *running_cfg;
 struct lapis_cfg *candidate_cfg;
 struct lapis_cfg *rollback_cfg;
-__u64 bundle_gen, rollback_gen, candidate_model_gen;
+__u64 bundle_gen, rollback_gen;
 double confirm_deadline, attached_at;
 int confirm_pending;
 int bundle_fd = -1, tx_fd = -1, meta_fd = -1;
 int ts_fd = -1;
 int local_scope_fd = -1;
 int svc_fd = -1;
+int v5_pop_fd = -1, v5_src_policy_fd = -1, v5_src_state_fd = -1, v5_macro_state_fd = -1;
 struct lapis_policy_maps policy_maps = {
-	.blocks = -1, .proof = -1, .unverified = -1, .verified = -1, .prefix = -1,
+	.blocks = -1, .unverified = -1, .verified = -1, .prefix = -1,
 	.mode = -1, .budgets = -1, .tcp_cps = -1,
 };
-int port_blocks_fd = -1;
+int ingress_blocks_fd = -1;
 int manual_blocks_fd = -1;
 int v6_blocks_fd = -1;
 int prefix_blocks_fd = -1;
 int multi_blocks_fd = -1;
-int ingress_blocks_supported;
 struct bpf_program *g_in_prog, *g_adm_prog;
 int g_require_native;
 int g_force_generic;
@@ -76,7 +98,7 @@ __u64 running_parent_rev, candidate_base_rev = 1;
 __u64 rollback_rev = 1, rollback_parent_rev;
 char running_tree_id[LAPIS_TREE_ID_MAX] = "1", rollback_tree_id[LAPIS_TREE_ID_MAX] = "1";
 char running_label[LAPIS_LABEL_MAX], candidate_label[LAPIS_LABEL_MAX], rollback_label[LAPIS_LABEL_MAX];
-int trial_is_checkout;
+enum trial_history trial_history;
 int control_fault;
 uid_t webui_uid;
 gid_t webui_gid;
@@ -122,12 +144,12 @@ void audit(const char *action, const char *result)
 	if (!telemetry_begin_record(audit_file)) return;
 	unsigned long uid = ctl_peer_valid ? (unsigned long)ctl_peer_uid : (unsigned long)getuid();
 	long pid = ctl_peer_valid ? (long)ctl_peer_pid : (long)getpid();
-	if (ctl_peer_valid && ctl_peer_actor[0])
-		fprintf(audit_file, "{\"t\":%.3f,\"action\":\"%s\",\"result\":\"%s\",\"uid\":%lu,\"pid\":%ld,\"actor\":\"%s\"}\n",
-		        mono(), action, result, uid, pid, ctl_peer_actor);
-	else
-		fprintf(audit_file, "{\"t\":%.3f,\"action\":\"%s\",\"result\":\"%s\",\"uid\":%lu,\"pid\":%ld}\n",
-		        mono(), action, result, uid, pid);
+	fprintf(audit_file, "{\"t\":%.3f,\"action\":\"%s\",\"result\":\"%s\",\"uid\":%lu,\"pid\":%ld",
+	        mono(), action, result, uid, pid);
+	if (ctl_peer_valid && ctl_peer_actor[0]) fprintf(audit_file, ",\"actor\":\"%s\"", ctl_peer_actor);
+	if (ctl_operation[0]) fprintf(audit_file, ",\"operation_id\":\"%s\"", ctl_operation);
+	log_frame_context(audit_file);
+	fputs("}\n", audit_file);
 	telemetry_flush(audit_file);
 }
 
@@ -177,6 +199,7 @@ void ctl_reply(const char *s)
 		snprintf(captured_reply, LAPIS_CTL_MAX_LINE, "%s", s);
 		return;
 	}
+	if (ctl_operation[0]) audit("operation", !strncmp(s, "OK", 2) ? "accepted" : "rejected");
 	if (ctl_client < 0) return;
 	size_t len = strlen(s), off = 0;
 	while (off < len) {
@@ -191,9 +214,58 @@ void ctl_reply(const char *s)
 	if (off < len) ctl_close_client();
 }
 
-int parse_model_value(const char *s)
+const char *v5_mode_name(__u8 mode)
 {
-	return parse_model_sel(s);
+	switch (mode) {
+	case V5_MODE_MACRO_ONLY: return "macro-only";
+	case V5_MODE_TWOTIER:    return "two-tier";
+	case V5_MODE_SHADOW:     return "shadow";
+	default:                 return "unknown";
+	}
+}
+
+int parse_v5_mode(const char *s, __u8 *out)
+{
+	if (!s || !out) return -1;
+	if (!strcmp(s, "macro-only")) { *out = V5_MODE_MACRO_ONLY; return 0; }
+	if (!strcmp(s, "two-tier"))   { *out = V5_MODE_TWOTIER; return 0; }
+	if (!strcmp(s, "shadow"))     { *out = V5_MODE_SHADOW; return 0; }
+	return -1;
+}
+
+const char *v5_macro_engine_name(__u8 eng)
+{
+	switch (eng) {
+	case V4_ENG_R_PLUS: return "r-plus";
+	case V4_ENG_DT:     return "dt";
+	case V4_ENG_RF:     return "rf";
+	case V4_ENG_MLP:    return "mlp";
+	case V4_ENG_HST:    return "hst";
+	case V4_ENG_LODA:   return "loda";
+	default:            return "unknown";
+	}
+}
+
+int parse_v5_macro_engine(const char *s, __u8 *out)
+{
+	if (!s || !out) return -1;
+	if (!strcmp(s, "r-plus") || !strcmp(s, "lapis-r-plus")) { *out = V4_ENG_R_PLUS; return 0; }
+	if (!strcmp(s, "hst") || !strcmp(s, "v4a-hst"))         { *out = V4_ENG_HST; return 0; }
+	if (!strcmp(s, "loda") || !strcmp(s, "v4a-loda"))       { *out = V4_ENG_LODA; return 0; }
+	if (!strcmp(s, "dt") || !strcmp(s, "v4-dt"))            { *out = V4_ENG_DT; return 0; }
+	if (!strcmp(s, "rf") || !strcmp(s, "v4-rf"))            { *out = V4_ENG_RF; return 0; }
+	if (!strcmp(s, "mlp") || !strcmp(s, "v4-mlp"))          { *out = V4_ENG_MLP; return 0; }
+	return -1;
+}
+
+const char *v5_src_action_name(__u8 act)
+{
+	switch (act) {
+	case V5_ACT_PASS:      return "pass";
+	case V5_ACT_PROBATION: return "probation";
+	case V5_ACT_BLOCK:     return "block";
+	default:               return "unknown";
+	}
 }
 
 int parse_class(const char *s)
@@ -275,7 +347,4 @@ int lapis_appendf(char *out, size_t size, size_t *used, int *truncated, const ch
 	return 0;
 }
 
-int parse_model_sel(const char *s)
-{
-	return cfg_parse_model_sel(s);
-}
+

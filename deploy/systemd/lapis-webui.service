@@ -2,16 +2,17 @@
 Description=LAPIS WebUI — NGFW-style management console (Tailscale OOB)
 Documentation=file:/usr/local/share/doc/lapis/CONTROL-PLANE.md
 After=network.target lapisd.service tailscaled.service
-Requires=lapisd.service
-# WebUI is non-critical: daemon keeps running even if webui fails
-BindsTo=lapisd.service
+# Keep offline diagnosis and recorded evidence accessible while lapisd is stopped.
 
 [Service]
 Type=simple
 User=lapis-webui
 Group=lapis-webui
 LoadCredential=admin:/etc/lapis/admin.json
-ExecStart=/usr/bin/python3 /usr/local/share/lapis/lapis_webui.py --bind 127.0.0.1:8080 --socket /run/lapis/lapisd.sock --secure-cookie --auth-file %d/admin
+ExecStart=/usr/bin/python3 /usr/local/share/lapis/lapis_webui.py --bind 127.0.0.1:8080 --socket /run/lapis/lapisd.sock --secure-cookie --auth-file %d/admin --operations-db %S/lapis-webui/operations.sqlite3 --telemetry-log /var/log/lapis/lapis.jsonl --audit-log /var/log/lapis/lapisd.audit
+
+StateDirectory=lapis-webui
+StateDirectoryMode=0700
 
 Restart=on-failure
 RestartSec=10

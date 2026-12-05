@@ -13,16 +13,20 @@ import os
 import pathlib
 import re
 import socket
+import sqlite3
+import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ui"))
 import lapis_webui  # noqa: E402
-from lapis_ui import daemon_client, telemetry_log, server as web_server  # noqa: E402
+from lapis_ui import daemon_client, daemon_manager, telemetry_log, server as web_server  # noqa: E402
+from lapis_ui import telemetry_hub  # noqa: E402
 
 
 MOCK_RESPONSES = {
@@ -87,7 +91,214 @@ MOCK_RESPONSES["GET running-config\n"] = MOCK_RESPONSES["GET config\n"]
 MOCK_RESPONSES["GET candidate-services\n"] = MOCK_RESPONSES["GET services\n"]
 
 
+def _proc_stat_line(name, start_ticks, state="S"):
+    return f"42 ({name}) {state} {'0 ' * 18}{start_ticks} 0\n"
+
+
+class TestDaemonSnapshots(unittest.TestCase):
+    def test_partial_operation_reply_is_uncertain_even_with_ok_prefix(self):
+        peer = mock.Mock()
+        peer.recv.side_effect = [b"OK preparing-commit generation=90", b""]
+        client = daemon_client.LapisSocket("/fixture/lapisd.sock")
+        client.operation = "a" * 32, "b" * 32
+        with mock.patch.object(daemon_client.socket, "socket", return_value=peer):
+            result = client.ok("COMMIT 30 IF 90", include_actor=True)
+        self.assertFalse(result["ok"])
+        self.assertTrue(client.delivery_uncertain)
+
+    def test_control_change_does_not_hold_the_guard_while_sending_http(self):
+        handler = object.__new__(web_server.LapisHandler)
+        lapis = mock.Mock()
+        lapis.ok.return_value = {"ok": True}
+        handler._mode_reply = mock.Mock(return_value=({"ok": True}, 200))
+        handler._attach_reply = mock.Mock(return_value=({"ok": True}, 200))
+
+        def send(payload, status):
+            with daemon_manager.attachment_operation() as available:
+                self.assertTrue(available)
+                self.assertEqual((payload, status), ({"ok": True}, 200))
+
+        handler._send_json = mock.Mock(side_effect=send)
+        for path in ("/api/mode", "/api/attach", "/api/detach"):
+            handler._dispatch_mutation(path, {}, lapis, "operator")
+        self.assertEqual(handler._send_json.call_count, 3)
+
+    def test_lifecycle_worker_keeps_the_process_captured_at_submission(self):
+        import concurrent.futures
+
+        process_a = mock.Mock(pid=101)
+        process_b = mock.Mock(pid=102)
+        process_a.poll.return_value = process_b.poll.return_value = None
+        with (mock.patch.object(daemon_manager, "_MANAGED_PROC", process_a),
+              mock.patch.object(daemon_manager, "_ACTION", None),
+              mock.patch.object(daemon_manager, "_ERROR", ""),
+              mock.patch.object(daemon_manager, "_matches_managed_instance", return_value=True),
+              mock.patch.object(daemon_manager.threading, "Thread") as worker):
+            status, code = daemon_manager._schedule("stop", "/fixture/lapisd.sock", {}, "a" * 32)
+            self.assertEqual(code, 202)
+            target = worker.call_args.kwargs["target"]
+            arguments = worker.call_args.kwargs["args"]
+            self.assertIs(arguments[-1], process_a)
+            self.assertIsInstance(arguments[-2], concurrent.futures.Future)
+            daemon_manager._MANAGED_PROC = process_b
+            target(*arguments)
+            self.assertIn("changed before shutdown", daemon_manager._ERROR)
+        process_a.terminate.assert_not_called()
+        process_b.terminate.assert_not_called()
+
+    def test_status_stops_at_a_replaced_socket_peer(self):
+        first = mock.Mock()
+        first.getsockopt.return_value = struct.pack("3i", 101, 0, 0)
+        first.recv.side_effect = [b"OK running=yes attached=yes out=ens18\n", b""]
+        replacement = mock.Mock()
+        replacement.getsockopt.return_value = struct.pack("3i", 102, 0, 0)
+        socket_api = mock.Mock(wraps=socket)
+        socket_api.timeout = socket.timeout
+        socket_api.socket.side_effect = [first, replacement]
+        handler = object.__new__(web_server.LapisHandler)
+        with mock.patch.object(daemon_client, "socket", socket_api):
+            client = daemon_client.LapisSocket("/fixture/lapisd.sock")
+            with self.assertRaises(daemon_client.DaemonChanged):
+                handler._read_v2_status(client)
+        first.sendall.assert_called_once_with(b"STATUS\n")
+        replacement.sendall.assert_not_called()
+
+    def test_launch_rejects_ready_status_from_a_different_process(self):
+        from concurrent.futures import Future
+
+        owned = mock.Mock(pid=101)
+        owned.poll.return_value = None
+        unready, foreign = mock.Mock(), mock.Mock(status_peer_pid=102)
+        unready.send.return_value = "ERR socket not found"
+        foreign.send.return_value = "OK running=yes attached=no health=standby"
+        with tempfile.TemporaryDirectory() as root:
+            directory = pathlib.Path(root)
+            with (mock.patch.object(daemon_manager, "_LOG_DIR", directory),
+                  mock.patch.object(daemon_manager, "_DAEMON_LOG", directory / "fixture.log"),
+                  mock.patch.object(daemon_manager, "_MANAGED_PROC", None),
+                  mock.patch.object(daemon_manager, "_scan_lapis_pids", return_value=[]),
+                  mock.patch.object(daemon_manager.subprocess, "Popen", return_value=owned),
+                  mock.patch.object(daemon_manager, "LapisSocket", side_effect=[unready, foreign])):
+                with self.assertRaisesRegex(RuntimeError, "belongs to a different process"):
+                    daemon_manager._launch("/fixture/lapisd.sock", ["fixture-daemon"], {"topology": "standby"}, Future())
+        owned.terminate.assert_called_once_with()
+
+
+class TestProcResources(unittest.TestCase):
+    def test_cpu_and_memory_parsers_and_shared_sample(self):
+        self.assertEqual(daemon_client._parse_cpu_ticks("cpu 100 0 50 800 50 0 0 0 18 3"), (1000, 850))
+        self.assertIsNone(daemon_client._parse_cpu_ticks("cpu0 100 0 50 800"))
+        self.assertIsNone(daemon_client._parse_cpu_ticks("cpu 100 nope 50 800"))
+        self.assertIsNone(daemon_client._parse_memory("MemTotal: 100 kB\n"))
+        self.assertIsNone(daemon_client._parse_memory("MemTotal: 100 kB\nMemAvailable: 101 kB\n"))
+        self.assertEqual(daemon_client._parse_memory("MemTotal: 100 kB\nMemAvailable: 0 kB\n")["used_percent"], 100)
+        with tempfile.TemporaryDirectory() as directory:
+            proc = pathlib.Path(directory)
+            stat = proc / "stat"
+            stat.write_text("cpu 100 0 50 800 50 0 0 0 18 3\ncpu0 100 0 50 800\n")
+            (proc / "meminfo").write_text("MemTotal: 8000 kB\nMemFree: 1000 kB\nMemAvailable: 3000 kB\n")
+            sampler = telemetry_hub.HostResourceSampler(proc)
+            with mock.patch.object(telemetry_hub.time, "monotonic", side_effect=[10, 10.5, 11, 12]):
+                first = sampler.sample()
+                self.assertIsNone(first["cpu_percent"])
+                stat.write_text("cpu 120 0 60 860 60 0 0 0 25 3\n")
+                self.assertIs(sampler.sample(), first)
+                second = sampler.sample()
+                self.assertEqual(second["cpu_percent"], 30)
+                self.assertEqual(second["memory"], {
+                    "total_bytes": 8000 * 1024, "used_bytes": 5000 * 1024, "used_percent": 62.5,
+                })
+                stat.write_text("cpu 1 0 0 9\n")
+                self.assertIsNone(sampler.sample()["cpu_percent"])
+
+    def test_daemon_rss_and_uptime_parsers(self):
+        self.assertEqual(daemon_client._parse_proc_stat(_proc_stat_line("name ) with spaces", 500)),
+                         ("name ) with spaces", 500))
+        self.assertIsNone(daemon_client._parse_proc_stat("42 (lapis_run) S"))
+        self.assertIsNone(daemon_client._parse_proc_stat(_proc_stat_line("lapis_run", 500, "Z")))
+        with tempfile.TemporaryDirectory() as directory:
+            proc = pathlib.Path(directory)
+            daemon = proc / "42"
+            daemon.mkdir()
+            (proc / "uptime").write_text("105.50 92.0\n")
+            (daemon / "stat").write_text(_proc_stat_line("lapis_run", os.sysconf("SC_CLK_TCK") * 5))
+            status = daemon / "status"
+            status.write_text("Name:\tlapis_run\nVmRSS:\t1536 kB\n")
+            self.assertEqual(daemon_client._read_daemon_resources(42, proc),
+                             {"rss_bytes": 1536 * 1024, "uptime_s": 100})
+            status.write_text("VmRSS: invalid kB\n")
+            self.assertIsNone(daemon_client._read_daemon_resources(42, proc)["rss_bytes"])
+            (daemon / "stat").write_text(_proc_stat_line("different_process", 500))
+            self.assertIsNone(daemon_client._read_daemon_resources(42, proc))
+            self.assertIsNone(daemon_client._read_daemon_resources(99, proc))
+
+
+class TestInterfaceRates(unittest.TestCase):
+    def test_shared_sysfs_rates_and_discontinuities(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            sampler = telemetry_hub.InterfaceRateSampler(root)
+
+            def write(name, index, rx, tx, packets):
+                port = root / name
+                (port / "statistics").mkdir(parents=True, exist_ok=True)
+                (port / "operstate").write_text("up")
+                (port / "ifindex").write_text(str(index))
+                for key, value in (("rx_bytes", rx), ("tx_bytes", tx), ("rx_packets", packets)):
+                    (port / "statistics" / key).write_text(str(value))
+
+            for index in range(8):
+                write(f"eth{index}", index, 100, 200, 1)
+            write("lo", 10, 0, 0, 0)
+            status = {"out_if": "eth7", "in_if": "eth6"}
+            with mock.patch.object(telemetry_hub.time, "monotonic", side_effect=[10, 11, 12, 14, 16, 40]):
+                baseline = sampler.sample(status)
+                self.assertEqual(set(baseline), {"eth7", "eth6", "eth0", "eth1", "eth2", "eth3"})
+                self.assertEqual(baseline["eth7"]["state"], "UP")
+                self.assertIsNone(baseline["eth7"]["rx_bps"])
+                write("eth7", 7, 2100, 1200, 5)
+                self.assertIs(sampler.sample(status), baseline)
+                rates = sampler.sample(status)
+                self.assertEqual(rates["eth7"]["rx_bps"], 8000)
+                self.assertEqual(rates["eth7"]["tx_bps"], 4000)
+                self.assertEqual(rates["eth7"]["avg_rx_bytes"], 500)
+                self.assertEqual(rates["eth6"]["rx_bps"], 0)
+                self.assertIsNone(rates["eth6"]["avg_rx_bytes"])
+
+                write("eth7", 7, 1, 2, 0)
+                self.assertIsNone(sampler.sample(status)["eth7"]["rx_bps"])
+                write("eth7", 99, 1500, 1500, 4)
+                self.assertIsNone(sampler.sample(status)["eth7"]["tx_bps"])
+                self.assertIsNone(sampler.sample(status)["eth7"]["rx_bps"])
+
+
 class TestTelemetryFiles(unittest.TestCase):
+    def test_reset_admin_password_preserves_accounts_and_rejects_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "admin.json"
+            initial_salt = "1" * 32
+            record = {
+                "username": "admin",
+                "salt": initial_salt,
+                "hash": daemon_client.password_hash("old-password-123", initial_salt),
+                "users": [{"username": "viewer", "salt": initial_salt,
+                           "hash": daemon_client.password_hash("viewer-password-123", initial_salt),
+                           "role": "observer"}],
+            }
+            path.write_text(json.dumps(record))
+            os.chmod(path, 0o600)
+            with mock.patch("lapis_ui.server.getpass.getpass", side_effect=["new-password-123", "mismatch"]):
+                with self.assertRaisesRegex(ValueError, "Passwords do not match"):
+                    web_server._reset_admin_password(path)
+            self.assertEqual(json.loads(path.read_text()), record)
+            with mock.patch("lapis_ui.server.getpass.getpass", side_effect=["new-password-123"] * 2):
+                web_server._reset_admin_password(path)
+            updated = json.loads(path.read_text())
+            self.assertEqual(updated["username"], "admin")
+            self.assertEqual(updated["users"], record["users"])
+            self.assertEqual(updated["hash"], daemon_client.password_hash("new-password-123", updated["salt"]))
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
     def test_unavailable_control_does_not_claim_daemon_or_xdp_stopped(self):
         daemon = mock.Mock()
         daemon.ok.return_value = {"ok": False, "raw": "ERR daemon response timed out"}
@@ -168,6 +379,31 @@ class TestTelemetryFiles(unittest.TestCase):
             self.assertIsNone(probe["max_p95_ms"])
             self.assertNotIn("invalid", probe["protocols"])
 
+    def test_autodiscovery_rejects_untrusted_world_writable_files(self):
+        # W4-06: auto-discovery in world-writable directories (/tmp) must reject
+        # files not owned by root (uid=0) or the current effective UID.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            os.chmod(root, 0o1777)
+            log_file = root / "lapis.jsonl"
+            log_file.write_text('{"ev":"verdict","t":1,"d_pass":1}\n')
+            real_info = log_file.lstat()
+            untrusted = mock.Mock(
+                st_mode=real_info.st_mode,
+                st_size=real_info.st_size,
+                st_mtime_ns=real_info.st_mtime_ns,
+                st_uid=os.geteuid() + 12345,
+            )
+            trusted_root = mock.Mock(
+                st_mode=real_info.st_mode,
+                st_size=real_info.st_size,
+                st_mtime_ns=real_info.st_mtime_ns,
+                st_uid=0,
+            )
+            self.assertFalse(telemetry_log._is_safe_autodiscovery_file(log_file, untrusted))
+            self.assertTrue(telemetry_log._is_safe_autodiscovery_file(log_file, trusted_root))
+            self.assertTrue(telemetry_log._is_safe_autodiscovery_file(log_file, real_info))
+
 
 class _MockDaemon:
     def __init__(self, sock_path: str):
@@ -206,6 +442,8 @@ class _MockDaemon:
                 cmd = buf.decode("utf-8", errors="replace")
                 self.seen_cmds.append(cmd.strip())
                 resp = MOCK_RESPONSES.get(cmd, "OK candidate changed\n")
+                if callable(resp):
+                    resp = resp()
                 # Split into 2 chunks to verify EOF multi-line framing
                 mid = max(1, len(resp) // 2)
                 conn.sendall(resp[:mid].encode("utf-8"))
@@ -273,6 +511,164 @@ class TestLapisWebUI(unittest.TestCase):
         conn.close()
         return resp.status, hdrs, data
 
+    def test_v2_operation_replay_does_not_resend_and_conflict_is_reported(self):
+        from ui.lapis_ui.operations import OperationsStore
+
+        auth = {"X-Lapis-Token": self.token}
+        op, instance = "a" * 32, "b" * 32
+        body = {"id": op, "instance": instance, "action": "stage",
+                "arguments": {"generation": "900", "commands": ["SET mode observe"]}}
+        journal = OperationsStore(pathlib.Path(self._tmp.name) / "test-v2-operations.sqlite3")
+        with mock.patch.object(self.handler_cls, "OPERATIONS", journal):
+            initial = len(self.daemon.seen_cmds)
+            status, _, raw = self._req("POST", "/api/v2/operations", auth, body)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(raw)["operation"]["state"], "accepted")
+            self.assertTrue(any(f"WITH {instance} {op} STAGE 900" in cmd for cmd in self.daemon.seen_cmds[initial:]))
+            after = len(self.daemon.seen_cmds)
+            status, _, raw = self._req("POST", "/api/v2/operations", auth, body)
+            self.assertEqual(status, 200)
+            self.assertTrue(json.loads(raw)["replayed"])
+            self.assertEqual(len(self.daemon.seen_cmds), after)
+            body["arguments"]["generation"] = "901"
+            status, headers, raw = self._req("POST", "/api/v2/operations", auth, body)
+            self.assertEqual(status, 409)
+            self.assertIn("application/problem+json", headers["Content-Type"])
+            self.assertEqual(json.loads(raw)["code"], "operation_conflict")
+
+    def test_rejected_operation_replays_as_a_conflict_and_detail_remains_readable(self):
+        from ui.lapis_ui.operations import OperationsStore
+
+        auth = {"X-Lapis-Token": self.token}
+        op, instance = "e" * 32, "b" * 32
+        body = {"id": op, "instance": instance, "action": "rollback", "arguments": {"generation": "900"}}
+        command = f"WITH {instance} {op} ROLLBACK IF 900\n"
+        journal = OperationsStore(pathlib.Path(self._tmp.name) / "test-v2-rejected.sqlite3")
+        with mock.patch.object(self.handler_cls, "OPERATIONS", journal), \
+                mock.patch.dict(MOCK_RESPONSES, {command: "ERR no pending confirmed commit\n"}):
+            _, _, raw = self._req("POST", "/api/v2/operations", auth, body)
+            self.assertEqual(json.loads(raw)["operation"]["state"], "rejected")
+            after = len(self.daemon.seen_cmds)
+            status, _, raw = self._req("POST", "/api/v2/operations", auth, body)
+            replay = json.loads(raw)
+            self.assertEqual(status, 409)
+            self.assertFalse(replay["ok"])
+            self.assertEqual(replay["operation"]["state"], "rejected")
+            self.assertEqual(len(self.daemon.seen_cmds), after)
+            status, _, raw = self._req("GET", f"/api/v2/operations/{op}", auth)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(raw)["operation"]["state"], "rejected")
+
+    def test_journal_failure_preserves_only_instance_guarded_recovery(self):
+        auth = {"X-Lapis-Token": self.token}
+        op, instance = "d" * 32, "b" * 32
+        broken = mock.Mock()
+        broken.reserve.side_effect = sqlite3.OperationalError("database or disk is full")
+        for store in (None, broken):
+            with self.subTest(store=store), mock.patch.object(self.handler_cls, "OPERATIONS", store):
+                before = len(self.daemon.seen_cmds)
+                body = {"id": op, "instance": instance, "action": "confirm", "arguments": {"generation": "900"}}
+                status, _, raw = self._req("POST", "/api/v2/operations", auth, body)
+                self.assertEqual(status, 503)
+                self.assertEqual(json.loads(raw)["code"], "journal_unavailable")
+                bad = {**body, "action": "rollback", "instance": ""}
+                self.assertEqual(self._req("POST", "/api/v2/operations", auth, bad)[0], 409)
+                bad = {**body, "action": "rollback", "arguments": {"generation": "invalid"}}
+                self.assertEqual(self._req("POST", "/api/v2/operations", auth, bad)[0], 400)
+                self.assertEqual(len(self.daemon.seen_cmds), before)
+                for action in ("rollback", "cancel-commit"):
+                    body["action"] = action
+                    status, _, raw = self._req("POST", "/api/v2/operations", auth, body)
+                    reply = json.loads(raw)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(reply["operation"]["state"], "accepted")
+                    self.assertFalse(reply["journal_available"])
+                    self.assertTrue(self.daemon.seen_cmds[-1].endswith(f"WITH {instance} {op} {action.upper()} IF 900"))
+
+    def test_confirm_reports_kernel_acceptance_while_persistence_is_pending(self):
+        from ui.lapis_ui.operations import OperationsStore
+
+        auth = {"X-Lapis-Token": self.token}
+        instance = "b" * 32
+        journal = OperationsStore(pathlib.Path(self._tmp.name) / "test-v2-confirm.sqlite3")
+        with mock.patch.object(self.handler_cls, "OPERATIONS", journal):
+            for i, daemon_reply in enumerate(("OK confirmed persistence=pending", "ERR kernel confirmed; persistence pending")):
+                op = f"{i:032x}"
+                command = f"WITH {instance} {op} CONFIRM IF 900\n"
+                body = {"id": op, "instance": instance, "action": "confirm", "arguments": {"generation": "900"}}
+                with mock.patch.dict(MOCK_RESPONSES, {command: daemon_reply + "\n"}):
+                    status, _, raw = self._req("POST", "/api/v2/operations", auth, body)
+                result = json.loads(raw)
+                self.assertEqual(status, 200)
+                self.assertEqual(result.get("persistence"), "pending")
+                self.assertEqual(result["operation"]["state"], "accepted")
+                self.assertEqual(journal.operation(op)["state"], "accepted")
+
+    def test_manual_rollback_response_reports_remaining_recovery(self):
+        from ui.lapis_ui.operations import OperationsStore
+
+        auth = {"X-Lapis-Token": self.token}
+        op, instance = "c" * 32, "b" * 32
+        command = f"WITH {instance} {op} ROLLBACK IF 900\n"
+        body = {"id": op, "instance": instance, "action": "rollback", "arguments": {"generation": "900"}}
+        journal = OperationsStore(pathlib.Path(self._tmp.name) / "test-v2-rollback-recovery.sqlite3")
+        with mock.patch.object(self.handler_cls, "OPERATIONS", journal), \
+                mock.patch.dict(MOCK_RESPONSES, {command: "OK rolled-back recovery=pending\n"}):
+            status, _, raw = self._req("POST", "/api/v2/operations", auth, body)
+        result = json.loads(raw)
+        self.assertEqual(status, 200)
+        self.assertEqual((result["operation"]["state"], result["recovery"]), ("accepted", "pending"))
+
+    def test_invalidation_discards_the_inflight_sample_and_its_dependency(self):
+        handler = object.__new__(self.handler_cls)
+        started, release = threading.Event(), threading.Event()
+        old_result = []
+
+        def previous_read():
+            started.set()
+            if not release.wait(3):
+                raise TimeoutError("test did not release the sample")
+            return "old"
+
+        with mock.patch.multiple(self.handler_cls, sampler_cache={}, sampler_epoch={}):
+            worker = threading.Thread(target=lambda: old_result.append(handler._sample("status", 10, previous_read)))
+            worker.start()
+            try:
+                self.assertTrue(started.wait(1))
+                handler._invalidate_samples()
+                self.assertIsNone(handler._sample("live", 10, lambda: self.fail("stale dependency read"), epoch=0))
+                self.assertEqual(handler._sample("status", 10, lambda: "fresh"), "fresh")
+            finally:
+                release.set()
+                worker.join(4)
+            self.assertEqual(old_result, [None])
+            self.assertEqual(handler._sample("status", 10, lambda: self.fail("new sample was lost")), "fresh")
+
+    def test_default_journal_uses_absolute_xdg_state_or_private_home(self):
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": "/tmp/lapis-state"}):
+            self.assertEqual(web_server._default_operations_db(),
+                             pathlib.Path("/tmp/lapis-state/lapis/operations.sqlite3"))
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": "relative"}):
+            self.assertEqual(web_server._default_operations_db(),
+                             pathlib.Path.home() / ".local/state/lapis/operations.sqlite3")
+
+    def test_overview_live_does_not_fetch_full_threat_inventory(self):
+        auth = {"X-Lapis-Token": self.token}
+        instance = "c" * 32
+        responses = {"GET identity\n": f"OK instance_id={instance} direction_counters=1\n"}
+        with mock.patch.object(self.handler_cls, "sampler_cache", {}), mock.patch.dict(MOCK_RESPONSES, responses):
+            baseline = len(self.daemon.seen_cmds)
+            status, _, raw = self._req("GET", "/api/v2/live", auth)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(raw)["status"]["instance_id"], instance)
+            self.assertNotIn("GET blocked", self.daemon.seen_cmds[baseline:])
+            baseline = len(self.daemon.seen_cmds)
+            status, _, raw = self._req("GET", "/api/v2/overview", auth)
+            self.assertEqual(status, 200)
+            self.assertIsNone(json.loads(raw)["blocked_count"])
+            self.assertNotIn("GET blocked", self.daemon.seen_cmds[baseline:])
+            self.assertNotIn("GET v5-sources", self.daemon.seen_cmds[baseline:])
+
     def test_health_and_rss(self):
         s, _, b = self._req("GET", "/api/health")
         self.assertEqual(s, 200)
@@ -316,7 +712,7 @@ class TestLapisWebUI(unittest.TestCase):
             self.assertNotIn("frame-src", headers["Content-Security-Policy"])
             self.assertNotIn(origin.encode(), page)
             auth = {"X-Lapis-Token": self.token}
-            _, headers, page = self._req("GET", "/", headers=auth)
+            _, headers, page = self._req("GET", "/admin", headers=auth)
             self.assertTrue(headers["Content-Security-Policy"].endswith(f"; frame-src {origin}"))
             self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
             self.assertEqual(headers["X-Frame-Options"], "DENY")
@@ -351,9 +747,10 @@ class TestLapisWebUI(unittest.TestCase):
         self.assertIn("HttpOnly", h["Set-Cookie"])
         self.assertIn("SameSite=Strict", h["Set-Cookie"])
 
-        s, h, data = self._req("GET", "/", headers={"Cookie": cookie})
+        s, h, data = self._req("GET", "/admin", headers={"Cookie": cookie})
         self.assertEqual(s, 200)
-        self.assertIn(b' id="palette-dialog"', data)
+        self.assertIn(b'<div id="app">', data)
+        self.assertNotIn(b'id="login-form"', data)
         self.assertIn("script-src 'nonce-", h["Content-Security-Policy"])
         self.assertNotIn(self.token.encode(), data)
 
@@ -495,6 +892,82 @@ class TestLapisWebUI(unittest.TestCase):
             self.assertEqual(json.loads(body)["data"], "commit cancellation requested")
             self.assertIn("CANCEL-COMMIT IF 901", self.daemon.seen_cmds)
 
+    def test_commit_is_rejected_before_ipc_during_stop_or_restart(self):
+        from ui.lapis_ui.operations import OperationsStore
+
+        auth = {"X-Lapis-Token": self.token}
+        body = {"seconds": 60, "generation": "900"}
+        journal = OperationsStore(pathlib.Path(self._tmp.name) / "test-commit-lifecycle.sqlite3")
+        with mock.patch.object(self.handler_cls, "OPERATIONS", journal):
+            for index, action in enumerate(("stop", "restart")):
+                operation = f"{index:032x}"
+                seen = len(self.daemon.seen_cmds)
+                with mock.patch.object(daemon_manager, "_ACTION", action):
+                    status, _, payload = self._req("POST", "/api/commit", auth, body)
+                    self.assertEqual((status, json.loads(payload)["code"]), (409, "engine_operation_pending"))
+                    status, _, payload = self._req("POST", "/api/v2/operations", auth, {
+                        "id": operation, "instance": "b" * 32, "action": "commit", "arguments": body,
+                    })
+                    self.assertEqual((status, json.loads(payload)["code"]), (409, "engine_operation_pending"))
+                self.assertEqual(journal.operation(operation)["state"], "rejected")
+                self.assertEqual(len(self.daemon.seen_cmds), seen)
+
+    def test_lifecycle_journal_records_each_worker_result_after_later_actions(self):
+        from ui.lapis_ui.operations import OperationsStore
+
+        auth = {"X-Lapis-Token": self.token}
+        journal = OperationsStore(pathlib.Path(self._tmp.name) / "test-lifecycle-results.sqlite3")
+        callbacks = {}
+
+        def submit(action):
+            def schedule(*_args, on_complete):
+                callbacks[action] = on_complete
+                return {"ok": True}, 202
+            return schedule
+
+        with (mock.patch.object(self.handler_cls, "OPERATIONS", journal),
+              mock.patch("lapis_ui.server.stop_daemon", side_effect=submit("stop")),
+              mock.patch("lapis_ui.server.start_daemon", side_effect=submit("start")),
+              mock.patch("lapis_ui.server.daemon_status") as global_status):
+            operations = {"stop": "a" * 32, "start": "b" * 32}
+            for action, op in operations.items():
+                status, _, payload = self._req("POST", "/api/v2/operations", auth, {
+                    "id": op, "instance": "c" * 32, "action": f"daemon/{action}", "arguments": {},
+                })
+                self.assertEqual(status, 202, payload)
+            callbacks["start"]("failed")
+            callbacks["stop"]("stopped")
+            global_status.assert_not_called()
+            self.assertEqual(journal.operation(operations["start"])["stage"], "engine:failed")
+            self.assertEqual(journal.operation(operations["stop"])["stage"], "engine:stopped")
+
+    def test_lifecycle_worker_schedule_failure_is_known_rejection(self):
+        from ui.lapis_ui.operations import OperationsStore
+
+        auth = {"X-Lapis-Token": self.token}
+        journal = OperationsStore(pathlib.Path(self._tmp.name) / "test-lifecycle-rejection.sqlite3")
+        failure = {"ok": False, "code": "engine_schedule_failed", "state": "failed", "error": "Could not schedule"}
+        with (mock.patch.object(self.handler_cls, "OPERATIONS", journal),
+              mock.patch("lapis_ui.server.start_daemon", return_value=(failure, 503))):
+            status, _, payload = self._req("POST", "/api/v2/operations", auth, {
+                "id": "a" * 32, "instance": "", "action": "daemon/start", "arguments": {},
+            })
+        self.assertEqual(status, 503)
+        self.assertEqual(json.loads(payload)["operation"]["state"], "rejected")
+
+    def test_attach_with_unavailable_daemon_is_known_rejection(self):
+        from ui.lapis_ui.operations import OperationsStore
+
+        auth = {"X-Lapis-Token": self.token}
+        journal = OperationsStore(pathlib.Path(self._tmp.name) / "test-attach-rejection.sqlite3")
+        with mock.patch.multiple(self.handler_cls, OPERATIONS=journal, SOCK_PATH=self.missing_sock):
+            status, _, payload = self._req("POST", "/api/v2/operations", auth, {
+                "id": "a" * 32, "instance": "b" * 32, "action": "attach",
+                "arguments": {"out": "ens18", "topology": "host"},
+            })
+        self.assertEqual(status, 503)
+        self.assertEqual(json.loads(payload)["operation"]["state"], "rejected")
+
     def test_storage_status_degrades_and_recovers_without_losing_counters(self):
         auth = {"X-Lapis-Token": self.token}
         self.assertEqual(self._req("GET", "/api/storage")[0], 401)
@@ -589,6 +1062,33 @@ class TestLapisWebUI(unittest.TestCase):
         self.assertEqual(status, 400)
         # Inline topology requires inside interface
         self.assertEqual(self._req("POST", "/api/attach", headers=auth, body={"out": "ens18", "mode": "auto"})[0], 400)
+
+    def test_topology_status_and_attach_requirements(self):
+        auth = {"X-Lapis-Token": self.token}
+        host = "OK running=yes attached=yes health=ready topology=host out=ens18 in=none\n"
+        with mock.patch.dict(MOCK_RESPONSES, {"STATUS\n": host}):
+            code, _, raw = self._req("GET", "/api/events", headers=auth)
+            state = json.loads(raw)
+            self.assertEqual((code, state["active_topology"], state["out_if"], state["in_if"]),
+                             (200, "host", "ens18", ""))
+            before = self.daemon.seen_cmds.count("ATTACH ens18 ens20")
+            code, _, raw = self._req("POST", "/api/attach", headers=auth,
+                                     body={"topology": "inline", "out": "ens18", "in": "ens20"})
+            self.assertEqual(code, 409)
+            self.assertIn("requires a daemon restart", json.loads(raw)["error"])
+            self.assertEqual(self.daemon.seen_cmds.count("ATTACH ens18 ens20"), before)
+        with mock.patch.dict(MOCK_RESPONSES, {"STATUS\n": "OK running=yes attached=no health=standby topology=host\n"}):
+            _, _, raw = self._req("GET", "/api/events", headers=auth)
+            state = json.loads(raw)
+            self.assertEqual((state["active_topology"], state["topology"]), ("standby", "host"))
+        with mock.patch.dict(MOCK_RESPONSES, {"STATUS\n": "OK running=yes attached=no health=degraded topology=host health_reason=Host_egress_detach_incomplete\n"}):
+            _, _, raw = self._req("GET", "/api/events", headers=auth)
+            state = json.loads(raw)
+            self.assertEqual((state["active_topology"], state["health_reason"]), ("host", "Host_egress_detach_incomplete"))
+        code, _, raw = self._req("POST", "/api/attach", headers=auth,
+                                 body={"topology": "inline", "out": "ens18", "in": "ens18"})
+        self.assertEqual(code, 400)
+        self.assertIn("different Outside and Inside", json.loads(raw)["error"])
 
     def test_host_topology_attach_and_service_probe_snapshot(self):
         auth = {"X-Lapis-Token": self.token}
@@ -727,6 +1227,42 @@ class TestLapisWebUI(unittest.TestCase):
         self.assertEqual(status, 200)
         cfg = json.loads(raw)
         self.assertEqual((cfg["build_profile"], cfg["model_max"]), ("production", "3"))
+
+    def test_validate_is_bound_to_the_requested_candidate(self):
+        auth = {"X-Lapis-Token": self.token}
+        for response, expected_status, expected_key, expected_value in (
+            ("OK valid generation=900\n", 200, "generation", "900"),
+            ("ERR candidate_changed\n", 409, "code", "candidate_changed"),
+            ("ERR unknown command\n", 503, "code", "guarded_validation_unavailable"),
+            ("OK valid generation=901\n", 503, "code", "guarded_validation_unavailable"),
+            ("ERR rate budget exceeds capacity\n", 422, "data", "rate budget exceeds capacity"),
+        ):
+            with self.subTest(response=response), mock.patch.dict(MOCK_RESPONSES, {"VALIDATE IF 900\n": response}):
+                status, _, raw = self._req("POST", "/api/validate", headers=auth, body={"generation": "900"})
+                self.assertEqual(status, expected_status)
+                self.assertEqual(json.loads(raw)[expected_key], expected_value)
+                self.assertIn("VALIDATE IF 900", self.daemon.seen_cmds)
+        self.assertEqual(self._req("POST", "/api/validate", headers=auth, body={"generation": "x"})[0], 400)
+        self.assertEqual(self._req("POST", "/api/validate", headers=auth, body={})[0], 200)
+
+    def test_review_rejects_a_changed_effective_bundle(self):
+        auth = {"X-Lapis-Token": self.token}
+        send = daemon_client.LapisSocket.send
+        reads = 0
+
+        def moving_bundle(client, command, **kwargs):
+            nonlocal reads
+            reply = send(client, command, **kwargs)
+            if command == "GET running":
+                reads += 1
+                if reads > 1:
+                    return reply.replace("running_gen=99", "running_gen=100")
+            return reply
+
+        with mock.patch.object(daemon_client.LapisSocket, "send", moving_bundle):
+            status, _, raw = self._req("GET", "/api/review", headers=auth)
+        self.assertEqual(status, 409)
+        self.assertEqual(json.loads(raw)["code"], "review_changed")
 
     def test_review_and_guarded_stage_commit(self):
         auth = {"X-Lapis-Token": self.token}
@@ -929,108 +1465,48 @@ class TestLapisWebUI(unittest.TestCase):
         finally:
             self.handler_cls.SOCK_PATH = prev
 
-    def test_responsive_layout_and_mobile_invariants(self):
-        combined = lapis_webui._LOGIN_HTML + "\n" + lapis_webui._APP_HTML
-        self.assertNotIn("text-transform", combined)
-        self.assertNotIn("gradient(", combined)
-        self.assertNotIn("backdrop-filter", combined)
-        self.assertNotIn("onclick=", combined)
-        self.assertNotIn("onchange=", combined)
-        self.assertNotRegex(combined, r"<[^>]+style=")
-        self.assertNotRegex(combined, r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
-        self.assertIn("@layer responsive {", combined)
-        self.assertIn("100dvh", combined)
-        self.assertIn("viewport-fit=cover", combined)
-        self.assertIn('class="nav-close"', combined)
-        self.assertIn('id="side-drawer"', lapis_webui._APP_HTML)
-        self.assertIn('id="top-commit"', lapis_webui._APP_HTML)
-        self.assertIn('class="control-strip"', lapis_webui._APP_HTML)
-        self.assertNotIn("pill-pos", lapis_webui._APP_HTML)
-        self.assertIn('VECTOR_CATALOG', lapis_webui._APP_HTML)
-        self.assertIn('renderGroupedDiffTable', lapis_webui._APP_HTML)
-        self.assertNotIn('generation ${', lapis_webui._APP_HTML)
-        self.assertNotIn('· gen ', lapis_webui._APP_HTML)
-        self.assertNotIn('<th>Slot</th>', lapis_webui._APP_HTML)
-        self.assertNotIn('slots</span>', lapis_webui._APP_HTML)
-        self.assertIn('openExceptionsDrawer', lapis_webui._APP_HTML)
-        self.assertIn('openReflectionDrawer', lapis_webui._APP_HTML)
-        self.assertIn('openRevisionDrawer', lapis_webui._APP_HTML)
-        self.assertIn('restore-revision', lapis_webui._APP_HTML)
-        self.assertIn('dash-probe-card', lapis_webui._APP_HTML)
-        self.assertIn('att-in-field', lapis_webui._APP_HTML)
-        self.assertIn('--control-border', lapis_webui._APP_HTML)
-
-    def test_static_es_modules_and_import_graph(self):
+    def test_dist_assets_require_auth_and_support_cache_validation(self):
         auth = {"X-Lapis-Token": self.token}
-        # Static assets must require authentication
-        self.assertEqual(self._req("GET", "/static/js/app.js")[0], 401)
-        self.assertEqual(self._req("GET", "/static/js/missing.js", headers=auth)[0], 404)
+        status, headers, page = self._req("GET", "/", headers=auth)
+        self.assertEqual(status, 200)
+        csp = headers["Content-Security-Policy"]
+        self.assertNotIn("'unsafe-inline'", csp)
+        nonce = re.search(r"script-src 'nonce-([^']+)'", csp)
+        self.assertIsNotNone(nonce)
 
-        js_dir = ROOT / "ui" / "static" / "js"
-        for url_path in lapis_webui.STATIC_ASSETS:
-            s, hdrs, body = self._req("GET", url_path, headers=auth)
-            self.assertEqual(s, 200, url_path)
-            self.assertGreater(len(body), 0, url_path)
-            etag = hdrs.get("ETag")
-            self.assertTrue(etag, url_path)
-            s304, _, b304 = self._req("GET", url_path, headers={**auth, "If-None-Match": etag})
-            self.assertEqual(s304, 304, url_path)
-            self.assertEqual(b304, b"")
+        expected = {
+            "/static/dist/assets/app.css": "text/css; charset=utf-8",
+            "/static/dist/assets/app.js": "text/javascript; charset=utf-8",
+            "/static/dist/assets/licenses.md": "text/plain; charset=utf-8",
+        }
+        self.assertIn(b'href="/static/dist/assets/app.css?', page)
+        self.assertIn(
+            f'<script type="module" nonce="{nonce.group(1)}" src="/static/dist/assets/app.js?'.encode(),
+            page,
+        )
+        self.assertNotIn(b"/static/js/", page)
+        self.assertEqual(self._req("GET", "/static/dist/assets/missing.js", headers=auth)[0], 404)
+        self.assertEqual(self._req("GET", "/static/js/app.js", headers=auth)[0], 404)
+        for url_path, content_type in expected.items():
+            with self.subTest(asset=url_path):
+                self.assertEqual(self._req("GET", url_path)[0], 401)
+                status, headers, body = self._req("GET", url_path, headers=auth)
+                self.assertEqual(status, 200)
+                self.assertGreater(len(body), 0)
+                self.assertEqual(headers["Content-Type"], content_type)
+                self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+                etag = headers.get("ETag")
+                self.assertTrue(etag)
+                conditional = {"If-None-Match": etag}
+                self.assertEqual(self._req("GET", url_path, headers=conditional)[0], 401)
+                cached, _, cached_body = self._req("GET", url_path, headers={**auth, **conditional})
+                self.assertEqual(cached, 304)
+                self.assertEqual(cached_body, b"")
 
-        exports_by_file = {}
-        for fpath in js_dir.glob("*.js"):
-            text = fpath.read_text(encoding="utf-8")
-            exported = set(re.findall(r"^export\s+(?:async\s+)?(?:function|const|let|class)\s+([A-Za-z_$][\w$]*)", text, re.M))
-            exports_by_file[fpath.name] = exported
-
-        deps = {}
-        for fpath in js_dir.glob("*.js"):
-            text = fpath.read_text(encoding="utf-8")
-            deps[fpath.name] = set()
-            for sym_block, target in re.findall(r'import\s*\{([^}]+)\}\s*from\s*"\.\/([^"]+)"', text):
-                self.assertIn(f"/static/js/{target}", lapis_webui.STATIC_ASSETS, f"{fpath.name} -> {target}")
-                deps[fpath.name].add(target)
-                for raw_sym in sym_block.split(","):
-                    sym = raw_sym.strip().split(" as ")[0].strip()
-                    if sym:
-                        self.assertIn(sym, exports_by_file[target], f"{fpath.name} imports missing {sym} from {target}")
-
-        # Verify acyclic ES module dependency graph (DAG)
-        visiting, visited = set(), set()
-        def dfs(node):
-            self.assertNotIn(node, visiting, f"Cycle detected at {node}")
-            if node in visited:
-                return
-            visiting.add(node)
-            for nxt in deps.get(node, ()):
-                dfs(nxt)
-            visiting.remove(node)
-            visited.add(node)
-        for mod in deps:
-            dfs(mod)
-
-        # Verify no JS module references any top-level symbol defined in another module without importing it
-        all_defs = set()
-        local_by_file = {}
-        imports_by_file = {}
-        for fpath in js_dir.glob("*.js"):
-            text = fpath.read_text(encoding="utf-8")
-            local_by_file[fpath.name] = set(re.findall(r"^(?:export\s+)?(?:async\s+)?(?:function|const|let|class)\s+([A-Za-z_$][\w$]*)", text, re.M))
-            all_defs |= local_by_file[fpath.name]
-            imp = set()
-            for blk in re.findall(r"import\s*\{([^}]+)\}\s*from", text):
-                for sym in blk.split(","):
-                    sym = sym.strip().split(" as ")[0].strip()
-                    if sym:
-                        imp.add(sym)
-            imports_by_file[fpath.name] = imp
-        for fpath in js_dir.glob("*.js"):
-            text = fpath.read_text(encoding="utf-8")
-            cleaned = re.sub(r'"[^"\\\n]*"|\'[^\'\\\n]*\'', '""', text)
-            cleaned = re.sub(r"//.*", "", cleaned)
-            other = all_defs - (local_by_file[fpath.name] | imports_by_file[fpath.name])
-            missing = [sym for sym in sorted(other) if re.search(rf"(?<![.\w$]){re.escape(sym)}\b(?!\s*:)", cleaned)]
-            self.assertEqual(missing, [], f"Missing import in {fpath.name}")
+    def test_retired_webui_routes_are_not_served(self):
+        auth = {"X-Lapis-Token": self.token}
+        for path in ("/monitor", "/workbench", "/api/monitor/v1/snapshot", "/api/workbench/v1/snapshot"):
+            self.assertEqual(self._req("GET", path, headers=auth)[0], 404, path)
 
     def test_native_history_endpoint(self):
         auth = {"X-Lapis-Token": self.token}
@@ -1107,6 +1583,10 @@ class TestLapisWebUI(unittest.TestCase):
                 ("/api/commit", {"seconds": 30, "generation": "900"}),
                 ("/api/block", {"ip": "203.0.113.55", "class": "tcp", "ttl": 60}),
                 ("/api/detach", {}),
+                ("/api/daemon/start", {"topology": "standby"}),
+                ("/api/daemon/stop", {}),
+                ("/api/daemon/restart", {"topology": "standby"}),
+                ("/api/mode", {"mode": "enforce"}),
             ):
                 s, _, err_raw = self._req("POST", post_path, headers=obs_headers, body=post_body)
                 self.assertEqual(s, 403, post_path)
@@ -1139,6 +1619,273 @@ class TestLapisWebUI(unittest.TestCase):
             self.handler_cls.ADMIN = old_admin
             self.handler_cls.OBSERVER_TOKEN = old_obs_tok
             self.handler_cls.TAILSCALE_ROLES = old_ts_roles
+
+    def test_daemon_lifecycle_endpoints(self):
+        auth = {"X-Lapis-Token": self.token}
+        s, _, raw = self._req("GET", "/api/daemon", headers=auth)
+        self.assertEqual(s, 200)
+        info = json.loads(raw)
+        self.assertTrue(info["ok"])
+        self.assertEqual(info["socket_path"], self.sock_path)
+        self.assertIn("last_spec", info)
+
+        # Validation rejects invalid topology / missing interface when running as root
+        with mock.patch("lapis_ui.daemon_manager.os.geteuid", return_value=0):
+            s_bad, _, raw_bad = self._req("POST", "/api/daemon/start", headers=auth, body={"topology": "bogus"})
+            self.assertEqual(s_bad, 400)
+            self.assertFalse(json.loads(raw_bad)["ok"])
+
+            s_if, _, _ = self._req("POST", "/api/daemon/start", headers=auth, body={"topology": "host", "out_if": ""})
+            self.assertEqual(s_if, 400)
+
+        # Mocked start / restart / stop return 200 and forward spec
+        with mock.patch("lapis_ui.server.start_daemon", return_value=({"ok": True, "pid": 4242}, 200)) as m_start, \
+             mock.patch("lapis_ui.server.restart_daemon", return_value=({"ok": True, "pid": 4343}, 200)) as m_restart, \
+             mock.patch("lapis_ui.server.stop_daemon", return_value=({"ok": True, "stopped_pids": [4343]}, 200)) as m_stop:
+            s1, _, b1 = self._req("POST", "/api/daemon/start", headers=auth, body={"topology": "standby"})
+            self.assertEqual(s1, 200)
+            self.assertEqual(json.loads(b1)["pid"], 4242)
+            m_start.assert_called_once()
+
+            s2, _, b2 = self._req("POST", "/api/daemon/restart", headers=auth, body={"topology": "standby"})
+            self.assertEqual(s2, 200)
+            self.assertEqual(json.loads(b2)["pid"], 4343)
+            m_restart.assert_called_once()
+
+            s3, _, b3 = self._req("POST", "/api/daemon/stop", headers=auth, body={})
+            self.assertEqual(s3, 200)
+            self.assertEqual(json.loads(b3)["stopped_pids"], [4343])
+            m_stop.assert_called_once()
+
+    def test_header_mode_uses_guarded_direct_command_without_an_http_confirm(self):
+        from ui.lapis_ui.operations import OperationsStore
+
+        auth = {"X-Lapis-Token": self.token}
+        operation, instance = "a" * 32, "b" * 32
+        journal = OperationsStore(pathlib.Path(self._tmp.name) / "test-header-mode.sqlite3")
+        command = f"WITH {instance} {operation} COMMIT MODE observe IF 901"
+        replies = {command + "\n": "OK preparing-commit generation=903\n",
+                   "GET running\n": "OK mode=observe pending_confirm=0 commit_preparing=0\n"}
+        before = len(self.daemon.seen_cmds)
+        with (mock.patch.object(self.handler_cls, "OPERATIONS", journal), mock.patch.dict(MOCK_RESPONSES, replies)):
+            status, _, payload = self._req("POST", "/api/v2/operations", auth, {
+                "id": operation, "instance": instance, "action": "mode",
+                "arguments": {"mode": "observe", "generation": "901"},
+            })
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(json.loads(payload)["mode"], "observe")
+        self.assertEqual(self.daemon.seen_cmds[before:], [command, "GET running"])
+        self.assertEqual(journal.operation(operation)["state"], "accepted")
+
+    def test_direct_mode_switch_requires_attachment_and_applies_immediately(self):
+        with self.handler_cls.sessions_lock:
+            session = "mode-switch-test"
+            self.handler_cls.sessions[session] = {
+                "user": "mode_operator", "role": "operator", "exp": time.monotonic() + 60,
+            }
+        cookie = {"Cookie": f"{daemon_client.COOKIE_NAME}={session}"}
+        self.addCleanup(self.handler_cls.sessions.pop, session, None)
+        self.assertEqual(self._req("POST", "/api/mode", headers=cookie, body={"mode": "enforce"})[0], 403)
+        auth = {**cookie, "X-Requested-With": "lapis-webui"}
+        s_bad, _, _ = self._req("POST", "/api/mode", headers=auth, body={"mode": "invalid"})
+        self.assertEqual(s_bad, 400)
+
+        with mock.patch.dict(MOCK_RESPONSES, {"STATUS\n": "OK running=yes attached=no health=standby\n"}):
+            s_unattached, _, raw_unattached = self._req("POST", "/api/mode", headers=auth, body={"mode": "enforce"})
+            self.assertEqual(s_unattached, 409)
+            self.assertIn("Network → XDP Attachment", json.loads(raw_unattached)["error"])
+
+        idle = "OK mode=observe pending_confirm=0 commit_preparing=0 confirm_probe=not_required mode_commit=1\n"
+        for running, error, commit in (
+            (idle.replace("mode_commit=1", ""), "Restart LAPIS", None),
+            (idle.replace("not_required", "ready"), "TCP confirmation probe", None),
+            (idle, "Staged changes", "ERR Staged changes exist in Commit. Apply or discard them first.\n"),
+        ):
+            replies = {"GET running\n": running}
+            commands = ["STATUS", "GET running"]
+            if commit:
+                replies["@actor=mode_operator COMMIT MODE enforce\n"] = commit
+                commands.append("@actor=mode_operator COMMIT MODE enforce")
+            with self.subTest(error=error), mock.patch.dict(MOCK_RESPONSES, replies):
+                offset = len(self.daemon.seen_cmds)
+                status, _, raw = self._req("POST", "/api/mode", headers=auth, body={"mode": "enforce"})
+                self.assertEqual(status, 409, raw)
+                self.assertIn(error, json.loads(raw)["error"])
+                self.assertEqual(self.daemon.seen_cmds[offset:], commands)
+
+        running = iter((
+            idle,
+            "OK mode=observe pending_confirm=0 commit_preparing=1 commit_generation=902\n",
+            "OK mode=enforce pending_confirm=1 commit_preparing=0\n",
+            "OK mode=enforce pending_confirm=1 commit_preparing=0 persistence=writing\n",
+            "OK mode=enforce pending_confirm=0 commit_preparing=0 persistence=idle\n",
+        ))
+        offset = len(self.daemon.seen_cmds)
+        with mock.patch.dict(MOCK_RESPONSES, {
+            "GET running\n": lambda: next(running, "ERR unexpected GET running\n"),
+            "@actor=mode_operator COMMIT MODE enforce\n": "OK preparing-commit generation=903\n",
+            "@actor=mode_operator CONFIRM IF 903\n": "OK confirmed persistence=pending\n",
+        }):
+            s_ok, _, raw_ok = self._req("POST", "/api/mode", headers=auth, body={"mode": "enforce"})
+            self.assertEqual(s_ok, 200, raw_ok)
+            res = json.loads(raw_ok)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["mode"], "enforce")
+            self.assertEqual(res["generation"], "904")
+            self.assertEqual(self.daemon.seen_cmds[offset:], [
+                "STATUS", "GET running",
+                "@actor=mode_operator COMMIT MODE enforce",
+                "GET running", "GET running",
+                "@actor=mode_operator CONFIRM IF 903",
+                "GET running", "GET running",
+            ])
+
+    def test_daemon_lifecycle_with_delayed_control_socket(self):
+        from ui.lapis_ui.operations import OperationsStore
+
+        auth = {"X-Lapis-Token": self.token}
+        runtime = pathlib.Path(self._tmp.name)
+        journal = OperationsStore(runtime / "test-daemon-lifecycle.sqlite3")
+        sock_path = str(runtime / "lifecycle.sock")
+        output = runtime / "engine.log"
+        binary = runtime / "fake-engine"
+        permit_ready = runtime / "permit-ready"
+        fail_start = runtime / "fail-start"
+        binary.write_text(
+            f"#!{sys.executable}\n"
+            + r"""import pathlib
+import signal
+import socket
+import sqlite3
+import struct
+import sys
+import time
+
+runtime = pathlib.Path(__file__).parent
+path = pathlib.Path(sys.argv[sys.argv.index("--control-socket") + 1])
+if (runtime / "fail-start").exists():
+    print("startup fixture failed", flush=True)
+    sys.exit(7)
+
+def stop(*_):
+    time.sleep(0.35)
+    path.unlink(missing_ok=True)
+    sys.exit(0)
+
+signal.signal(signal.SIGTERM, stop)
+while not (runtime / "permit-ready").exists():
+    time.sleep(0.02)
+path.unlink(missing_ok=True)
+with socket.socket(socket.AF_UNIX) as server:
+    server.bind(str(path))
+    server.listen()
+    while True:
+        conn, _ = server.accept()
+        with conn:
+            if conn.recv(1024) == b"STATUS\n":
+                conn.sendall(b"OK running=yes attached=no health=standby\n")
+            elif (runtime / "busy-commit").exists():
+                conn.sendall(b"OK pending_confirm=1 flags=0\n")
+            else:
+                conn.sendall(b"OK pending_confirm=0 flags=0\n")
+""",
+            encoding="utf-8",
+        )
+        binary.chmod(0o700)
+
+        def submit(action, state, body=None):
+            start = time.monotonic()
+            code, _, data = self._req("POST", f"/api/daemon/{action}", headers=auth, body=body or {})
+            self.assertLess(time.monotonic() - start, 2)
+            self.assertEqual(code, 202, data)
+            self.assertEqual(json.loads(data)["state"], state)
+
+        def status():
+            code, _, data = self._req("GET", "/api/daemon", headers=auth)
+            self.assertEqual(code, 200)
+            return json.loads(data)
+
+        def wait_for(predicate):
+            deadline = time.monotonic() + 6
+            while time.monotonic() < deadline:
+                current = status()
+                if predicate(current):
+                    return current
+                time.sleep(0.025)
+            self.fail(f"Engine did not reach expected state: {current}")
+
+        with mock.patch.multiple(self.handler_cls, SOCK_PATH=sock_path, OPERATIONS=journal), mock.patch.multiple(
+            daemon_manager, _LOG_DIR=runtime, _DAEMON_LOG=output, _STARTUP_TIMEOUT=5,
+            _MANAGED_PROC=None, _ACTION=None, _ERROR="", _LAST_SPEC=dict(daemon_manager._LAST_SPEC),
+        ), mock.patch.object(daemon_manager.os, "geteuid", return_value=0), mock.patch.object(
+            daemon_manager, "_scan_lapis_pids", return_value=[],
+        ), mock.patch.object(daemon_manager, "_discover_artifacts", return_value={
+            "binaries": {"dev": str(binary)}, "bpf_objects": {"dev": str(runtime / "fake.o")},
+        }):
+            try:
+                # A stale filesystem entry does not mean the engine is ready.
+                with socket.socket(socket.AF_UNIX) as stale:
+                    stale.bind(sock_path)
+                submit("stop", "stopping")
+                wait_for(lambda state: state["state"] == "stopped")
+
+                # Restart from offline used to deadlock before it could launch a process.
+                submit("restart", "starting")
+                starting = wait_for(lambda state: state["pid"] is not None)
+                self.assertEqual(starting["state"], "starting")
+                self.assertTrue(starting["socket_exists"])
+                self.assertFalse(starting["socket_ready"])
+                self.assertEqual(self._req("POST", "/api/daemon/start", headers=auth, body={})[0], 409)
+
+                permit_ready.touch()
+                ready = wait_for(lambda state: state["state"] == "running")
+                self.assertTrue(ready["socket_ready"])
+                self.assertEqual(ready["pid"], starting["pid"])
+                self.assertEqual(self._req("POST", "/api/daemon/restart", headers=auth,
+                                           body={"topology": "inline"})[0], 400)
+                self.assertEqual(status()["pid"], ready["pid"])
+
+                (runtime / "busy-commit").touch()
+                submit("restart", "starting")
+                refused = wait_for(lambda state: state["state"] == "failed")
+                self.assertIn("Resolve the policy commit", refused["error"])
+                self.assertEqual(refused["pid"], ready["pid"])
+                (runtime / "busy-commit").unlink()
+
+                submit("restart", "starting")
+                restarted = wait_for(lambda state: state["state"] == "running")
+                self.assertNotEqual(restarted["pid"], ready["pid"])
+                submit("stop", "stopping")
+                self.assertIsNone(wait_for(lambda state: state["state"] == "stopped")["pid"])
+
+                fail_start.touch()
+                failed_operation = "d" * 32
+                code, _, payload = self._req("POST", "/api/v2/operations", auth, {
+                    "id": failed_operation, "instance": "", "action": "daemon/start", "arguments": {"topology": "standby"},
+                })
+                self.assertEqual(code, 202, payload)
+                failed = wait_for(lambda state: state["state"] == "failed")
+                self.assertIn("code 7", failed["error"])
+                self.assertIn("startup fixture failed", failed["log_tail"])
+                for worker in threading.enumerate():
+                    if worker.name == "lapis-daemon-start":
+                        worker.join(timeout=2)
+                self.assertEqual(journal.operation(failed_operation)["stage"], "engine:failed")
+
+                fail_start.unlink()
+                submit("start", "starting")
+                wait_for(lambda state: state["state"] == "running")
+                submit("stop", "stopping")
+                wait_for(lambda state: state["state"] == "stopped")
+            finally:
+                permit_ready.touch()
+                for worker in threading.enumerate():
+                    if worker.name.startswith("lapis-daemon-"):
+                        worker.join(timeout=6)
+                proc = daemon_manager._MANAGED_PROC
+                if proc is not None:
+                    proc.kill()
+                    proc.wait(timeout=2)
 
     def test_live_events_endpoint_json_and_sse(self):
         auth = {"X-Lapis-Token": self.token}
@@ -1174,6 +1921,165 @@ class TestLapisWebUI(unittest.TestCase):
                 self.assertEqual(sse_payload["traffic"]["drop"], "100")
         finally:
             os.unlink(log_path)
+
+    def test_command_center_live_telemetry_and_service_inventory(self):
+        auth = {"X-Lapis-Token": self.token}
+        with tempfile.TemporaryDirectory() as directory:
+            log = pathlib.Path(directory) / "live.jsonl"
+            rows = [
+                {"t": 121, "ev": "verdict", "pass": 100, "drop": 12, "tx": 1,
+                 "policy_matches": {"blocklist": 10}},
+                {"t": 122, "ev": "verdict", "pass": 130, "drop": 12, "tx": 1,
+                 "policy_matches": {"blocklist": 15}},
+                {"t": 122.01, "ev": "window", "cls": 2, "enforce": 0, "valid": 1,
+                 "start_ns": 120000000000, "end_ns": 121000000000, "window_gen_id": 99,
+                 "off_pkts": 7, "would_drop": 5},
+            ]
+            log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            rates = {"ens18": {"state": "UP", "rx_bps": 8000, "tx_bps": 1600, "avg_rx_bytes": 500}}
+            traffic = "OK attachment=120 sample_ns=123000000000 rx=143 pass=130 drop=12\n"
+            status = "OK running=yes attached=yes out=ens18 in=ens20 health=ready abi=15 build_profile=v5\n"
+            with (mock.patch.object(self.handler_cls, "TELEMETRY_LOG", str(log)),
+                  mock.patch.object(telemetry_hub.INTERFACE_RATES, "sample", return_value=rates),
+                  mock.patch.dict(MOCK_RESPONSES, {"GET traffic\n": traffic, "STATUS\n": status}),
+                  mock.patch.object(telemetry_hub.platform, "node", return_value="lab-firewall"),
+                  mock.patch.object(telemetry_hub, "HOST_RESOURCES", telemetry_hub.HostResourceSampler())):
+                dash = json.loads(self._req("GET", "/api/dashboard", headers=auth)[2])
+                events = json.loads(self._req("GET", "/api/events", headers=auth)[2])
+                for payload in (dash, events):
+                    self.assertEqual(payload["interface_rates"], rates)
+                    self.assertEqual(payload["verdict_breakdown"], {
+                        "elapsed_s": 1, "actions": {"pass": 30, "drop": 0, "tx": 0}, "reasons": {"blocklist": 5},
+                    })
+                    window = payload["recent_events"][-1]
+                    self.assertEqual((window["enforce"], window["duration_s"], window["generation"]), (0, 1, "99"))
+                self.assertEqual(dash["host"]["hostname"], "lab-firewall")
+                self.assertEqual((dash["status"]["abi"], dash["status"]["build_profile"]), ("15", "v5"))
+                services = json.loads(self._req("GET", "/api/services", headers=auth)[2])
+                self.assertEqual(dash["services"], services)
+                self.assertEqual(len(services["services"]), 1)
+                self.assertEqual(events["running_gen"], "99")
+
+            recent = telemetry_log._read_recent_events(log)
+            self.assertIsNone(telemetry_log.verdict_breakdown(recent, {"attachment": "122", "sample_ns": "123000000000"}, "1000"))
+            self.assertIsNone(telemetry_log.verdict_breakdown(recent, {"attachment": "120", "sample_ns": "140000000000"}, "1000"))
+            recent[1]["policy_matches"] = {"blocklist": 1}
+            self.assertEqual(telemetry_log.verdict_breakdown(recent, {"attachment": "120", "sample_ns": "123000000000"}, "1000")["reasons"], {})
+
+    def test_timed_ipv6_unblock_preserves_prefix_and_validates_input(self):
+        auth = {"X-Lapis-Token": self.token}
+        with mock.patch.dict(MOCK_RESPONSES, {"UNBLOCK-IPV6 2001:db8:1::/64\n": "OK unblocked\n"}):
+            state, _, raw = self._req("POST", "/api/unblock", headers=auth, body={"ipv6": "2001:db8:1::/64"})
+            self.assertEqual(state, 200)
+            self.assertTrue(json.loads(raw)["ok"])
+            self.assertIn("UNBLOCK-IPV6 2001:db8:1::/64", self.daemon.seen_cmds)
+        for body in ({"ipv6": "2001:db8::/32"}, {"ipv6": "fe80::1%eth0"}, {"ipv6": "ff02::1"},
+                     {"ipv6": "2001:db8::1", "class": "all"}):
+            with self.subTest(body=body):
+                self.assertEqual(self._req("POST", "/api/unblock", headers=auth, body=body)[0], 400)
+
+    def test_resource_payload_for_dashboard_and_snapshot(self):
+        auth = {"X-Lapis-Token": self.token}
+        memory = {"used_bytes": 2048, "total_bytes": 4096, "used_percent": 50}
+        host = {"cpu_percent": 37.5, "memory": memory, "load_1m": 0.42, "webui_rss_mb": 20.2}
+        daemon = {"rss_bytes": 4 * 1024**2, "uptime_s": 4321}
+        with (mock.patch.object(telemetry_hub.HOST_RESOURCES, "sample", return_value=host),
+              mock.patch.object(telemetry_hub, "_read_daemon_resources", return_value=daemon) as daemon_read):
+            for endpoint in ("dashboard", "snapshot"):
+                with self.subTest(endpoint=endpoint):
+                    status, _, raw = self._req("GET", f"/api/{endpoint}", headers=auth)
+                    self.assertEqual(status, 200)
+                    data = json.loads(raw)
+                    self.assertEqual(data["host"], {**host, "daemon": daemon})
+                    self.assertEqual(data["storage"]["event"]["available_bytes"], 8000)
+                    daemon_read.assert_called_with(os.getpid())
+            with mock.patch.dict(MOCK_RESPONSES, {"STATUS\n": "ERR stopped\n"}):
+                for endpoint in ("dashboard", "snapshot"):
+                    status, _, raw = self._req("GET", f"/api/{endpoint}", headers=auth)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(json.loads(raw)["host"], {**host, "daemon": None})
+            self.assertEqual(daemon_read.call_count, 2)
+
+    def test_dashboard_reports_truncated_and_unavailable_block_lists(self):
+        auth = {"X-Lapis-Token": self.token}
+        replies = {
+            "GET blocked\n": "OK\nip=203.0.113.22 class=tcp kind=manual ttl_rem_s=45\n(truncated)\n",
+            "GET v5-sources\n": "ERR map unavailable\n",
+        }
+        with mock.patch.dict(MOCK_RESPONSES, replies):
+            status, _, raw = self._req("GET", "/api/dashboard", headers=auth)
+            self.assertEqual(status, 200)
+            data = json.loads(raw)
+            self.assertTrue(data["blocks"]["truncated"])
+            self.assertFalse(data["v5_sources"]["available"])
+            self.assertEqual(data["blocked_count"], 1)
+
+        with mock.patch.dict(MOCK_RESPONSES, {"GET blocked\n": "OK\n(truncated)\n", "GET v5-sources\n": "OK\n(none)\n"}):
+            status, _, raw = self._req("GET", "/api/dashboard", headers=auth)
+            self.assertEqual(status, 200)
+            self.assertIsNone(json.loads(raw)["blocked_count"])
+
+    def test_dashboard_and_v5_endpoints(self):
+        auth = {"X-Lapis-Token": self.token}
+        self.assertEqual(self._req("GET", "/api/dashboard")[0], 401)
+        self.assertEqual(self._req("GET", "/api/v5")[0], 401)
+        v5_replies = {
+            "GET v5-status\n": (
+                "OK v5_mode=two-tier macro_engine=loda macro_eval_mask=4 blind_egress=0 "
+                "ml_ready=1 pop_ready_obs=120 pop_total_ref=256 micro_probation_cnt=2 "
+                "micro_blocked_cnt=1 rebaseline_seq=3 override_triggered=0\n"
+            ),
+            "GET v5-sources\n": (
+                "OK\n"
+                "ip=203.0.113.44 action=block loda_score=9120 cusum=4200 ttl_rem_s=85\n"
+                "ip=203.0.113.77 action=probation loda_score=6100 cusum=1400 ttl_rem_s=22\n"
+            ),
+            "GET blocked\n": (
+                "OK\n"
+                "ip=203.0.113.10 class=tcp ttl_rem_s=45 strikes=3\n"
+                "ip=203.0.113.10 class=udp kind=manual ttl_rem_s=45\n"
+                "ip=203.0.113.44 class=tcp kind=manual ttl_rem_s=45\n"
+                "mac=11:22:33:44:55:66 class=arp ttl_rem_s=5 strikes=2\n"
+            ),
+            "GET tcp-observer\n": "OK active=yes sk_established_cnt=184\n",
+            "STAGE 900 SET v5-mode two-tier|SET macro-engine hst\n": "OK generation=901\n",
+        }
+        with mock.patch.dict(MOCK_RESPONSES, v5_replies):
+            before = len(self.daemon.seen_cmds)
+            s, _, raw = self._req("GET", "/api/dashboard", headers=auth)
+            self.assertEqual(s, 200)
+            dash = json.loads(raw)
+            self.assertTrue(dash["ok"])
+            self.assertTrue(dash["v5"]["available"])
+            self.assertEqual(dash["v5"]["v5_mode"], "two-tier")
+            self.assertEqual(dash["v5"]["macro_engine"], "loda")
+            self.assertEqual(dash["v5"]["micro_blocked_cnt"], 1)
+            self.assertEqual(len(dash["v5_sources"]["sources"]), 2)
+            self.assertEqual(dash["v5_sources"]["sources"][0]["ip"], "203.0.113.44")
+            self.assertTrue(dash["blocks"]["available"])
+            self.assertEqual(dash["blocked_count"], 2)
+            self.assertEqual(len(dash["blocks"]["entries"]), 4)
+            self.assertEqual(self.daemon.seen_cmds[before:].count("GET blocked"), 1)
+            self.assertNotIn("GET blocked-count", self.daemon.seen_cmds[before:])
+            self.assertEqual(dash["tcp_observer"]["sk_established_cnt"], 184)
+            self.assertIsInstance(dash["series"], list)
+
+            s, _, v5_raw = self._req("GET", "/api/v5", headers=auth)
+            self.assertEqual(s, 200)
+            self.assertEqual(json.loads(v5_raw)["v5"]["rebaseline_seq"], 3)
+
+            self.assertEqual(
+                self._req("POST", "/api/v5/config", headers=auth, body={"generation": "900", "v5_mode": "invalid"})[0],
+                400,
+            )
+            s, _, cfg_raw = self._req(
+                "POST",
+                "/api/v5/config",
+                headers=auth,
+                body={"generation": "900", "v5_mode": "two-tier", "macro_engine": "hst"},
+            )
+            self.assertEqual(s, 200)
+            self.assertTrue(json.loads(cfg_raw)["ok"])
 
 
 if __name__ == "__main__":

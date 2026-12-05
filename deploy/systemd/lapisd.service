@@ -9,7 +9,7 @@ After=network.target sys-fs-bpf.mount
 [Service]
 Type=simple
 User=root
-Group=root
+Group=lapis-webui
 # Default topology arguments can be overridden in /etc/lapis/lapisd.env:
 #   Standby (GUI-managed): LAPIS_TOPOLOGY_ARGS="--standby"
 #   Host (1-NIC):          LAPIS_TOPOLOGY_ARGS="--host ens18"
@@ -26,7 +26,7 @@ Environment="LAPIS_EXTRA_ARGS="
 EnvironmentFile=-/etc/lapis/lapisd.env
 # Note: Use unbraced $VAR (not ${VAR}) so systemd splits multi-word values like "--host ens18"
 # on whitespace and omits empty optional variables per systemd.service(5).
-ExecStart=/usr/local/sbin/lapis_run $LAPIS_BPF_OBJ $LAPIS_TOPOLOGY_ARGS $LAPIS_LOG_PATH --append-log $LAPIS_XDP_MODE_ARGS --control-socket /run/lapis/lapisd.sock --control-user lapis-webui --config /var/lib/lapis/config --audit /var/log/lapis/lapisd.audit --pin-dir /sys/fs/bpf/lapis/abi10 $LAPIS_CONFIRM_PROBE_ARGS $LAPIS_TCP_OBSERVER_ARGS $LAPIS_EXTRA_ARGS
+ExecStart=/usr/local/sbin/lapis_run $LAPIS_BPF_OBJ $LAPIS_TOPOLOGY_ARGS $LAPIS_LOG_PATH --append-log $LAPIS_XDP_MODE_ARGS --control-socket /run/lapis/lapisd.sock --control-user lapis-webui --config /var/lib/lapis/config --audit /var/log/lapis/lapisd.audit --console-logs --pin-dir /sys/fs/bpf/lapis/abi10 $LAPIS_CONFIRM_PROBE_ARGS $LAPIS_TCP_OBSERVER_ARGS $LAPIS_EXTRA_ARGS
 ExecReload=/bin/kill -HUP $MAINPID
 RuntimeDirectoryPreserve=restart
 Restart=on-failure

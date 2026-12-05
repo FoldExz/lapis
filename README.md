@@ -18,9 +18,10 @@ tenggat `confirmed commit` habis. [Panduan Host](docs/CONTROL-PLANE.md#host-topo
 
 ## Panduan WebUI
 
-Pilih **Operator guide** di sidebar setelah login. Panduan ini menjelaskan cara
-memasang XDP, melihat trafik, dan menerapkan perubahan kebijakan dengan opsi
-rollback. Baca langkah yang sama di [panduan operator](docs/CONTROL-PLANE.md#webui-operator-guide).
+Setelah login, **Packet investigation** menampilkan status XDP, interval trafik,
+dan konteks keputusan V5. Buka **Administration** untuk mengubah kebijakan.
+Menu **Operator guide** di konsol administrasi menjelaskan pemasangan XDP dan
+rollback kebijakan. [Panduan operator](docs/CONTROL-PLANE.md#webui-operator-guide).
 Untuk menyiapkan akun dan menjalankan server, ikuti [pemasangan WebUI](docs/CONTROL-PLANE.md#pemasangan-webui).
 Untuk grafik dengan pemilih rentang waktu, hubungkan [Grafana ke History](docs/CONTROL-PLANE.md#connect-grafana-to-history).
 Untuk perubahan tampilan, ikuti [acuan desain dan pengujian WebUI](docs/CONTROL-PLANE.md#webui-design-and-verification).
@@ -48,20 +49,13 @@ Untuk bimbingan, ikuti [demo live dan training PC](demo_dosen/README_DEMO_DOSEN.
 
 ## Model deteksi
 
-Pilih model yang tersedia di profil build melalui `--model`, `lapisctl`, atau WebUI.
-
-| Selector | Kode | Tipe |
-| :--- | :--- | :--- |
-| `r` | `0` | **LAPIS-R** — deterministik berbasis aturan (fallback default) |
-| `dt`, `rf`, `mlp` | `1..3` | **PC-DT / PC-RF / PC-MLP** — per-class Evidence Vector E13 (`ml_lapis/`) |
-| `prop-dt`, `prop-rf`, `prop-mlp` | `4..6` | **WM-DT / WM-RF / WM-MLP** — window-multiclass 9 fitur (`ml_proposal/`) |
+Pada LAPIS v5 (ABI 15), `--macro-engine` memilih `r-plus`, `hst`, atau `loda`.
+Gunakan `--v5-mode` untuk memilih `macro-only`, `two-tier`, atau `shadow`.
 
 ### Profil build
 
-| Profil | Perintah | Keluaran | Selector |
-| :--- | :--- | :--- | :--- |
-| `demo` (default) | `make PROFILE=demo all` | `build/` | LAPIS-R, E13, dan Proposal untuk pengujian dosen |
-| `production` | `make PROFILE=production all` | `build-production/` | LAPIS-R dan E13 |
+`make all` dan `make PROFILE=production all` menggunakan konfigurasi
+build v5 yang sama (`ABI=15`) dan menulis artefak ke `build/`.
 
 Gunakan direktori keluaran berbeda jika mengatur `OUT` sendiri. Untuk membuat
 paket staging produksi, jalankan `make PROFILE=production install DESTDIR=/path/to/stage`.
@@ -92,7 +86,7 @@ sudo ./build/lapis_run build/lapis.bpf.o --standby /tmp/lapis.jsonl
 
 # Atau langsung attach ke pasangan NIC data-plane:
 sudo ./build/lapis_run build/lapis.bpf.o ens18 ens20 /tmp/lapis.jsonl \
-  --replace-log --require-native --enforce --model rf --pin-dir /sys/fs/bpf/lapis/abi10
+  --replace-log --require-native --enforce --macro-engine r-plus --pin-dir /sys/fs/bpf/lapis/abi15
 
 ```
 

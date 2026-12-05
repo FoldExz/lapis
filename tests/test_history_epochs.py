@@ -29,6 +29,22 @@ class HistoryEpochTests(unittest.TestCase):
             path.write_text("".join(json.dumps(row) + "\n" for row in rows))
             return _read_history(path, **kwargs)
 
+    def test_incident_count_and_mode_preserve_legacy_rows(self):
+        rows = [verdict(100 + i, i, i) for i in range(1, 31)]
+        rows = [row for verdict_row in rows for row in (
+            verdict_row, window(verdict_row["t"], verdict_row["epoch"], 14)
+        )]
+        rows[-1]["enforce"] = 0
+        rows[-3]["enforce"] = 1
+        rows[-5]["enforce"] = True
+        result = self.read(rows)
+        self.assertEqual(result["incident_count"], 30)
+        self.assertEqual(len(result["incidents"]), 25)
+        self.assertEqual(result["incidents"][0]["enforce"], 0)
+        self.assertEqual(result["incidents"][1]["enforce"], 1)
+        self.assertNotIn("enforce", result["incidents"][2])
+        self.assertNotIn("enforce", result["incidents"][3])
+
     def test_reboot_discards_old_clock_domain_and_old_incidents(self):
         result = self.read([{"ev": "start", "t": 100000}, verdict(100001, 50, 80, 20),
                             window(100001, 50, 100), {"ev": "start", "t": 10},

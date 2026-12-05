@@ -128,7 +128,8 @@ struct v4_step_diag {
 	__u8  ver_overload;
 	__u8  allow_attack;
 	__u8  updated;
-	__u8  pad[7];
+	__u8  override_triggered; /* 1 when Universal Hard Capacity Override fired */
+	__u8  pad[6];
 };
 
 struct v4_cls_state {
@@ -142,7 +143,7 @@ struct v4_cls_state {
 	__u8  calm;         /* 0..3 */
 	__u8  shadow_mode;
 	__u8  abstained;
-	__u32 pad;
+	__u32 eval_count;   /* incremented on every v4_mode_step call (verifies W2-08) */
 	struct v4_step_diag diag;
 };
 
@@ -168,6 +169,7 @@ struct v4_obs_counts {
 	__u64 dns_bad_or_incomp;
 	__u64 icmp_bad_err_or_unp;
 	__u64 arp_unsol_reply;
+	__u64 ipv4_frags;
 	__u32 sub_unv[16];
 	__u32 epoch;
 	__u32 pad;
@@ -214,7 +216,8 @@ struct v4_scratch_buf {
 	__u32 last_rebaseline_seq;
 	__u8  started;
 	__u8  window_complete;
-	__u8  pad[2];
+	__u8  blind_egress;
+	__u8  pad0;
 };
 
 _Static_assert(sizeof(struct v4_ctrl_cfg) == 8, "v4_ctrl_cfg layout");
@@ -226,7 +229,7 @@ _Static_assert(sizeof(struct v4_loda_state) == 516, "v4_loda_state layout");
 _Static_assert(sizeof(struct v4_step_diag) == 120 && sizeof(struct v4_step_diag) % 8 == 0, "v4_step_diag layout");
 _Static_assert(sizeof(struct v4_cls_state) == 712 && sizeof(struct v4_cls_state) % 8 == 0, "v4_cls_state layout");
 _Static_assert(sizeof(struct v4_test_io) == 976 && sizeof(struct v4_test_io) % 8 == 0, "v4_test_io layout");
-_Static_assert(sizeof(struct v4_obs_counts) == 160 && sizeof(struct v4_obs_counts) % 8 == 0, "v4_obs_counts layout");
+_Static_assert(sizeof(struct v4_obs_counts) == 168 && sizeof(struct v4_obs_counts) % 8 == 0, "v4_obs_counts layout");
 _Static_assert(sizeof(struct v4_rev_counts) == 32 && sizeof(struct v4_rev_counts) % 8 == 0, "v4_rev_counts layout");
 _Static_assert(sizeof(struct v4_ss_ent) == 16 && sizeof(struct v4_ss_ent) % 8 == 0, "v4_ss_ent layout");
 _Static_assert(sizeof(struct v4_ss_bank) == 1040 && sizeof(struct v4_ss_bank) % 8 == 0, "v4_ss_bank layout");
@@ -415,7 +418,7 @@ V4_FN void v4_extract_shared10(const struct v4_obs *obs, __u32 raw10[10], __u16 
 	} else if (obs->cls == C_TCP) {
 		__u64 T = obs->rev_synack_tx;
 		__u64 F = T > obs->hs_ack_matched ? T - obs->hs_ack_matched : 0ULL;
-		raw10[2] = (T >= 4ULL && N >= 4ULL) ? v4_q_div(F, T) : 0U;
+		raw10[2] = (T >= 16ULL && N >= 16ULL) ? v4_q_div(F, T) : 0U;
 	} else if (obs->cls == C_DNS) {
 		__u64 T = obs->off_pkts;
 		__u64 F = obs->dns_bad_or_incomp;
@@ -783,6 +786,7 @@ V4_FN void v4_online_update_post(struct v4_cls_state *st, const __u16 sz_q14[8],
 V4_GLOBAL_FN __u8 v4_mode_step(struct v4_cls_state *st, const struct v4_obs *obs, __u8 engine)
 {
 	if (!st || !obs) return M_NORMAL;
+	st->eval_count++;
 
 	__builtin_memset(&st->diag, 0, sizeof(st->diag));
 	if (!obs->valid || obs->x_missing > 0U) {
@@ -877,10 +881,12 @@ V4_GLOBAL_FN __u8 v4_mode_step(struct v4_cls_state *st, const struct v4_obs *obs
 		st->calm = 0U;
 	}
 
+	__u8 override_triggered = 0U;
 	/* Universal Hard Capacity Saturation Override (RFC 4732; all classes). */
 	if (obs->l3_rate > 0ULL && r_pps >= obs->floor_pps && st->diag.z10[3] >= 13107U) {
 		st->mode = M_ATTACK;
 		st->calm = 0U;
+		override_triggered = 1U;
 	}
 
 	__u8 updated = 0U;
@@ -900,6 +906,7 @@ V4_GLOBAL_FN __u8 v4_mode_step(struct v4_cls_state *st, const struct v4_obs *obs
 	st->diag.ver_overload = ver_overload;
 	st->diag.allow_attack = allow_attack;
 	st->diag.updated = updated;
+	st->diag.override_triggered = override_triggered;
 	return st->mode;
 }
 

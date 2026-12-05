@@ -69,14 +69,33 @@ HOST_UDP_PORTS = (53, 9000, 9001, 9002)
 HOST_ENGINE_CHOICES = (
     "none", "observe", "nftables", "suricata", "snort3",
     "demo", "production",
+    "lapis-v5-macro", "lapis-v5-twotier", "lapis-v5-shadow",
+    "lapis-v5-macro-hst", "lapis-v5-macro-loda",
+    "lapis-v5-twotier-hst", "lapis-v5-twotier-loda",
     "lapis-demo-r", "lapis-demo-dt", "lapis-demo-rf", "lapis-demo-mlp",
     "lapis-prod-r", "lapis-prod-dt", "lapis-prod-rf", "lapis-prod-mlp",
     "lapis-prod-observe",
 )
 
+V5_HOST_ENGINE_MAP = {
+    "lapis-v5-macro": ("macro-only", "r-plus"),
+    "lapis-v5-twotier": ("two-tier", "r-plus"),
+    "lapis-v5-shadow": ("shadow", "r-plus"),
+    "lapis-v5-macro-hst": ("macro-only", "hst"),
+    "lapis-v5-macro-loda": ("macro-only", "loda"),
+    "lapis-v5-twotier-hst": ("two-tier", "hst"),
+    "lapis-v5-twotier-loda": ("two-tier", "loda"),
+}
+
 
 def resolve_engine_spec(name: str, default_model: str = "r") -> dict:
     """Map a host benchmark engine selector onto its execution profile, model, and enforcement role."""
+    if name in V5_HOST_ENGINE_MAP:
+        v5_mode, macro_eng = V5_HOST_ENGINE_MAP[name]
+        return {
+            "name": name, "kind": "lapis", "profile": "v5",
+            "model": macro_eng, "v5_mode": v5_mode, "enforce": True, "baseline": None,
+        }
     if name in ("demo", "production"):
         return {"name": name, "kind": "lapis", "profile": name, "model": default_model, "enforce": True, "baseline": None}
     if name == "observe":
@@ -727,7 +746,7 @@ su.close(); sd.close(); sel.close()
 @contextmanager
 def _activate_lapis_host(build_dir: Path, run_dir: Path, outside_if: str, profile: str,
                          model: str, grant_ttl: int, pin_dir: Path, enforce: bool = True,
-                         tcp_cps_rate: int = 80):
+                         tcp_cps_rate: int = 80, v5_mode: str | None = None):
     runner = lc.Runner()
     lapis_run = build_dir / "lapis_run"
     lapis_obj = build_dir / "lapis.bpf.o"
@@ -748,8 +767,11 @@ def _activate_lapis_host(build_dir: Path, run_dir: Path, outside_if: str, profil
     ]
     if enforce:
         cmd.append("--enforce")
+    if v5_mode:
+        cmd.extend(["--v5-mode", v5_mode, "--macro-engine", model])
+    else:
+        cmd.extend(["--model", model])
     cmd.extend([
-        "--model", model,
         "--control-socket", str(sock_path),
         "--config", str(cfg_path),
         "--audit", str(audit_path),
@@ -777,7 +799,10 @@ def _activate_lapis_host(build_dir: Path, run_dir: Path, outside_if: str, profil
             raise RuntimeError("Timed out waiting for lapis_run STATUS ready")
 
         rcfg = _ctl_sudo(lapisctl, sock_path, "GET running-config")
-        if f"build_profile={profile}" not in rcfg:
+        if profile == "v5":
+            if "build_profile=v5" not in rcfg and "build_profile=demo" not in rcfg:
+                raise RuntimeError(f"Profile mismatch for {build_dir}: expected v5 build, got {rcfg.splitlines()[0]}")
+        elif f"build_profile={profile}" not in rcfg:
             raise RuntimeError(f"Profile mismatch for {build_dir}: expected build_profile={profile}, got {rcfg.splitlines()[0]}")
 
         _ctl_sudo(lapisctl, sock_path, f"SET mode {'enforce' if enforce else 'observe'}")
@@ -787,8 +812,12 @@ def _activate_lapis_host(build_dir: Path, run_dir: Path, outside_if: str, profil
         _ctl_sudo(lapisctl, sock_path, "SET escalate 1")
         _ctl_sudo(lapisctl, sock_path, "SET floor tcp 500")
         _ctl_sudo(lapisctl, sock_path, f"SET ttl verified {grant_ttl}")
-        for cls in ("arp", "icmp", "tcp", "udp", "dns"):
-            _ctl_sudo(lapisctl, sock_path, f"SET model {cls} {model}")
+        if v5_mode:
+            if v5_mode == "two-tier":
+                _ctl_sudo(lapisctl, sock_path, "SET v5-rebaseline")
+        else:
+            for cls in ("arp", "icmp", "tcp", "udp", "dns"):
+                _ctl_sudo(lapisctl, sock_path, f"SET model {cls} {model}")
         _ctl_sudo(lapisctl, sock_path, f"SET management {NODE1_OUTBOUND_IP} {HOST_IP} 22 50 100")
         for port, proto, role in (
             (8080, "tcp", "server"), (8443, "tcp", "server"), (22, "tcp", "server"),
@@ -833,7 +862,8 @@ def _activate_engine_host(spec: dict, build_map: dict[str, Path], run_dir: Path,
     if spec["kind"] == "lapis":
         with _activate_lapis_host(
             build_map[spec["profile"]], run_dir, outside_if, spec["profile"],
-            spec["model"], grant_ttl, pin_dir, enforce=spec["enforce"], tcp_cps_rate=tcp_cps_rate,
+            spec["model"], grant_ttl, pin_dir, enforce=spec["enforce"],
+            tcp_cps_rate=tcp_cps_rate, v5_mode=spec.get("v5_mode"),
         ) as active:
             yield active
         return
@@ -2452,7 +2482,11 @@ def main(argv=None) -> int:
     })
     engines = list(args.engines) if args.engines else list(args.profiles)
     specs = {e: resolve_engine_spec(e, default_model=args.model) for e in engines}
-    build_map = {"demo": args.demo_build.resolve(), "production": args.production_build.resolve()}
+    build_map = {
+        "demo": args.demo_build.resolve(),
+        "production": args.production_build.resolve(),
+        "v5": args.demo_build.resolve(),
+    }
     needed_profiles = {sp["profile"] for sp in specs.values() if sp["kind"] == "lapis"}
     for p in needed_profiles:
         for fn in ("lapis_run", "lapis.bpf.o", "lapisctl"):

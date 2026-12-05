@@ -61,7 +61,7 @@ int main(int argc, char **argv)
 		int last = mono() >= end;
 		if (last) atomic_store(&stop_flag, 1);
 		__u64 n1 = mono();
-		assert(ph_rotate(ts, c, n1) == 0);                                    /* production rotate */
+		assert(ph_rotate(ts, ncpu_of(c), n1) == 0);                                    /* production rotate */
 		/* Producer totals are read only after pthread_join: no test-side data race. */
 		__u64 until = mono() + c->settle_ns;                    /* production settle delay */
 		while (mono() < until) usleep(100);
@@ -77,7 +77,7 @@ int main(int argc, char **argv)
 	}
 	for (unsigned i = 0; i < NT; i++) pthread_join(th[i], NULL);
 	/* flush: producers are stopped, so one more rotate+sum collects whatever the last epoch still holds */
-	__u64 n3 = mono(); assert(ph_rotate(ts, c, n3) == 0); assert(ph_sum(ts, c, n3 + c->settle_ns) == 0); counted += ts->off_total;
+	__u64 n3 = mono(); assert(ph_rotate(ts, ncpu_of(c), n3) == 0); assert(ph_sum(ts, c, n3 + c->settle_ns) == 0); counted += ts->off_total;
 	unsigned long long total = 0; for (unsigned i = 0; i < NT; i++) total += sent[i];
 	unsigned long long unpinned = 0;
 	for (unsigned i = 0; i < NT; i++) {

@@ -18,7 +18,6 @@
 #include "lapis.h"
 #include "lapis_cfg.h"
 #include "lapis_bundle.h"
-#include "lapis_ml_defaults.h"
 #include "lapis_prim.h"
 #include "lapis_load.h"
 
@@ -52,14 +51,17 @@ static void detach_all(const unsigned ifs[2], const unsigned att[2], int fd)
 
 int main(int argc, char **argv)
 {
-	if (argc < 4) { fprintf(stderr, "usage: %s OBJ OUTSIDE_IF INSIDE_IF [--enforce] [--require-native] [--model " LAPIS_MODEL_NAMES "] [--window-ms MS]\n", argv[0]); return 2; }
-	int enforce = 0, require_native = 0, model_sel = 0; __u64 window_ms = 0;
+	if (argc < 4) { fprintf(stderr, "usage: %s OBJ OUTSIDE_IF INSIDE_IF [--enforce] [--require-native] [--v5-mode macro-only|two-tier|shadow] [--window-ms MS]\n", argv[0]); return 2; }
+	int enforce = 0, require_native = 0; __u8 v5_mode = V5_MODE_TWOTIER; __u64 window_ms = 0;
 	for (int i = 4; i < argc; i++) {
 		if (!strcmp(argv[i], "--enforce")) enforce = 1;
 		else if (!strcmp(argv[i], "--require-native")) require_native = 1;
-		else if (!strcmp(argv[i], "--model") && i + 1 < argc) {
-			model_sel = cfg_parse_model_sel(argv[++i]);
-			if (model_sel < 0) { fprintf(stderr, "invalid --model (expected " LAPIS_MODEL_NAMES ")\n"); return 2; }
+		else if (!strcmp(argv[i], "--v5-mode") && i + 1 < argc) {
+			const char *m = argv[++i];
+			if (!strcmp(m, "macro-only")) v5_mode = V5_MODE_MACRO_ONLY;
+			else if (!strcmp(m, "two-tier")) v5_mode = V5_MODE_TWOTIER;
+			else if (!strcmp(m, "shadow")) v5_mode = V5_MODE_SHADOW;
+			else { fprintf(stderr, "invalid --v5-mode (expected macro-only|two-tier|shadow)\n"); return 2; }
 		}
 		else if (!strcmp(argv[i], "--window-ms") && i + 1 < argc) {
 			char *end; errno = 0; unsigned long long w = strtoull(argv[++i], &end, 10);
@@ -89,10 +91,12 @@ int main(int argc, char **argv)
 	struct lapis_cfg c; cfg_defaults(&c, ifo, ifi, (unsigned)ncpu);
 	if (!enforce) c.flags &= ~F_ENFORCE;
 	if (window_ms) { c.window_ns = window_ms * 1000000ULL; c.recip_sub = (16ULL << 32) / c.window_ns; }
-	for (int k = 0; k < C_N; k++) c.model_sel[k] = (__u8)model_sel;
- char cfg_err[160];
- if (cfg_check(&c, cfg_err, sizeof(cfg_err))) { fprintf(stderr, "invalid config: %s\n", cfg_err); return 2; }
- if (cfg_seed_secret(&c)) { perror("getrandom challenge key"); return 2; }
+	c.v5_mode = v5_mode;
+	c.macro_active_eng = V4_ENG_R_PLUS;
+	c.macro_eval_mask = (1U << V4_ENG_R_PLUS);
+	char cfg_err[160];
+	if (cfg_check(&c, cfg_err, sizeof(cfg_err))) { fprintf(stderr, "invalid config: %s\n", cfg_err); return 2; }
+	if (cfg_seed_secret(&c)) { perror("getrandom challenge key"); return 2; }
 	__u32 z = 0;
 	__u16 udp_ports[16];
 	int n_udp = cfg_default_udp_ports(udp_ports, 16);
@@ -102,18 +106,17 @@ int main(int argc, char **argv)
 	}
 	cfg_prepare_slices(&c);
 	struct lapis_gen_bundle bundle = {
-		.gen_id = 1, .schema_hash = LAPIS_SCHEMA_HASH, .cfg = c, .ml = lapis_default_ml,
+		.gen_id = 1, .schema_hash = LAPIS_SCHEMA_HASH, .cfg = c,
 	};
 	struct lapis_policy_maps policy = {
-		.blocks = bpf_map__fd(need(o, "blocked")), .proof = LAPIS_COMPAT_PROOF_MAP ? bpf_map__fd(need(o, "proof_bud")) : -1,
+		.blocks = bpf_map__fd(need(o, "blocked")),
 		.unverified = bpf_map__fd(need(o, "unv_bud")), .verified = bpf_map__fd(need(o, "ver_bud")),
 		.prefix = bpf_map__fd(need(o, "pfx_bud")),
 		.mode = bpf_map__fd(need(o, "mode_map")), .budgets = bpf_map__fd(need(o, "glob_bud")),
 		.tcp_cps = bpf_map__fd(need(o, "tcp_cps_tat")),
 		.ncpu = (unsigned)ncpu,
 	};
-	if (cfg_check_ml_bank(&bundle.ml) ||
-	    lapis_bundle_bootstrap(bpf_map__fd(need(o, "bundle_outer")),
+	if (lapis_bundle_bootstrap(bpf_map__fd(need(o, "cfg_bundles")),
 	                          bpf_map__fd(need(o, "tx_ctrl")), &policy, &bundle)) {
 		perror("bundle publication");
 		return 2;

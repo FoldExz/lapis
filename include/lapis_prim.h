@@ -111,7 +111,8 @@ LP void l3_mode_limit(struct gcra_p *g, const struct lapis_cfg *c, __u32 mode)
 
 LP int cfg_shared_budget(const struct lapis_cfg *c, __u32 cls, __u32 lv)
 {
-	return lv == LV_MGMT || ((c->shared_budget_mask >> (cls * LV_N + lv)) & 1);
+	__u32 bit = cls * LV_N + lv;
+	return lv == LV_MGMT || ((c->shared_budget_mask[bit >> 6] >> (bit & 63)) & 1ULL);
 }
 
 /* Per-CPU shares of one global budget. Every CPU keeps a floor of 1/(4n) of the budget so an idle CPU is never
