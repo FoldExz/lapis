@@ -1,0 +1,612 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "#60a5fa",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "description": "XDP verdicts, detection windows, and resource usage for the selected Prometheus target. Interface throughput uses the target's Linux RX and TX counters.",
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [],
+  "liveNow": true,
+  "panels": [
+    {
+      "id": 100,
+      "type": "row",
+      "title": "Overview",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 }
+    },
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Enforcement mode",
+      "gridPos": { "h": 3, "w": 4, "x": 0, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_enforce{job=\"$source\",instance=\"$instance\"}", "refId": "A" }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "OBSERVE", "color": "#d9a441" },
+                "1": { "text": "ENFORCE", "color": "#4cc38a" }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#d9a441", "value": null },
+              { "color": "#4cc38a", "value": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Active engine",
+      "gridPos": { "h": 3, "w": 4, "x": 4, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_model_id{job=\"$source\",instance=\"$instance\"}", "refId": "A" }
+      ],
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "Rule", "color": "#ededed" },
+                "1": { "text": "PC-DT", "color": "#ededed" },
+                "2": { "text": "PC-RF", "color": "#ededed" },
+                "3": { "text": "PC-MLP", "color": "#ededed" },
+                "4": { "text": "WM-DT", "color": "#ededed" },
+                "5": { "text": "WM-RF", "color": "#ededed" },
+                "6": { "text": "WM-MLP", "color": "#ededed" }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#ededed", "value": null }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Threat state (max)",
+      "gridPos": { "h": 3, "w": 4, "x": 8, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "max(lapis_class_mode{job=\"$source\",instance=\"$instance\"})", "refId": "A" }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "NORMAL", "color": "#4cc38a" },
+                "1": { "text": "SUSPECT", "color": "#d9a441" },
+                "2": { "text": "ATTACK", "color": "#e5484d" }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#4cc38a", "value": null },
+              { "color": "#d9a441", "value": 1 },
+              { "color": "#e5484d", "value": 2 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Drop ratio",
+      "gridPos": { "h": 3, "w": 4, "x": 12, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        {
+          "expr": "100 * sum by (job, instance) (lapis_verdict_window_delta_packets{job=\"$source\",instance=\"$instance\",action=\"drop\"}) / clamp_min(sum by (job, instance) (lapis_verdict_window_delta_packets{job=\"$source\",instance=\"$instance\"}), 1)",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#ededed", "value": null },
+              { "color": "#d9a441", "value": 10 },
+              { "color": "#e5484d", "value": 50 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Dropped (pkt / window)",
+      "gridPos": { "h": 3, "w": 4, "x": 16, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_verdict_window_delta_packets{job=\"$source\",instance=\"$instance\",action=\"drop\"}", "refId": "A" }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#ededed", "value": null },
+              { "color": "#d9a441", "value": 100 },
+              { "color": "#e5484d", "value": 1000 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Passed (pkt / window)",
+      "gridPos": { "h": 3, "w": 4, "x": 20, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_verdict_window_delta_packets{job=\"$source\",instance=\"$instance\",action=\"pass\"}", "refId": "A" }
+      ],
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": { "mode": "fixed", "fixedColor": "#4cc38a" }
+        }
+      }
+    },
+    {
+      "id": 101,
+      "type": "row",
+      "title": "Packet handling",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 4 }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "XDP verdicts per window",
+      "gridPos": { "h": 8, "w": 14, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_verdict_window_delta_packets{job=\"$source\",instance=\"$instance\",action=\"pass\"}", "legendFormat": "Pass", "refId": "A" },
+        { "expr": "lapis_verdict_window_delta_packets{job=\"$source\",instance=\"$instance\",action=\"drop\"}", "legendFormat": "Drop", "refId": "B" },
+        { "expr": "lapis_verdict_window_delta_packets{job=\"$source\",instance=\"$instance\",action=\"tx\"}", "legendFormat": "XDP transmit", "refId": "C" }
+      ],
+      "options": {
+        "tooltip": { "mode": "multi", "sort": "desc" },
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": [] }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "fillOpacity": 8, "gradientMode": "none", "lineWidth": 1.5, "showPoints": "never" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Pass" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#4cc38a" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "Drop" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#e5484d" } }]
+          },
+          {
+            "matcher": { "id": "byName", "options": "XDP transmit" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "#d9a441" } }]
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Interface throughput",
+      "description": "RX and TX byte counters from Linux for each selected interface. These totals include traffic outside the XDP detection scope.",
+      "gridPos": { "h": 8, "w": 10, "x": 14, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "rate(lapis_node2_nic_bytes_total{job=\"$source\",instance=\"$instance\",iface=~\"$iface\"}[$__rate_interval]) * 8", "legendFormat": "{{iface}} {{dir}}", "refId": "A" }
+      ],
+      "options": {
+        "tooltip": { "mode": "multi", "sort": "desc" },
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": [] }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bps",
+          "custom": { "fillOpacity": 8, "gradientMode": "none", "lineWidth": 1.5, "showPoints": "never" }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 102,
+      "type": "row",
+      "title": "Detection",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 13 }
+    },
+    {
+      "id": 9,
+      "type": "state-timeline",
+      "title": "Per-vector threat state timeline",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 14 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_class_mode{job=\"$source\",instance=\"$instance\"}", "legendFormat": "{{class}}", "refId": "A" }
+      ],
+      "options": {
+        "mergeValues": true,
+        "showValue": "auto",
+        "rowHeight": 0.78
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "fillOpacity": 75, "lineWidth": 0 },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "NORMAL", "color": "#4cc38a" },
+                "1": { "text": "SUSPECT", "color": "#d9a441" },
+                "2": { "text": "ATTACK", "color": "#e5484d" }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#4cc38a", "value": null },
+              { "color": "#d9a441", "value": 1 },
+              { "color": "#e5484d", "value": 2 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Packet counts by detection class",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 14 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_class_offered_packets{job=\"$source\",instance=\"$instance\"}", "legendFormat": "offered {{class}}", "refId": "A" },
+        { "expr": "lapis_class_unverified_packets{job=\"$source\",instance=\"$instance\"}", "legendFormat": "unverified {{class}}", "refId": "B" },
+        { "expr": "lapis_class_would_drop_packets{job=\"$source\",instance=\"$instance\"}", "legendFormat": "would drop {{class}}", "refId": "C" }
+      ],
+      "options": {
+        "tooltip": { "mode": "multi", "sort": "desc" },
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": [] }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "fillOpacity": 6, "gradientMode": "none", "lineWidth": 1.5, "showPoints": "never" }
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Verification success (permille)",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_class_feature_verif_success_permille{job=\"$source\",instance=\"$instance\"}", "legendFormat": "{{class}}", "refId": "A" }
+      ],
+      "options": {
+        "tooltip": { "mode": "multi", "sort": "asc" },
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": [] }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1000,
+          "custom": { "fillOpacity": 6, "gradientMode": "none", "lineWidth": 1.5, "showPoints": "never" }
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "bargauge",
+      "title": "GCRA budget pool utilization (%)",
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "clamp_max(lapis_class_feature_pool_util_permille{job=\"$source\",instance=\"$instance\"} / 10, 100)", "legendFormat": "{{class}}", "refId": "A" }
+      ],
+      "options": {
+        "displayMode": "basic",
+        "orientation": "horizontal",
+        "showUnfilled": true,
+        "valueMode": "color",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "#4cc38a", "value": null },
+              { "color": "#d9a441", "value": 50 },
+              { "color": "#e5484d", "value": 80 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Unique sources per vector (HyperLogLog)",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_class_feature_unique_sources{job=\"$source\",instance=\"$instance\"}", "legendFormat": "{{class}}", "refId": "A" }
+      ],
+      "options": {
+        "tooltip": { "mode": "multi", "sort": "desc" },
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": [] }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "fillOpacity": 6, "gradientMode": "none", "lineWidth": 1.5, "showPoints": "never" }
+        }
+      }
+    },
+    {
+      "id": 103,
+      "type": "row",
+      "title": "Appliance resources",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 28 }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Appliance CPU",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 29 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_node2_cpu_util_ratio{job=\"$source\",instance=\"$instance\"} * 100", "legendFormat": "{{instance}}", "refId": "A" }
+      ],
+      "options": {
+        "tooltip": { "mode": "multi", "sort": "desc" },
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": false, "calcs": [] }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "custom": { "fillOpacity": 6, "gradientMode": "none", "lineWidth": 1.5, "showPoints": "never" }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Timer overhead and conntrack",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 29 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "max(lapis_class_timer_cb_ns{job=\"$source\",instance=\"$instance\"})", "legendFormat": "Timer max (ns)", "refId": "A" },
+        { "expr": "lapis_node2_conntrack_entries{job=\"$source\",instance=\"$instance\"}", "legendFormat": "Conntrack entries", "refId": "B" }
+      ],
+      "options": {
+        "tooltip": { "mode": "multi", "sort": "desc" },
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": [] }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ns",
+          "custom": { "fillOpacity": 6, "gradientMode": "none", "lineWidth": 1.5, "showPoints": "never" }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Conntrack entries" },
+            "properties": [
+              { "id": "unit", "value": "short" },
+              { "id": "custom.axisPlacement", "value": "right" },
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "#3b82f6" } }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Appliance memory",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 36 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "lapis_node2_mem_used_ratio{job=\"$source\",instance=\"$instance\"} * 100", "legendFormat": "{{instance}}", "refId": "A" }
+      ],
+      "options": {
+        "tooltip": { "mode": "multi", "sort": "desc" },
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": false, "calcs": [] }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "custom": { "fillOpacity": 6, "gradientMode": "none", "lineWidth": 1.5, "showPoints": "never" }
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "table",
+      "title": "Automatic blocks over 5 minutes",
+      "description": "Automatic block events by class. Use the Blokir page for active XDP rules and remaining time.",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 36 },
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "targets": [
+        { "expr": "round(increase(lapis_blocks_total{job=\"$source\",instance=\"$instance\"}[5m]))", "format": "table", "instant": true, "refId": "A" }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true
+            },
+            "renameByName": {
+              "class": "Vector",
+              "Value": "Blocks"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "refresh": "2s",
+  "schemaVersion": 38,
+  "style": "dark",
+  "tags": ["lapis", "ebpf", "xdp", "ddos"],
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus"
+      },
+      {
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(lapis_exporter_info, job)",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Scrape job",
+        "multi": false,
+        "name": "source",
+        "query": { "query": "label_values(lapis_exporter_info, job)", "refId": "StandardVariableQuery" },
+        "refresh": 2,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(lapis_exporter_info{job=\"$source\"}, instance)",
+        "label": "Appliance",
+        "name": "instance",
+        "query": { "query": "label_values(lapis_exporter_info{job=\"$source\"}, instance)", "refId": "StandardVariableQuery" },
+        "refresh": 2,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "allValue": ".+",
+        "current": { "text": "All", "value": "$__all" },
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(lapis_node2_nic_bytes_total{job=\"$source\",instance=\"$instance\"}, iface)",
+        "includeAll": true,
+        "label": "Interfaces",
+        "multi": true,
+        "name": "iface",
+        "query": { "query": "label_values(lapis_node2_nic_bytes_total{job=\"$source\",instance=\"$instance\"}, iface)", "refId": "StandardVariableQuery" },
+        "refresh": 2,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": { "from": "now-15m", "to": "now" },
+  "title": "LAPIS — XDP DDoS Telemetry",
+  "uid": "lapis-console",
+  "version": 8
+}

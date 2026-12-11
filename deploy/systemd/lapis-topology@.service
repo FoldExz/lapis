@@ -1,0 +1,17 @@
+[Unit]
+Description=LAPIS startup topology configuration request
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/share/lapis/lapis_ui/startup_topology.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=35s
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/etc/lapis
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX

@@ -1,0 +1,14 @@
+# Single-appliance example. For remote exporters, use their management address.
+# Add one target per appliance. Prometheus assigns each its own instance label.
+
+global:
+  scrape_interval: 2s
+  evaluation_interval: 2s
+
+scrape_configs:
+  - job_name: "lapis"
+    scrape_interval: 2s
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - "127.0.0.1:9108"

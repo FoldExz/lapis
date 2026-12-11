@@ -1,0 +1,54 @@
+[Unit]
+Description=LAPIS WebUI — NGFW-style management console (Tailscale OOB)
+Documentation=file:/usr/local/share/doc/lapis/control_plane.md
+After=network.target lapisd.service tailscaled.service
+Wants=lapis-topology.socket
+After=lapis-topology.socket
+# Keep offline diagnosis and recorded evidence accessible while lapisd is stopped.
+
+[Service]
+Type=simple
+User=lapis-webui
+Group=lapis-webui
+LoadCredential=admin:/etc/lapis/admin.json
+ExecStart=/usr/bin/python3 /usr/local/share/lapis/lapis_webui.py --bind 127.0.0.1:8080 --socket /run/lapis/lapisd.sock --secure-cookie --auth-file %d/admin --operations-db %S/lapis-webui/operations.sqlite3 --telemetry-log /var/log/lapis/lapis.jsonl --audit-log /var/log/lapis/lapisd.audit
+
+StateDirectory=lapis-webui
+StateDirectoryMode=0700
+
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+
+# Resource isolation (Linux cgroups v2): guarantee WebUI can never starve
+# lapis_run or XDP softirqs under attack or memory pressure.
+MemoryHigh=144M
+MemoryMax=192M
+CPUQuota=15%
+Nice=15
+CPUSchedulingPolicy=batch
+IOSchedulingClass=idle
+TasksMax=48
+OOMScoreAdjust=500
+
+# Hardening: WebUI only needs TCP/IP (for HTTP) and AF_UNIX (for daemon socket).
+# The daemon authorizes the dedicated WebUI UID with SO_PEERCRED.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectClock=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+# No bpf/netlink needed — only the daemon uses those
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

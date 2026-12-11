@@ -1,0 +1,1302 @@
+import type { JSX } from "preact";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+
+export type LatencySource = "combined" | "passive" | "active";
+export type LatencyHeatmapMode = "delta" | "cumulative";
+
+interface LatencyServiceRow {
+  svc: string;
+  status: string;
+  sr_pct: number | null;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  p99_ms: number | null;
+  max_ms: number | null;
+  samples: string | number;
+}
+
+interface LatencySummaryPayload {
+  ok?: boolean;
+  passive_samples?: string | number;
+  passive_p50_ms?: number | null;
+  passive_p95_ms?: number | null;
+  passive_p99_ms?: number | null;
+  passive_max_ms?: number | null;
+  active_enabled?: boolean;
+  active_interval_ms?: number | null;
+  active_timeout_ms?: number | null;
+  active_samples?: string | number;
+  active_sr_pct?: number | null;
+  active_p50_ms?: number | null;
+  active_p95_ms?: number | null;
+  active_p99_ms?: number | null;
+  active_max_ms?: number | null;
+  services?: LatencyServiceRow[];
+}
+
+interface LatencyHistorySlice {
+  t: string | number;
+  buckets: Array<string | number>;
+}
+
+interface LatencyHistoryPayload {
+  ok?: boolean;
+  source?: string;
+  count?: number;
+  slices?: LatencyHistorySlice[];
+}
+
+interface ParsedSlice {
+  tsMs: number;
+  buckets: number[];
+}
+
+interface HoverCell {
+  col: number;
+  bucketIdx: number;
+  tsMs: number;
+  value: number;
+  rawValue: number;
+}
+
+const BUCKET_LABELS = [
+  "<1ms",
+  "2ms",
+  "5ms",
+  "10ms",
+  "25ms",
+  "50ms",
+  "100ms",
+  "250ms",
+  "1s",
+  ">1s",
+] as const;
+
+const BUCKET_COUNT = BUCKET_LABELS.length;
+const POLL_INTERVAL_OPTIONS = [
+  { ms: 500, label: "500ms" },
+  { ms: 1000, label: "1s" },
+  { ms: 3000, label: "3s" },
+] as const;
+const DEFAULT_POLL_INTERVAL_MS = 1000;
+const FALLBACK_SVG_W = 860;
+
+// 1:1 parity with native lapisctl_lat_tui.h 8-stop Grafana Latency Heatmap spectrum
+const LAT_HEAT_STOPS: ReadonlyArray<readonly [number, number, number, number]> = [
+  [0.00, 36, 28, 56],   // deep plum-indigo
+  [0.14, 63, 49, 138],  // indigo
+  [0.28, 52, 98, 224],  // royal blue
+  [0.42, 29, 194, 214], // bright cyan
+  [0.56, 86, 235, 112], // vivid green
+  [0.72, 245, 218, 48], // warm yellow
+  [0.86, 245, 118, 22], // vibrant orange
+  [1.00, 178, 18, 14],  // deep crimson red
+];
+
+const LAT_SPECTRUM_GRADIENT =
+  "linear-gradient(90deg, rgb(36,28,56) 0%, rgb(63,49,138) 14%, rgb(52,98,224) 28%, rgb(29,194,214) 42%, rgb(86,235,112) 56%, rgb(245,218,48) 72%, rgb(245,118,22) 86%, rgb(178,18,14) 100%)";
+
+function latHeatRgb(tRaw: number): string {
+  const t = Math.max(0, Math.min(1, tRaw));
+  for (let i = 0; i < LAT_HEAT_STOPS.length - 1; i++) {
+    const [t0, r0, g0, b0] = LAT_HEAT_STOPS[i];
+    const [t1, r1, g1, b1] = LAT_HEAT_STOPS[i + 1];
+    if (t <= t1) {
+      const f = t1 > t0 ? (t - t0) / (t1 - t0) : 0;
+      const r = Math.round(r0 + (r1 - r0) * f);
+      const g = Math.round(g0 + (g1 - g0) * f);
+      const b = Math.round(b0 + (b1 - b0) * f);
+      return `rgb(${r},${g},${b})`;
+    }
+  }
+  const [, r, g, b] = LAT_HEAT_STOPS[LAT_HEAT_STOPS.length - 1];
+  return `rgb(${r},${g},${b})`;
+}
+
+function heatCellColor(value: number, maxValue: number, isDark: boolean): string {
+  if (value <= 0 || maxValue <= 0) {
+    return isDark ? "#181b24" : "#f1f5f9";
+  }
+  const ratio = Math.log1p(value) / Math.log1p(maxValue);
+  return latHeatRgb(ratio);
+}
+
+const intFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const time24Fmt = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+function useDocumentTheme(): "light" | "dark" {
+  const readTheme = (): "light" | "dark" => {
+    if (typeof document === "undefined") return "light";
+    return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+  };
+
+  const [theme, setTheme] = useState<"light" | "dark">(readTheme);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    setTheme(readTheme());
+    const observer = new MutationObserver(() => {
+      setTheme(readTheme());
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  return theme;
+}
+
+async function fetchJsonSafe<T>(url: string, signal: AbortSignal): Promise<{ ok: boolean; data: T | null; error?: string }> {
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      signal,
+    });
+    const text = await res.text();
+    let parsed: unknown = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = null;
+      }
+    }
+    if (!res.ok) {
+      const detail =
+        parsed && typeof parsed === "object" && "detail" in parsed && typeof (parsed as { detail?: unknown }).detail === "string"
+          ? (parsed as { detail: string }).detail
+          : `HTTP ${res.status}`;
+      return { ok: false, data: null, error: detail };
+    }
+    return { ok: true, data: (parsed as T) ?? null };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      return { ok: false, data: null, error: "aborted" };
+    }
+    return { ok: false, data: null, error: err instanceof Error ? err.message : "Network error" };
+  }
+}
+
+function toFiniteNumber(v: unknown): number | null {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "string") {
+    const trimmed = v.trim();
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function toNonNegInt(v: unknown): number {
+  const n = toFiniteNumber(v);
+  if (n === null || n < 0) return 0;
+  return Math.round(n);
+}
+
+function formatMs(v: number | null | undefined): string {
+  const n = toFiniteNumber(v);
+  if (n === null) return "N/A";
+  return `${n.toFixed(2)} ms`;
+}
+
+function latencyColor(v: number | null | undefined): string {
+  const n = toFiniteNumber(v);
+  if (n === null) return "var(--text-muted)";
+  if (n < 5) return "var(--status-pass)";
+  if (n <= 50) return "var(--status-warn)";
+  return "var(--status-drop)";
+}
+
+function formatPct(v: number | null | undefined): string {
+  const n = toFiniteNumber(v);
+  if (n === null) return "N/A";
+  return `${n.toFixed(1)}%`;
+}
+
+function formatCount(v: string | number | null | undefined): string {
+  const n = toFiniteNumber(v);
+  if (n === null) return "0";
+  return intFmt.format(Math.max(0, Math.round(n)));
+}
+
+function parseTimestampMs(raw: string | number): number {
+  const n = toFiniteNumber(raw);
+  if (n === null || n <= 0) return 0;
+  return n > 1e12 ? n : n * 1000;
+}
+
+function formatTime24(tsMs: number): string {
+  if (!Number.isFinite(tsMs) || tsMs <= 0) return "--:--:--";
+  return time24Fmt.format(tsMs);
+}
+
+function parseSlices(rawSlices: LatencyHistorySlice[] | undefined): ParsedSlice[] {
+  if (!Array.isArray(rawSlices) || rawSlices.length === 0) return [];
+  return rawSlices.map(sl => {
+    const buckets = new Array<number>(BUCKET_COUNT).fill(0);
+    if (Array.isArray(sl.buckets)) {
+      for (let i = 0; i < BUCKET_COUNT && i < sl.buckets.length; i++) {
+        buckets[i] = toNonNegInt(sl.buckets[i]);
+      }
+    }
+    return {
+      tsMs: parseTimestampMs(sl.t),
+      buckets,
+    };
+  });
+}
+
+/**
+ * Detects whether consecutive slices are monotonically cumulative over time.
+ * If so, Delta mode computes per-slice diffs; otherwise slices are already
+ * per-interval density counts and are displayed directly.
+ */
+function isMonotonicCumulativeSeries(slices: ParsedSlice[]): boolean {
+  if (slices.length < 3) return false;
+  let increasingSteps = 0;
+  for (let i = 1; i < slices.length; i++) {
+    const prev = slices[i - 1].buckets;
+    const curr = slices[i].buckets;
+    let stepIncreased = false;
+    for (let b = 0; b < BUCKET_COUNT; b++) {
+      if (curr[b] < prev[b]) return false;
+      if (curr[b] > prev[b]) stepIncreased = true;
+    }
+    if (stepIncreased) increasingSteps++;
+  }
+  return increasingSteps > 0;
+}
+
+
+
+function statusMeta(statusRaw: string): { label: string; colorVar: string; isDown: boolean; isWarn: boolean } {
+  const s = (statusRaw || "").trim().toUpperCase();
+  if (s === "UP" || s === "OK" || s === "HEALTHY" || s === "PASS") {
+    return { label: s, colorVar: "var(--status-pass)", isDown: false, isWarn: false };
+  }
+  if (s === "DOWN" || s === "FAIL" || s === "ERROR" || s === "UNREACHABLE") {
+    return { label: s, colorVar: "var(--status-drop)", isDown: true, isWarn: false };
+  }
+  if (s === "DEGRADED" || s === "STALE" || s === "WARN") {
+    return { label: s, colorVar: "var(--status-warn)", isDown: false, isWarn: true };
+  }
+  return { label: s || "UNKNOWN", colorVar: "var(--text-muted)", isDown: false, isWarn: false };
+}
+
+function extractServiceHost(svc: string): string {
+  const trimmed = (svc || "").trim();
+  if (!trimmed) return "";
+  // Handle IPv4:port or host:port (avoid splitting bare IPv6 without brackets)
+  if (trimmed.startsWith("[")) {
+    const closeIdx = trimmed.indexOf("]");
+    return closeIdx > 1 ? trimmed.slice(1, closeIdx) : trimmed;
+  }
+  const firstColon = trimmed.indexOf(":");
+  const lastColon = trimmed.lastIndexOf(":");
+  if (firstColon > 0 && firstColon === lastColon) {
+    return trimmed.slice(0, firstColon);
+  }
+  return trimmed;
+}
+
+export function LatencyPanel({
+  compact = false,
+  refreshKey = 0,
+}: {
+  compact?: boolean;
+  refreshKey?: number;
+}) {
+  const theme = useDocumentTheme();
+  const isDark = theme === "dark";
+
+  const [source, setSource] = useState<LatencySource>("combined");
+  const [mode, setMode] = useState<LatencyHeatmapMode>("delta");
+  const [pollIntervalMs, setPollIntervalMs] = useState<number>(DEFAULT_POLL_INTERVAL_MS);
+  const [paused, setPaused] = useState<boolean>(false);
+  const [summary, setSummary] = useState<LatencySummaryPayload | null>(null);
+  const [history, setHistory] = useState<LatencyHistoryPayload | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [hover, setHover] = useState<HoverCell | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(FALLBACK_SVG_W);
+
+  const mountedRef = useRef(true);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  // Measure heatmap container dynamically so SVG fills 100% width with zero letterboxing
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateWidth = (rawW: number) => {
+      const next = Math.max(320, Math.floor(rawW));
+      if (next > 0) {
+        setContainerWidth(prev => (Math.abs(prev - next) >= 2 ? next : prev));
+      }
+    };
+
+    const initialW = el.clientWidth || el.getBoundingClientRect().width;
+    if (initialW > 0) {
+      updateWidth(initialW);
+    }
+
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const w = entry.contentRect?.width ?? el.clientWidth;
+        if (w > 0) updateWidth(w);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // CLI TUI keyboard shortcuts: m (Density/Cumulative), s (Source), p / Space (Pause)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (document.querySelector("dialog[open], .cli-tui-viewport")) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === "m" || event.key === "M") {
+        event.preventDefault();
+        setHover(null);
+        setMode(prev => (prev === "delta" ? "cumulative" : "delta"));
+      } else if (event.key === "s" || event.key === "S") {
+        event.preventDefault();
+        setHover(null);
+        setSource(prev => (prev === "combined" ? "passive" : prev === "passive" ? "active" : "combined"));
+      } else if (event.key === "p" || event.key === "P") {
+        event.preventDefault();
+        setPaused(prev => !prev);
+      } else if (event.key === " ") {
+        if (target && (target.tagName === "BUTTON" || target.tagName === "A")) return;
+        event.preventDefault();
+        setPaused(prev => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    if (paused) {
+      return () => {
+        mountedRef.current = false;
+      };
+    }
+
+    let activeController: AbortController | null = null;
+    let inFlight = false;
+
+    const load = async (fromInterval = false) => {
+      if (fromInterval && (document.hidden || inFlight)) return;
+      if (activeController) activeController.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      inFlight = true;
+
+      try {
+        const [sumRes, histRes] = await Promise.all([
+          fetchJsonSafe<LatencySummaryPayload>("/api/v1/latency", controller.signal),
+          fetchJsonSafe<LatencyHistoryPayload>(
+            `/api/v1/latency/history?source=${encodeURIComponent(source)}`,
+            controller.signal,
+          ),
+        ]);
+
+        if (!mountedRef.current || controller.signal.aborted) return;
+
+        if (sumRes.ok && sumRes.data) {
+          setSummary(sumRes.data);
+        }
+        if (histRes.ok && histRes.data) {
+          setHistory(histRes.data);
+        }
+
+        if (!sumRes.ok && !histRes.ok) {
+          const msg = sumRes.error && sumRes.error !== "aborted"
+            ? sumRes.error
+            : histRes.error && histRes.error !== "aborted"
+              ? histRes.error
+              : "Latency telemetry unavailable";
+          setError(msg);
+        } else {
+          setError(null);
+        }
+        setLoading(false);
+      } finally {
+        if (activeController === controller) {
+          inFlight = false;
+        }
+      }
+    };
+
+    void load(false);
+    const timer = window.setInterval(() => {
+      if (document.hidden || inFlight) return;
+      void load(true);
+    }, pollIntervalMs);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && !inFlight) {
+        void load(true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      mountedRef.current = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (activeController) activeController.abort();
+    };
+  }, [source, refreshKey, paused, pollIntervalMs]);
+
+  useEffect(() => {
+    setHover(null);
+  }, [history]);
+
+  const parsedSlices = useMemo(() => {
+    const all = parseSlices(history?.slices);
+    const maxCols = compact ? 48 : 90;
+    return all.length > maxCols ? all.slice(all.length - maxCols) : all;
+  }, [history?.slices, compact]);
+
+  const { matrix, maxVal, isCumulativeInput } = useMemo(() => {
+    const cols = parsedSlices.length;
+    if (cols === 0) {
+      return { matrix: [] as number[][], maxVal: 0, isCumulativeInput: false };
+    }
+
+    const monotonic = isMonotonicCumulativeSeries(parsedSlices);
+
+    // First derive per-slice delta counts
+    const deltaCols: number[][] = parsedSlices.map((sl, idx) => {
+      if (!monotonic || idx === 0) return sl.buckets.slice();
+      const prev = parsedSlices[idx - 1].buckets;
+      return sl.buckets.map((val, b) => Math.max(0, val - prev[b]));
+    });
+
+    // Compute display grid: matrix[col][bucketIdx]
+    let peak = 0;
+    const grid: number[][] = deltaCols.map((colBuckets, idx) => {
+      if (mode === "delta") {
+        for (let b = 0; b < BUCKET_COUNT; b++) {
+          if (colBuckets[b] > peak) peak = colBuckets[b];
+        }
+        return colBuckets;
+      }
+      // Cumulative mode: if input was monotonic over time, use cumulative totals;
+      // otherwise accumulate across buckets (bottom-to-top, Grafana _bucket style).
+      if (monotonic) {
+        const orig = parsedSlices[idx].buckets;
+        for (let b = 0; b < BUCKET_COUNT; b++) {
+          if (orig[b] > peak) peak = orig[b];
+        }
+        return orig;
+      }
+      let acc = 0;
+      const cum = new Array<number>(BUCKET_COUNT).fill(0);
+      for (let b = 0; b < BUCKET_COUNT; b++) {
+        acc += colBuckets[b];
+        cum[b] = acc;
+        if (acc > peak) peak = acc;
+      }
+      return cum;
+    });
+
+    return { matrix: grid, maxVal: peak, isCumulativeInput: monotonic };
+  }, [parsedSlices, mode]);
+
+  const services = summary?.services ?? [];
+  const visibleServices = compact ? services.slice(0, 4) : services;
+  const activeEnabled = Boolean(summary?.active_enabled);
+  const activeIntervalLabel = summary?.active_interval_ms != null ? `${summary.active_interval_ms}ms` : "—";
+
+  // Responsive SVG Heatmap geometry
+  const svgW = containerWidth || FALLBACK_SVG_W;
+  const padLeft = 54;
+  const padRight = 10;
+  const padTop = 8;
+  const padBottom = 22;
+  const rowH = compact ? 15 : 19;
+  const plotH = rowH * BUCKET_COUNT;
+  const svgH = padTop + plotH + padBottom;
+  const plotW = Math.max(120, svgW - padLeft - padRight);
+  const colCount = parsedSlices.length;
+  const colW = colCount > 0 ? plotW / colCount : plotW;
+
+  const xTicks = useMemo(() => {
+    if (colCount === 0) return [] as Array<{ col: number; label: string }>;
+    const targetTicks = compact ? 4 : Math.max(6, Math.min(10, Math.floor(plotW / 140)));
+    const rawTicks: Array<{ col: number; tsMs: number }> = [];
+    if (colCount <= targetTicks) {
+      for (let i = 0; i < colCount; i++) {
+        rawTicks.push({ col: i, tsMs: parsedSlices[i].tsMs });
+      }
+    } else {
+      for (let i = 0; i < targetTicks; i++) {
+        const idx = Math.min(colCount - 1, Math.round((i * (colCount - 1)) / (targetTicks - 1)));
+        rawTicks.push({ col: idx, tsMs: parsedSlices[idx].tsMs });
+      }
+    }
+    return rawTicks
+      .filter(t => t.tsMs > 0)
+      .map(t => ({ col: t.col, label: formatTime24(t.tsMs) }));
+  }, [parsedSlices, colCount, compact, plotW]);
+
+  const cardStyle: JSX.CSSProperties = {
+    background: "var(--bg-surface)",
+    border: "1px solid var(--border-default)",
+    borderRadius: "var(--radius-sm, 4px)",
+    padding: compact ? "10px 12px" : "12px 14px",
+    color: "var(--text-primary)",
+    minWidth: 0,
+  };
+
+  const segGroupStyle: JSX.CSSProperties = {
+    display: "inline-flex",
+    alignItems: "center",
+    background: "var(--bg-subtle)",
+    border: "1px solid var(--border-default)",
+    borderRadius: "var(--radius-xs, 2px)",
+    padding: "2px",
+    gap: "2px",
+  };
+
+  const segBtnStyle = (active: boolean): JSX.CSSProperties => ({
+    border: "none",
+    background: active ? "var(--accent-primary)" : "transparent",
+    color: active ? "#FFFFFF" : "var(--text-secondary)",
+    fontSize: "11px",
+    fontWeight: active ? 600 : 500,
+    padding: "3px 8px",
+    borderRadius: "var(--radius-xs, 2px)",
+    lineHeight: 1.2,
+    whiteSpace: "nowrap",
+    cursor: "pointer",
+  });
+
+  const passiveMetricGridStyle: JSX.CSSProperties = {
+    display: "grid",
+    gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
+    gap: "8px",
+    marginTop: "8px",
+  };
+
+  const activeMetricGridStyle: JSX.CSSProperties = {
+    display: "grid",
+    gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
+    gap: "8px",
+    marginTop: "8px",
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: compact ? "10px" : "12px", minWidth: 0 }}>
+      {/* Heatmap Card */}
+      <div style={cardStyle}>
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "8px",
+            marginBottom: "8px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+            <span style={{ fontSize: "12px", fontWeight: 600, letterSpacing: "0.01em", color: "var(--text-primary)" }}>
+              Latency Heatmap
+            </span>
+            <span
+              class="mono"
+              style={{
+                fontSize: "11px",
+                color: "var(--text-muted)",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {colCount > 0 ? `${colCount} slices · ${mode === "delta" ? (isCumulativeInput ? "Δ/slice" : "per-bucket") : "cumulative"}` : "10 log buckets"}
+            </span>
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
+            <button
+              type="button"
+              aria-pressed={paused}
+              title={paused ? "Resume live updates (shortcut: p)" : "Pause live updates (shortcut: p)"}
+              onClick={() => setPaused(prev => !prev)}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                border: `1px solid ${paused ? "var(--status-warn)" : "var(--border-default)"}`,
+                background: paused ? "var(--amber-bg)" : "var(--bg-subtle)",
+                color: paused ? "var(--status-warn)" : "var(--text-primary)",
+                fontSize: "11px",
+                fontWeight: 600,
+                padding: "4px 9px",
+                borderRadius: "var(--radius-xs, 2px)",
+                lineHeight: 1.2,
+                whiteSpace: "nowrap",
+                cursor: "pointer",
+              }}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: "7px",
+                  height: "7px",
+                  borderRadius: "50%",
+                  background: paused ? "var(--status-warn)" : "var(--status-pass)",
+                  display: "inline-block",
+                }}
+              />
+              <span>{paused ? "Paused" : "Live"}</span>
+              <span class="mono" style={{ fontSize: "10px", opacity: 0.7 }}>p</span>
+            </button>
+
+            <div role="group" aria-label="Latency source" style={segGroupStyle}>
+              {(["combined", "passive", "active"] as const).map(src => (
+                <button
+                  key={src}
+                  type="button"
+                  aria-pressed={source === src}
+                  style={segBtnStyle(source === src)}
+                  onClick={() => {
+                    setHover(null);
+                    setSource(src);
+                  }}
+                >
+                  {src === "combined" ? "Combined" : src === "passive" ? "Passive" : "Active"}
+                </button>
+              ))}
+            </div>
+
+            <div role="group" aria-label="Heatmap mode" style={segGroupStyle}>
+              {(["delta", "cumulative"] as const).map(m => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={mode === m}
+                  title={m === "delta" ? "Per-interval density (shortcut: m)" : "Cumulative histogram (shortcut: m)"}
+                  style={segBtnStyle(mode === m)}
+                  onClick={() => {
+                    setHover(null);
+                    setMode(m);
+                  }}
+                >
+                  {m === "delta" ? "Density" : "Cumulative"}
+                </button>
+              ))}
+            </div>
+
+            <div role="group" aria-label="Refresh interval" style={segGroupStyle}>
+              {POLL_INTERVAL_OPTIONS.map(opt => (
+                <button
+                  key={opt.ms}
+                  type="button"
+                  aria-pressed={pollIntervalMs === opt.ms}
+                  title={`Poll latency telemetry every ${opt.label}`}
+                  style={segBtnStyle(pollIntervalMs === opt.ms)}
+                  onClick={() => setPollIntervalMs(opt.ms)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Heatmap SVG + Floating Tooltip */}
+        <div ref={containerRef} style={{ position: "relative", width: "100%", overflow: "hidden" }}>
+          {loading && colCount === 0 ? (
+            <div
+              style={{
+                height: `${svgH}px`,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "var(--text-muted)",
+                fontSize: "12px",
+                border: "1px dashed var(--border-default)",
+                borderRadius: "var(--radius-xs, 2px)",
+              }}
+            >
+              Loading latency histogram...
+            </div>
+          ) : error && colCount === 0 ? (
+            <div
+              style={{
+                height: `${svgH}px`,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "var(--text-muted)",
+                fontSize: "12px",
+                border: "1px dashed var(--border-default)",
+                borderRadius: "var(--radius-xs, 2px)",
+              }}
+            >
+              Latency telemetry unavailable ({error})
+            </div>
+          ) : colCount === 0 ? (
+            <div
+              style={{
+                height: `${svgH}px`,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "var(--text-muted)",
+                fontSize: "12px",
+                border: "1px dashed var(--border-default)",
+                borderRadius: "var(--radius-xs, 2px)",
+              }}
+            >
+              No latency histogram samples recorded for {source} source yet.
+            </div>
+          ) : (
+            <svg
+              viewBox={`0 0 ${svgW} ${svgH}`}
+              width="100%"
+              height={svgH}
+              preserveAspectRatio="none"
+              role="img"
+              aria-label={`Latency heatmap (${source}, ${mode})`}
+              style={{ display: "block", userSelect: "none" }}
+              onMouseLeave={() => setHover(null)}
+            >
+              {/* Plot background */}
+              <rect
+                x={padLeft}
+                y={padTop}
+                width={plotW}
+                height={plotH}
+                fill={isDark ? "#111217" : "#F8FAFC"}
+                stroke="var(--border-default)"
+                strokeWidth="1"
+              />
+
+              {/* Y-axis bucket labels (bottom = <1ms [idx 0], top = >1s [idx 9]) */}
+              {BUCKET_LABELS.map((label, bucketIdx) => {
+                const rowFromTop = BUCKET_COUNT - 1 - bucketIdx;
+                const y = padTop + rowFromTop * rowH;
+                return (
+                  <g key={label}>
+                    <text
+                      x={padLeft - 6}
+                      y={y + rowH / 2 + 3.5}
+                      text-anchor="end"
+                      fill="var(--text-secondary)"
+                      style={{
+                        fontSize: "10px",
+                        fontFamily: "var(--mono)",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {label}
+                    </text>
+                    {rowFromTop > 0 && (
+                      <line
+                        x1={padLeft}
+                        x2={padLeft + plotW}
+                        y1={y}
+                        y2={y}
+                        stroke={isDark ? "rgba(255,255,255,0.05)" : "rgba(15,23,42,0.06)"}
+                        strokeWidth="1"
+                      />
+                    )}
+                  </g>
+                );
+              })}
+
+              {/* Heatmap cells */}
+              {matrix.map((colBuckets, colIdx) => {
+                const x = padLeft + colIdx * colW;
+                const gapX = colW > 5 ? 1 : 0.4;
+                const cellW = Math.max(1, colW - gapX);
+                return (
+                  <g key={colIdx}>
+                    {colBuckets.map((val, bucketIdx) => {
+                      const rowFromTop = BUCKET_COUNT - 1 - bucketIdx;
+                      const y = padTop + rowFromTop * rowH;
+                      const cellFill = heatCellColor(val, maxVal, isDark);
+                      const isHovered = hover?.col === colIdx && hover?.bucketIdx === bucketIdx;
+                      return (
+                        <rect
+                          key={bucketIdx}
+                          x={x + gapX / 2}
+                          y={y + 0.75}
+                          width={cellW}
+                          height={Math.max(2, rowH - 1.5)}
+                          rx={1}
+                          fill={cellFill}
+                          stroke={isHovered ? "var(--text-primary)" : "none"}
+                          strokeWidth={isHovered ? 1.25 : 0}
+                          onMouseEnter={() =>
+                            setHover({
+                              col: colIdx,
+                              bucketIdx,
+                              tsMs: parsedSlices[colIdx].tsMs,
+                              value: val,
+                              rawValue: parsedSlices[colIdx].buckets[bucketIdx],
+                            })
+                          }
+                        />
+                      );
+                    })}
+                  </g>
+                );
+              })}
+
+              {/* X-axis 24h timestamp ticks */}
+              {xTicks.map((tick, idx) => {
+                const x = padLeft + tick.col * colW + colW / 2;
+                const anchor = idx === 0 ? "start" : idx === xTicks.length - 1 ? "end" : "middle";
+                return (
+                  <g key={`${tick.col}-${idx}`}>
+                    <line
+                      x1={x}
+                      x2={x}
+                      y1={padTop + plotH}
+                      y2={padTop + plotH + 4}
+                      stroke="var(--border-strong)"
+                      strokeWidth="1"
+                    />
+                    <text
+                      x={x}
+                      y={padTop + plotH + 15}
+                      text-anchor={anchor}
+                      fill="var(--text-secondary)"
+                      style={{
+                        fontSize: "10px",
+                        fontFamily: "var(--mono)",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {tick.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          )}
+
+          {hover && colCount > 0 && (
+            <div
+              role="tooltip"
+              style={{
+                position: "absolute",
+                top: "10px",
+                ...(hover.col < colCount / 2 ? { right: "14px" } : { left: "58px" }),
+                background: "var(--bg-surface)",
+                border: "1px solid var(--border-strong)",
+                borderRadius: "var(--radius-sm, 4px)",
+                padding: "6px 9px",
+                fontSize: "11px",
+                color: "var(--text-primary)",
+                pointerEvents: "none",
+                zIndex: 10,
+                minWidth: "152px",
+              }}
+            >
+              <div class="mono" style={{ fontWeight: 600, marginBottom: "3px", color: "var(--text-primary)" }}>
+                {hover.tsMs > 0 ? formatTime24(hover.tsMs) : "—"}
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", color: "var(--text-secondary)" }}>
+                <span>Bucket</span>
+                <strong class="mono" style={{ color: "var(--text-primary)" }}>{BUCKET_LABELS[hover.bucketIdx]}</strong>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", color: "var(--text-secondary)" }}>
+                <span>{mode === "delta" ? "Samples" : "Cumulative"}</span>
+                <strong class="mono" style={{ color: "var(--text-primary)" }}>{intFmt.format(hover.value)}</strong>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Continuous 8-stop Grafana Latency Spectrum Legend */}
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "10px",
+            marginTop: "6px",
+            paddingTop: "6px",
+            borderTop: "1px solid var(--border-default)",
+            fontSize: "11px",
+            color: "var(--text-secondary)",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <span style={{ color: "var(--text-muted)", fontWeight: 500 }}>
+              {mode === "delta" ? "Density (log):" : "Cumulative (log):"}
+            </span>
+            <span class="mono" style={{ color: "var(--text-secondary)" }}>0</span>
+            <span
+              aria-hidden="true"
+              style={{
+                display: "inline-block",
+                width: "160px",
+                height: "10px",
+                borderRadius: "2px",
+                background: LAT_SPECTRUM_GRADIENT,
+                border: "1px solid var(--border-default)",
+              }}
+            />
+            <span class="mono" style={{ color: "var(--text-secondary)" }}>
+              {maxVal > 0 ? intFmt.format(Math.max(1, Math.round(Math.expm1(0.5 * Math.log1p(maxVal))))) : "mid"}
+            </span>
+            <span style={{ color: "var(--text-muted)" }}>→</span>
+            <span class="mono" style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+              {maxVal > 0 ? intFmt.format(maxVal) : "max"}
+            </span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <span class="mono" style={{ color: "var(--text-muted)", fontSize: "10px" }}>
+              [m] Mode · [s] Source · [p] Pause
+            </span>
+            <span class="mono" style={{ color: "var(--text-muted)" }}>
+              Peak cell: {intFmt.format(maxVal)}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Dual Summary Strip (side-by-side cards) */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+          gap: compact ? "10px" : "12px",
+        }}
+      >
+        {/* Card 1: PASSIVE (eBPF TCP RTT) */}
+        <div style={cardStyle}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+            <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.04em", color: "var(--text-secondary)" }}>
+              PASSIVE (eBPF TCP RTT)
+            </span>
+            <span
+              class="mono"
+              style={{
+                fontSize: "10px",
+                fontWeight: 600,
+                padding: "1px 6px",
+                borderRadius: "2px",
+                background: "var(--blue-bg)",
+                color: "var(--status-info)",
+                border: "1px solid var(--border-default)",
+              }}
+            >
+              KERNEL
+            </span>
+          </div>
+          <div style={passiveMetricGridStyle}>
+            <div>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase" }}>p50</div>
+              <div class="mono" style={{ fontSize: "13px", fontWeight: 600, marginTop: "2px", color: latencyColor(summary?.passive_p50_ms) }}>
+                {formatMs(summary?.passive_p50_ms)}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase" }}>p95</div>
+              <div class="mono" style={{ fontSize: "13px", fontWeight: 600, marginTop: "2px", color: latencyColor(summary?.passive_p95_ms) }}>
+                {formatMs(summary?.passive_p95_ms)}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase" }}>p99</div>
+              <div class="mono" style={{ fontSize: "13px", fontWeight: 600, marginTop: "2px", color: latencyColor(summary?.passive_p99_ms) }}>
+                {formatMs(summary?.passive_p99_ms)}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase" }}>max</div>
+              <div class="mono" style={{ fontSize: "13px", fontWeight: 600, marginTop: "2px", color: latencyColor(summary?.passive_max_ms) }}>
+                {formatMs(summary?.passive_max_ms)}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase" }}>n</div>
+              <div class="mono" style={{ fontSize: "13px", fontWeight: 600, marginTop: "2px" }}>
+                {formatCount(summary?.passive_samples)}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Card 2: ACTIVE (Probe ...) */}
+        <div style={cardStyle}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+            <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "0.04em", color: "var(--text-secondary)" }}>
+              ACTIVE (Probe {activeIntervalLabel})
+            </span>
+            <span
+              class="mono"
+              style={{
+                fontSize: "10px",
+                fontWeight: 600,
+                padding: "1px 6px",
+                borderRadius: "2px",
+                background: activeEnabled ? "var(--green-bg)" : "var(--gray-bg)",
+                color: activeEnabled ? "var(--status-pass)" : "var(--text-muted)",
+                border: "1px solid var(--border-default)",
+              }}
+            >
+              {activeEnabled ? "Enabled" : "Disabled"}
+            </span>
+          </div>
+          <div style={activeMetricGridStyle}>
+            <div>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase" }}>p50</div>
+              <div class="mono" style={{ fontSize: "13px", fontWeight: 600, marginTop: "2px", color: latencyColor(summary?.active_p50_ms) }}>
+                {formatMs(summary?.active_p50_ms)}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase" }}>p95</div>
+              <div class="mono" style={{ fontSize: "13px", fontWeight: 600, marginTop: "2px", color: latencyColor(summary?.active_p95_ms) }}>
+                {formatMs(summary?.active_p95_ms)}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase" }}>p99</div>
+              <div class="mono" style={{ fontSize: "13px", fontWeight: 600, marginTop: "2px", color: latencyColor(summary?.active_p99_ms) }}>
+                {formatMs(summary?.active_p99_ms)}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase" }}>max</div>
+              <div class="mono" style={{ fontSize: "13px", fontWeight: 600, marginTop: "2px", color: latencyColor(summary?.active_max_ms) }}>
+                {formatMs(summary?.active_max_ms)}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase" }}>SR%</div>
+              <div
+                class="mono"
+                style={{
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  marginTop: "2px",
+                  color:
+                    summary?.active_sr_pct != null && summary.active_sr_pct < 99
+                      ? "var(--status-warn)"
+                      : "var(--text-primary)",
+                }}
+              >
+                {formatPct(summary?.active_sr_pct)}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase" }}>n</div>
+              <div class="mono" style={{ fontSize: "13px", fontWeight: 600, marginTop: "2px" }}>
+                {formatCount(summary?.active_samples)}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Per-Service Probe Status Table */}
+      <div style={cardStyle}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "8px",
+            marginBottom: "8px",
+          }}
+        >
+          <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-primary)" }}>
+            Per-Service Probe Status
+          </span>
+          <span class="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+            {services.length > 0
+              ? compact && services.length > visibleServices.length
+                ? `Showing ${visibleServices.length} of ${services.length} services`
+                : `${services.length} service${services.length === 1 ? "" : "s"}`
+              : "0 services"}
+          </span>
+        </div>
+
+        {visibleServices.length === 0 ? (
+          <div
+            style={{
+              padding: compact ? "12px 10px" : "16px 12px",
+              textAlign: "center",
+              fontSize: "12px",
+              color: "var(--text-muted)",
+              background: "var(--bg-subtle)",
+              border: "1px solid var(--border-default)",
+              borderRadius: "var(--radius-xs, 2px)",
+            }}
+          >
+            No protected services configured for active probing
+          </div>
+        ) : (
+          <div style={{ width: "100%", overflowX: "auto" }}>
+            <table
+              style={{
+                width: "100%",
+                borderCollapse: "collapse",
+                fontSize: "12px",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              <thead>
+                <tr
+                  style={{
+                    borderBottom: "1px solid var(--border-strong)",
+                    color: "var(--text-secondary)",
+                    fontSize: "11px",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.03em",
+                  }}
+                >
+                  <th style={{ textAlign: "left", padding: "6px 8px", fontWeight: 600 }}>Service</th>
+                  <th style={{ textAlign: "left", padding: "6px 8px", fontWeight: 600 }}>Status</th>
+                  <th style={{ textAlign: "right", padding: "6px 8px", fontWeight: 600 }}>Success Rate</th>
+                  <th style={{ textAlign: "right", padding: "6px 8px", fontWeight: 600 }}>p50</th>
+                  <th style={{ textAlign: "right", padding: "6px 8px", fontWeight: 600 }}>p95</th>
+                  <th style={{ textAlign: "right", padding: "6px 8px", fontWeight: 600 }}>p99</th>
+                  <th style={{ textAlign: "right", padding: "6px 8px", fontWeight: 600 }}>Max</th>
+                  <th style={{ textAlign: "right", padding: "6px 8px", fontWeight: 600 }}>Samples</th>
+                  <th style={{ textAlign: "right", padding: "6px 8px", fontWeight: 600 }}>Investigate</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleServices.map(row => {
+                  const st = statusMeta(row.status);
+                  const host = extractServiceHost(row.svc);
+                  const threatsHref = host ? `#threats?q=${encodeURIComponent(host)}` : "#threats";
+                  return (
+                    <tr
+                      key={row.svc}
+                      style={{
+                        borderBottom: "1px solid var(--border-default)",
+                        background: st.isDown ? "var(--red-bg)" : st.isWarn ? "var(--amber-bg)" : undefined,
+                        boxShadow: st.isDown ? "inset 3px 0 0 var(--status-drop)" : st.isWarn ? "inset 3px 0 0 var(--status-warn)" : undefined,
+                      }}
+                    >
+                      <td class="mono" style={{ padding: "6px 8px", fontWeight: 500, whiteSpace: "nowrap" }}>
+                        {st.isDown ? (
+                          <a
+                            href={threatsHref}
+                            class="header-link mono"
+                            title={`Investigate blocks affecting ${row.svc}`}
+                            style={{ color: "var(--status-drop)", fontWeight: 600 }}
+                          >
+                            {row.svc}
+                          </a>
+                        ) : (
+                          row.svc
+                        )}
+                      </td>
+                      <td style={{ padding: "6px 8px", whiteSpace: "nowrap" }}>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontWeight: 600, fontSize: "11px" }}>
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              width: "7px",
+                              height: "7px",
+                              borderRadius: "50%",
+                              background: st.colorVar,
+                              display: "inline-block",
+                            }}
+                          />
+                          <span style={{ color: st.colorVar }}>{st.label}</span>
+                        </span>
+                      </td>
+                      <td
+                        class="mono"
+                        style={{
+                          padding: "6px 8px",
+                          textAlign: "right",
+                          whiteSpace: "nowrap",
+                          color: row.sr_pct != null && row.sr_pct < 99 ? (row.sr_pct < 90 ? "var(--status-drop)" : "var(--status-warn)") : undefined,
+                        }}
+                      >
+                        {formatPct(row.sr_pct)}
+                      </td>
+                      <td class="mono" style={{ padding: "6px 8px", textAlign: "right", whiteSpace: "nowrap", color: latencyColor(row.p50_ms), fontWeight: 600 }}>
+                        {formatMs(row.p50_ms)}
+                      </td>
+                      <td class="mono" style={{ padding: "6px 8px", textAlign: "right", whiteSpace: "nowrap", color: latencyColor(row.p95_ms), fontWeight: 600 }}>
+                        {formatMs(row.p95_ms)}
+                      </td>
+                      <td class="mono" style={{ padding: "6px 8px", textAlign: "right", whiteSpace: "nowrap", color: latencyColor(row.p99_ms), fontWeight: 600 }}>
+                        {formatMs(row.p99_ms)}
+                      </td>
+                      <td class="mono" style={{ padding: "6px 8px", textAlign: "right", whiteSpace: "nowrap", color: latencyColor(row.max_ms), fontWeight: 600 }}>
+                        {formatMs(row.max_ms)}
+                      </td>
+                      <td class="mono" style={{ padding: "6px 8px", textAlign: "right", whiteSpace: "nowrap" }}>
+                        {formatCount(row.samples)}
+                      </td>
+                      <td style={{ padding: "6px 8px", textAlign: "right", whiteSpace: "nowrap" }}>
+                        {st.isDown || st.isWarn ? (
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "11px" }}>
+                            <a
+                              href={threatsHref}
+                              class="header-link"
+                              title={`Inspect Blocks & Threats for ${row.svc}`}
+                              style={{ color: st.isDown ? "var(--status-drop)" : "var(--status-warn)", fontWeight: 600 }}
+                            >
+                              Blocks
+                            </a>
+                            <a
+                              href="#network/probes"
+                              class="header-link"
+                              title="Open active probe configuration"
+                            >
+                              Probes
+                            </a>
+                          </span>
+                        ) : (
+                          <a
+                            href="#network/probes"
+                            class="header-link"
+                            style={{ fontSize: "11px", color: "var(--text-muted)" }}
+                            title="Open active probe configuration"
+                          >
+                            Probes
+                          </a>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

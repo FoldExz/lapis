@@ -1,0 +1,5 @@
+# LAPIS rotates its event and audit streams after complete records.
+# Event log: 50 MiB; audit log: 10 MiB; four archives per stream.
+# Archive names end in .lapis-1 through .lapis-4.
+# The daemon retains the active stream if rotation fails and reports degraded logging.
+# Configure additional collectors for retention beyond the local archive budget.
