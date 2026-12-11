@@ -116,7 +116,7 @@ try {
     </form>
     <p id="login-feedback" role="alert"></p>
   </div>
-  <footer class="login-footer">© 2026 LAPIS. Licensed under the BSD 2-Clause License.</footer>
+  <footer class="login-footer">© 2026 LAPIS. Dual-licensed under BSD-2-Clause and GPL-2.0.</footer>
 </main>
 <script nonce="__NONCE__">
 const form = document.querySelector("#login-form");
