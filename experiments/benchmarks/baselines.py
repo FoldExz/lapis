@@ -1,0 +1,868 @@
+#!/usr/bin/env python3
+"""Config/rule generators and lifecycle managers for inline & host comparative baselines (nftables, Suricata, Snort 2/3)."""
+from contextlib import contextmanager
+import inspect
+import ipaddress
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+_COMMON_DIR = str(Path(__file__).resolve().parents[2] / "experiments" / "testbed" / "common")
+if _COMMON_DIR not in sys.path:
+    sys.path.insert(0, _COMMON_DIR)
+from labutil import read_proc_tree_stats, save  # noqa: E402
+
+IFACE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
+SNORT_VER_RE = re.compile(r"Version\s+(\d+)\.")
+SEARCH_PATH = "/usr/local/snort/bin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin"
+
+
+def _detect_snort_major(bin_path):
+    """Return Snort major version (2 or 3) from `snort -V`, or None if unavailable."""
+    if not bin_path:
+        return None
+    try:
+        res = subprocess.run([bin_path, "-V"], capture_output=True, text=True, timeout=5)
+        txt = (res.stdout or "") + "\n" + (res.stderr or "")
+        m = SNORT_VER_RE.search(txt)
+        if m:
+            return int(m.group(1))
+        if "Snort++" in txt:
+            return 3
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return None
+
+
+def _which_bin(name):
+    return shutil.which(name, path=SEARCH_PATH) or shutil.which(name)
+
+
+def detect_tools():
+    """Return available paths/versions for comparative baseline binaries and kernel utilities."""
+    bins = ("nft", "tc", "suricata", "snort", "mpstat", "tshark")
+    out = {}
+    for name in bins:
+        path = _which_bin(name)
+        entry = {"installed": bool(path), "path": path}
+        if name == "snort":
+            entry["major"] = _detect_snort_major(path) if path else None
+        out[name] = entry
+    sn3_path = _which_bin("snort3")
+    if sn3_path:
+        out["snort3"] = {"installed": True, "path": sn3_path, "major": _detect_snort_major(sn3_path) or 3}
+    elif out["snort"]["installed"] and out["snort"].get("major") == 3:
+        out["snort3"] = {"installed": True, "path": out["snort"]["path"], "major": 3}
+    else:
+        out["snort3"] = {"installed": False, "path": None, "major": None}
+    xdp_path = _which_bin("xdp-filter")
+    if not xdp_path:
+        local_xdp = Path(__file__).resolve().parents[2] / "third_party" / "xdp_tools" / "xdp-filter" / "xdp-filter"
+        if local_xdp.is_file():
+            xdp_path = str(local_xdp)
+    out["xdp-filter"] = {"installed": bool(xdp_path), "path": xdp_path}
+
+    ebpf_fw_path = _which_bin("ebpf_firewall_userspace")
+    if not ebpf_fw_path:
+        local_ebpf_fw = Path(__file__).resolve().parents[2] / "third_party" / "ebpf_firewall" / "build" / "ebpf_firewall_userspace"
+        if local_ebpf_fw.is_file():
+            ebpf_fw_path = str(local_ebpf_fw)
+    out["ebpf-firewall"] = {"installed": bool(ebpf_fw_path), "path": ebpf_fw_path}
+
+    xdpfw_path = _which_bin("xdpfw")
+    if not xdpfw_path:
+        local_xdpfw = Path(__file__).resolve().parents[2] / "third_party" / "xdp_firewall" / "build" / "loader" / "xdpfw"
+        if local_xdpfw.is_file():
+            xdpfw_path = str(local_xdpfw)
+    out["xdpfw"] = {"installed": bool(xdpfw_path), "path": xdpfw_path}
+    return out
+
+
+def _cidr_24_for_ip(ip_str, default="192.168.20.0/24"):
+    try:
+        addr = ipaddress.IPv4Address(ip_str)
+        return str(ipaddress.IPv4Network(f"{addr}/24", strict=False))
+    except ValueError:
+        return default
+
+
+def _validate_hook(hook):
+    if hook not in ("forward", "input"):
+        raise ValueError(f"unsupported netfilter hook: {hook}")
+    return hook
+
+
+def render_nftables_ruleset(outside_if, inside_if=None, protected_ip="192.168.20.3", hook="forward"):
+    """Generate a high-performance stateless nftables table (`inet lapis_bench`, raw prerouting + notrack)."""
+    _validate_hook(hook)
+    if not IFACE_RE.fullmatch(outside_if):
+        raise ValueError("invalid interface name")
+    if hook == "forward" and (not inside_if or not IFACE_RE.fullmatch(inside_if)):
+        raise ValueError("invalid interface name")
+    return_notrack = (
+        f'        iifname "{inside_if}" ip saddr {protected_ip} notrack accept\n'
+        if (hook == "forward" and inside_if) else ""
+    )
+    return f"""table inet lapis_bench {{
+    set flood_syn {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
+    set flood_rst {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
+    set flood_tcp_other {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
+    set flood_udp {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
+    set flood_icmp {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
+    set flood_dns_amp {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
+    set flood_dns_qry {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
+
+    chain prerouting {{
+        type filter hook prerouting priority raw; policy accept;
+{return_notrack}        iifname != "{outside_if}" accept
+        ip daddr != {protected_ip} accept
+
+        # Stateless raw-hook drops for IPv4 fragments and malformed TCP flag combinations (zero conntrack)
+        ip frag-off & 0x1fff != 0 counter drop comment "drop_frag"
+        tcp flags & (fin|syn|rst|psh|ack|urg) == 0 counter drop comment "drop_tcp_null"
+        tcp flags & (fin|syn) == (fin|syn) counter drop comment "drop_tcp_synfin"
+        tcp flags & (syn|rst) == (syn|rst) counter drop comment "drop_tcp_synrst"
+        tcp flags & (fin|urg|psh) == (fin|urg|psh) counter drop comment "drop_tcp_xmas"
+
+        # Per-source TCP SYN/RST/other flood protection (preserves normal benign HTTP/HTTPS/SSH bursts)
+        tcp flags & (fin|syn|rst|ack) == syn add @flood_syn {{ ip saddr limit rate over 50/second burst 100 packets }} counter drop comment "drop_syn"
+        tcp flags & rst == rst add @flood_rst {{ ip saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_rst"
+        tcp flags & (syn|rst) == 0 add @flood_tcp_other {{ ip saddr limit rate over 200/second burst 400 packets }} counter drop comment "drop_tcp_other"
+
+        # UDP flood & DNS amplification protection (keep moderate benign UDP/DNS bursts intact)
+        udp sport 53 add @flood_dns_amp {{ ip saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_dns_amp"
+        udp dport 53 add @flood_dns_qry {{ ip saddr limit rate over 60/second burst 100 packets }} counter drop comment "drop_dns_qry"
+        udp sport != 53 udp dport != 53 add @flood_udp {{ ip saddr limit rate over 100/second burst 200 packets }} counter drop comment "drop_udp"
+
+        # ICMP echo flood protection & non-essential ICMP drop
+        icmp type echo-request add @flood_icmp {{ ip saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_icmp"
+        icmp type != {{ echo-request, echo-reply, destination-unreachable, time-exceeded }} counter drop comment "drop_icmp_other"
+
+        notrack
+    }}
+}}
+"""
+
+
+def render_nfq_queue_ruleset(outside_if, queue_num=0, hook="forward", protected_ip=None,
+                             queue_count=2, fail_open=False):
+    """Generate an isolated nftables table (`inet lapis_nfq`) forwarding outside-ingress L3 packets via multi-queue NFQ."""
+    _validate_hook(hook)
+    if not IFACE_RE.fullmatch(outside_if):
+        raise ValueError("invalid interface name")
+    q_start = int(queue_num)
+    q_cnt = max(1, int(queue_count))
+    q_end = q_start + q_cnt - 1
+    if not (0 <= q_start <= 65535 and 0 <= q_end <= 65535):
+        raise ValueError("queue_num range must be 0..65535")
+    daddr_match = f"ip daddr {protected_ip} " if protected_ip else ""
+    if q_cnt > 1:
+        flags = "fanout,bypass" if fail_open else "fanout"
+        q_expr = f"queue num {q_start}-{q_end} {flags}"
+    else:
+        q_expr = f"queue num {q_start} bypass" if fail_open else f"queue num {q_start}"
+    return f"""table inet lapis_nfq {{
+    chain {hook} {{
+        type filter hook {hook} priority filter; policy accept;
+        iifname "{outside_if}" {daddr_match}counter {q_expr} comment "nfq_enqueue"
+    }}
+}}
+"""
+
+
+def render_ids_rules(protected_ip="192.168.20.3"):
+    """Generate inline IPS drop rules compatible with both Suricata and Snort 3 syntax."""
+    # Include `ttl:>0;` on stateless UDP rules so Suricata does not downgrade them to IP-only
+    # (evaluated once per 5-tuple flow), and use `detection_filter` so every flood packet past the
+    # per-source 1s rate cap is dropped cleanly rather than 1-per-N via `threshold:type threshold`.
+    return f"""# LAPIS benchmark baseline IPS rules (protecting {protected_ip})
+drop tcp any any -> {protected_ip} any (msg:"LAPIS_BENCH TCP SYN flood"; flags:S; detection_filter:track by_src, count 50, seconds 1; sid:9100001; rev:1;)
+drop udp any any -> {protected_ip} any (msg:"LAPIS_BENCH UDP flood"; ttl:>0; detection_filter:track by_src, count 100, seconds 1; sid:9100002; rev:1;)
+drop udp any 53 -> {protected_ip} any (msg:"LAPIS_BENCH DNS amplification burst"; ttl:>0; detection_filter:track by_src, count 40, seconds 1; sid:9100003; rev:1;)
+drop icmp any any -> {protected_ip} any (msg:"LAPIS_BENCH ICMP flood"; itype:8; detection_filter:track by_src, count 20, seconds 1; sid:9100004; rev:1;)
+drop tcp any any -> {protected_ip} any (msg:"LAPIS_BENCH TCP RST flood"; flags:R; detection_filter:track by_src, count 20, seconds 1; sid:9100005; rev:1;)
+drop tcp any any -> {protected_ip} any (msg:"LAPIS_BENCH TCP ACK flood"; flags:A,12; detection_filter:track by_src, count 200, seconds 1; sid:9100006; rev:1;)
+drop tcp any any -> {protected_ip} any (msg:"LAPIS_BENCH TCP malformed flags"; flags:SF; sid:9100007; rev:1;)
+drop ip any any -> {protected_ip} any (msg:"LAPIS_BENCH IP fragment flood"; fragbits:M; detection_filter:track by_src, count 40, seconds 1; sid:9100008; rev:1;)
+"""
+
+
+def render_suricata_yaml(rules_path, log_dir, outside_if, inside_if, ips_mode="nfq", queue_num=0,
+                         queue_count=2, fail_open=False):
+    """Render minimal self-contained Suricata YAML configuration for inline NFQ or AF_PACKET IPS (no fast.log disk I/O)."""
+    if ips_mode == "nfq":
+        fo_val = "yes" if fail_open else "no"
+        capture_block = f"""nfq:
+  mode: accept
+  repeat-mark: 0
+  repeat-mask: 0
+  fail-open: {fo_val}
+  batchcount: 20
+"""
+    elif ips_mode == "afpacket":
+        if not IFACE_RE.fullmatch(outside_if) or not IFACE_RE.fullmatch(inside_if):
+            raise ValueError("invalid interface name")
+        capture_block = f"""af-packet:
+  - interface: {outside_if}
+    threads: auto
+    cluster-id: 99
+    cluster-type: cluster_flow
+    copy-mode: ips
+    copy-iface: {inside_if}
+  - interface: {inside_if}
+    threads: auto
+    cluster-id: 98
+    cluster-type: cluster_flow
+    copy-mode: ips
+    copy-iface: {outside_if}
+"""
+    else:
+        raise ValueError(f"unsupported ips_mode: {ips_mode}")
+
+    return f"""%YAML 1.1
+---
+default-log-dir: {log_dir}
+outputs:
+  - fast:
+      enabled: no
+      filename: fast.log
+      append: yes
+  - stats:
+      enabled: yes
+      filename: stats.log
+      interval: 5
+      append: no
+default-rule-path: {Path(rules_path).parent}
+rule-files:
+  - {Path(rules_path).name}
+{capture_block}
+stream:
+  inline: yes
+  checksum-validation: no
+  midstream: false
+host:
+  hash-size: 4096
+  prealloc: 1000
+"""
+
+
+def render_snort2_conf(rules_path, log_dir, outside_if, inside_if=None, ips_mode="nfq", queue_num=0,
+                       protected_ip="192.168.20.3"):
+    """Render minimal self-contained Snort 2.9 configuration for inline NFQ or AF_PACKET DAQ."""
+    if ips_mode == "nfq":
+        if not 0 <= int(queue_num) <= 65535:
+            raise ValueError("queue_num must be 0..65535")
+    elif ips_mode == "afpacket":
+        if not IFACE_RE.fullmatch(outside_if) or not inside_if or not IFACE_RE.fullmatch(inside_if):
+            raise ValueError("invalid interface name")
+    else:
+        raise ValueError(f"unsupported ips_mode: {ips_mode}")
+
+    home_net = _cidr_24_for_ip(protected_ip)
+    return f"""# Minimal self-contained Snort 2.9 inline IPS configuration (LAPIS benchmark)
+ipvar HOME_NET {home_net}
+ipvar EXTERNAL_NET any
+config policy_mode: inline
+config checksum_mode: none
+config disable_decode_alerts
+config disable_tcpopt_experimental_alerts
+config disable_tcpopt_obsolete_alerts
+config disable_tcpopt_ttcp_alerts
+config disable_tcpopt_alerts
+config daq: {ips_mode}
+config daq_mode: inline
+config detection: search-method ac-bnfa
+output alert_fast: alert_fast.txt
+include {rules_path}
+"""
+
+
+def render_snort3_lua(rules_path, log_dir, outside_if, inside_if=None, ips_mode="nfq", queue_num=0,
+                      protected_ip="192.168.20.3", queue_count=2, fail_open=False):
+    """Render minimal self-contained Snort 3 Lua configuration for multi-queue inline NFQ or AF_PACKET DAQ (no per-packet alert disk I/O)."""
+    if ips_mode == "nfq":
+        q_start = int(queue_num)
+        q_cnt = max(1, int(queue_count))
+        inputs_lua = ", ".join(f"'{q}'" for q in range(q_start, q_start + q_cnt))
+        vars_list = ["'queue_maxlen=4096'"]
+        if fail_open:
+            vars_list.append("'fail_open'")
+        vars_lua = ", ".join(vars_list)
+        daq_block = f"""daq = {{
+    modules = {{ {{ name = 'nfq', mode = 'inline', variables = {{ {vars_lua} }} }} }},
+    inputs = {{ {inputs_lua} }}
+}}"""
+    elif ips_mode == "afpacket":
+        if not IFACE_RE.fullmatch(outside_if) or not inside_if or not IFACE_RE.fullmatch(inside_if):
+            raise ValueError("invalid interface name")
+        daq_block = f"""daq = {{
+    modules = {{ {{ name = 'afpacket', mode = 'inline' }} }},
+    inputs = {{ '{outside_if}:{inside_if}' }}
+}}"""
+    else:
+        raise ValueError(f"unsupported ips_mode: {ips_mode}")
+
+    home_net = _cidr_24_for_ip(protected_ip)
+    return f"""HOME_NET = '{home_net}'
+EXTERNAL_NET = 'any'
+network = {{ checksum_eval = 'none', checksum_drop = 'none' }}
+stream = {{ }}
+stream_ip = {{ }}
+stream_icmp = {{ }}
+stream_tcp = {{ policy = 'linux' }}
+stream_udp = {{ }}
+{daq_block}
+ips = {{
+    mode = 'inline',
+    enable_builtin_rules = false,
+    include = '{rules_path}'
+}}
+"""
+
+
+def parse_nftables_table_counters(nft_obj):
+    """Extract per-comment/action packet & byte totals from `nft -j list table ...` output."""
+    drop_packets = 0
+    drop_bytes = 0
+    by_comment = {}
+    items = (nft_obj or {}).get("nftables") if isinstance(nft_obj, dict) else None
+    if not isinstance(items, list):
+        return {"drop_packets": 0, "drop_bytes": 0, "by_comment": {}}
+    for entry in items:
+        rule = entry.get("rule") if isinstance(entry, dict) else None
+        if not isinstance(rule, dict):
+            continue
+        exprs = rule.get("expr") or []
+        pkt = byt = 0
+        has_counter = False
+        is_drop = False
+        for ex in exprs:
+            if isinstance(ex, dict):
+                if "counter" in ex and isinstance(ex["counter"], dict):
+                    pkt += int(ex["counter"].get("packets") or 0)
+                    byt += int(ex["counter"].get("bytes") or 0)
+                    has_counter = True
+                if "drop" in ex:
+                    is_drop = True
+        if has_counter:
+            comment = rule.get("comment") or f"handle_{rule.get('handle', 'unknown')}"
+            by_comment[comment] = {"packets": pkt, "bytes": byt, "drop": is_drop}
+            if is_drop:
+                drop_packets += pkt
+                drop_bytes += byt
+    return {"drop_packets": drop_packets, "drop_bytes": drop_bytes, "by_comment": by_comment}
+
+
+def read_nftables_table_counters(table_name="lapis_bench"):
+    """Read live packet/byte counters from an active `inet <table_name>` nftables table."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", table_name or ""):
+        raise ValueError("invalid nftables table name")
+    res = subprocess.run(
+        ["sudo", "-n", "nft", "-j", "list", "table", "inet", table_name],
+        capture_output=True, text=True, timeout=8,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return {"drop_packets": 0, "drop_bytes": 0, "by_comment": {}}
+    return parse_nftables_table_counters(json.loads(res.stdout))
+
+
+def read_nfnetlink_queue_stats():
+    """Read per-queue drop/overflow/sequence counters from /proc/net/netfilter/nfnetlink_queue."""
+    path = Path("/proc/net/netfilter/nfnetlink_queue")
+    text = ""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        res = subprocess.run(["sudo", "-n", "cat", str(path)], capture_output=True, text=True, timeout=5)
+        if res.returncode == 0:
+            text = res.stdout or ""
+    queues = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 8:
+            continue
+        try:
+            queues.append({
+                "queue_num": int(parts[0]),
+                "peer_portid": int(parts[1]),
+                "queue_total": int(parts[2]),
+                "copy_mode": int(parts[3]),
+                "copy_range": int(parts[4]),
+                "queue_dropped": int(parts[5]),
+                "user_dropped": int(parts[6]),
+                "id_sequence": int(parts[7]),
+            })
+        except ValueError:
+            continue
+    return {
+        "queues": queues,
+        "queues_active": len(queues),
+        "queue_dropped_total": sum(q["queue_dropped"] for q in queues),
+        "user_dropped_total": sum(q["user_dropped"] for q in queues),
+        "id_sequence_total": sum(q["id_sequence"] for q in queues),
+    }
+
+
+def _parse_suricata_stats_log(stats_path):
+    """Extract final counter values from Suricata stats.log."""
+    p = Path(stats_path)
+    if not p.is_file():
+        return {}
+    keys = (
+        "capture.kernel_packets", "capture.kernel_drops",
+        "ips.accepted", "ips.blocked", "ips.dropped", "ips.rejected",
+        "decoder.pkts", "detect.alert",
+    )
+    out = {}
+    try:
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = [c.strip() for c in line.split("|")]
+            if len(parts) >= 3 and parts[0] in keys:
+                try:
+                    out[parts[0]] = int(parts[2])
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    return out
+
+
+def _parse_snort3_stdout_stats(stdout_path):
+    """Extract DAQ counters and started worker threads from Snort 3 stdout."""
+    p = Path(stdout_path)
+    if not p.is_file():
+        return {}
+    out = {"threads_started": 0}
+    in_daq = False
+    try:
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = line.strip()
+            if s.startswith("++ ["):
+                out["threads_started"] += 1
+            elif s == "daq":
+                in_daq = True
+                continue
+            elif s.startswith("----") or (in_daq and s and ":" not in s):
+                in_daq = False
+            elif in_daq and ":" in s:
+                k, _, v = s.partition(":")
+                k = k.strip()
+                v = v.strip().split()[0] if v.strip() else ""
+                if k in ("received", "analyzed", "dropped", "allow", "block", "whitelist", "blacklist", "idle"):
+                    try:
+                        out[f"daq_{k}"] = int(v)
+                    except ValueError:
+                        pass
+    except OSError:
+        pass
+    return out
+
+
+def collect_baseline_diag(engine, cfg_dir):
+    """Collect post-run diagnostic stats (alert log bytes, NFQ overflow/bypass, IPS/nft counters)."""
+    d = Path(cfg_dir)
+    if not d.exists():
+        return None
+    alert_bytes = 0
+    for fname in ("fast.log", "alert_fast.txt"):
+        fp = d / fname
+        if fp.is_file():
+            try:
+                alert_bytes += fp.stat().st_size
+            except OSError:
+                pass
+    diag = {"engine": engine, "alert_log_bytes": alert_bytes}
+    nfq_p = d / "nfq-stats.json"
+    if nfq_p.is_file():
+        try:
+            nfq = json.loads(nfq_p.read_text())
+            diag["nfq"] = nfq
+            diag["nfq_policy"] = nfq.get("nfq_policy")
+            diag["nfq_queues_active"] = nfq.get("queues_active")
+            diag["nfq_queue_dropped"] = nfq.get("queue_dropped_total", 0)
+            diag["nfq_user_dropped"] = nfq.get("user_dropped_total", 0)
+            diag["nfq_enqueue_packets"] = nfq.get("nft_enqueue_packets")
+        except (OSError, json.JSONDecodeError):
+            pass
+    nft_p = d / "nft-stats.json"
+    if nft_p.is_file():
+        try:
+            diag["nft"] = json.loads(nft_p.read_text())
+        except (OSError, json.JSONDecodeError):
+            pass
+    if engine == "suricata":
+        s_stats = _parse_suricata_stats_log(d / "stats.log")
+        if s_stats:
+            diag["suricata_stats"] = s_stats
+    elif engine == "snort3":
+        sn_stats = _parse_snort3_stdout_stats(d / "snort3-stdout.txt")
+        if sn_stats:
+            diag["snort3_stats"] = sn_stats
+    return diag
+
+
+def _popen_runner(runner, cmd, cwd=None, stderr_path=None, stdout_path=None):
+    """Invoke runner.popen with optional stdout_path when supported by the runner implementation."""
+    kwargs = {}
+    if cwd is not None:
+        kwargs["cwd"] = cwd
+    if stderr_path is not None:
+        kwargs["stderr_path"] = stderr_path
+    if stdout_path is not None:
+        try:
+            if "stdout_path" in inspect.signature(runner.popen).parameters:
+                kwargs["stdout_path"] = stdout_path
+        except (TypeError, ValueError):
+            pass
+    return runner.popen(cmd, **kwargs)
+
+
+def write_baseline_configs(engine, work_dir, outside_if, inside_if=None, protected_ip="192.168.20.3",
+                           ips_mode="nfq", queue_num=0, hook="forward", queue_count=None, fail_open=False):
+    """Materialize configuration files for the chosen baseline engine in `work_dir`."""
+    _validate_hook(hook)
+    d = Path(work_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    eff_qcount = int(queue_count) if queue_count is not None else (2 if engine in ("suricata", "snort3") else 1)
+    if engine == "none":
+        return {}
+    if engine == "xdp-filter":
+        info_path = d / "xdp_filter.info"
+        info_path.write_text(f"xdp-filter baseline on {outside_if}\n")
+        return {"info": info_path}
+    if engine == "ebpf-firewall":
+        cfg_path = d / "firewall.config"
+        cfg_content = f"""dev = {outside_if}
+attach_mode = native
+black_ip_duration = 30
+syn_threshold = 50
+syn_burst_pkt = 100
+syn_burst_count_per_sec = 10
+syn_fixed_threshold = 50
+syn_fixed_check_duration = 1
+challenge_timeout = 3
+ack_threshold = 2000
+ack_burst_pkt = 200
+ack_burst_count_per_sec = 100
+ack_fixed_threshold = 500
+ack_fixed_check_duration = 5
+rst_threshold = 200
+rst_burst_pkt = 20
+rst_burst_count_per_sec = 10
+rst_fixed_threshold = 50
+rst_fixed_check_duration = 5
+icmp_threshold = 20
+icmp_burst_pkt = 40
+icmp_burst_count_per_sec = 10
+icmp_fixed_threshold = 20
+icmp_fixed_check_duration = 1
+udp_threshold = 100
+udp_burst_pkt = 200
+udp_burst_count_per_sec = 10
+udp_fixed_threshold = 100
+udp_fixed_check_duration = 1
+gre_threshold = 200000
+gre_burst_pkt = 20
+gre_burst_count_per_sec = 10
+gre_fixed_threshold = 2000
+gre_fixed_check_duration = 15
+"""
+        cfg_path.write_text(cfg_content)
+        return {"config": cfg_path}
+    if engine == "xdpfw":
+        cfg_path = d / "xdpfw.conf"
+        cfg_content = f"""interface = "{outside_if}";
+update_time = 10;
+no_stats = true;
+verbose = 0;
+filters = (
+    {{
+        enabled = true,
+        action = 0,
+        dst_ip = "{protected_ip}",
+        ip_pps = 500L,
+        block_time = 10,
+        tcp_enabled = true
+    }},
+    {{
+        enabled = true,
+        action = 0,
+        dst_ip = "{protected_ip}",
+        ip_pps = 100L,
+        block_time = 10,
+        udp_enabled = true
+    }},
+    {{
+        enabled = true,
+        action = 0,
+        dst_ip = "{protected_ip}",
+        ip_pps = 80L,
+        block_time = 10,
+        icmp_enabled = true
+    }}
+);
+"""
+        cfg_path.write_text(cfg_content)
+        return {"config": cfg_path}
+    nfq_daddr = protected_ip if hook == "input" else None
+    if engine == "nftables":
+        cfg_path = d / "lapis_bench.nft"
+        cfg_path.write_text(render_nftables_ruleset(outside_if, inside_if, protected_ip, hook=hook))
+        return {"ruleset": cfg_path}
+    if engine == "suricata":
+        rules = d / "lapis_bench.rules"
+        rules.write_text(render_ids_rules(protected_ip))
+        yaml_path = d / "suricata.yaml"
+        yaml_path.write_text(render_suricata_yaml(
+            rules, d, outside_if, inside_if, ips_mode, queue_num,
+            queue_count=eff_qcount, fail_open=fail_open,
+        ))
+        nfq_path = d / "lapis_nfq.nft"
+        if ips_mode == "nfq":
+            nfq_path.write_text(render_nfq_queue_ruleset(
+                outside_if, queue_num, hook=hook, protected_ip=nfq_daddr,
+                queue_count=eff_qcount, fail_open=fail_open,
+            ))
+        return {"rules": rules, "yaml": yaml_path, "nfq_nft": nfq_path if ips_mode == "nfq" else None}
+    if engine == "snort":
+        rules = d / "lapis_bench.rules"
+        rules.write_text(render_ids_rules(protected_ip))
+        conf_path = d / "snort_lapis.conf"
+        conf_path.write_text(render_snort2_conf(rules, d, outside_if, inside_if, ips_mode, queue_num, protected_ip=protected_ip))
+        alert_path = d / "alert_fast.txt"
+        alert_path.write_text("")
+        alert_path.chmod(0o666)
+        nfq_path = d / "lapis_nfq.nft"
+        if ips_mode == "nfq":
+            nfq_path.write_text(render_nfq_queue_ruleset(
+                outside_if, queue_num, hook=hook, protected_ip=nfq_daddr,
+                queue_count=1, fail_open=fail_open,
+            ))
+        return {"rules": rules, "conf": conf_path, "nfq_nft": nfq_path if ips_mode == "nfq" else None}
+    if engine == "snort3":
+        rules = d / "lapis_bench.rules"
+        rules.write_text(render_ids_rules(protected_ip))
+        lua_path = d / "snort_lapis.lua"
+        lua_path.write_text(render_snort3_lua(
+            rules, d, outside_if, inside_if, ips_mode, queue_num,
+            protected_ip=protected_ip, queue_count=eff_qcount, fail_open=fail_open,
+        ))
+        nfq_path = d / "lapis_nfq.nft"
+        if ips_mode == "nfq":
+            nfq_path.write_text(render_nfq_queue_ruleset(
+                outside_if, queue_num, hook=hook, protected_ip=nfq_daddr,
+                queue_count=eff_qcount, fail_open=fail_open,
+            ))
+        return {"rules": rules, "lua": lua_path, "nfq_nft": nfq_path if ips_mode == "nfq" else None}
+    raise ValueError(f"unsupported baseline engine: {engine}")
+
+
+def _read_stderr_tail(path, max_bytes=800):
+    try:
+        data = Path(path).read_text(encoding="utf-8", errors="replace").strip()
+        return data[-max_bytes:] if data else ""
+    except OSError:
+        return ""
+
+
+@contextmanager
+def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected_ip="192.168.20.3",
+                      ips_mode="nfq", queue_num=0, dry_run=False, hook="forward", duration_s=None,
+                      xdp_filter_mode="oracle", queue_count=None, fail_open=False):
+    """Context manager that starts a baseline inline/host engine cleanly and guarantees teardown on exit."""
+    eff_qcount = int(queue_count) if queue_count is not None else (2 if engine in ("suricata", "snort3") else 1)
+    files = {} if dry_run else write_baseline_configs(
+        engine, work_dir, outside_if, inside_if, protected_ip, ips_mode, queue_num,
+        hook=hook, queue_count=eff_qcount, fail_open=fail_open,
+    )
+    d = Path(work_dir)
+    proc = None
+    nfq_loaded = False
+    nft_loaded = False
+    xdp_loaded = False
+    try:
+        if engine == "none":
+            pass
+        elif engine == "xdp-filter":
+            tools = detect_tools()
+            if not dry_run and not tools["xdp-filter"]["installed"]:
+                raise RuntimeError("xdp-filter is not installed or built in third_party/xdp_tools")
+            bin_path = tools["xdp-filter"]["path"] or "xdp-filter"
+            cmd_load = ["sudo", "-n", bin_path, "load", outside_if, "-m", "native", "-p", "allow", "-f", "all"]
+            res = runner.run(cmd_load, timeout=15)
+            if not dry_run and res.returncode != 0:
+                raise RuntimeError(f"xdp-filter load failed: {res.stderr.strip()}")
+            xdp_loaded = True
+            if xdp_filter_mode == "oracle":
+                # Non-adaptive static oracle blacklist (only valid as upper-bound static reference in shared24 mode).
+                atk_octets = tuple(range(10, 60)) + tuple(range(120, 255))
+                runner.run(
+                    [
+                        "bash", "-c",
+                        'bin="$1"; shift; for o in "$@"; do sudo -n "$bin" ip -m src "192.168.10.$o"; done',
+                        "bash", bin_path, *(str(o) for o in atk_octets),
+                    ],
+                    timeout=30,
+                )
+            elif xdp_filter_mode != "static_ports":
+                raise ValueError(f"unsupported xdp_filter_mode: {xdp_filter_mode}")
+            # Static non-service TCP ports (9010..9023) without blocking benign services (8080, 8443, 53, 9000..9002).
+            for p in range(9010, 9012 if dry_run else 9024):
+                runner.run(["sudo", "-n", bin_path, "port", "-m", "dst", str(p), "-p", "tcp"], timeout=10)
+        elif engine == "ebpf-firewall":
+            tools = detect_tools()
+            if not dry_run and not tools["ebpf-firewall"]["installed"]:
+                raise RuntimeError("ebpf-firewall is not built in third_party/ebpf_firewall")
+            bin_path = tools["ebpf-firewall"]["path"] or "ebpf_firewall_userspace"
+            bpf_obj = Path(__file__).resolve().parents[2] / "third_party" / "ebpf_firewall" / "build" / "ebpf_firewall_kernel.o"
+            if not (d / "ebpf_firewall_kernel.o").is_file():
+                shutil.copy(bpf_obj, d / "ebpf_firewall_kernel.o")
+            if files.get("config") and Path(files["config"]).resolve() != (d / "firewall.config").resolve():
+                shutil.copy(files["config"], d / "firewall.config")
+            cmd = ["sudo", "-n", bin_path]
+            stderr_path = d / "ebpf_firewall_stderr.txt"
+            proc = runner.popen(cmd, cwd=str(d), stderr_path=stderr_path)
+            time.sleep(1.0)
+            if not dry_run and proc.poll() is not None:
+                tail = _read_stderr_tail(stderr_path)
+                raise RuntimeError(f"ebpf-firewall exited prematurely: {tail}")
+            xdp_loaded = True
+        elif engine == "xdpfw":
+            tools = detect_tools()
+            if not dry_run and not tools["xdpfw"]["installed"]:
+                raise RuntimeError("xdpfw is not built in third_party/xdp_firewall")
+            bin_path = tools["xdpfw"]["path"] or "xdpfw"
+            cfg_abs = str(Path(files["config"]).resolve())
+            cmd = ["sudo", "-n", bin_path, "-c", cfg_abs, "-i", outside_if]
+            stderr_path = d / "xdpfw_stderr.txt"
+            proc = runner.popen(cmd, cwd=str(d), stderr_path=stderr_path)
+            time.sleep(1.0)
+            if not dry_run and proc.poll() is not None:
+                tail = _read_stderr_tail(stderr_path)
+                raise RuntimeError(f"xdpfw exited prematurely: {tail}")
+            xdp_loaded = True
+        elif engine == "nftables":
+            nft_file = files.get("ruleset", d / "lapis_bench.nft")
+            res = runner.run(["sudo", "-n", "nft", "-f", str(nft_file)], timeout=15)
+            if not dry_run and res.returncode != 0:
+                raise RuntimeError(f"nft -f failed: {res.stderr.strip()}")
+            nft_loaded = True
+        elif engine in ("suricata", "snort", "snort3"):
+            tools = detect_tools()
+            if engine == "suricata":
+                if not dry_run and not tools["suricata"]["installed"]:
+                    raise RuntimeError("suricata is not installed on this host")
+                bin_path = tools["suricata"]["path"] or "suricata"
+                cmd = ["sudo", "-n", bin_path, "-c", str(files.get("yaml", d / "suricata.yaml")), "-l", str(d)]
+                if ips_mode == "nfq":
+                    for q in range(int(queue_num), int(queue_num) + eff_qcount):
+                        cmd += ["-q", str(q)]
+                else:
+                    cmd += ["--af-packet"]
+            elif engine == "snort":
+                if not dry_run and not tools["snort"]["installed"]:
+                    raise RuntimeError("snort is not installed on this host (install with: sudo apt install -y snort)")
+                if not dry_run and tools["snort"].get("major") == 3:
+                    raise RuntimeError("installed `snort` binary is Snort 3; use `--engines snort3` instead of `snort`")
+                bin_path = tools["snort"]["path"] or "snort"
+                cmd = ["sudo", "-n", bin_path, "-c", str(files.get("conf", d / "snort_lapis.conf")),
+                       "-l", str(d), "-Q", "--daq", ips_mode, "--daq-mode", "inline"]
+                if ips_mode == "nfq":
+                    cmd += ["--daq-var", f"queue={int(queue_num)}", "--daq-var", "queue_len=4096"]
+                else:
+                    cmd += ["-i", f"{outside_if}:{inside_if}"]
+            else:
+                if not dry_run and not tools["snort3"]["installed"]:
+                    hint = (" (found Snort 2.x; use `--engines snort` or run `deploy/provisioning/install_snort3.sh`)"
+                            if tools["snort"]["installed"]
+                            else " (run `deploy/provisioning/install_snort3.sh` to build Snort 3 + libdaq 3)")
+                    raise RuntimeError(f"snort3 is not installed on this host{hint}")
+                bin_path = tools["snort3"]["path"] or "snort3"
+                cmd = ["sudo", "-n", bin_path, "-c", str(files.get("lua", d / "snort_lapis.lua")),
+                       "-l", str(d), "-Q", "-A", "none", "-z", str(eff_qcount)]
+                for cand in ("/usr/local/snort/lib/daq", "/usr/local/lib/daq"):
+                    if (Path(cand) / f"daq_{ips_mode}.so").is_file():
+                        cmd += ["--daq-dir", cand]
+                        break
+            stderr_path = d / f"{engine}-stderr.txt"
+            stdout_path = (d / "snort3-stdout.txt") if engine == "snort3" else None
+            if duration_s is not None and not dry_run:
+                cmd = ["/usr/bin/timeout", "-s", "TERM", str(max(1, int(round(duration_s)))), *cmd]
+            proc = _popen_runner(runner, cmd, stderr_path=stderr_path, stdout_path=stdout_path)
+            if proc is not None:
+                # Allow IPS engine to bind AF_PACKET / NFQ before loading NFQ redirect rule
+                deadline = time.monotonic() + 10.0
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        tail = _read_stderr_tail(stderr_path)
+                        raise RuntimeError(f"{engine} exited prematurely with code {proc.returncode}: {tail}")
+                    if ips_mode == "nfq":
+                        break
+                    time.sleep(0.25)
+                if ips_mode == "nfq":
+                    time.sleep(1.5)
+                    if proc.poll() is not None:
+                        tail = _read_stderr_tail(stderr_path)
+                        raise RuntimeError(f"{engine} exited prematurely with code {proc.returncode}: {tail}")
+            if ips_mode == "nfq":
+                nfq_file = files.get("nfq_nft", d / "lapis_nfq.nft")
+                res = runner.run(["sudo", "-n", "nft", "-f", str(nfq_file)], timeout=15)
+                if not dry_run and res.returncode != 0:
+                    raise RuntimeError(f"nft -f (nfq) failed: {res.stderr.strip()}")
+                nfq_loaded = True
+        else:
+            raise ValueError(f"unsupported baseline engine: {engine}")
+        yield files
+    finally:
+        if nfq_loaded:
+            if not dry_run:
+                nfq_snap = read_nfnetlink_queue_stats()
+                nfq_nft = read_nftables_table_counters("lapis_nfq")
+                enq = (nfq_nft.get("by_comment") or {}).get("nfq_enqueue") or {}
+                nfq_snap["nfq_policy"] = "fail-open" if fail_open else "fail-closed"
+                nfq_snap["configured_queues"] = eff_qcount
+                nfq_snap["nft_enqueue_packets"] = enq.get("packets", 0)
+                nfq_snap["nft_enqueue_bytes"] = enq.get("bytes", 0)
+                save(d / "nfq-stats.json", nfq_snap)
+            runner.run(["sudo", "-n", "nft", "delete", "table", "inet", "lapis_nfq"], timeout=15)
+        if proc is not None and proc.poll() is None:
+            pid = getattr(proc, "pid", None)
+            if not dry_run and isinstance(pid, int) and pid > 0:
+                pstats = read_proc_tree_stats(pid)
+                if pstats:
+                    save(d / "engine-proc.json", pstats)
+            try:
+                proc.terminate()
+            except PermissionError:
+                if (duration_s is None or engine not in ("suricata", "snort", "snort3")) and isinstance(pid, int) and pid > 0:
+                    runner.run(["sudo", "-n", "pkill", "-TERM", "-P", str(pid)], timeout=10)
+                    runner.run(["sudo", "-n", "kill", "-TERM", str(pid)], timeout=10)
+            wait_s = max(15, int(duration_s or 0) + 5) if engine in ("suricata", "snort", "snort3") else 15
+            try:
+                proc.wait(timeout=wait_s)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                except PermissionError:
+                    if isinstance(pid, int) and pid > 0:
+                        runner.run(["sudo", "-n", "pkill", "-KILL", "-P", str(pid)], timeout=10)
+                        runner.run(["sudo", "-n", "kill", "-KILL", str(pid)], timeout=10)
+        if not dry_run and engine in ("suricata", "snort", "snort3"):
+            runner.run(["sudo", "-n", "chmod", "-R", "a+rX", str(d)], timeout=10)
+        if nft_loaded:
+            if not dry_run:
+                save(d / "nft-stats.json", read_nftables_table_counters("lapis_bench"))
+            runner.run(["sudo", "-n", "nft", "delete", "table", "inet", "lapis_bench"], timeout=15)
+        if xdp_loaded:
+            tools = detect_tools()
+            xdp_loader = Path(__file__).resolve().parents[2] / "third_party" / "xdp_tools" / "xdp-loader" / "xdp-loader"
+            if xdp_loader.is_file():
+                runner.run(["sudo", "-n", str(xdp_loader), "unload", "-a", outside_if], timeout=15)
+            bin_path = (tools.get("xdp-filter") or {}).get("path") or "xdp-filter"
+            runner.run(["sudo", "-n", bin_path, "unload", outside_if, "--all"], timeout=15)
+            runner.run(["sudo", "-n", "ip", "link", "set", "dev", outside_if, "xdp", "off"], timeout=15)
+

@@ -1,0 +1,3383 @@
+{
+  "schema": "lapis_v4_models_v1",
+  "anti_leakage": {
+    "train_split": "build_split_episodes('train', seed_base=1001)",
+    "val_split": "build_split_episodes('calibration', seed_base=2002)",
+    "excluded": [
+      "holdout(3003)",
+      "subtle_multi_feat_10g",
+      "pulsing_rt3",
+      "multi_dport_rt1",
+      "stress_audit",
+      "real_testbed_pcaps"
+    ]
+  },
+  "sigmoid_tab": [
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    2,
+    2,
+    2,
+    3,
+    4,
+    5,
+    7,
+    9,
+    11,
+    14,
+    18,
+    23,
+    29,
+    37,
+    47,
+    60,
+    76,
+    95,
+    119,
+    148,
+    182,
+    223,
+    269,
+    321,
+    378,
+    438,
+    500,
+    562,
+    622,
+    679,
+    731,
+    777,
+    818,
+    852,
+    881,
+    905,
+    924,
+    940,
+    953,
+    963,
+    971,
+    977,
+    982,
+    986,
+    989,
+    991,
+    993,
+    995,
+    996,
+    997,
+    998,
+    998,
+    998,
+    999,
+    999,
+    999,
+    999,
+    1000,
+    1000
+  ],
+  "loda_projs": [
+    {
+      "w": [
+        256,
+        0,
+        0,
+        0
+      ],
+      "p_min": 0,
+      "inv_step": 10922
+    },
+    {
+      "w": [
+        0,
+        256,
+        0,
+        0
+      ],
+      "p_min": 0,
+      "inv_step": 10922
+    },
+    {
+      "w": [
+        0,
+        0,
+        256,
+        0
+      ],
+      "p_min": 0,
+      "inv_step": 10922
+    },
+    {
+      "w": [
+        0,
+        0,
+        0,
+        256
+      ],
+      "p_min": 0,
+      "inv_step": 10922
+    },
+    {
+      "w": [
+        181,
+        181,
+        0,
+        0
+      ],
+      "p_min": 0,
+      "inv_step": 7724
+    },
+    {
+      "w": [
+        181,
+        0,
+        181,
+        0
+      ],
+      "p_min": 0,
+      "inv_step": 7724
+    },
+    {
+      "w": [
+        181,
+        0,
+        0,
+        181
+      ],
+      "p_min": 0,
+      "inv_step": 7724
+    },
+    {
+      "w": [
+        0,
+        181,
+        181,
+        0
+      ],
+      "p_min": 0,
+      "inv_step": 7724
+    },
+    {
+      "w": [
+        0,
+        181,
+        0,
+        181
+      ],
+      "p_min": 0,
+      "inv_step": 7724
+    },
+    {
+      "w": [
+        0,
+        0,
+        181,
+        181
+      ],
+      "p_min": 0,
+      "inv_step": 7724
+    },
+    {
+      "w": [
+        181,
+        -181,
+        0,
+        0
+      ],
+      "p_min": -2224128,
+      "inv_step": 7724
+    },
+    {
+      "w": [
+        181,
+        0,
+        -181,
+        0
+      ],
+      "p_min": -2224128,
+      "inv_step": 7724
+    },
+    {
+      "w": [
+        181,
+        0,
+        0,
+        -181
+      ],
+      "p_min": -2224128,
+      "inv_step": 7724
+    },
+    {
+      "w": [
+        0,
+        181,
+        -181,
+        0
+      ],
+      "p_min": -2224128,
+      "inv_step": 7724
+    },
+    {
+      "w": [
+        0,
+        181,
+        0,
+        -181
+      ],
+      "p_min": -2224128,
+      "inv_step": 7724
+    },
+    {
+      "w": [
+        0,
+        0,
+        181,
+        -181
+      ],
+      "p_min": -2224128,
+      "inv_step": 7724
+    }
+  ],
+  "dt": [
+    {
+      "n_nodes": 3,
+      "nodes": [
+        {
+          "thr": 1419,
+          "feat": 2,
+          "left": 1,
+          "right": 2,
+          "is_leaf": 0,
+          "score": 300
+        },
+        {
+          "thr": 0,
+          "feat": 0,
+          "left": 0,
+          "right": 0,
+          "is_leaf": 1,
+          "score": 0
+        },
+        {
+          "thr": 0,
+          "feat": 0,
+          "left": 0,
+          "right": 0,
+          "is_leaf": 1,
+          "score": 1000
+        }
+      ]
+    },
+    {
+      "n_nodes": 3,
+      "nodes": [
+        {
+          "thr": 574,
+          "feat": 7,
+          "left": 1,
+          "right": 2,
+          "is_leaf": 0,
+          "score": 300
+        },
+        {
+          "thr": 0,
+          "feat": 0,
+          "left": 0,
+          "right": 0,
+          "is_leaf": 1,
+          "score": 0
+        },
+        {
+          "thr": 0,
+          "feat": 0,
+          "left": 0,
+          "right": 0,
+          "is_leaf": 1,
+          "score": 1000
+        }
+      ]
+    },
+    {
+      "n_nodes": 3,
+      "nodes": [
+        {
+          "thr": 837,
+          "feat": 8,
+          "left": 1,
+          "right": 2,
+          "is_leaf": 0,
+          "score": 346
+        },
+        {
+          "thr": 0,
+          "feat": 0,
+          "left": 0,
+          "right": 0,
+          "is_leaf": 1,
+          "score": 0
+        },
+        {
+          "thr": 0,
+          "feat": 0,
+          "left": 0,
+          "right": 0,
+          "is_leaf": 1,
+          "score": 1000
+        }
+      ]
+    },
+    {
+      "n_nodes": 3,
+      "nodes": [
+        {
+          "thr": 354,
+          "feat": 7,
+          "left": 1,
+          "right": 2,
+          "is_leaf": 0,
+          "score": 375
+        },
+        {
+          "thr": 0,
+          "feat": 0,
+          "left": 0,
+          "right": 0,
+          "is_leaf": 1,
+          "score": 0
+        },
+        {
+          "thr": 0,
+          "feat": 0,
+          "left": 0,
+          "right": 0,
+          "is_leaf": 1,
+          "score": 1000
+        }
+      ]
+    },
+    {
+      "n_nodes": 3,
+      "nodes": [
+        {
+          "thr": 2266,
+          "feat": 1,
+          "left": 1,
+          "right": 2,
+          "is_leaf": 0,
+          "score": 346
+        },
+        {
+          "thr": 0,
+          "feat": 0,
+          "left": 0,
+          "right": 0,
+          "is_leaf": 1,
+          "score": 0
+        },
+        {
+          "thr": 0,
+          "feat": 0,
+          "left": 0,
+          "right": 0,
+          "is_leaf": 1,
+          "score": 1000
+        }
+      ]
+    }
+  ],
+  "rf": [
+    [
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 1419,
+            "feat": 2,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 284
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 1426,
+            "feat": 1,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 282
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 646,
+            "feat": 6,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 303
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 7,
+        "nodes": [
+          {
+            "thr": 3619,
+            "feat": 3,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 299
+          },
+          {
+            "thr": 1445,
+            "feat": 2,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 35
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 1406,
+            "feat": 2,
+            "left": 5,
+            "right": 6,
+            "is_leaf": 0,
+            "score": 967
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 1419,
+            "feat": 1,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 307
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 364,
+            "feat": 6,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 308
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 7,
+        "nodes": [
+          {
+            "thr": 2111,
+            "feat": 5,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 282
+          },
+          {
+            "thr": 52,
+            "feat": 7,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 4
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 286
+          },
+          {
+            "thr": 1412,
+            "feat": 1,
+            "left": 5,
+            "right": 6,
+            "is_leaf": 0,
+            "score": 681
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 1514,
+            "feat": 7,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 306
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 574,
+            "feat": 7,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 317
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 7,
+        "nodes": [
+          {
+            "thr": 1555,
+            "feat": 2,
+            "left": 1,
+            "right": 6,
+            "is_leaf": 0,
+            "score": 304
+          },
+          {
+            "thr": 5250,
+            "feat": 5,
+            "left": 2,
+            "right": 5,
+            "is_leaf": 0,
+            "score": 92
+          },
+          {
+            "thr": 4199,
+            "feat": 3,
+            "left": 3,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 10
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 5,
+        "nodes": [
+          {
+            "thr": 1555,
+            "feat": 1,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 292
+          },
+          {
+            "thr": 1664,
+            "feat": 7,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 81
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 5,
+        "nodes": [
+          {
+            "thr": 1612,
+            "feat": 1,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 288
+          },
+          {
+            "thr": 1153,
+            "feat": 8,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 83
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 20,
+            "feat": 8,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 309
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 5,
+        "nodes": [
+          {
+            "thr": 1555,
+            "feat": 2,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 275
+          },
+          {
+            "thr": 4199,
+            "feat": 3,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 95
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 845,
+            "feat": 8,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 350
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 837,
+            "feat": 8,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 352
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 5,
+        "nodes": [
+          {
+            "thr": 1645,
+            "feat": 1,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 348
+          },
+          {
+            "thr": 2446,
+            "feat": 8,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 152
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 9,
+        "nodes": [
+          {
+            "thr": 2090,
+            "feat": 5,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 342
+          },
+          {
+            "thr": 1662,
+            "feat": 8,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 3
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 1635,
+            "feat": 1,
+            "left": 5,
+            "right": 8,
+            "is_leaf": 0,
+            "score": 885
+          },
+          {
+            "thr": 2552,
+            "feat": 8,
+            "left": 6,
+            "right": 7,
+            "is_leaf": 0,
+            "score": 715
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 376,
+            "feat": 7,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 346
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 5,
+        "nodes": [
+          {
+            "thr": 1645,
+            "feat": 1,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 347
+          },
+          {
+            "thr": 6326,
+            "feat": 2,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 156
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 13,
+        "nodes": [
+          {
+            "thr": 2093,
+            "feat": 5,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 343
+          },
+          {
+            "thr": 6192,
+            "feat": 2,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 1
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 1636,
+            "feat": 1,
+            "left": 5,
+            "right": 12,
+            "is_leaf": 0,
+            "score": 874
+          },
+          {
+            "thr": 105,
+            "feat": 1,
+            "left": 6,
+            "right": 9,
+            "is_leaf": 0,
+            "score": 689
+          },
+          {
+            "thr": 8202,
+            "feat": 6,
+            "left": 7,
+            "right": 8,
+            "is_leaf": 0,
+            "score": 982
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 8220,
+            "feat": 6,
+            "left": 10,
+            "right": 11,
+            "is_leaf": 0,
+            "score": 117
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "n_nodes": 9,
+        "nodes": [
+          {
+            "thr": 2143,
+            "feat": 5,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 381
+          },
+          {
+            "thr": 1371,
+            "feat": 8,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 3
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 13,
+            "feat": 8,
+            "left": 5,
+            "right": 8,
+            "is_leaf": 0,
+            "score": 884
+          },
+          {
+            "thr": 1381,
+            "feat": 4,
+            "left": 6,
+            "right": 7,
+            "is_leaf": 0,
+            "score": 73
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 9,
+        "nodes": [
+          {
+            "thr": 2029,
+            "feat": 5,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 371
+          },
+          {
+            "thr": 3276,
+            "feat": 3,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 1
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 500
+          },
+          {
+            "thr": 160,
+            "feat": 0,
+            "left": 5,
+            "right": 8,
+            "is_leaf": 0,
+            "score": 871
+          },
+          {
+            "thr": 1105,
+            "feat": 8,
+            "left": 6,
+            "right": 7,
+            "is_leaf": 0,
+            "score": 767
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 378,
+            "feat": 7,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 377
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 9,
+        "nodes": [
+          {
+            "thr": 1004,
+            "feat": 4,
+            "left": 1,
+            "right": 8,
+            "is_leaf": 0,
+            "score": 374
+          },
+          {
+            "thr": 2884,
+            "feat": 3,
+            "left": 2,
+            "right": 5,
+            "is_leaf": 0,
+            "score": 233
+          },
+          {
+            "thr": 354,
+            "feat": 7,
+            "left": 3,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 141
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 1150,
+            "feat": 8,
+            "left": 6,
+            "right": 7,
+            "is_leaf": 0,
+            "score": 756
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 348,
+            "feat": 7,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 369
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 9,
+        "nodes": [
+          {
+            "thr": 160,
+            "feat": 0,
+            "left": 1,
+            "right": 8,
+            "is_leaf": 0,
+            "score": 386
+          },
+          {
+            "thr": 2120,
+            "feat": 5,
+            "left": 2,
+            "right": 5,
+            "is_leaf": 0,
+            "score": 239
+          },
+          {
+            "thr": 1371,
+            "feat": 8,
+            "left": 3,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 1
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 344,
+            "feat": 7,
+            "left": 6,
+            "right": 7,
+            "is_leaf": 0,
+            "score": 776
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 5,
+        "nodes": [
+          {
+            "thr": 13,
+            "feat": 8,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 376
+          },
+          {
+            "thr": 2956,
+            "feat": 1,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 6
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 2337,
+            "feat": 1,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 350
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 1188,
+            "feat": 7,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 343
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 1190,
+            "feat": 7,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 362
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 2266,
+            "feat": 1,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 358
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 7,
+        "nodes": [
+          {
+            "thr": 2282,
+            "feat": 5,
+            "left": 1,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 339
+          },
+          {
+            "thr": 2503,
+            "feat": 3,
+            "left": 2,
+            "right": 3,
+            "is_leaf": 0,
+            "score": 4
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          },
+          {
+            "thr": 1470,
+            "feat": 7,
+            "left": 5,
+            "right": 6,
+            "is_leaf": 0,
+            "score": 814
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 3,
+        "nodes": [
+          {
+            "thr": 2282,
+            "feat": 1,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 353
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      },
+      {
+        "n_nodes": 5,
+        "nodes": [
+          {
+            "thr": 2249,
+            "feat": 3,
+            "left": 1,
+            "right": 2,
+            "is_leaf": 0,
+            "score": 344
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 2232,
+            "feat": 1,
+            "left": 3,
+            "right": 4,
+            "is_leaf": 0,
+            "score": 995
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 0
+          },
+          {
+            "thr": 0,
+            "feat": 0,
+            "left": 0,
+            "right": 0,
+            "is_leaf": 1,
+            "score": 1000
+          }
+        ]
+      }
+    ]
+  ],
+  "mlp": [
+    {
+      "w1": [
+        [
+          76,
+          -58,
+          -430,
+          188,
+          0,
+          -571,
+          23,
+          151,
+          -341,
+          105
+        ],
+        [
+          134,
+          839,
+          1111,
+          1036,
+          0,
+          971,
+          537,
+          1047,
+          300,
+          -360
+        ],
+        [
+          -1533,
+          -1982,
+          -1386,
+          816,
+          0,
+          404,
+          -1795,
+          -1080,
+          -379,
+          935
+        ],
+        [
+          -330,
+          -353,
+          -583,
+          -908,
+          0,
+          29,
+          -711,
+          -563,
+          -209,
+          891
+        ],
+        [
+          237,
+          23,
+          766,
+          195,
+          0,
+          907,
+          448,
+          300,
+          680,
+          -182
+        ],
+        [
+          142,
+          1094,
+          1092,
+          513,
+          0,
+          932,
+          573,
+          911,
+          336,
+          34
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          779,
+          928,
+          265,
+          577,
+          0,
+          630,
+          372,
+          312,
+          278,
+          -399
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          -937,
+          -1336,
+          -1165,
+          -85,
+          0,
+          -68,
+          -912,
+          -805,
+          -434,
+          321
+        ],
+        [
+          -826,
+          -961,
+          -903,
+          377,
+          0,
+          481,
+          -912,
+          -665,
+          113,
+          442
+        ],
+        [
+          360,
+          -442,
+          212,
+          -31,
+          0,
+          225,
+          -490,
+          84,
+          0,
+          98
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          85,
+          301,
+          136,
+          597,
+          0,
+          912,
+          934,
+          365,
+          382,
+          169
+        ],
+        [
+          -599,
+          -515,
+          -1224,
+          574,
+          0,
+          496,
+          -1203,
+          -778,
+          -299,
+          606
+        ],
+        [
+          335,
+          1134,
+          921,
+          1388,
+          0,
+          435,
+          1405,
+          886,
+          1102,
+          383
+        ]
+      ],
+      "b1": [
+        -2427,
+        -1371,
+        19167,
+        16745,
+        1654,
+        -956,
+        -6245,
+        3,
+        -4651,
+        20306,
+        10912,
+        -8241,
+        -6876,
+        -724,
+        11823,
+        -1538
+      ],
+      "w2": [
+        74,
+        1030,
+        -2002,
+        -977,
+        240,
+        975,
+        0,
+        455,
+        0,
+        -790,
+        -1392,
+        -293,
+        0,
+        425,
+        -1280,
+        1148
+      ],
+      "b2": -10292
+    },
+    {
+      "w1": [
+        [
+          595,
+          -845,
+          -1052,
+          297,
+          0,
+          601,
+          -372,
+          -1583,
+          -1112,
+          412
+        ],
+        [
+          -365,
+          1276,
+          1532,
+          1425,
+          0,
+          499,
+          752,
+          633,
+          613,
+          327
+        ],
+        [
+          0,
+          -387,
+          -332,
+          -515,
+          0,
+          265,
+          -25,
+          -89,
+          0,
+          -67
+        ],
+        [
+          -415,
+          1206,
+          1075,
+          654,
+          0,
+          654,
+          795,
+          438,
+          283,
+          136
+        ],
+        [
+          -115,
+          1010,
+          539,
+          667,
+          0,
+          634,
+          334,
+          884,
+          471,
+          179
+        ],
+        [
+          -395,
+          986,
+          596,
+          70,
+          0,
+          319,
+          823,
+          546,
+          619,
+          -170
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          -590,
+          1666,
+          854,
+          1503,
+          0,
+          406,
+          1008,
+          1301,
+          1090,
+          181
+        ],
+        [
+          -748,
+          822,
+          255,
+          351,
+          0,
+          691,
+          1043,
+          419,
+          783,
+          265
+        ],
+        [
+          1597,
+          -1249,
+          -1657,
+          711,
+          0,
+          1156,
+          -1556,
+          -1436,
+          -1035,
+          1297
+        ],
+        [
+          1119,
+          -262,
+          153,
+          90,
+          0,
+          667,
+          -344,
+          67,
+          100,
+          540
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          -531,
+          579,
+          621,
+          446,
+          0,
+          236,
+          823,
+          499,
+          586,
+          -309
+        ],
+        [
+          -45,
+          -226,
+          147,
+          -212,
+          0,
+          -493,
+          -438,
+          138,
+          129,
+          -108
+        ],
+        [
+          0,
+          33,
+          297,
+          -78,
+          0,
+          -324,
+          294,
+          -288,
+          -193,
+          -66
+        ],
+        [
+          2,
+          -326,
+          179,
+          10,
+          0,
+          -474,
+          -454,
+          284,
+          233,
+          241
+        ]
+      ],
+      "b1": [
+        17020,
+        -2973,
+        -2154,
+        -1954,
+        -2074,
+        -635,
+        -2980,
+        -2623,
+        -1684,
+        20072,
+        21266,
+        -6754,
+        -1031,
+        -1875,
+        -2298,
+        -4055
+      ],
+      "w2": [
+        -1650,
+        1296,
+        162,
+        1004,
+        1286,
+        960,
+        0,
+        863,
+        1151,
+        -1645,
+        -953,
+        0,
+        755,
+        -406,
+        32,
+        54
+      ],
+      "b2": -19326
+    },
+    {
+      "w1": [
+        [
+          0,
+          -329,
+          57,
+          -434,
+          0,
+          196,
+          -276,
+          314,
+          30,
+          160
+        ],
+        [
+          -710,
+          -439,
+          -687,
+          -598,
+          0,
+          151,
+          -571,
+          -225,
+          -734,
+          438
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          256,
+          -1757,
+          -247,
+          -219,
+          0,
+          187,
+          -674,
+          -922,
+          -83,
+          518
+        ],
+        [
+          0,
+          357,
+          216,
+          -310,
+          0,
+          -313,
+          -247,
+          102,
+          168,
+          0
+        ],
+        [
+          -220,
+          -544,
+          -301,
+          242,
+          0,
+          256,
+          -60,
+          -568,
+          174,
+          -129
+        ],
+        [
+          183,
+          -1996,
+          -905,
+          114,
+          0,
+          773,
+          -542,
+          -1905,
+          -795,
+          1028
+        ],
+        [
+          583,
+          1042,
+          466,
+          668,
+          0,
+          78,
+          569,
+          1243,
+          581,
+          -88
+        ],
+        [
+          43,
+          1,
+          -136,
+          20,
+          0,
+          -233,
+          -244,
+          44,
+          245,
+          308
+        ],
+        [
+          -3,
+          56,
+          -27,
+          -218,
+          0,
+          -185,
+          0,
+          0,
+          0,
+          -81
+        ],
+        [
+          -335,
+          -1017,
+          -974,
+          -704,
+          0,
+          247,
+          -486,
+          -1496,
+          -549,
+          739
+        ],
+        [
+          48,
+          1063,
+          305,
+          739,
+          0,
+          367,
+          1011,
+          594,
+          1012,
+          -87
+        ],
+        [
+          -306,
+          214,
+          219,
+          -125,
+          0,
+          -245,
+          -407,
+          -102,
+          256,
+          -313
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          389,
+          1599,
+          940,
+          1414,
+          0,
+          330,
+          766,
+          1290,
+          708,
+          -58
+        ],
+        [
+          250,
+          -1699,
+          -455,
+          259,
+          0,
+          133,
+          -753,
+          -1329,
+          -571,
+          210
+        ]
+      ],
+      "b1": [
+        -6488,
+        15987,
+        -4168,
+        15680,
+        -7399,
+        -2573,
+        23367,
+        -703,
+        -8411,
+        -905,
+        27482,
+        -681,
+        -5780,
+        -6813,
+        -1481,
+        19163
+      ],
+      "w2": [
+        -12,
+        -1483,
+        0,
+        -1538,
+        -115,
+        -58,
+        -1050,
+        1615,
+        -261,
+        279,
+        -1391,
+        1211,
+        -361,
+        0,
+        1565,
+        -1277
+      ],
+      "b2": -14678
+    },
+    {
+      "w1": [
+        [
+          836,
+          1026,
+          -579,
+          964,
+          935,
+          75,
+          828,
+          992,
+          673,
+          630
+        ],
+        [
+          39,
+          1161,
+          -269,
+          232,
+          710,
+          572,
+          451,
+          274,
+          1098,
+          339
+        ],
+        [
+          264,
+          678,
+          -1,
+          622,
+          1016,
+          365,
+          601,
+          1536,
+          1639,
+          905
+        ],
+        [
+          348,
+          1125,
+          -144,
+          363,
+          423,
+          150,
+          1256,
+          1224,
+          763,
+          619
+        ],
+        [
+          362,
+          -1204,
+          501,
+          837,
+          -681,
+          362,
+          -599,
+          -1346,
+          -726,
+          283
+        ],
+        [
+          177,
+          -411,
+          1243,
+          -139,
+          -679,
+          341,
+          -901,
+          -68,
+          -778,
+          278
+        ],
+        [
+          873,
+          1208,
+          84,
+          614,
+          286,
+          265,
+          408,
+          1022,
+          994,
+          472
+        ],
+        [
+          -226,
+          -989,
+          925,
+          735,
+          -671,
+          222,
+          -1093,
+          -847,
+          -1081,
+          -135
+        ],
+        [
+          262,
+          -676,
+          571,
+          476,
+          -289,
+          544,
+          -1213,
+          -1515,
+          -1465,
+          127
+        ],
+        [
+          306,
+          182,
+          185,
+          324,
+          177,
+          449,
+          566,
+          1039,
+          356,
+          774
+        ],
+        [
+          241,
+          833,
+          45,
+          173,
+          793,
+          299,
+          820,
+          866,
+          316,
+          276
+        ],
+        [
+          169,
+          587,
+          -557,
+          -7,
+          -16,
+          287,
+          -15,
+          202,
+          855,
+          620
+        ],
+        [
+          536,
+          1194,
+          -388,
+          734,
+          1039,
+          520,
+          778,
+          972,
+          1596,
+          1262
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          861,
+          -1760,
+          772,
+          810,
+          -2015,
+          -2,
+          -1775,
+          -888,
+          -1659,
+          104
+        ]
+      ],
+      "b1": [
+        -2183,
+        -1289,
+        -3510,
+        -2441,
+        14856,
+        14184,
+        -2392,
+        27786,
+        15033,
+        -2571,
+        -1074,
+        -1112,
+        -4703,
+        -6663,
+        -5057,
+        18119
+      ],
+      "w2": [
+        932,
+        1354,
+        894,
+        2144,
+        -1488,
+        -1371,
+        1432,
+        -1178,
+        -1598,
+        1224,
+        809,
+        636,
+        1219,
+        0,
+        0,
+        -1407
+      ],
+      "b2": -6286
+    },
+    {
+      "w1": [
+        [
+          -280,
+          -963,
+          -96,
+          -284,
+          -495,
+          241,
+          6,
+          -612,
+          -874,
+          -51
+        ],
+        [
+          -8,
+          -559,
+          -684,
+          -257,
+          -960,
+          255,
+          -453,
+          -1226,
+          -1276,
+          68
+        ],
+        [
+          38,
+          -350,
+          -219,
+          56,
+          -116,
+          32,
+          28,
+          139,
+          242,
+          -353
+        ],
+        [
+          -247,
+          20,
+          -102,
+          -296,
+          -33,
+          -433,
+          -79,
+          -47,
+          -858,
+          -435
+        ],
+        [
+          -830,
+          -468,
+          -784,
+          -362,
+          -442,
+          -714,
+          -388,
+          -740,
+          -1072,
+          -297
+        ],
+        [
+          354,
+          765,
+          117,
+          790,
+          748,
+          24,
+          752,
+          601,
+          581,
+          387
+        ],
+        [
+          -12,
+          -8,
+          208,
+          381,
+          -34,
+          -516,
+          -208,
+          -93,
+          11,
+          0
+        ],
+        [
+          -399,
+          -1537,
+          -883,
+          -1502,
+          -1341,
+          246,
+          -1446,
+          -1239,
+          -2009,
+          -190
+        ],
+        [
+          -649,
+          -1206,
+          -563,
+          -80,
+          -1236,
+          811,
+          -1189,
+          -907,
+          -882,
+          527
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          86,
+          -163,
+          -192,
+          -610,
+          51,
+          -525,
+          -704,
+          -439,
+          -477,
+          -211
+        ],
+        [
+          -386,
+          -803,
+          -83,
+          -878,
+          -965,
+          37,
+          -886,
+          -208,
+          -1088,
+          271
+        ],
+        [
+          762,
+          1185,
+          454,
+          923,
+          884,
+          358,
+          577,
+          1026,
+          1056,
+          749
+        ],
+        [
+          590,
+          362,
+          584,
+          738,
+          588,
+          -20,
+          752,
+          979,
+          816,
+          335
+        ],
+        [
+          606,
+          508,
+          878,
+          655,
+          820,
+          716,
+          577,
+          1323,
+          1085,
+          565
+        ]
+      ],
+      "b1": [
+        13703,
+        17197,
+        -7637,
+        9618,
+        18068,
+        3623,
+        -3711,
+        30574,
+        12281,
+        -7130,
+        -6591,
+        13685,
+        14523,
+        1338,
+        5430,
+        1706
+      ],
+      "w2": [
+        -1325,
+        -1148,
+        -316,
+        -538,
+        -960,
+        540,
+        -150,
+        -1428,
+        -1720,
+        0,
+        0,
+        -1005,
+        -1406,
+        1204,
+        897,
+        1339
+      ],
+      "b2": -1323
+    }
+  ],
+  "val_report": {
+    "C_ARP": {
+      "train_n": 960,
+      "train_pos": 288,
+      "val_n": 960,
+      "val_pos": 288,
+      "dt": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "depth": 4,
+          "msl": 5,
+          "cw": "None"
+        }
+      },
+      "rf": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "depth": 5,
+          "msl": 4,
+          "cw": "None"
+        }
+      },
+      "mlp": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "alpha": 0.0001,
+          "ben_rep": 1
+        }
+      }
+    },
+    "C_ICMP": {
+      "train_n": 960,
+      "train_pos": 288,
+      "val_n": 960,
+      "val_pos": 288,
+      "dt": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "depth": 4,
+          "msl": 5,
+          "cw": "None"
+        }
+      },
+      "rf": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "depth": 5,
+          "msl": 4,
+          "cw": "None"
+        }
+      },
+      "mlp": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "alpha": 0.0001,
+          "ben_rep": 1
+        }
+      }
+    },
+    "C_TCP": {
+      "train_n": 6240,
+      "train_pos": 2160,
+      "val_n": 6240,
+      "val_pos": 2160,
+      "dt": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "depth": 4,
+          "msl": 5,
+          "cw": "None"
+        }
+      },
+      "rf": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "depth": 5,
+          "msl": 4,
+          "cw": "None"
+        }
+      },
+      "mlp": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "alpha": 0.0001,
+          "ben_rep": 1
+        }
+      }
+    },
+    "C_UDP": {
+      "train_n": 6144,
+      "train_pos": 2304,
+      "val_n": 6144,
+      "val_pos": 2304,
+      "dt": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "depth": 4,
+          "msl": 5,
+          "cw": "None"
+        }
+      },
+      "rf": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "depth": 5,
+          "msl": 4,
+          "cw": "None"
+        }
+      },
+      "mlp": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "alpha": 0.0001,
+          "ben_rep": 1
+        }
+      }
+    },
+    "C_DNS": {
+      "train_n": 3744,
+      "train_pos": 1296,
+      "val_n": 3744,
+      "val_pos": 1296,
+      "dt": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "depth": 4,
+          "msl": 5,
+          "cw": "None"
+        }
+      },
+      "rf": {
+        "metrics": {
+          "f1": 0.9996,
+          "fpr": 0.0,
+          "rec": 0.9992,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "depth": 5,
+          "msl": 4,
+          "cw": "None"
+        }
+      },
+      "mlp": {
+        "metrics": {
+          "f1": 1.0,
+          "fpr": 0.0,
+          "rec": 1.0,
+          "pr_auc": 1.0,
+          "roc_auc": 1.0
+        },
+        "params": {
+          "alpha": 0.0001,
+          "ben_rep": 1
+        }
+      }
+    }
+  },
+  "sha256": "95f6dd15cb22cc8a"
+}

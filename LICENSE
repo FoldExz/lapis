@@ -1,0 +1,39 @@
+LAPIS Licensing Summary
+=======================
+
+LAPIS uses a split licensing model so user-space tools and kernel eBPF
+components remain compatible with their respective ecosystems:
+
+1. User-space components
+   (`src/daemon/`, `src/cli/`, `src/tools/`, `src/models/`, `src/webui/`,
+   `ml/`, `scripts/`, `tests/`, `experiments/`):
+   SPDX-License-Identifier: BSD-2-Clause
+
+   Copyright (c) LAPIS Contributors. All rights reserved.
+
+   Licensed under the BSD 2-Clause "Simplified" License. See
+   `LICENSES/BSD-2-Clause.txt` for the full license text.
+
+2. Kernel eBPF dataplane and shared ABI headers
+   (`src/bpf/`, `include/lapis/`):
+   SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+
+   Copyright (c) LAPIS Contributors.
+
+   These files are dual-licensed under either the GNU General Public License
+   version 2 only (`GPL-2.0-only`) or the BSD 2-Clause License
+   (`BSD-2-Clause`), at your option, to support Linux kernel eBPF verifier
+   compatibility and user-space header reuse. See `LICENSES/GPL-2.0-only.txt`
+   and `LICENSES/BSD-2-Clause.txt` for the full license texts.
+
+3. Third-Party Notices (WebUI frontend dependencies)
+   - Bundled WebUI frontend dependencies are documented in
+     `src/webui/static/dist/assets/licenses.md` under their respective MIT,
+     ISC, and BSD licenses.
+
+4. IETF Reference Documents (IETF BCP 78)
+   - Files matching `docs/reference/rfc*.txt` are unmodified reference copies
+     of IETF RFCs (RFC 8519, RFC 9669, RFC 9899, RFC 10065) provided for
+     convenience and specification traceability. They are governed by IETF
+     BCP 78 (Rights in Contributions) and the IETF Trust Legal Provisions
+     Relating to IETF Documents.

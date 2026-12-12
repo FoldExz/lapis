@@ -1,0 +1,57 @@
+name: Bug report
+description: Report a defect in the LAPIS dataplane, control plane, CLI, WebUI, or documentation.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug in LAPIS. If you are reporting a security vulnerability, stop here and follow the private disclosure instructions in `SECURITY.md` instead of opening a public issue.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      description: Select the subsystem where the issue occurs.
+      options:
+        - Kernel eBPF dataplane (src/bpf, include/lapis)
+        - Control daemon (src/daemon)
+        - CLI (src/cli)
+        - Macro or micro ML models (ml, src/models)
+        - WebUI or exporter (src/webui, deploy)
+        - Build, packaging, or tests (Makefile, tests, scripts)
+        - Documentation (docs, README)
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Summary
+      description: Describe the observed behavior and what you expected to happen.
+      placeholder: Explain the defect concisely.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Provide minimal steps, topology flags, or `lapisctl` commands to reproduce the issue.
+      placeholder: |
+        1. Run `make ae-smoke`
+        2. Launch `sudo build/lapis_run --standby --pin-dir /sys/fs/bpf/lapis`
+        3. Execute `build/lapisctl status`
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Specify Linux distribution, kernel version (`uname -r`), clang/llvm version, and topology (`--standby`, `--host`, or inline).
+      placeholder: "Ubuntu 24.04, kernel 6.8.x, clang 18, --host eth0"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or verifier output
+      description: Paste sanitized error messages, verifier logs, or JSONL telemetry snippets. Remove private IP addresses, tokens, and local user paths.
+      render: text

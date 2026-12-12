@@ -1,0 +1,85 @@
+{
+  "track_a": {
+    "total_steps": 371412,
+    "suites": {
+      "edge": 372,
+      "holdout": 371040,
+      "stress": 0,
+      "pcap": 0
+    },
+    "python_vs_host_c_mismatches": 0,
+    "kernel_bpf": null,
+    "holdout_metrics": {
+      "LAPIS-R+": {
+        "ben_fp": 4,
+        "ben_w": 19600,
+        "fpr_pct": 0.02040816326530612,
+        "flash_fpr_pct": 0.09523809523809523,
+        "atk_tp": 10358,
+        "atk_w": 12240,
+        "recall_pct": 84.62418300653594,
+        "low_slow_pct": 68.2936507936508,
+        "subtle10g_pct": 86.77777777777777
+      },
+      "v4-DT": {
+        "ben_fp": 0,
+        "ben_w": 19600,
+        "fpr_pct": 0.0,
+        "flash_fpr_pct": 0.0,
+        "atk_tp": 10935,
+        "atk_w": 12240,
+        "recall_pct": 89.33823529411765,
+        "low_slow_pct": 91.54761904761905,
+        "subtle10g_pct": 86.77777777777777
+      },
+      "v4-RF": {
+        "ben_fp": 0,
+        "ben_w": 19600,
+        "fpr_pct": 0.0,
+        "flash_fpr_pct": 0.0,
+        "atk_tp": 11090,
+        "atk_w": 12240,
+        "recall_pct": 90.60457516339869,
+        "low_slow_pct": 91.54761904761905,
+        "subtle10g_pct": 88.44444444444444
+      },
+      "v4-MLP": {
+        "ben_fp": 0,
+        "ben_w": 19600,
+        "fpr_pct": 0.0,
+        "flash_fpr_pct": 0.0,
+        "atk_tp": 11076,
+        "atk_w": 12240,
+        "recall_pct": 90.49019607843137,
+        "low_slow_pct": 91.54761904761905,
+        "subtle10g_pct": 88.0
+      },
+      "v4A-HST": {
+        "ben_fp": 7,
+        "ben_w": 19600,
+        "fpr_pct": 0.03571428571428571,
+        "flash_fpr_pct": 0.16666666666666666,
+        "atk_tp": 10891,
+        "atk_w": 12240,
+        "recall_pct": 88.97875816993464,
+        "low_slow_pct": 84.24603174603175,
+        "subtle10g_pct": 88.11111111111111
+      },
+      "v4A-LODA": {
+        "ben_fp": 14,
+        "ben_w": 19600,
+        "fpr_pct": 0.07142857142857142,
+        "flash_fpr_pct": 0.3333333333333333,
+        "atk_tp": 11076,
+        "atk_w": 12240,
+        "recall_pct": 90.49019607843137,
+        "low_slow_pct": 89.84126984126983,
+        "subtle10g_pct": 91.22222222222223
+      }
+    }
+  },
+  "track_b_vs_legacy_gate0_float": {
+    "skipped": true,
+    "reason": "legacy Gate 0 reference scripts not present in ml/pipelines/macro"
+  }
+}

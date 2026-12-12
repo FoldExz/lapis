@@ -1,0 +1,70 @@
+# Build outputs & compiled artifacts
+build/
+build-*/
+dist/
+out/
+*.o
+*.so
+*.a
+*.skel.h
+vmlinux.h
+
+# Python & test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+coverage/
+venv/
+.venv/
+
+# Frontend / Node
+node_modules/
+vendor/
+
+# Runtime state, logs & temporary files
+logs/
+*.log
+*.jsonl
+*.patch
+.cache/
+tmp/
+temp/
+.webui-admin.json
+operations.sqlite3
+operations.sqlite3-*
+
+# Secrets & local environment files (keep *.env.example tracked)
+.env
+*.env
+!*.env.example
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Project-specific captures, datasets & external references
+experiments/results/
+eval_results/
+eval_results_v*/
+runs/
+runs-*/
+campaign-*.log
+campaign.pid
+validation/
+*.pcap
+*.pcapng
+*.tmp
+*.bak
+*.tar.gz
+*.zip
+third_party/
+paper/design_refs/
+ml/datasets/raw_csv_gitignored/
+*.csv
