@@ -24,6 +24,7 @@ import json
 import math
 import os
 import pathlib
+import platform
 import random
 import re
 import shutil
@@ -74,6 +75,14 @@ V5_BATCH_N = 64
 V5_ACT_PASS = 0
 V5_ACT_PROBATION = 1
 V5_ACT_BLOCK = 2
+
+C_ARP, C_ICMP, C_TCP, C_UDP, C_DNS = 0, 1, 2, 3, 4
+V4_ARP_MIN_FLOOR_PPS = 25
+V4_VER_POOL_THR_TCP = 12288
+V4_VER_POOL_THR_DEFAULT = 8192
+
+MICRO_DETERMINISTIC_ENGINES = ("LAPIS-R+", "PerIP-Static", "PerIP-1D-Rule")
+MICRO_ADAPTIVE_ML_ENGINES = ("v5-PerSrc-LODA",)
 
 V5_LOG2_Q15_TAB = [round(math.log2(1.0 + i / 256.0) * 32768.0) for i in range(257)]
 
@@ -276,11 +285,13 @@ def v5_extract_feat6_py(obs: SrcObs) -> List[int]:
     active_subs = min(16, v5_popcount16(obs.sub_mask_16b))
     f3 = (16 - active_subs) << 10
 
-    smax = obs.sub_max_pkts if obs.sub_max_pkts <= pkts else pkts
+    smax = obs.sub_max_pkts
     if active_subs > 0:
         min_smax = (pkts + active_subs - 1) // active_subs
         if smax < min_smax:
             smax = min_smax
+    if smax > pkts:
+        smax = pkts
     f2 = v5_q_div(smax, pkts)
 
     op_unrecip = v5_q_div(obs.opener_pkts - obs.reply_pkts, obs.opener_pkts) if obs.opener_pkts > obs.reply_pkts else 0
@@ -521,8 +532,8 @@ def v5_persrc_step_py(
             not in_warmup and score < V5_POP_UPD_MAX_SCORE
         ):
             v5_norm_update_py(pop.norm, raw6)
-            z_after, _ = v5_norm_transform_py(pop.norm, raw6)
-            v5_loda_update_py(pop.loda, z_after)
+            z6, _ = v5_norm_transform_py(pop.norm, raw6)
+            v5_loda_update_py(pop.loda, z6)
             updated = 1
 
     src.last_score = score
@@ -544,11 +555,12 @@ def v5_persrc_step_py(
 # Baselines: (B1) LAPIS-R+ Macro, (B2) Per-IP Static Rate, (B3) Per-IP 1-D Axis Rule
 # =============================================================================
 class BaselineLapisRPlusMacro:
-    """Faithful macro per-class LAPIS-R+ engine (exact src/include/macro_detector.h R+ math)."""
+    """Faithful macro per-class LAPIS-R+ engine (exact include/lapis/ml/macro_detector.h R+ math)."""
 
-    def __init__(self, l3_rate: int = 12000, floor_pps: int = 500) -> None:
+    def __init__(self, l3_rate: int = 12000, floor_pps: int = 500, cls: int = C_TCP) -> None:
         self.l3_rate = l3_rate
         self.floor_pps = floor_pps
+        self.cls = cls
         self.mu = [0] * 5
         self.mad = [512] * 5
         self.sz_hist = [0] * 8
@@ -585,6 +597,8 @@ class BaselineLapisRPlusMacro:
                 if self.calm >= 3:
                     self.mode -= 1
                     self.calm = 0
+            else:
+                self.calm = 0
             return self.mode
 
         off_ver = int(total_pkts * verified_fraction)
@@ -642,7 +656,8 @@ class BaselineLapisRPlusMacro:
         inter = (((z10[5] * proto_viol) // V5_Q14_ONE) * 900) // V5_Q14_ONE
         r_score = min(1000, mx + (inter >> 1))
 
-        ver_overload = 1 if (pool_tot >= 12288 and z10[8] >= 2048) else 0
+        ver_pool_thr = V4_VER_POOL_THR_TCP if self.cls == C_TCP else V4_VER_POOL_THR_DEFAULT
+        ver_overload = 1 if (pool_tot >= ver_pool_thr and z10[8] >= 2048) else 0
         allow_attack = 1 if (proto_viol >= 2457 or (z10[3] >= 8192 and (proto_viol >= 1638 or shape_anom >= 1536)) or ver_overload) else 0
 
         fused = max(700, r_score) if ver_overload else r_score
@@ -659,7 +674,11 @@ class BaselineLapisRPlusMacro:
             cand = 1
         else:
             cand = 0
-        if cand == 2 and total_pkts < self.floor_pps and r_score < 450 and not ver_overload:
+
+        atk_floor = self.floor_pps
+        if self.cls == C_ARP and atk_floor < V4_ARP_MIN_FLOOR_PPS:
+            atk_floor = V4_ARP_MIN_FLOOR_PPS
+        if cand == 2 and total_pkts < atk_floor and (self.cls == C_ARP or (r_score < 450 and not ver_overload)):
             cand = 1
 
         if cand > self.mode:
@@ -676,8 +695,11 @@ class BaselineLapisRPlusMacro:
         if self.l3_rate > 0 and total_pkts >= self.floor_pps and z10[3] >= 13107:
             self.mode = 2
             self.calm = 0
+            if self.cusum < 850:
+                self.cusum = 850
 
-        if self.mode == 0 and r_score < 180 and self.cusum == 0 and not ver_overload and z10[3] < 4096:
+        if (self.mode == 0 and r_score < 180 and fused < 180 and self.cusum == 0
+                and not ver_overload and z10[3] < 4096):
             if not self.initialized:
                 self.mu = [raw10[5], raw10[6], raw10[7], 0, raw10[9]]
                 self.mad = [512] * 5
@@ -686,18 +708,27 @@ class BaselineLapisRPlusMacro:
                 self.ready_wins = 1
             else:
                 self.ready_wins += 1
-                sh = 2 if self.ready_wins <= 5 else 4
-                ms = 512 if self.ready_wins <= 5 else 16
+                sh = 2 if self.ready_wins <= 5 else 5
+                max_step_down = 512 if self.ready_wins <= 5 else 16
+                max_step_up = 512 if self.ready_wins <= 5 else 8
                 for idx, slot in enumerate((5, 6, 7, 8, 9)):
                     if idx == 3:
                         continue
                     d = raw10[slot] - self.mu[idx]
-                    st = max(-ms, min(ms, d >> sh))
+                    st = v5_sar_sym(d, sh)
+                    if st < -max_step_down:
+                        st = -max_step_down
+                    if st > max_step_up:
+                        st = max_step_up
                     self.mu[idx] += st
                     ae = abs(d)
-                    self.mad[idx] = max(256, min(4096, self.mad[idx] + ((ae - self.mad[idx]) >> sh)))
+                    mstep = v5_sar_sym(ae - self.mad[idx], sh)
+                    if mstep > max_step_up:
+                        mstep = max_step_up
+                    self.mad[idx] = max(256, min(4096, self.mad[idx] + mstep))
                 for i in range(8):
-                    self.sz_hist[i] += (sz_q14[i] - self.sz_hist[i]) >> sh
+                    hnew = self.sz_hist[i] + v5_sar_sym(sz_q14[i] - self.sz_hist[i], sh)
+                    self.sz_hist[i] = max(0, min(V5_Q14_ONE, hnew))
         return self.mode
 
 
@@ -2016,24 +2047,66 @@ int main(int argc, char **argv)
 """
 
 
+def resolve_build_dir(build_dir_arg: Optional[pathlib.Path] = None) -> Optional[pathlib.Path]:
+    """Resolve optional micro build directory: --build-dir, then LAPIS_TEST_OUT, else None."""
+    if build_dir_arg is not None:
+        p = build_dir_arg
+    elif os.environ.get("LAPIS_TEST_OUT"):
+        p = pathlib.Path(os.environ["LAPIS_TEST_OUT"])
+    else:
+        return None
+    return p if p.is_absolute() else (ROOT / p)
+
+
+def sudo_noninteractive_available() -> bool:
+    """Return True when passwordless sudo (-n) is available for kernel BPF tests."""
+    if os.geteuid() == 0:
+        return True
+    try:
+        proc = subprocess.run(["sudo", "-n", "true"], capture_output=True, text=True, check=False)
+        return proc.returncode == 0
+    except OSError:
+        return False
+
+
+def _arch_include_dir() -> str:
+    cand = pathlib.Path(f"/usr/include/{platform.machine()}-linux-gnu")
+    if cand.exists():
+        return str(cand)
+    return "/usr/include/x86_64-linux-gnu"
+
+
+def _bpf_target_arch_define() -> str:
+    mach = platform.machine()
+    if mach in ("aarch64", "arm64"):
+        return "-D__TARGET_ARCH_arm64"
+    return "-D__TARGET_ARCH_x86"
+
+
 def run_test3_kernel_and_parity(
     base_pop: PopState,
     extra_vectors: List[Tuple[int, int, SrcObs]],
     skip_kernel: bool = False,
+    build_dir: Optional[pathlib.Path] = None,
 ) -> Dict[str, Any]:
-    tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="lapis_v5_gate0_"))
+    if build_dir is not None:
+        build_dir.mkdir(parents=True, exist_ok=True)
+        tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix=".lapis_v5_parity_", dir=str(build_dir)))
+    else:
+        tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="lapis_v5_gate0_"))
     try:
         # 1. Compile BPF object with exact required flags (skip when skip_kernel=True)
-        bpf_obj = tmp_dir / "micro_detector_test.bpf.o"
+        bpf_obj = (build_dir / "micro_detector_test.bpf.o") if build_dir is not None else (tmp_dir / "micro_detector_test.bpf.o")
         if skip_kernel:
             obj_audit = {"skipped": True}
         else:
+            bpf_obj.unlink(missing_ok=True)
             import shutil as _shutil
             clang_bin = _shutil.which("clang-18") or _shutil.which("clang") or "clang-18"
-            arch_inc = "/usr/include/x86_64-linux-gnu"
+            arch_inc = _arch_include_dir()
             bpf_cmd = [
                 clang_bin, "-O2", "-g", "-Wall", "-Wextra", "-Werror",
-                "-target", "bpf", "-mcpu=v3", "-D__TARGET_ARCH_x86",
+                "-target", "bpf", "-mcpu=v3", _bpf_target_arch_define(),
                 f"-I{ROOT / 'include'}", f"-I{arch_inc}",
                 "-c", str(ROOT / "tests" / "kernel_bpf" / "micro_detector_test.bpf.c"),
                 "-o", str(bpf_obj),
@@ -2173,13 +2246,16 @@ def run_test3_kernel_and_parity(
         verifier_stats: Dict[str, Any] = {}
         if not skip_kernel:
             # Capture exact kernel verifier stats via bpftool -d prog loadall
-            pin_tmp = "/sys/fs/bpf/lapis_v5_gate0_verif"
-            subprocess.run(["sudo", "-n", "rm", "-rf", pin_tmp], check=False)
-            bp_proc = subprocess.run(
-                ["sudo", "-n", "bpftool", "-d", "prog", "loadall", str(bpf_obj), pin_tmp],
-                capture_output=True, text=True,
-            )
-            subprocess.run(["sudo", "-n", "rm", "-rf", pin_tmp], check=False)
+            sudo_prefix = [] if os.geteuid() == 0 else ["sudo", "-n"]
+            pin_tmp = f"/sys/fs/bpf/lapis_v5_parity_{os.getpid()}"
+            subprocess.run(sudo_prefix + ["rm", "-rf", pin_tmp], check=False)
+            try:
+                bp_proc = subprocess.run(
+                    sudo_prefix + ["bpftool", "-d", "prog", "loadall", str(bpf_obj), pin_tmp],
+                    capture_output=True, text=True,
+                )
+            finally:
+                subprocess.run(sudo_prefix + ["rm", "-rf", pin_tmp], check=False)
             vlog = bp_proc.stdout + "\n" + bp_proc.stderr
             insns_matches = re.findall(r"processed\s+(\d+)\s+insns", vlog)
             stack_matches = re.findall(r"stack depth\s+([0-9+]+)", vlog)
@@ -2208,13 +2284,17 @@ def run_test3_kernel_and_parity(
                 check=True, capture_output=True, text=True,
             )
             kr_proc = subprocess.run(
-                ["sudo", "-n", str(runner_bin), str(bpf_obj), str(vec_bin), str(batch_bin)],
+                sudo_prefix + [str(runner_bin), str(bpf_obj), str(vec_bin), str(batch_bin)],
                 check=True, capture_output=True, text=True,
             )
             for line in kr_proc.stdout.splitlines():
                 if line.strip().startswith("{"):
                     kernel_res = json.loads(line.strip())
                     break
+            if (not kernel_res or kernel_res.get("mismatches") != 0
+                    or kernel_res.get("batch64_mismatches") != 0
+                    or kernel_res.get("parity_steps") != len(all_vecs)):
+                raise RuntimeError(f"Micro kernel BPF parity mismatch: {kernel_res}")
 
         return {
             "clang_compile": "PASS",
@@ -2228,16 +2308,119 @@ def run_test3_kernel_and_parity(
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def build_micro_parity_vectors(seed: int = 4004) -> List[Tuple[int, int, SrcObs]]:
+    """Build deterministic multi-stratum vectors covering warmup, anchor recalibration,
+    pulsing, oblique mimicry, boiling-frog drift, and benign recovery for Python==HostC==eBPF parity."""
+    rng = random.Random(seed)
+    vecs: List[Tuple[int, int, SrcObs]] = []
+    # Full warmup + post-warmup anchor lock + recalibration boundary (ready_obs = 128, 192, 256)
+    for i in range(196):
+        r_pop = 1 if i == 0 else 0
+        r_src = 1 if (i % 16 == 0) else 0
+        if i % 9 == 0:
+            obs = gen_benign_power_user(rng)
+        elif i % 7 == 0:
+            obs = gen_benign_nat_gateway(rng, n_clients=6)
+        elif i % 5 == 0:
+            obs = gen_benign_intermittent(rng)
+        else:
+            obs = gen_benign_normal(rng)
+        vecs.append((r_pop, r_src, obs))
+    # Adversarial traces on warmed population
+    for i in range(20):
+        vecs.append((0, 1 if i == 0 else 0, gen_attack_pulsing_shrew(rng)))
+    for i in range(20):
+        vecs.append((0, 1 if i == 0 else 0, gen_attack_oblique_mimicry(rng)))
+    for i in range(30):
+        vecs.append((0, 1 if i == 0 else 0, gen_attack_boiling_frog(rng, i / 29.0)))
+    for i in range(16):
+        vecs.append((0, 1 if i == 0 else 0, gen_benign_cron_backup(rng, pure_udp_1400=(i >= 8))))
+    return vecs
+
+
+def verify_micro_parity(
+    build_dir: Optional[pathlib.Path] = None,
+    require_kernel: bool = False,
+    skip_kernel: Optional[bool] = None,
+    seed: int = 1001,
+) -> Dict[str, Any]:
+    """Run automated bit-exact micro parity: Python == Host C (== Linux 6.8 eBPF when sudo -n available)."""
+    resolved_dir = resolve_build_dir(build_dir)
+    if skip_kernel is None:
+        can_sudo = sudo_noninteractive_available()
+        if require_kernel and not can_sudo:
+            raise RuntimeError("Kernel micro BPF parity requested, but passwordless sudo -n is unavailable")
+        do_skip_kernel = not can_sudo
+    else:
+        if require_kernel and skip_kernel:
+            raise ValueError("Cannot set both require_kernel=True and skip_kernel=True")
+        do_skip_kernel = skip_kernel
+
+    base_pop, _cal = build_warm_population(seed=seed)
+    extra_vecs = build_micro_parity_vectors(seed=seed + 3003)
+    res = run_test3_kernel_and_parity(
+        base_pop,
+        extra_vecs,
+        skip_kernel=do_skip_kernel,
+        build_dir=resolved_dir,
+    )
+    kern_ran = not do_skip_kernel
+    kern_ok = (
+        kern_ran
+        and res["obj_audit"].get("float_insns") == 0
+        and res["verifier_stats"].get("bpftool_rc") == 0
+        and res["verifier_stats"].get("max_verifier_stack_bytes", 999) < 512
+        and res["kernel_test_run"].get("mismatches") == 0
+        and res["kernel_test_run"].get("batch64_mismatches") == 0
+        and res["kernel_test_run"].get("parity_steps") == res["python_vs_host_c_steps"]
+    )
+    py_host_ok = res["python_vs_host_c_mismatches"] == 0 and res["python_vs_host_c_steps"] > 0
+    return {
+        "parity_pass": bool(py_host_ok and (kern_ok if kern_ran else (not require_kernel))),
+        "kernel_verified": bool(kern_ok),
+        "kernel_skipped": bool(do_skip_kernel),
+        "steps": res["python_vs_host_c_steps"],
+        "python_vs_host_c_mismatches": res["python_vs_host_c_mismatches"],
+        "kernel_mismatches": None if do_skip_kernel else res["kernel_test_run"].get("mismatches"),
+        "batch64_mismatches": None if do_skip_kernel else res["kernel_test_run"].get("batch64_mismatches"),
+        "details": res,
+    }
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="LAPIS v5 Gate 0 Falsification Suite")
+    ap = argparse.ArgumentParser(description="LAPIS v5 Gate 0 Falsification & Micro Parity Suite")
     ap.add_argument("--skip-kernel", action="store_true", help="Skip sudo kernel BPF_PROG_TEST_RUN")
+    ap.add_argument("--parity-only", action="store_true", help="Run automated Python==Host C==eBPF micro parity only")
+    ap.add_argument("--require-kernel", action="store_true", help="Fail if sudo -n kernel BPF parity cannot run")
+    ap.add_argument(
+        "--build-dir",
+        type=pathlib.Path,
+        default=None,
+        help="Optional build directory for micro_detector_test.bpf.o (fallback: LAPIS_TEST_OUT)",
+    )
     ap.add_argument("--json-out", type=pathlib.Path, default=None, help="Optional JSON output path")
     args = ap.parse_args()
+
+    resolved_build_dir = resolve_build_dir(args.build_dir)
+
+    if args.parity_only:
+        parity_report = verify_micro_parity(
+            build_dir=resolved_build_dir,
+            require_kernel=args.require_kernel,
+            skip_kernel=True if args.skip_kernel else None,
+        )
+        if args.json_out:
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(json.dumps(parity_report, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(parity_report, indent=2))
+        return 0 if parity_report["parity_pass"] else 1
 
     base_pop, cal = build_warm_population(seed=1001)
     t1, p1 = run_test1(base_pop, cal, seed=2002)
     t2, p2 = run_test2(base_pop, seed=3003)
-    t3 = run_test3_kernel_and_parity(base_pop, p1 + p2, skip_kernel=args.skip_kernel)
+    t3 = run_test3_kernel_and_parity(
+        base_pop, p1 + p2, skip_kernel=args.skip_kernel, build_dir=resolved_build_dir
+    )
 
     # Honest Gate 0 Verdict Checks
     all_benign_block_zero = all(
@@ -2270,6 +2453,10 @@ def main() -> int:
     )
 
     report = {
+        "engine_tracks": {
+            "deterministic": list(MICRO_DETERMINISTIC_ENGINES),
+            "adaptive_inline_ml": list(MICRO_ADAPTIVE_ML_ENGINES),
+        },
         "calibration": cal,
         "test1_engines": t1,
         "test2_anti_fp_poisoning": t2,

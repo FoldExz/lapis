@@ -70,6 +70,18 @@ V4_ENG_HST = 4
 V4_ENG_LODA = 5
 V4_ENG_N = 6
 V4_ENG_NAMES = ("LAPIS-R+", "v4-DT", "v4-RF", "v4-MLP", "v4A-HST", "v4A-LODA")
+DETERMINISTIC_ENGINES = ("LAPIS-R+",)
+SUPERVISED_ML_ENGINES = ("v4-DT", "v4-RF", "v4-MLP")
+ONLINE_ML_ENGINES = ("v4A-HST", "v4A-LODA")
+
+
+def resolve_build_dir(build_dir_arg: Optional[pathlib.Path] = None) -> pathlib.Path:
+    """Resolve build directory: explicit --build-dir, then LAPIS_TEST_OUT, then build."""
+    if build_dir_arg is not None:
+        p = build_dir_arg
+    else:
+        p = pathlib.Path(os.environ.get("LAPIS_TEST_OUT") or "build")
+    return p if p.is_absolute() else (ROOT / p)
 
 V4_LOG2_Q15_TAB = [round(math.log2(1.0 + i / 256.0) * 32768.0) for i in range(257)]
 
@@ -1174,14 +1186,21 @@ def check_c_vs_py(
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--kernel", action="store_true", help="Also run Kernel BPF t_v4_step parity via kern_test")
+    ap.add_argument(
+        "--build-dir",
+        type=pathlib.Path,
+        default=None,
+        help="Build directory containing kern_test and lapis.test.bpf.o (fallback: LAPIS_TEST_OUT, then build)",
+    )
     ap.add_argument("--gate0-dir", type=pathlib.Path, default=DEFAULT_GATE0_DIR)
     ap.add_argument("--require-gate0", action="store_true", help="Fail if legacy Gate 0 reference scripts are absent")
     ap.add_argument("--out-json", type=pathlib.Path, default=ROOT / "ml" / "results" / "macro_parity_report.json")
     args = ap.parse_args()
 
     import tempfile
-    (ROOT / "build").mkdir(parents=True, exist_ok=True)
-    tmp_root = pathlib.Path(tempfile.mkdtemp(prefix=".v4_parity_", dir=str(ROOT / "build")))
+    build_dir = resolve_build_dir(args.build_dir)
+    build_dir.mkdir(parents=True, exist_ok=True)
+    tmp_root = pathlib.Path(tempfile.mkdtemp(prefix=".v4_parity_", dir=str(build_dir)))
 
     try:
         lib = compile_host_lib(tmp_root)
@@ -1301,8 +1320,8 @@ def main() -> int:
 
         kernel_res: Optional[Dict[str, Any]] = None
         if args.kernel:
-            kern_bin = ROOT / "build" / "kern_test"
-            bpf_obj = ROOT / "build" / "lapis.test.bpf.o"
+            kern_bin = build_dir / "kern_test"
+            bpf_obj = build_dir / "lapis.test.bpf.o"
             # Loading BPF needs privilege (e.g., `sudo -n build/kern_test`).
             cmd = ["sudo", "-n", str(kern_bin), str(bpf_obj), "--v4-parity", str(bin_path)]
             proc = subprocess.run(cmd, text=True, capture_output=True, check=True)
@@ -1393,6 +1412,20 @@ def main() -> int:
                 "stress_generator": "legacy_gate0" if s_mod is not None else "builtin_synthetic",
                 "python_vs_host_c_mismatches": 0,
                 "kernel_bpf": kernel_res,
+                "engine_tracks": {
+                    "deterministic": {
+                        "engines": list(DETERMINISTIC_ENGINES),
+                        "holdout_metrics": {k: holdout_int_metrics[k] for k in DETERMINISTIC_ENGINES},
+                    },
+                    "adaptive_inline_ml": {
+                        "engines": list(ONLINE_ML_ENGINES),
+                        "holdout_metrics": {k: holdout_int_metrics[k] for k in ONLINE_ML_ENGINES},
+                    },
+                    "supervised_ml_reference": {
+                        "engines": list(SUPERVISED_ML_ENGINES),
+                        "holdout_metrics": {k: holdout_int_metrics[k] for k in SUPERVISED_ML_ENGINES},
+                    },
+                },
                 "holdout_metrics": holdout_int_metrics,
             },
             "track_b_vs_legacy_gate0_float": delta_stats,

@@ -72,6 +72,9 @@ from verify_parity import (  # type: ignore
     CanonicalLODA,
     CanonicalNorm,
     DEFAULT_GATE0_DIR,
+    DETERMINISTIC_ENGINES,
+    ONLINE_ML_ENGINES,
+    SUPERVISED_ML_ENGINES,
     V4_ARP_MIN_FLOOR_PPS,
     V4_ENG_DT,
     V4_ENG_HST,
@@ -707,6 +710,11 @@ def main() -> int:
         report = {
             "metadata": {
                 "stress_generator": stress_source,
+                "engine_tracks": {
+                    "deterministic": list(DETERMINISTIC_ENGINES),
+                    "adaptive_inline_ml": list(ONLINE_ML_ENGINES),
+                    "supervised_ml_reference": list(SUPERVISED_ML_ENGINES),
+                },
             },
             "suite_1a_in_dist": s1a,
             "suite_1b_unseen_attacks": s1b_unseen,
