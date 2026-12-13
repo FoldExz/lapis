@@ -166,6 +166,8 @@ class _QuietHandler(lapis_webui.LapisHandler):
 class WebUITestMixin:
     """Plain mixin providing an in-process mock daemon and WebUI HTTP server."""
 
+    SERVER_TYPE = http.server.ThreadingHTTPServer
+
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
@@ -183,7 +185,7 @@ class WebUITestMixin:
             log_lines = []
 
         cls.handler_cls = _Handler
-        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        cls.server = cls.SERVER_TYPE(("127.0.0.1", 0), _Handler)
         cls.port = cls.server.server_address[1]
         cls._srv_thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls._srv_thread.start()

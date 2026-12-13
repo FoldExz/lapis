@@ -1,4 +1,5 @@
 /* Kernel tests: the real verifier + BPF_PROG_TEST_RUN. Needs root. Usage: kern_test build/lapis.test.bpf.o */
+#define KT_REUSE_OBJECTS
 #include "kt.h"
 #include "lapis/primitives.h"
 #include "lapis/userspace/scope.h"
@@ -54,6 +55,14 @@ static __u32 run_gso_egress(struct env *e, const struct frame *f, __u64 now, __u
 #include "suites/ml_parity_tests.h"
 #include "kernel_datapath_tests.h"
 
+static int finish_suite(void)
+{
+	env_close_pool();
+	printf("%d checks passed, %d failed\n", g_pass, g_fail);
+	printf("%u BPF object loads across %u fixture acquisitions\n", object_loads, env_acquisitions);
+	return g_fail ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
 	OBJ = argc > 1 ? argv[1] : "build/lapis.test.bpf.o";
@@ -64,8 +73,7 @@ int main(int argc, char **argv)
 	fflush(stdout);
 	if (argc == 4 && !strcmp(argv[2], "--v4-parity")) {
 		t_v4_parity(argv[3]);
-		printf("%d checks passed, %d failed\n", g_pass, g_fail);
-		return g_fail ? 1 : 0;
+		return finish_suite();
 	}
 	if (argc > 2 && !strcmp(argv[2], "--v5-only")) {
 		t_v5_w2_02_verified_host();
@@ -75,19 +83,16 @@ int main(int argc, char **argv)
 		t_v5_w2_08_macro_eval_mask();
 		t_v5_e2e_twotier_loda();
 		t_v5_r1_proof_isolation();
-		printf("%d checks passed, %d failed\n", g_pass, g_fail);
-		return g_fail ? 1 : 0;
+		return finish_suite();
 	}
 	if (argc > 2 && !strcmp(argv[2], "--bundle-integrity-only")) {
 		t_generation();
 		t_bundle_integrity();
-		printf("%d checks passed, %d failed\n", g_pass, g_fail);
-		return g_fail ? 1 : 0;
+		return finish_suite();
 	}
 	if (argc > 2 && !strcmp(argv[2], "--udp-fragments-only")) {
 		t_udp_fragment_admission();
-		printf("%d checks passed, %d failed\n", g_pass, g_fail);
-		return g_fail ? 1 : 0;
+		return finish_suite();
 	}
 	if (argc > 2 && !strcmp(argv[2], "--acl-only")) {
 		t_acl_subgate_1a();
@@ -97,8 +102,7 @@ int main(int argc, char **argv)
 		t_acl_subgate_2_3();
 		t_acl_audit_r1_regressions();
 		t_acl_audit_r2_regressions();
-		printf("%d checks passed, %d failed\n", g_pass, g_fail);
-		return g_fail ? 1 : 0;
+		return finish_suite();
 	}
 	t_timer_rearm();
 	t_generation(); t_bundle_integrity(); t_manual_block(); t_gateway_change(); t_policy_debt(); t_admission();
@@ -113,6 +117,5 @@ int main(int argc, char **argv)
 	t_v5_w2_08_macro_eval_mask();
 	t_v5_e2e_twotier_loda();
 	t_v5_r1_proof_isolation();
-	printf("%d checks passed, %d failed\n", g_pass, g_fail);
-	return g_fail ? 1 : 0;
+	return finish_suite();
 }

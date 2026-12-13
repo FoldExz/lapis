@@ -40,8 +40,8 @@ def verify_cli_registry():
     res = subprocess.run([str(CLI_BIN), "--help-json"], capture_output=True, text=True, check=True)
     doc = json.loads(res.stdout)
     commands = doc.get("commands", [])
-    if not commands:
-        raise AssertionError("CLI_REGISTRY exported 0 commands")
+    if len(commands) != 80:
+        raise AssertionError(f"ABI 15 CLI_REGISTRY must export 80 commands, got {len(commands)}")
 
     seen = set()
     valid_tiers = {"RO", "OPS", "ADMIN"}
@@ -72,7 +72,7 @@ def verify_cli_registry():
     return commands
 
 
-def verify_daemon_parity(commands):
+def verify_daemon_parity():
     ctl_sources = "\n".join(
         p.read_text(errors="replace")
         for p in sorted((REPO / "src/daemon/ctl").glob("*.c"))
@@ -94,6 +94,8 @@ def verify_daemon_parity(commands):
         "COMMIT",
         "CONFIRM",
         "ROLLBACK",
+        "STAGE ",
+        "DELETE-REVISION ",
     ]
     for marker in required_wire_markers:
         if marker not in ctl_sources:
@@ -177,7 +179,7 @@ def verify_canonical_jcs():
 
 def main():
     commands = verify_cli_registry()
-    daemon_mode = verify_daemon_parity(commands)
+    daemon_mode = verify_daemon_parity()
     n_paths = verify_openapi()
     sha = verify_canonical_jcs()
     print(

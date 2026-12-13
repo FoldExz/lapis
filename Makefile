@@ -45,7 +45,7 @@ PROFILE_STAMP = $(OUT)/.lapis-profile
 HDRS = $(wildcard include/lapis/*.h include/lapis/parse/*.h include/lapis/net/*.h include/lapis/ml/*.h include/lapis/userspace/*.h src/bpf/*.h src/bpf/l3/*.h src/bpf/proto/*.h src/bpf/acl/*.h src/bpf/policy/*.h src/bpf/ml/*.h) src/models/macro_models.h $(PROFILE_STAMP)
 PREFIX ?= /usr/local
 DESTDIR ?=
-.PHONY: all bpf host test test-host test-deploy-install protocol-host validate-generation-host stress-host test-testbed poc-host fuzz-ctl verify-contracts clean install check-tools webui webui-check ae-smoke dist-blind codegen-check FORCE
+.PHONY: all bpf host test test-host test-epoch-bank test-deploy-install protocol-host validate-generation-host stress-host test-testbed poc-host fuzz-ctl verify-contracts verify-contracts-privileged clean install check-tools webui webui-check ae-smoke dist-blind codegen-check FORCE
 all: bpf host $(OUT)/lapisd.service
 bpf: $(OUT)/lapis.bpf.o $(OUT)/lapis.test.bpf.o $(OUT)/xdp_pass.bpf.o
 $(OUT)/xdp_pass.bpf.o: tests/kernel_bpf/xdp_pass.bpf.c $(PROFILE_STAMP) | $(OUT)
@@ -70,12 +70,12 @@ $(OUT)/loader: src/daemon/loader.c $(HDRS) | $(OUT)
 KERN_TEST_SUITES = $(wildcard tests/kernel_bpf/suites/*.h)
 SECURITY_HOST_DEPS = $(wildcard tests/host_c/harness/*.h tests/host_c/suites/*.h)
 
-$(OUT)/kern_test: tests/kernel_bpf/kern_test.c tests/fixtures/kt.h tests/fixtures/frames.h $(KERN_TEST_SUITES) $(HDRS) | $(OUT)
+$(OUT)/kern_test: tests/kernel_bpf/kern_test.c tests/fixtures/kt.h tests/fixtures/frames.h tests/fixtures/kernel_datapath_tests.h $(KERN_TEST_SUITES) $(HDRS) | $(OUT)
 	$(CC) $(HOSTFLAGS) -Itests/fixtures -Wno-missing-field-initializers $< -o $@ -lbpf -lelf -lz $(HOST_LDFLAGS)
 
-test: bpf $(OUT)/loader $(OUT)/kern_test $(OUT)/prim_test
+test: bpf $(OUT)/loader $(OUT)/kern_test $(OUT)/prim_test test-epoch-bank
 	$(OUT)/prim_test
-	python3 tests/unit/test_prim.py
+	LAPIS_TEST_OUT=$(OUT) python3 tests/unit/test_prim.py
 	$(KERN_TEST_RUNNER) $(OUT)/loader --load-only $(OUT)/lapis.bpf.o
 	$(KERN_TEST_RUNNER) $(OUT)/loader --load-only $(OUT)/lapis.test.bpf.o
 	$(KERN_TEST_RUNNER) $(OUT)/kern_test $(OUT)/lapis.test.bpf.o
@@ -153,8 +153,8 @@ $(OUT)/cli_contract_host: tests/host_c/cli_contract_host.c $(DAEMON_OBJS) $(DAEM
 	  -Wl,--wrap=bpf_map_lookup_elem_flags,--wrap=bpf_prog_test_run_opts,--wrap=bpf_program__fd \
 	  -Wl,--wrap=bpf_xdp_detach,--wrap=bpf_xdp_query_id \
 	  -Wl,--wrap=bpf_map_lookup_batch,--wrap=bpf_map_update_batch \
-	  -Wl,--wrap=getsockopt $(HOST_LDFLAGS)
-test-host: $(OUT)/acl_compiler_host $(OUT)/timed_blocks_restore_host $(OUT)/prim_test $(OUT)/security_host $(OUT)/async_log_test $(OUT)/storage_paths_test $(OUT)/control_plane_host $(OUT)/cli_contract_host $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/lapis.bpf.o $(OUT)/xdp_pass.bpf.o webui-check validate-generation-host test-deploy-install
+	  -Wl,--wrap=getgrnam_r $(HOST_LDFLAGS)
+test-host: $(OUT)/acl_compiler_host $(OUT)/timed_blocks_restore_host $(OUT)/prim_test $(OUT)/security_host $(OUT)/async_log_test $(OUT)/storage_paths_test $(OUT)/control_plane_host $(OUT)/cli_contract_host $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/lapis.bpf.o $(OUT)/xdp_pass.bpf.o webui-check validate-generation-host test-deploy-install test-epoch-bank
 	bash tests/harness/test_deployment_rollback.sh
 	python3 -m unittest -v tests/unit/test_local_launcher.py
 	LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_storage_paths.py
@@ -166,7 +166,7 @@ test-host: $(OUT)/acl_compiler_host $(OUT)/timed_blocks_restore_host $(OUT)/prim
 	$(OUT)/acl_compiler_host
 	$(OUT)/timed_blocks_restore_host
 	$(OUT)/prim_test
-	python3 tests/unit/test_prim.py
+	LAPIS_TEST_OUT=$(OUT) python3 tests/unit/test_prim.py
 	$(OUT)/security_host
 	$(OUT)/async_log_test
 	$(OUT)/control_plane_host $(OUT)/lapis.bpf.o
@@ -192,12 +192,18 @@ poc-host: $(OUT)/slot_collision_poc
 	$(OUT)/slot_collision_poc
 
 $(OUT)/fuzz_ctl_host: tests/host_c/fuzz_ctl_host.c src/daemon/acl/acl_compiler.c src/daemon/acl/acl_validate.c src/daemon/acl/acl_cli_parse.c src/daemon/acl/acl_policy_json.c src/daemon/acl/acl_policy_json_encode.c src/daemon/acl/acl_policy_io.c src/cli/cli_canonical.h $(DAEMON_HDRS) $(HDRS) | $(OUT)
-	$(CC) $(HOSTFLAGS) -Isrc/cli -Wno-missing-field-initializers -U_FORTIFY_SOURCE -fsanitize=address,undefined -fno-omit-frame-pointer tests/host_c/fuzz_ctl_host.c src/daemon/acl/acl_compiler.c src/daemon/acl/acl_validate.c src/daemon/acl/acl_cli_parse.c src/daemon/acl/acl_policy_json.c src/daemon/acl/acl_policy_json_encode.c src/daemon/acl/acl_policy_io.c -o $@ -fsanitize=address,undefined $(HOST_LDFLAGS)
+	$(CC) $(HOSTFLAGS) -Isrc/cli -Wno-missing-field-initializers -U_FORTIFY_SOURCE -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer tests/host_c/fuzz_ctl_host.c src/daemon/acl/acl_compiler.c src/daemon/acl/acl_validate.c src/daemon/acl/acl_cli_parse.c src/daemon/acl/acl_policy_json.c src/daemon/acl/acl_policy_json_encode.c src/daemon/acl/acl_policy_io.c -o $@ -fsanitize=address,undefined $(HOST_LDFLAGS)
 fuzz-ctl: $(OUT)/fuzz_ctl_host
 	$(OUT)/fuzz_ctl_host
 
 verify-contracts: $(OUT)/lapisctl $(OUT)/cli_contract_host
-	LAPIS_TEST_OUT=$(OUT) python3 scripts/ops/verify_contracts.py
+	LAPIS_REQUIRE_LIVE_CONTRACTS=1 LAPIS_TEST_OUT=$(OUT) python3 scripts/ops/verify_contracts.py
+
+verify-contracts-privileged: $(OUT)/lapisctl $(OUT)/cli_contract_host
+	$(KERN_TEST_RUNNER) env LAPIS_CLI_CONTRACT_PRIVILEGED=1 LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_cli_contract.py
+
+test-epoch-bank:
+	LAPIS_TEST_OUT=$(OUT) python3 tests/formal_models/epoch_bank_switch_model.py
 
 check-tools:
 	@command -v $(CLANG) >/dev/null || { echo "missing $(CLANG)"; exit 1; }

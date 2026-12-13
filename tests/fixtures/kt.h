@@ -8,6 +8,7 @@
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <bpf/libbpf.h>
 #include <bpf/bpf.h>
@@ -29,6 +30,10 @@ static int g_fail, g_pass;
 /* ------------------------------------------------------------------ environment */
 struct env {
 	struct bpf_object *o;
+#ifdef KT_REUSE_OBJECTS
+	struct env *next;
+	int isolated;
+#endif
 	int pfd, admin_fd, m_bundle, m_tx, m_epoch, m_test_ctx, m_why, m_pcb, m_glob, m_btag, m_ss, m_hll;
 	int m_verified, m_ver_host, m_svc, m_mode, m_arp, m_hs, m_flow, m_dnsq, m_assoc, m_echo, m_io, m_events;
 	int m_udp_pend, m_udp_srv;
@@ -109,13 +114,128 @@ static void env_epoch(struct env *e, unsigned ep, __u64 ws)
 	bpf_map_update_elem(e->m_epoch, &z, &s, BPF_ANY);
 }
 
-static struct env *env_new(const char *obj, unsigned flags_or, unsigned flags_clear)
+#ifdef KT_REUSE_OBJECTS
+/* Only kern_test uses this pool. Its programs run synchronously, except for
+ * the timer lifecycle case, which owns an object for its entire lifetime. */
+static struct env *idle_envs;
+static unsigned env_acquisitions, object_loads;
+
+static void reset_error(const struct bpf_map *m)
+{
+	fprintf(stderr, "reset %s: %s\n", bpf_map__name(m), strerror(errno));
+	exit(2);
+}
+
+static void reset_array(const struct bpf_map *m, int ncpu)
+{
+	int fd = bpf_map__fd(m);
+	__u32 entries = bpf_map__max_entries(m);
+	size_t size = bpf_map__value_size(m);
+	if (bpf_map__type(m) == BPF_MAP_TYPE_PERCPU_ARRAY)
+		size = ((size + 7) & ~(size_t)7) * ncpu;
+	if (bpf_map__map_flags(m) & BPF_F_MMAPABLE) {
+		size_t bytes = ((size + 7) & ~(size_t)7) * entries;
+		void *values = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		if (values == MAP_FAILED) reset_error(m);
+		memset(values, 0, bytes);
+		if (munmap(values, bytes)) reset_error(m);
+		return;
+	}
+
+	enum { BATCH = 128 };
+	__u32 keys[BATCH];
+	__u32 batch = entries < BATCH ? entries : BATCH;
+	void *zero = calloc(batch, size);
+	if (!zero) reset_error(m);
+	LIBBPF_OPTS(bpf_map_batch_opts, opts, .elem_flags = BPF_ANY);
+	for (__u32 base = 0; base < entries; base += batch) {
+		__u32 count = entries - base < batch ? entries - base : batch;
+		for (__u32 i = 0; i < count; i++) keys[i] = base + i;
+		if (count == 1) {
+			if (bpf_map_update_elem(fd, keys, zero, BPF_ANY)) reset_error(m);
+		} else if (bpf_map_update_batch(fd, keys, zero, &count, &opts)) {
+			reset_error(m);
+		}
+	}
+	free(zero);
+}
+
+static int discard_event(void *ctx, void *data, size_t len)
+{
+	(void)ctx; (void)data; (void)len;
+	return 0;
+}
+
+static void reset_maps(struct env *e)
+{
+	struct bpf_map *m;
+	bpf_object__for_each_map(m, e->o) {
+		int fd = bpf_map__fd(m);
+		if (fd < 0) continue;
+		if (bpf_map__is_internal(m)) {
+			/* The test object only has immutable global data. Fail if a
+			 * new writable data section needs a reset strategy. */
+			if (!(bpf_map__map_flags(m) & BPF_F_RDONLY_PROG)) {
+				errno = ENOTSUP;
+				reset_error(m);
+			}
+			continue;
+		}
+		switch (bpf_map__type(m)) {
+		case BPF_MAP_TYPE_ARRAY:
+		case BPF_MAP_TYPE_PERCPU_ARRAY:
+			reset_array(m, e->ncpu);
+			break;
+		case BPF_MAP_TYPE_ARRAY_OF_MAPS:
+		case BPF_MAP_TYPE_CPUMAP:
+		case BPF_MAP_TYPE_XSKMAP:
+			/* These arrays start with no installed entries. */
+			for (__u32 key = 0; key < bpf_map__max_entries(m); key++)
+				if (bpf_map_delete_elem(fd, &key) && errno != ENOENT)
+					reset_error(m);
+			break;
+		case BPF_MAP_TYPE_HASH:
+		case BPF_MAP_TYPE_LRU_HASH:
+		case BPF_MAP_TYPE_LPM_TRIE:
+		case BPF_MAP_TYPE_DEVMAP_HASH: {
+			unsigned char key[bpf_map__key_size(m)];
+			while (!bpf_map_get_next_key(fd, NULL, key))
+				if (bpf_map_delete_elem(fd, key)) reset_error(m);
+			if (errno != ENOENT) reset_error(m);
+			break;
+		}
+		case BPF_MAP_TYPE_RINGBUF: {
+			struct ring_buffer *rb = ring_buffer__new(fd, discard_event, NULL, NULL);
+			if (!rb || ring_buffer__consume(rb) < 0) reset_error(m);
+			ring_buffer__free(rb);
+			break;
+		}
+		default:
+			errno = ENOTSUP;
+			reset_error(m);
+		}
+	}
+}
+
+static void env_close_pool(void)
+{
+	while (idle_envs) {
+		struct env *e = idle_envs;
+		idle_envs = e->next;
+		bpf_object__close(e->o);
+		free(e);
+	}
+}
+#endif
+
+static struct env *env_load(const char *obj)
 {
 	struct env *e = calloc(1, sizeof(*e));
+	if (!e) { perror("allocate kernel fixture"); exit(2); }
 	struct rlimit lim = { RLIM_INFINITY, RLIM_INFINITY }; setrlimit(RLIMIT_MEMLOCK, &lim);
 	libbpf_set_print(prn);
 	e->o = bpf_object__open_file(obj, NULL);
-	if (libbpf_get_error(e->o) || lapis_configure_tcx(e->o, 0) || bpf_object__load(e->o)) {
+	if (!e->o || libbpf_get_error(e->o) || lapis_configure_tcx(e->o, 0) || bpf_object__load(e->o)) {
 		fprintf(stderr, "object load failed\n"); exit(2);
 	}
 	e->pfd = bpf_program__fd(bpf_object__find_program_by_name(e->o, "lapis_in"));
@@ -142,7 +262,14 @@ static struct env *env_new(const char *obj, unsigned flags_or, unsigned flags_cl
 	e->m_dnsq = mapfd(e->o, "dns_q"); e->m_assoc = mapfd(e->o, "udp_assoc"); e->m_echo = mapfd(e->o, "icmp_echo");
 	e->m_io = mapfd(e->o, "test_io"); e->m_events = mapfd(e->o, "events");
 	e->ncpu = libbpf_num_possible_cpus();
+	if (e->ncpu < 1) { fprintf(stderr, "cannot count possible CPUs\n"); exit(2); }
 	e->policy.ncpu = (unsigned)e->ncpu;
+	return e;
+}
+
+static void env_init(struct env *e, unsigned flags_or, unsigned flags_clear)
+{
+	e->gen = 0;
 	cfg_defaults(&e->cfg, OUT_IF, IN_IF, 1);
 	e->cfg.secret[0][0] = 0x0706050403020100ULL;
 	e->cfg.secret[0][1] = 0x0f0e0d0c0b0a0908ULL;
@@ -154,10 +281,52 @@ static struct env *env_new(const char *obj, unsigned flags_or, unsigned flags_cl
 		cfg_add_service(&e->cfg, &k, v.role);
 	}
 	env_cfg_write(e); env_slices(e); env_epoch(e, 1, 0);
+}
+
+static struct env *env_new(const char *obj, unsigned flags_or, unsigned flags_clear)
+{
+	struct env *e;
+#ifdef KT_REUSE_OBJECTS
+	env_acquisitions++;
+	if (idle_envs) {
+		e = idle_envs;
+		idle_envs = e->next;
+		reset_maps(e);
+	} else {
+		e = env_load(obj);
+		object_loads++;
+	}
+#else
+	e = env_load(obj);
+#endif
+	env_init(e, flags_or, flags_clear);
 	return e;
 }
 
-static void env_free(struct env *e) { bpf_object__close(e->o); free(e); }
+#ifdef KT_REUSE_OBJECTS
+static struct env *env_new_isolated(const char *obj, unsigned flags_or, unsigned flags_clear)
+{
+	struct env *e = env_load(obj);
+	env_acquisitions++;
+	object_loads++;
+	e->isolated = 1;
+	env_init(e, flags_or, flags_clear);
+	return e;
+}
+#endif
+
+static void env_free(struct env *e)
+{
+#ifdef KT_REUSE_OBJECTS
+	if (!e->isolated) {
+		e->next = idle_envs;
+		idle_envs = e;
+		return;
+	}
+#endif
+	bpf_object__close(e->o);
+	free(e);
+}
 
 static inline int env_set_now(struct env *e, __u64 now)
 {
@@ -182,6 +351,13 @@ static int run(struct env *e, const struct frame *f, int ifidx, __u64 now)
 
 static int run_prog_timed(struct env *e, const char *prog, const struct frame *f, __u32 *duration)
 {
+#ifdef KT_REUSE_OBJECTS
+	if (!e->isolated && !strcmp(prog, "lapis_admin") && f->n > 14 &&
+	    (f->b[14] == ADMIN_TIMER_START || f->b[14] == ADMIN_TIMER_STOP)) {
+		fprintf(stderr, "kernel timers require an isolated fixture\n");
+		exit(2);
+	}
+#endif
 	unsigned char out[2048];
 	LIBBPF_OPTS(bpf_test_run_opts, t, .data_in = f->b, .data_size_in = f->n < 14 ? 14 : f->n,
 	            .data_out = out, .data_size_out = sizeof(out), .repeat = 1);

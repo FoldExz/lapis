@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS event_wall ON events(wall_ms, id);
 CREATE INDEX IF NOT EXISTS event_session ON events(session, clock_ms, id);
 CREATE INDEX IF NOT EXISTS event_kind_wall ON events(kind, wall_ms, id);
+CREATE INDEX IF NOT EXISTS event_audit_order ON events(coalesce(wall_ms, recorded_ms), id)
+    WHERE kind = 'operation';
 CREATE TABLE IF NOT EXISTS rollback_origins (
     id TEXT PRIMARY KEY, instance TEXT NOT NULL
 );
@@ -471,16 +473,17 @@ class OperationsStore:
             self._mark_interrupted_rollbacks(db)
 
     @contextmanager
-    def connect(self):
-        db = sqlite3.connect(self.path, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000.0)
+    def connect(self, *, read_only=False):
+        path = self.path.absolute().as_uri() + "?mode=ro" if read_only else self.path
+        db = sqlite3.connect(path, uri=read_only, timeout=SQLITE_BUSY_TIMEOUT_MS / 1000.0)
         db.row_factory = sqlite3.Row
         try:
-            db.execute(f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}")
-            db.execute("PRAGMA journal_mode=WAL")
-            # Reuse freed pages and cap the main database at 256 MiB.
-            page_size = db.execute("PRAGMA page_size").fetchone()[0]
-            db.execute(f"PRAGMA max_page_count={(256 * 1024**2) // page_size}")
-            db.execute("PRAGMA journal_size_limit=4194304")
+            if not read_only:
+                db.execute("PRAGMA journal_mode=WAL")
+                # Reuse freed pages and cap the main database at 256 MiB.
+                page_size = db.execute("PRAGMA page_size").fetchone()[0]
+                db.execute(f"PRAGMA max_page_count={(256 * 1024**2) // page_size}")
+                db.execute("PRAGMA journal_size_limit=4194304")
             with db:
                 yield db
         finally:
@@ -738,6 +741,47 @@ class OperationsStore:
                               "skipped_records": skipped}
         finally:
             self._ingest_lock.release()
+
+    def audit_page(self, *, limit, before=None, action=None, result=None, operation_id=None,
+                   since_ms=None, until_ms=None):
+        """Read the safe subset of daemon audit records already indexed by ingest."""
+        # Audit sources use kind='audit'; their events use kind='operation' for
+        # compatibility with History and the rollback reconciliation journal.
+        clauses = ["kind = 'operation'"]
+        params = []
+        for field, value in (("action", action), ("result", result), ("operation_id", operation_id)):
+            if value is not None:
+                clauses.append(f"json_extract(payload, '$.{field}') = ?")
+                params.append(value)
+        for operator, bound in ((">=", since_ms), ("<=", until_ms)):
+            if bound is not None:
+                clauses.append(f"wall_ms {operator} ?")
+                params.append(bound)
+        if before is not None:
+            clauses.append("(coalesce(wall_ms, recorded_ms), id) < (?, ?)")
+            params.extend(before)
+        where = " AND ".join(clauses)
+        with self.connect(read_only=True) as db:
+            rows = db.execute(
+                "SELECT id, wall_ms, recorded_ms, clock_ms, session, payload "
+                f"FROM events WHERE {where} ORDER BY coalesce(wall_ms, recorded_ms) DESC, id DESC LIMIT ?",
+                (*params, limit + 1),
+            ).fetchall()
+        items = []
+        for row in rows[:limit]:
+            payload = json.loads(row["payload"])
+            items.append({
+                "id": row["id"], "wall_ms": row["wall_ms"], "recorded_ms": row["recorded_ms"],
+                "clock_ms": row["clock_ms"], "session": row["session"],
+                "action": payload["action"], "result": payload["result"],
+                "operation_id": payload.get("operation_id"),
+            })
+        cursor = None
+        if len(rows) > limit:
+            last = items[-1]
+            timestamp = last["wall_ms"] if last["wall_ms"] is not None else last["recorded_ms"]
+            cursor = f"{timestamp}.{last['id']}"
+        return items, cursor
 
     def replay(self, span, end=None, vector=None, selected=None, kind=None, side=None, session=None):
         with self.connect() as db:

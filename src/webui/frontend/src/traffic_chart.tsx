@@ -1738,7 +1738,7 @@ export function MultiModeTrafficPanel({
           </div>
 
           {/* Protocol Breakdown Table — 100% honest live rate units */}
-          <div class="w-full overflow-x-auto">
+          <div class="w-full overflow-x-auto" role="region" aria-label={tr("Protocol breakdown")} tabIndex={0}>
             <table class="w-full border-collapse text-[12px] tabular-nums">
               <thead>
                 <tr class="border-b border-[var(--border-strong)] text-[var(--text-secondary)] text-[11px] uppercase tracking-[0.03em]">
@@ -1942,7 +1942,7 @@ export function MultiModeTrafficPanel({
                 {tr("No 10-second traffic history windows recorded yet")}
               </div>
             ) : (
-              <div class="w-full overflow-x-auto">
+              <div class="w-full overflow-x-auto" role="region" aria-label={tr("Recent traffic windows")} tabIndex={0}>
                 <table class="w-full border-collapse text-[12px] tabular-nums">
                   <thead>
                     <tr class="border-b border-[var(--border-strong)] text-[var(--text-secondary)] text-[11px] uppercase tracking-[0.03em]">

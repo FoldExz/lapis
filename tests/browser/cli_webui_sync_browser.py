@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT / "src" / "webui" / "backend"))
 
 import lapis_webui  # noqa: E402
 from lapis_ui.auth import hash_bearer_token  # noqa: E402
+from lapis_ui.daemon_client import password_hash  # noqa: E402
 from lapis_ui.operations import OperationsStore  # noqa: E402
 from webui.helpers import MOCK_RESPONSES, _QuietHandler  # noqa: E402
 
@@ -306,10 +307,13 @@ def _start_stack():
         }
     }
     ops_store = OperationsStore(Path(tmp.name) / "e2e-ops.sqlite3")
+    salt = "ab" * 16
+    credentials = {"username": "admin", "role": "admin", "salt": salt, "hash": password_hash(admin_tok, salt)}
 
     class _E2EHandler(_QuietHandler):
         SOCK_PATH = sock_path
         BEARER_TOKENS = tokens
+        ADMIN = credentials
         OPERATIONS = ops_store
         SSE_POLL_INTERVAL = 0.15
         log_lines = []
@@ -458,7 +462,7 @@ def run_dry_run(artifacts: Path):
         tmp.cleanup()
 
 
-def run_browser(artifacts: Path):
+def run_browser(artifacts: Path, width: int = 1280):
     """Execute full Playwright/Chromium E2E CLI<->WebUI sync tests."""
     if not PLAYWRIGHT_AVAILABLE:
         raise RuntimeError("Playwright is not installed; run with --dry-run to execute the protocol harness.")
@@ -467,56 +471,72 @@ def run_browser(artifacts: Path):
     errors: list[str] = []
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+            browser = playwright.chromium.launch(executable_path=os.environ.get("LAPIS_CHROMIUM"))
+            chromium_version = browser.version
             try:
                 page = browser.new_page(
-                    viewport={"width": 1280, "height": 900},
-                    extra_http_headers={"Authorization": f"Bearer {admin_tok}"},
+                    viewport={"width": width, "height": 900},
                 )
                 page.add_init_script("localStorage.setItem('lapis-language', 'en');")
                 page.on("pageerror", lambda err: errors.append(str(err)))
 
                 # 1. Admin login -> mutation buttons enabled (P0-01)
                 page.goto(f"http://127.0.0.1:{port}/#commit")
+                page.get_by_label("Username", exact=True).fill("admin")
+                page.get_by_label("Password", exact=True).fill(admin_tok)
+                page.get_by_role("button", name="Sign in", exact=True).click()
                 expect(page.get_by_role("button", name="Lock candidate", exact=True)).to_be_enabled(timeout=10000)
 
                 # 2. CLI stages Programmable ACL & DDoS -> SSE updates Commit page & enables Validate / Start trial / Discard
                 assert daemon.cli_send("SET window-ms 1200").startswith("OK")
                 assert daemon.cli_send("SET acl rule 1 10 drop").startswith("OK")
-                expect(page.locator("body")).to_contain_text("Programmable ACL", timeout=10000)
-                expect(page.locator("body")).to_contain_text("ACL #1", timeout=10000)
-                validate_btn = page.get_by_role("button", name="Validate candidate", exact=True)
-                discard_btn = page.get_by_role("button", name="Discard", exact=True)
+                diff = page.get_by_role("region", name="Visual configuration diff")
+                expect(diff).to_contain_text("ACL #1 · seq 10", timeout=10000)
+                expect(diff).to_contain_text("1200")
+                expect(page.get_by_role("region", name="Effective vs Candidate")).to_contain_text(
+                    f"Draft {daemon.candidate_gen}", timeout=15000,
+                )
+                validate_btn = page.get_by_role("button", name="Validate", exact=True)
+                discard_btn = page.get_by_role("button", name="Discard Candidate", exact=True)
                 expect(validate_btn).to_be_enabled(timeout=10000)
                 expect(discard_btn).to_be_enabled(timeout=10000)
-                validate_btn.click()
+                commit = page.get_by_role("button", name="Commit / Commit-Confirm", exact=True)
+                expect(commit).to_be_enabled()
+                commit.press("Enter")
+                page.get_by_role("button", name="Validate candidate", exact=True).click()
                 expect(page.get_by_role("button", name="Start trial", exact=True)).to_be_enabled(timeout=10000)
+                page.get_by_role("button", name="Close dialog").click()
                 page.screenshot(path=str(artifacts / "cli-staged-acl-diff.png"), full_page=True)
 
                 # 3. CLI starts trial with persist_id -> auto-filled on Commit page & Confirm succeeds (P0-05)
                 assert daemon.cli_send(f"COMMIT 60 IF {daemon.candidate_gen} PERSIST cli-chg-99").startswith("OK")
-                confirm_btn = page.get_by_role("button", name="Confirm", exact=True)
+                confirm_btn = page.get_by_role("button", name="Confirm Now", exact=True)
                 expect(confirm_btn).to_be_enabled(timeout=10000)
-                persist_input = page.locator("input[value='cli-chg-99']")
-                expect(persist_input).to_have_count(1, timeout=10000)
-                confirm_btn.click()
+                expect(page.get_by_role("textbox", name="Persist ID", exact=True)).to_have_value("cli-chg-99")
+                confirm_btn.press("Enter")
                 page.locator("dialog.modal").get_by_role("button", name="Confirm", exact=True).click()
-                expect(page.locator(".page-summary [role='status']")).to_have_text("No active trial", timeout=10000)
+                expect(page.locator(".page-header [role='status']")).to_have_text("In sync", timeout=10000)
+                assert not daemon.pending_confirm
                 page.screenshot(path=str(artifacts / "trial-confirmed.png"), full_page=True)
 
                 # 4. Lock / unlock candidate
-                page.get_by_role("button", name="Lock candidate", exact=True).click()
+                page.get_by_role("button", name="Lock candidate", exact=True).press("Enter")
                 expect(page.get_by_role("button", name="Unlock", exact=True)).to_be_enabled(timeout=10000)
-                page.get_by_role("button", name="Unlock", exact=True).click()
+                page.get_by_role("button", name="Unlock", exact=True).press("Enter")
                 expect(page.get_by_role("button", name="Lock candidate", exact=True)).to_be_enabled(timeout=10000)
 
                 # 5. Concurrent CLI edit -> 412 Precondition Failed -> rebase panel without overwriting CLI (P1-03, P1-14)
-                page.goto(f"http://127.0.0.1:{port}/#policy")
-                win_input = page.locator("input[name='window_ms']").first
+                page.goto(f"http://127.0.0.1:{port}/#policy/limits")
+                window_editor = page.get_by_role("button", name="Edit Windows and lifetimes", exact=True)
+                expect(window_editor).to_be_enabled()
+                window_editor.press("Enter")
+                win_input = page.get_by_role("spinbutton", name="Decision window (ms)")
                 expect(win_input).to_be_enabled(timeout=10000)
                 win_input.fill("1800")
                 assert daemon.cli_send("SET window-ms 1500").startswith("OK")
-                page.get_by_role("button", name=re.compile(r"Stage", re.I)).first.click()
+                page.get_by_role("button", name="Stage to Candidate", exact=True).click()
+                # The retained-edit review is on the page behind the editor.
+                page.get_by_role("button", name="Close dialog").click()
                 expect(page.locator("body")).to_contain_text("Review retained edits", timeout=10000)
                 expect(page.get_by_role("button", name="Discard all local edits", exact=True)).to_be_visible()
                 assert daemon.candidate_window_ms == 1500
@@ -529,6 +549,8 @@ def run_browser(artifacts: Path):
         result = {
             "status": "PASS",
             "mode": "playwright-chromium",
+            "viewports": [width],
+            "chromium_version": chromium_version,
             "scenarios": [
                 "admin_role_active",
                 "cli_stage_acl_ddos_sse_diff",
@@ -551,11 +573,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--dry-run", action="store_true", help="Run protocol-level E2E harness without Playwright.")
+    parser.add_argument("--viewport", type=int, choices=(1280, 320), default=1280)
     args = parser.parse_args()
-    if args.dry_run or not PLAYWRIGHT_AVAILABLE:
+    if args.dry_run:
         run_dry_run(args.artifacts)
     else:
-        run_browser(args.artifacts)
+        run_browser(args.artifacts, args.viewport)
 
 
 if __name__ == "__main__":

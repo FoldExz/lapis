@@ -1,11 +1,12 @@
 /* Mock-free End-to-End CLI-to-Daemon wire contract server harness.
  * Links directly against $(DAEMON_OBJS) and serves a real AF_UNIX control
  * socket via control_open() + control_poll() -> ctl_command(). Only low-level
- * libbpf map syscalls are stubbed in-memory so the real daemon parser,
- * validator, and dispatcher execute unmodified without kernel privileges. */
+ * libbpf map syscalls are stubbed in-memory. The privileged mode installs a
+ * real multi_blocks_fd and exercises distinct kernel-authenticated peers. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -13,6 +14,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 
 #include "daemon_state.h"
 #include "acl_blocks.h"
@@ -43,7 +45,6 @@ enum {
 	STUB_BLOCKS_FD,
 	STUB_OPS_BLOCKS_FD,
 	STUB_OPS_CTRL_FD,
-	STUB_MULTI_FD,
 	STUB_TS_FD,
 	STUB_VERDICT_FD,
 	STUB_V5_SRC_FD,
@@ -53,6 +54,19 @@ enum {
 };
 
 static int stub_adm_prog_sentinel;
+
+int __real_bpf_map_lookup_elem(int fd, const void *key, void *value);
+int __real_bpf_map_lookup_elem_flags(int fd, const void *key, void *value, __u64 flags);
+int __real_bpf_map_update_elem(int fd, const void *key, const void *value, __u64 flags);
+int __real_bpf_map_delete_elem(int fd, const void *key);
+int __real_bpf_map_get_next_key(int fd, const void *key, void *next_key);
+int __real_bpf_obj_get_info_by_fd(int fd, void *info, __u32 *len);
+int __real_bpf_map_create(enum bpf_map_type type, const char *name, __u32 ks, __u32 vs,
+                         __u32 max, const struct bpf_map_create_opts *opts);
+int __real_bpf_map_lookup_batch(int fd, void *in_batch, void *out_batch, void *keys,
+                               void *values, __u32 *count, const struct bpf_map_batch_opts *opts);
+int __real_bpf_map_update_batch(int fd, const void *keys, const void *values, __u32 *count,
+                               const struct bpf_map_batch_opts *opts);
 
 int __wrap_bpf_program__fd(const struct bpf_program *prog)
 {
@@ -68,6 +82,8 @@ static struct lapis_ops_block_ctrl stub_ops_ctrl[LAPIS_OPS_CTRL_SLOTS];
 
 int __wrap_bpf_map_lookup_elem(int fd, const void *key, void *value)
 {
+	if (fd >= 0 && fd == multi_blocks_fd)
+		return __real_bpf_map_lookup_elem(fd, key, value);
 	if (fd == STUB_TX_FD) {
 		memcpy(value, &stub_tx, sizeof(stub_tx));
 		return 0;
@@ -116,13 +132,15 @@ int __wrap_bpf_map_lookup_elem(int fd, const void *key, void *value)
 
 int __wrap_bpf_map_lookup_elem_flags(int fd, const void *key, void *value, __u64 flags)
 {
-	(void)flags;
+	if (fd >= 0 && fd == multi_blocks_fd)
+		return __real_bpf_map_lookup_elem_flags(fd, key, value, flags);
 	return __wrap_bpf_map_lookup_elem(fd, key, value);
 }
 
 int __wrap_bpf_map_update_elem(int fd, const void *key, const void *value, __u64 flags)
 {
-	(void)flags;
+	if (fd >= 0 && fd == multi_blocks_fd)
+		return __real_bpf_map_update_elem(fd, key, value, flags);
 	if (fd == STUB_TX_FD) {
 		memcpy(&stub_tx, value, sizeof(stub_tx));
 		return 0;
@@ -154,16 +172,15 @@ int __wrap_bpf_map_update_elem(int fd, const void *key, const void *value, __u64
 
 int __wrap_bpf_map_delete_elem(int fd, const void *key)
 {
-	(void)fd;
-	(void)key;
+	if (fd >= 0 && fd == multi_blocks_fd)
+		return __real_bpf_map_delete_elem(fd, key);
 	return 0;
 }
 
 int __wrap_bpf_map_get_next_key(int fd, const void *key, void *next_key)
 {
-	(void)fd;
-	(void)key;
-	(void)next_key;
+	if (fd >= 0 && fd == multi_blocks_fd)
+		return __real_bpf_map_get_next_key(fd, key, next_key);
 	errno = ENOENT;
 	return -1;
 }
@@ -171,7 +188,8 @@ int __wrap_bpf_map_get_next_key(int fd, const void *key, void *next_key)
 int __wrap_bpf_map_lookup_batch(int fd, void *in_batch, void *out_batch, void *keys,
                                 void *values, __u32 *count, const struct bpf_map_batch_opts *opts)
 {
-	(void)fd; (void)in_batch; (void)out_batch; (void)keys; (void)values; (void)opts;
+	if (fd >= 0 && fd == multi_blocks_fd)
+		return __real_bpf_map_lookup_batch(fd, in_batch, out_batch, keys, values, count, opts);
 	if (count) *count = 0;
 	errno = ENOENT;
 	return -ENOENT;
@@ -180,7 +198,8 @@ int __wrap_bpf_map_lookup_batch(int fd, void *in_batch, void *out_batch, void *k
 int __wrap_bpf_map_update_batch(int fd, const void *keys, const void *values, __u32 *count,
                                 const struct bpf_map_batch_opts *opts)
 {
-	(void)fd; (void)keys; (void)values; (void)count; (void)opts;
+	if (fd >= 0 && fd == multi_blocks_fd)
+		return __real_bpf_map_update_batch(fd, keys, values, count, opts);
 	return 0;
 }
 
@@ -200,7 +219,8 @@ int __wrap_bpf_map_freeze(int fd)
 
 int __wrap_bpf_obj_get_info_by_fd(int bpf_fd, void *info, __u32 *info_len)
 {
-	(void)bpf_fd; (void)info; (void)info_len;
+	if (bpf_fd >= 0 && bpf_fd == multi_blocks_fd)
+		return __real_bpf_obj_get_info_by_fd(bpf_fd, info, info_len);
 	errno = ENOENT;
 	return -1;
 }
@@ -266,17 +286,25 @@ int __wrap_bpf_xdp_query_id(int ifindex, int flags, __u32 *prog_id)
 	return 0;
 }
 
-int __real_getsockopt(int sockfd, int level, int optname, void *optval, socklen_t *optlen);
-int __wrap_getsockopt(int sockfd, int level, int optname, void *optval, socklen_t *optlen)
+/* Fixture-local group names keep the test independent of system NSS setup.
+ * The daemon obtains peer UID, GID and PID from the actual socket. */
+int __real_getgrnam_r(const char *name, struct group *group, char *buf,
+                     size_t size, struct group **result);
+int __wrap_getgrnam_r(const char *name, struct group *group, char *buf,
+                     size_t size, struct group **result)
 {
-	int rc = __real_getsockopt(sockfd, level, optname, optval, optlen);
-	if (rc == 0 && level == SOL_SOCKET && optname == SO_PEERCRED &&
-	    optval && optlen && *optlen >= sizeof(struct ucred)) {
-		struct ucred *creds = optval;
-		if (creds->uid == geteuid())
-			creds->uid = 0;
-	}
-	return rc;
+	gid_t gid;
+	if (!strcmp(name, "lapis-admin"))
+		gid = geteuid() == 0 ? 61003 : getegid();
+	else if (!strcmp(name, "lapis-ops"))
+		gid = 61002;
+	else if (!strcmp(name, "lapis-ro"))
+		gid = 61001;
+	else
+		return __real_getgrnam_r(name, group, buf, size, result);
+	*group = (struct group){ .gr_gid = gid };
+	*result = group;
+	return 0;
 }
 
 int main(int argc, char **argv)
@@ -315,7 +343,17 @@ int main(int argc, char **argv)
 	v5_src_policy_fd = STUB_V5_SRC_FD;
 	ops_blocks_fd = STUB_OPS_BLOCKS_FD;
 	ops_block_ctrl_fd = STUB_OPS_CTRL_FD;
-	multi_blocks_fd = STUB_MULTI_FD;
+	struct bpf_map_info multi_info = {};
+	if (getenv("LAPIS_CLI_CONTRACT_PRIVILEGED")) {
+		__u32 info_len = sizeof(multi_info);
+		multi_blocks_fd = __real_bpf_map_create(BPF_MAP_TYPE_HASH, "multi_contract",
+		                       sizeof(struct acl_rule), sizeof(__u64), LAPIS_ACL_MAX + 1, NULL);
+		if (multi_blocks_fd < 0 ||
+		    __real_bpf_obj_get_info_by_fd(multi_blocks_fd, &multi_info, &info_len)) {
+			perror("cli_contract_host: install multi_blocks_fd");
+			return 1;
+		}
+	}
 	char meter_path[512];
 	snprintf(meter_path, sizeof(meter_path), "%s/meter_pool.bin", argv[2]);
 	int meter_fd = open(meter_path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
@@ -347,9 +385,12 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	/* Allow the non-root test runner uid to connect without chown in control_open(). */
-	webui_uid = geteuid();
-	puts("READY");
+	/* Let every fixture UID reach the production RBAC gate on this private socket. */
+	if (multi_info.id && chmod(ctl_socket_path, 0666)) {
+		perror("cli_contract_host: chmod control socket");
+		return 1;
+	}
+	printf("READY %u\n", multi_info.id);
 	fflush(stdout);
 
 	while (!stop_requested) {
@@ -363,5 +404,6 @@ int main(int argc, char **argv)
 	control_close();
 	if (audit_file) { fclose(audit_file); audit_file = NULL; }
 	close(meter_fd);
+	if (multi_blocks_fd >= 0) close(multi_blocks_fd);
 	return 0;
 }

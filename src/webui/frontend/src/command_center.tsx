@@ -846,6 +846,7 @@ function SystemAndDataPlanePanel({
   const usedBytes = totalBytes && availBytes != null ? totalBytes - availBytes : null;
   const storagePct = usedBytes != null && totalBytes ? (100 * usedBytes) / totalBytes : null;
   const droppedRecords = storage?.dropped_records != null ? Number(storage.dropped_records) : 0;
+  const storageState = online ? data.storage?.state : undefined;
   const storageTone: Tone = data.storage?.state === "error"
     ? "red"
     : data.storage?.state === "warning" || droppedRecords > 0
@@ -938,6 +939,13 @@ function SystemAndDataPlanePanel({
           <div class="bar-track" aria-hidden="true">
             <div class="bar-fill w-[var(--pct)]" data-tone={storageTone} style={pctVar(storagePct)} />
           </div>
+          {(storageState === "error" || storageState === "warning") && (
+            <p role="status" aria-label={tr(storageState === "error" ? "Log storage error" : "Log storage warning")}>
+              <Badge tone={storageState === "error" ? "red" : "amber"} dot>
+                {tr(storageState === "error" ? "Log storage error" : "Log storage warning")}
+              </Badge>
+            </p>
+          )}
         </div>
 
 <div class="border-t border-[var(--border-default)] my-0.5" />
@@ -1393,6 +1401,16 @@ export function CommandCenter({ data, theme, confirmRemainingSec }: CommandCente
       />
 
       <ProtectedServiceAlertBanner latency={latency} />
+
+      {data.serviceProbe?.available && data.serviceProbe.total_requested > 0 && (
+        <section class="cc-probe inline-actions" aria-label={tr("Service probe report")}>
+          <span>{tr("Service probe report")}</span>
+          <strong class="tabular-nums">{format(data.serviceProbe.overall_sr_pct)}%</strong>
+          <Badge tone={data.serviceProbe.freshness === "fresh" ? "green" : "amber"} dot>
+            {tr({ fresh: "Fresh", stale: "Stale", unknown: "Age unknown" }[data.serviceProbe.freshness])}
+          </Badge>
+        </section>
+      )}
 
       <div class="cc-split">
         <div class="cc-primary">

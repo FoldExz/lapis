@@ -33,7 +33,8 @@ ROLE_DEFAULT_SCOPES = {
     "operator": frozenset({"read", "write", "metrics"}),
     "admin": frozenset({"read", "write", "metrics", "admin"}),
 }
-_SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+SESSION_ID_PATTERN = r"^[0-9a-f]{64}$"
+_SHA256_RE = re.compile(SESSION_ID_PATTERN)
 _HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$", re.ASCII)
 
 
@@ -521,6 +522,35 @@ class AuthMixin:
                 "role": norm_role,
             }
         return session
+
+    def _active_sessions(self):
+        now = time.monotonic()
+        current = self._session_cookie()
+        items = []
+        with self.sessions_lock:
+            for cookie, entry in self.sessions.items():
+                remaining = self._session_remaining(entry, now)
+                if remaining <= 0:
+                    continue
+                metadata = entry if isinstance(entry, dict) else {}
+                items.append({
+                    "id": hash_bearer_token(cookie),
+                    "user": metadata.get("user", ""),
+                    "role": metadata.get("role", "operator"),
+                    "expires_in_s": max(1, int(remaining)),
+                    "current": cookie == current,
+                })
+        return items
+
+    def _revoke_session(self, session_id):
+        now = time.monotonic()
+        with self.sessions_lock:
+            for cookie, entry in self.sessions.items():
+                # Only the digest leaves the server; it cannot be used as a session cookie.
+                if secrets.compare_digest(hash_bearer_token(cookie), session_id):
+                    del self.sessions[cookie]
+                    return self._session_remaining(entry, now) > 0
+        return False
 
     def _tailscale_identity(self) -> tuple[str, str]:
         try:

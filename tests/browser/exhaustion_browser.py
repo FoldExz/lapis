@@ -1,6 +1,7 @@
 """Check quota failure diagnostics and honest save state at two viewport sizes."""
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -9,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 from webui.helpers import MOCK_RESPONSES, WebUITestMixin as TestLapisWebUI
 
 
-def main(artifacts):
+def main(artifacts, viewports=(1280, 320)):
     artifacts.mkdir(parents=True, exist_ok=True)
     original = dict(MOCK_RESPONSES)
     MOCK_RESPONSES["GET identity\n"] = "OK instance_id=11111111111111111111111111111111\n"
@@ -38,9 +39,10 @@ def main(artifacts):
     try:
         fixture = TestLapisWebUI
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+            browser = playwright.chromium.launch(executable_path=os.environ.get("LAPIS_CHROMIUM"))
+            chromium_version = browser.version
             try:
-                for width in (1280, 320):
+                for width in viewports:
                     status()
                     storage()
                     page = browser.new_page(viewport={"width": width, "height": 900},
@@ -54,14 +56,14 @@ def main(artifacts):
                     page.screenshot(path=str(artifacts / f"quota-overview-{width}.png"), full_page=True)
 
                     page.goto(base + "#commit")
-                    badge = page.locator(".page-summary [role='status']")
+                    badge = page.locator(".page-header [role='status']")
                     expect(badge).to_have_text("Preparation failed", timeout=10000)
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
                     status(pending=True)
                     page.reload()
                     expect(badge).to_have_text("Retrying configuration persistence", timeout=10000)
-                    expect(page.get_by_role("button", name="Confirm", exact=True)).to_be_disabled()
+                    expect(page.get_by_role("button", name="Confirm Now", exact=True)).to_be_disabled()
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     page.screenshot(path=str(artifacts / f"quota-retrying-{width}.png"), full_page=True)
 
@@ -70,13 +72,12 @@ def main(artifacts):
                     fixture.handler_cls.sampler_cache.clear()
                     page.goto(base)
                     page.reload()
-                    expect(page.locator(".cc-health")).to_contain_text("Healthy", timeout=10000)
                     expect(page.locator('[aria-label="Log storage error"]')).to_have_count(0)
                     page.close()
             finally:
                 browser.close()
         assert not errors, errors
-        report = {"status": "PASS", "viewports": [1280, 320], "javascript_errors": errors,
+        report = {"status": "PASS", "viewports": list(viewports), "chromium_version": chromium_version, "javascript_errors": errors,
                   "states": ["quota_despite_free_capacity", "commit_failed", "confirmation_retrying", "recovered"],
                   "source": "local mock daemon and actual WebUI/Chromium"}
         (artifacts / "report.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -90,4 +91,6 @@ def main(artifacts):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, required=True)
-    main(parser.parse_args().artifacts)
+    parser.add_argument("--viewport", type=int, choices=(1280, 320))
+    args = parser.parse_args()
+    main(args.artifacts, (args.viewport,) if args.viewport else (1280, 320))

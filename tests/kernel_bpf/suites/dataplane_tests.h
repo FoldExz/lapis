@@ -810,6 +810,8 @@ static void t_acl_ports(void)
 static void t_banks(void)
 {
 	struct env *e = env_new(OBJ, 0, 0); struct frame f; f_icmp(&f, S(100), PROT, 8, 0, 1, MAC_N1);
+	CHECK(pcb_sum(e, 0).off_total == 0 && pcb_sum(e, 1).off_total == 0,
+	      "fixture starts with both per-CPU banks empty");
 	for (int i = 0; i < 10; i++) run(e, &f, OUT_IF, T0 + i);
 	struct pc_bank b1 = pcb_sum(e, 1);
 	CHECK(b1.off_total == 10 && b1.off_pkts[C_ICMP] == 10, "epoch 1 writes bank 1");
@@ -822,8 +824,10 @@ static void t_banks(void)
 	CHECK(t[0].ep[1] == 1 && t[0].ep[0] == 2, "tags say bank1=epoch1 bank0=epoch2 (a cpu_ep scheme would only say 2): %u/%u", t[0].ep[1], t[0].ep[0]);
 	free(t);
 	env_epoch(e, 3, T0 + 2 * L_NS);
+	CHECK(pcb_sum(e, 1).off_total == 10, "rotation alone leaves the reused bank intact until the first writer");
 	for (int i = 0; i < 3; i++) run(e, &f, OUT_IF, T0 + 2 * L_NS + i);
 	b1 = pcb_sum(e, 1); CHECK(b1.off_total == 3, "epoch 3 reuses bank 1 from zero (%llu)", (unsigned long long)b1.off_total);
+	CHECK(pcb_sum(e, 0).off_total == 5, "first writer after reuse preserves the previous window");
 	/* conservation: sum of class counters == off_total */
 	struct frame g; f_udp(&g, S(101), PROT, 4000, 9000, 20, MAC_N1); run(e, &g, OUT_IF, T0 + 2 * L_NS + 10);
 	f_tcp(&g, S(102), PROT, 4000, 80, 2, 1, 0, MAC_N1); run(e, &g, OUT_IF, T0 + 2 * L_NS + 11);

@@ -1,7 +1,9 @@
 """Read, telemetry sampling, v1 view, SSE, OpenAPI, OpenMetrics, and review handlers for LAPIS WebUI."""
 
 from collections import deque
+import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -54,6 +56,13 @@ from .telemetry_log import (
     _read_service_probe,
     verdict_breakdown,
 )
+
+_AUDIT_LIMIT = 500
+_AUDIT_DEFAULT_LIMIT = 100
+_AUDIT_MAX_TIME = 2**53 - 1
+_AUDIT_TIME = r"[0-9]{1,16}"
+_AUDIT_CURSOR = rf"({_AUDIT_TIME})\.([0-9a-f]{{32}})"
+_AUDIT_FIELDS = ("id", "wall_ms", "recorded_ms", "clock_ms", "session", "action", "result", "operation_id")
 
 # RFC 7951: uint64 bitmasks, counters, and sequence numbers encoded as JSON strings.
 _U64_KEYS = frozenset({
@@ -356,19 +365,46 @@ def _build_openapi_spec() -> dict:
             },
         },
     }
-    return {
+    api_id = {"type": "string", "pattern": "^[0-9a-f]{32}$"}
+    session_id = {"type": "string", "pattern": _auth_mod.SESSION_ID_PATTERN}
+    audit_time = {"type": "integer", "minimum": 0, "maximum": _AUDIT_MAX_TIME}
+    audit_text = {"type": "string", "minLength": 1, "maxLength": 32}
+    audit_cursor = {"type": "string", "pattern": rf"^{_AUDIT_CURSOR}$"}
+    audit_parameters = (
+        ("action", audit_text, "Exact daemon audit action."),
+        ("result", audit_text, "Exact daemon audit result."),
+        ("operation_id", api_id, "Exact operation ID."),
+        ("since_ms", audit_time, "Inclusive UTC start in milliseconds. Excludes records without UTC."),
+        ("until_ms", audit_time, "Inclusive UTC end in milliseconds. Excludes records without UTC."),
+        ("limit", {"type": "integer", "minimum": 1, "maximum": _AUDIT_LIMIT, "default": _AUDIT_DEFAULT_LIMIT},
+         "Maximum records per page or download."),
+        ("cursor", audit_cursor, "Continuation from the previous page. Keep the same filters."),
+        ("format", {"type": "string", "enum": ["json", "csv"]}, "Download the current page as an attachment."),
+    )
+    spec = {
         "openapi": "3.1.0",
         "info": {
             "title": "LAPIS Control Plane HTTP API",
             "version": VERSION,
-            "description": "Canonical /api/v1 HTTP API for LAPIS eBPF/XDP DDoS mitigation and programmable ACL control plane.",
+            "description": "Canonical /api/v1 HTTP API for the LAPIS control plane. "
+                           "Local credentials and systemd LoadCredential manage WebUI accounts in 0.x. "
+                           "Multi-user management at /api/v1/users is planned for 0.2.",
         },
         "servers": [{"url": "/"}],
         "security": [{"cookieAuth": []}, {"bearerAuth": []}],
         "paths": {
             "/api/v1/health": {"get": {"summary": "WebUI liveness probe", "security": [], "responses": {"200": ok_json("OK", {"service": {"type": "string"}, "version": {"type": "string"}, "rss_mb": {"type": ["number", "null"]}})}}},
             "/api/v1/ready": {"get": {"summary": "Dataplane readiness probe", "responses": {"200": ok_json("Ready", {"health": {"type": "string"}}), "401": err_resp, "503": err_resp}}},
-            "/api/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 specification", "responses": {"200": {"description": "OpenAPI JSON"}, "304": {"description": "Not Modified"}, "401": err_resp}}},
+            "/api/v1/openapi.json": {
+                "get": {"summary": "OpenAPI 3.1 specification", "responses": {
+                    "200": {"description": "OpenAPI JSON", "content": {"application/json": {"schema": {
+                        "type": "object", "required": ["openapi", "info", "paths"],
+                        "properties": {"openapi": {"const": "3.1.0"}, "info": {"type": "object"},
+                                       "paths": {"type": "object"}},
+                    }}}},
+                    "304": {"description": "Not Modified"}, "401": err_resp,
+                }},
+            },
             "/metrics": {"get": {"summary": "OpenMetrics/Prometheus metrics", "responses": {"200": {"description": "OpenMetrics text"}, "401": err_resp, "403": err_resp}}},
             "/api/v1/auth/login": {
                 "post": {
@@ -405,6 +441,7 @@ def _build_openapi_spec() -> dict:
             "/api/v1/auth/logout": {
                 "post": {
                     "summary": "Terminate WebUI session",
+                    "security": [],
                     "requestBody": {
                         "required": False,
                         "content": {
@@ -416,6 +453,59 @@ def _build_openapi_spec() -> dict:
                     "responses": {"200": ok_json("Logged out"), "403": err_resp, "422": err_resp},
                 },
             },
+            "/api/v1/auth/sessions": {
+                "get": {
+                    "summary": "List active WebUI sessions (admin)",
+                    "responses": {
+                        "200": ok_json("Active sessions", {
+                            "sessions": {"type": "array", "items": {"$ref": "#/components/schemas/ActiveSession"}},
+                        }),
+                        "401": err_resp, "403": err_resp, "421": err_resp,
+                    },
+                },
+            },
+            "/api/v1/auth/sessions/revoke": {
+                "post": {
+                    "summary": "Revoke an active WebUI session (admin)",
+                    "description": "Use an ID from the active-session list. Cookie requests require the usual CSRF header.",
+                    "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                        "type": "object", "required": ["id"], "additionalProperties": False,
+                        "properties": {"id": session_id},
+                    }}}},
+                    "responses": {
+                        "200": ok_json("Session revoked"), "400": err_resp, "401": err_resp, "403": err_resp,
+                        "404": err_resp, "413": err_resp, "415": err_resp, "421": err_resp,
+                        "422": err_resp, "429": rate_limit_resp,
+                    },
+                },
+            },
+            "/api/v1/audit": {
+                "get": {
+                    "summary": "Query or export indexed daemon audit records (admin)",
+                    "description": "Newest first by UTC timestamp or, for older records without UTC, index time. "
+                                   "Use the next cursor or Link header to retrieve further pages.",
+                    "parameters": [
+                        {"name": name, "in": "query", "description": description, "schema": schema}
+                        for name, schema, description in audit_parameters
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "Audit page or export",
+                            "headers": {
+                                "Link": {"description": "Relative next page URL, when another page exists.",
+                                         "schema": {"type": "string"}},
+                                "Content-Disposition": {"description": "Attachment on explicit export.",
+                                                        "schema": {"type": "string"}},
+                            },
+                            "content": {
+                                "application/json": {"schema": {"$ref": "#/components/schemas/AuditPage"}},
+                                "text/csv": {"schema": {"type": "string"}},
+                            },
+                        },
+                        "400": err_resp, "401": err_resp, "403": err_resp, "421": err_resp, "503": err_resp,
+                    },
+                },
+            },
             "/api/v1/status": {"get": {"summary": "Daemon and session status", "responses": {"200": {"description": "Status"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/kernel": {"get": {"summary": "Kernel dataplane and BPF metadata (GET kernel json)", "responses": {"200": {"description": "Kernel XDP mode, bpf_link_id, prog_tag, bpf_map_memory_bytes, hook_capabilities, map_full_errors, ringbuf_drops, counter_epoch, counter_reset_mono_ns"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/live": {"get": {"summary": "Live traffic and directional verdicts", "responses": {"200": {"description": "Live frame"}, "401": err_resp, "503": err_resp}}},
@@ -423,7 +513,18 @@ def _build_openapi_spec() -> dict:
             "/api/v1/links": {"get": {"summary": "Interface throughput rates", "responses": {"200": {"description": "Link rates"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/readiness": {"get": {"summary": "v5 engine and service probe readiness", "responses": {"200": {"description": "Readiness"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/threats": {"get": {"summary": "Active blocks and v5 threat sources", "responses": {"200": {"description": "Threats"}, "401": err_resp, "503": err_resp}}},
-            "/api/v1/events": {"get": {"summary": "Isolated SSE telemetry stream or JSON poll", "responses": {"200": {"description": "Event stream or JSON"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/events": {
+                "get": {
+                    "summary": "Isolated SSE telemetry stream or JSON poll",
+                    "responses": {
+                        "200": {"description": "Event stream or JSON", "content": {
+                            "application/json": {"schema": {"type": "object"}},
+                            "text/event-stream": {"schema": {"$ref": "#/components/schemas/TelemetryEvent"}},
+                        }},
+                        "400": err_resp, "401": err_resp, "503": err_resp,
+                    },
+                },
+            },
             "/api/v1/history": {"get": {"summary": "Indexed telemetry and audit replay", "responses": {"200": {"description": "History replay"}, "400": err_resp, "401": err_resp, "503": err_resp}}},
             "/api/v1/v5": {"get": {"summary": "v5 two-tier ML status and TCP observer", "responses": {"200": {"description": "v5 status"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/v5/config": {
@@ -530,7 +631,8 @@ def _build_openapi_spec() -> dict:
             "/api/v1/services": {"get": {"summary": "Configured protected services (?view=running|candidate)", "responses": {"200": {"description": "Services"}, "400": err_resp, "401": err_resp, "503": err_resp}}},
             "/api/v1/blocked": {"get": {"summary": "Active operational blocks", "responses": {"200": {"description": "Blocked entries"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/mode": {"get": {"summary": "Per-class detection modes", "responses": {"200": {"description": "Modes"}, "401": err_resp, "503": err_resp}}},
-            "/api/v1/scaler": {"get": {"summary": "Shadow adaptive scaler recommendations", "responses": {"200": {"description": "Scaler status"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/scaler": {"get": {"summary": "Retired adaptive scaler endpoint", "deprecated": True,
+                                       "responses": {"401": err_resp, "501": err_resp}}},
             "/api/v1/config": {"get": {"summary": "Candidate configuration with strong ETag (?redact=1)", "responses": {"200": {"description": "Config"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/config/running": {"get": {"summary": "Running configuration (?redact=1)", "responses": {"200": {"description": "Running config"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/diff": {"get": {"summary": "Authoritative running vs candidate diff (GET diff json) with ETag", "responses": {"200": {"description": "Diff"}, "401": err_resp, "503": err_resp}}},
@@ -590,7 +692,13 @@ def _build_openapi_spec() -> dict:
                 },
             },
             "/api/v1/confirm-probe": {"get": {"summary": "Active trial TCP confirmation probe details", "responses": {"200": {"description": "Probe details"}, "401": err_resp, "403": err_resp, "503": err_resp}}},
-            "/api/v1/acl/policy": {"get": {"summary": "Programmable ACL policy (?view=running|candidate|effective)", "responses": {"200": {"description": "ACL policy"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/acl/policy": {"get": {
+                "summary": "Programmable ACL policy",
+                "parameters": [{"name": "view", "in": "query",
+                                "schema": {"type": "string", "enum": ["running", "candidate", "effective"]}}],
+                "responses": {"200": ok_json("ACL policy", {"policy": {"type": "object"}}),
+                              "400": err_resp, "401": err_resp, "502": err_resp, "503": err_resp},
+            }},
             "/api/v1/acl/stats": {"get": {"summary": "Per-rule ACL hit counters (RFC 7951 uint64 strings)", "responses": {"200": {"description": "ACL stats"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/acl/logs": {"get": {"summary": "ACL event ring buffer with monotonic cursor", "responses": {"200": {"description": "ACL logs"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/acl/analyze": {"get": {"summary": "ACL shadowing and hit analysis", "responses": {"200": {"description": "ACL analysis"}, "401": err_resp, "503": err_resp}}},
@@ -772,7 +880,10 @@ def _build_openapi_spec() -> dict:
                     "responses": {
                         "200": {
                             "description": "SSE stream of CLI telemetry frames",
-                            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+                            "content": {"text/event-stream": {"schema": {
+                                "type": "object", "required": ["event", "data"],
+                                "properties": {"event": {"const": "frame"}, "data": {"type": "string"}},
+                            }}},
                         },
                         "400": err_resp,
                         "503": err_resp,
@@ -822,6 +933,39 @@ def _build_openapi_spec() -> dict:
                 "bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "SHA-256 scoped token"},
             },
             "schemas": {
+                "TelemetryEvent": {
+                    "type": "object", "required": ["id", "event", "data"],
+                    "properties": {
+                        "id": {"type": "string"}, "event": {"const": "telemetry"}, "data": {"type": "string"},
+                    },
+                },
+                "ActiveSession": {
+                    "type": "object", "required": ["id", "user", "role", "expires_in_s", "current"],
+                    "properties": {
+                        "id": session_id, "user": {"type": "string"},
+                        "role": {"type": "string", "enum": ["observer", "operator", "admin"]},
+                        "expires_in_s": {"type": "integer", "minimum": 1}, "current": {"type": "boolean"},
+                    },
+                },
+                "AuditPage": {
+                    "type": "object", "required": ["ok", "items", "next_cursor"],
+                    "properties": {
+                        "ok": {"const": True},
+                        "items": {"type": "array", "maxItems": _AUDIT_LIMIT,
+                                  "items": {"$ref": "#/components/schemas/AuditRecord"}},
+                        "next_cursor": {"anyOf": [audit_cursor, {"type": "null"}]},
+                    },
+                },
+                "AuditRecord": {
+                    "type": "object", "required": list(_AUDIT_FIELDS), "additionalProperties": False,
+                    "properties": {
+                        "id": api_id, "session": api_id, "action": audit_text, "result": audit_text,
+                        "wall_ms": {"type": ["integer", "null"], "minimum": 0},
+                        "recorded_ms": {"type": "integer", "minimum": 0},
+                        "clock_ms": {"type": "integer", "minimum": 0},
+                        "operation_id": {"anyOf": [api_id, {"type": "null"}]},
+                    },
+                },
                 "OperationRequest": {
                     "type": "object",
                     "required": ["action"],
@@ -849,6 +993,17 @@ def _build_openapi_spec() -> dict:
             },
         },
     }
+    for methods in spec["paths"].values():
+        for method, operation in methods.items():
+            responses = operation["responses"]
+            responses.setdefault("421", err_resp)
+            responses.setdefault("403", err_resp)
+            if operation.get("security") != []:
+                responses.setdefault("401", err_resp)
+            if method in ("post", "patch"):
+                for status in ("400", "413", "415"):
+                    responses.setdefault(status, err_resp)
+    return spec
 
 
 class QueryMixin:
@@ -1022,6 +1177,8 @@ class QueryMixin:
                 404, "operation_not_found", "This operation is outside the available journal.")
         if path == "/api/v1/history":
             return self._handle_v1_history(query, store)
+        if path == "/api/v1/audit":
+            return self._handle_audit(query, store)
         if path == "/api/v1/events":
             return self._handle_events(lapis, query)
         if path == "/api/v1/v5":
@@ -1144,6 +1301,76 @@ class QueryMixin:
             raise DaemonChanged
         return self._send_json({**overview, **session}) if overview else self._problem(
             503, "overview_pending", "Overview data is still being read.")
+
+    def _handle_audit(self, query, store):
+        parsed = urllib.parse.parse_qs(query, keep_blank_values=True, max_num_fields=8)
+        allowed = {"action", "result", "operation_id", "since_ms", "until_ms", "limit", "cursor", "format"}
+        if parsed.keys() - allowed or any(len(values) != 1 for values in parsed.values()):
+            raise ValueError("Unknown or repeated audit parameter")
+        params = {key: values[0] for key, values in parsed.items()}
+
+        def integer(key, default, minimum, maximum):
+            if key not in params:
+                return default
+            value = params[key]
+            if not re.fullmatch(_AUDIT_TIME, value) or not minimum <= int(value) <= maximum:
+                raise ValueError(key)
+            return int(value)
+
+        limit = integer("limit", _AUDIT_DEFAULT_LIMIT, 1, _AUDIT_LIMIT)
+        since = integer("since_ms", None, 0, _AUDIT_MAX_TIME)
+        until = integer("until_ms", None, 0, _AUDIT_MAX_TIME)
+        if since is not None and until is not None and since > until:
+            raise ValueError("Audit time bounds")
+        cursor = None
+        if "cursor" in params:
+            match = re.fullmatch(_AUDIT_CURSOR, params["cursor"])
+            if not match or int(match[1]) > _AUDIT_MAX_TIME:
+                raise ValueError("Audit cursor")
+            cursor = int(match[1]), match[2]
+        action, result, operation_id = (params.get(key) for key in ("action", "result", "operation_id"))
+        if any(value is not None and not 1 <= len(value) <= 32 for value in (action, result)):
+            raise ValueError("Audit text filter")
+        if operation_id is not None and not OP_ID.fullmatch(operation_id):
+            raise ValueError("Audit operation ID")
+        export = params.get("format")
+        if export not in (None, "json", "csv"):
+            raise ValueError("Audit format")
+        if store is None:
+            return self._problem(503, "audit_unavailable", "The audit index is unavailable.")
+        try:
+            items, next_cursor = store.audit_page(
+                limit=limit, before=cursor, action=action, result=result, operation_id=operation_id,
+                since_ms=since, until_ms=until,
+            )
+        except sqlite3.Error:
+            return self._problem(503, "audit_unavailable", "The audit index is unavailable.")
+        headers = []
+        if next_cursor:
+            link_query = urllib.parse.urlencode({**params, "cursor": next_cursor})
+            headers.append(("Link", f'</api/v1/audit?{link_query}>; rel="next"'))
+        if export:
+            headers.append(("Content-Disposition", f'attachment; filename="lapis-audit.{export}"'))
+        if export != "csv":
+            return self._send_json({"ok": True, "items": items, "next_cursor": next_cursor}, extra_headers=headers)
+
+        output = io.StringIO(newline="")
+        writer = csv.DictWriter(output, fieldnames=_AUDIT_FIELDS)
+        writer.writeheader()
+        for item in items:
+            # Preserve spreadsheet cells as text when audit values resemble formulas.
+            writer.writerow({key: "'" + value if isinstance(value, str) and
+                             (value.startswith(("\t", "\r", "\n")) or value.lstrip().startswith(("=", "+", "-", "@")))
+                             else value for key, value in item.items()})
+        body = output.getvalue().encode("utf-8", errors="replace")
+        self.send_response(200)
+        self._send_security_headers()
+        self.send_header("Content-Type", "text/csv; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in headers:
+            self.send_header(key, value)
+        self.end_headers()
+        self._safe_write(body)
 
     def _handle_v1_history(self, query, store):
         qs = urllib.parse.parse_qs(query, max_num_fields=8)

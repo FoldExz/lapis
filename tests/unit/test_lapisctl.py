@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import stat
 import subprocess
@@ -65,6 +66,57 @@ class MockCtlServer:
 
 
 class LapisctlTests(unittest.TestCase):
+    def test_bash_and_zsh_completion(self):
+        bash_script = self.run_cli("--completion", "bash")
+        zsh_script = self.run_cli("--completion", "zsh")
+        for script in (bash_script, zsh_script):
+            self.assertEqual(script.returncode, 0, script.stderr)
+            self.assertEqual(script.stderr, b"")
+        self.assertEqual(self.run_cli("--completion", "fish").returncode, 2)
+        self.assertEqual(self.run_cli("--completion").returncode, 2)
+        cases = [
+            ([], "ins", "inspect"),
+            (["--socket", "/tmp/unused.sock", "tx"], "dele", "delete-revision"),
+            (["acl", "rule"], "ad", "add"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            bash_path, zsh_path = (Path(tmp) / name for name in ("bash", "zsh"))
+            bash_path.write_bytes(bash_script.stdout)
+            zsh_path.write_bytes(zsh_script.stdout)
+            for words, prefix, expected in cases:
+                with self.subTest(shell="bash", words=words, prefix=prefix):
+                    result = subprocess.run(
+                        ["bash", "--noprofile", "--norc", "-c", '''
+                         source "$1"
+                         shift
+                         COMP_WORDS=(lapisctl "$@")
+                         COMP_CWORD=$#
+                         _lapisctl_complete
+                         printf '%s\\n' "${COMPREPLY[@]}"
+                         ''', "bash", str(bash_path), *words, prefix],
+                        capture_output=True, text=True, check=True, timeout=5,
+                    )
+                    self.assertEqual(result.stdout.splitlines(), [expected])
+            zsh = shutil.which("zsh")
+            if not zsh:
+                self.skipTest("Bash completion passed; Zsh interpreter is unavailable")
+            for words, prefix, expected in cases:
+                with self.subTest(shell="zsh", words=words, prefix=prefix):
+                    result = subprocess.run(
+                        [zsh, "-f", "-c", '''
+                         compdef() { [[ "$*" = "_lapisctl_complete lapisctl" ]]; }
+                         compadd() { shift; printf '%s\\n' "$@"; }
+                         source "$1" || exit
+                         shift
+                         words=(lapisctl "$@")
+                         CURRENT=$#words
+                         _lapisctl_complete
+                         ''', "zsh", str(zsh_path), *words, prefix],
+                        capture_output=True, text=True, check=True, timeout=5,
+                    )
+                    self.assertEqual([word for word in result.stdout.splitlines() if word.startswith(prefix)],
+                                     [expected])
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="lapisctl-test-")
         self.addCleanup(self.tmp.cleanup)

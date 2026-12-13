@@ -545,6 +545,13 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
             self._send_static(path)
             return
 
+        if path == "/api/v1/auth/sessions":
+            if self._require_admin(auth_role, scopes, "active sessions"):
+                self._send_json({"ok": True, "sessions": self._active_sessions()})
+            return
+        if path == "/api/v1/audit" and not self._require_admin(auth_role, scopes, "the audit log"):
+            return
+
         lapis = self._lapis(actor=auth_user)
 
         if path == "/metrics":
@@ -600,6 +607,20 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
             self._problem(401, "unauthorized", "Authentication required.",
                           extra_headers=[("WWW-Authenticate", 'Bearer realm="lapis-api"')])
             return
+
+        if path == "/api/v1/auth/sessions/revoke":
+            if not self._require_admin(auth_role, scopes, "session revocation"):
+                return
+            if not self._check_mutation_rate_limit(auth_user):
+                return
+            session_id = body.get("id")
+            if set(body) != {"id"} or not isinstance(session_id, str) or not re.fullmatch(
+                _auth_mod.SESSION_ID_PATTERN, session_id
+            ):
+                return self._problem(422, "invalid_session_id", "Supply one active session ID.")
+            if not self._revoke_session(session_id):
+                return self._problem(404, "session_not_found", "The session is no longer active.")
+            return self._send_json({"ok": True})
 
         if path == "/api/v1/blocks/preview":
             if not self._has_scope(scopes, "read"):

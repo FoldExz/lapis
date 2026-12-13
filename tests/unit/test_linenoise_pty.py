@@ -69,12 +69,17 @@ class LinenoisePtyTests(unittest.TestCase):
     def setUp(self):
         self.assertTrue(BIN.exists(), f"missing binary {BIN}")
 
-    def _spawn_shell(self, cols: int = 80, rows: int = 24, histfile: str = "/dev/null"):
+    def _spawn_shell(self, cols: int = 80, rows: int = 24, histfile: str = "/dev/null",
+                     no_color=None):
         master, slave = pty.openpty()
         set_pty_size(slave, rows, cols)
         env = os.environ.copy()
         env["TERM"] = "xterm-256color"
         env["LAPIS_HISTFILE"] = histfile
+        if no_color is True:
+            env["NO_COLOR"] = "1"
+        elif no_color is False:
+            env.pop("NO_COLOR", None)
         stderr_r, stderr_w = os.pipe()
         proc = subprocess.Popen(
             [str(BIN), "--dry-run", "shell"],
@@ -305,6 +310,24 @@ class LinenoisePtyTests(unittest.TestCase):
         os.write(master, b"\x15quit\r")
         rc, _, _ = self._finish(proc, master, slave, stderr_r)
         self.assertEqual(rc, 0)
+
+    def test_ghost_hint_color_and_no_color(self):
+        for no_color in (False, True):
+            with self.subTest(no_color=no_color):
+                proc, master, slave, stderr_r = self._spawn_shell(no_color=no_color)
+                try:
+                    self.assertIn(b"lapis> ", read_until(master, b"lapis> "))
+                    os.write(master, b"ins")
+                    colored = b"ins\x1b[0;90;49mpect"
+                    expected = b"inspect" if no_color else colored
+                    out = read_until(master, expected)
+                    self.assertIn(expected, out)
+                    if no_color:
+                        self.assertNotIn(colored, out)
+                finally:
+                    os.write(master, b"\x15quit\r")
+                    rc, _, _ = self._finish(proc, master, slave, stderr_r)
+                self.assertEqual(rc, 0)
 
 if __name__ == "__main__":
     unittest.main()

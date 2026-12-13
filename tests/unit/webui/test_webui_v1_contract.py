@@ -328,14 +328,14 @@ class TestWebUIV1Contract(WebUITestMixin, unittest.TestCase):
             SSE_MAX_FRAMES = 0
             log_lines = []
 
-        srv = LapisHTTPServer(("127.0.0.1", 0), _IsoHandler, main_slots=2, sse_slots=2)
+        srv = LapisHTTPServer(("127.0.0.1", 0), _IsoHandler, main_slots=2)
         port = srv.server_address[1]
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
         sse_conns = []
         try:
-            # Open 2 streaming SSE connections (saturating sse_slots=2, equal to main_slots=2!)
-            for _ in range(2):
+            # Open all eight production SSE slots while the main pool has two slots.
+            for _ in range(8):
                 c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
                 c.request("GET", "/api/v1/events", headers={
                     "X-Lapis-Token": self.token, "Accept": "text/event-stream",
@@ -347,7 +347,7 @@ class TestWebUIV1Contract(WebUITestMixin, unittest.TestCase):
                 self.assertTrue(line.startswith(b"id: "), line)
                 sse_conns.append((c, resp))
 
-            # 3rd SSE client is rejected with 503 sse_quota_exceeded
+            # The ninth SSE client is rejected with 503 sse_quota_exceeded.
             c3 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             c3.request("GET", "/api/v1/events?oneshot=1", headers={
                 "X-Lapis-Token": self.token, "Accept": "text/event-stream",

@@ -108,6 +108,28 @@ int main(int argc, char **argv)
 		"ingress pre global drop",
 		"add 192.0.2.0/24 ugrp=0x1 dgrp=0x2",
 		"add 2001:db8::/32 ugrp=0x1 dgrp=0x2",
+		"seq=4294967295 dir=ingress stage=pre if=global act=drop dport=0-65535",
+		"seq=1 seq=2 dir=ingress stage=pre if=global act=permit-inspect",
+		"seq=1 dir=ingress stage=pre if=global act=drop\tsrc=192.0.2.1/32",
+		"set 31 days=0x7f start=23:59 end=00:01 tz=UTC name=overnight",
+		"add 255.255.255.255/32 ugrp=0xffffffffffffffff ttl=18446744073709551615",
+	};
+
+	/* Baselines aligned with the parser switch below, including valid inputs
+	 * that reach past the leading token checks. */
+	static const char *const parser_seeds[] = {
+		"seq=10 dir=ingress stage=pre if=global act=drop proto=tcp dport=80",
+		"seq=10 dir=ingress stage=pre if=global",
+		"dir=ingress stage=pre if=global act=drop",
+		"pfx4 add 1 192.0.2.0/24",
+		"mac-set add 1 aa:bb:cc:dd:ee:ff",
+		"add example.com pfx-set=1 family=v4 ttl=300",
+		"set 1 days=0x7f start=08:00 end=17:00 tz=UTC name=work",
+		"set dir=ingress hook=xdp stage=pre if=global acls=1 def-act=permit-inspect",
+		"ingress pre global drop",
+		"ingress pre global drop",
+		"add 192.0.2.0/24 ugrp=0x1 dgrp=0x2",
+		"add 2001:db8::/32 ugrp=0x1 dgrp=0x2",
 	};
 
 	static const char *const json_seeds[] = {
@@ -118,6 +140,9 @@ int main(int argc, char **argv)
 		"[1,2,3,\"bad\",null,true,false]",
 		"{\"deep\":[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]}",
 		"{\"z\":-0.0,\"y\":-0e0,\"x\":1.0,\"w\":1E+2,\"v\":1e-07,\"u\":18446744073709551615}",
+		"{\"acls\":[],\"acls\":[null],\"escape\":\"\\uD800\",\"nul\":\"\\u0000\"}",
+		"{\"float\":[1e999,-1e-999,0.000000000000000000001],\"bad_escape\":\"\\u00xz\"}",
+		"{\"acls\":[{\"acl_id\":0,\"rules\":[{\"seq\":4294967296,\"action\":null}]}]}",
 	};
 
 	char buf[512] = {0};
@@ -126,10 +151,17 @@ int main(int argc, char **argv)
 
 	for (unsigned i = 0; i < iters; i++) {
 		acl_policy_init(pol);
-		const char *seed = cli_seeds[i % (sizeof(cli_seeds) / sizeof(cli_seeds[0]))];
-		mutate_buf(buf, sizeof(buf), seed);
+		unsigned parser = i % 13;
+		const char *seed = parser < 12 && (i & 3U) != 3U ? parser_seeds[parser] :
+			cli_seeds[i % (sizeof(cli_seeds) / sizeof(cli_seeds[0]))];
+		if (parser == 12)
+			seed = json_seeds[(i / 13) % (sizeof(json_seeds) / sizeof(json_seeds[0]))];
+		if ((i & 7U) == 0)
+			snprintf(buf, sizeof(buf), "%s", seed);
+		else
+			mutate_buf(buf, sizeof(buf), seed);
 
-		switch (i % 13) {
+		switch (parser) {
 		case 0: (void)acl_policy_add_rule_cli(pol, buf, &cfg, err, sizeof(err)); break;
 		case 1: (void)acl_policy_del_rule_cli(pol, buf, &cfg, err, sizeof(err)); break;
 		case 2: (void)acl_policy_set_def_cli(pol, buf, &cfg, err, sizeof(err)); break;
@@ -143,8 +175,6 @@ int main(int argc, char **argv)
 		case 10: (void)acl_policy_ep4_cli(pol, buf, &cfg, err, sizeof(err)); break;
 		case 11: (void)acl_policy_ep6_cli(pol, buf, &cfg, err, sizeof(err)); break;
 		case 12: {
-			const char *jseed = json_seeds[i % (sizeof(json_seeds) / sizeof(json_seeds[0]))];
-			mutate_buf(buf, sizeof(buf), jseed);
 			(void)acl_policy_from_json(buf, strlen(buf), pol, err, sizeof(err));
 			(void)acl_policy_to_json(pol, jout, sizeof(jout));
 			FILE *devnull = fopen("/dev/null", "w");

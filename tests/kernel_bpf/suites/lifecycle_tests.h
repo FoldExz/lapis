@@ -1,15 +1,16 @@
 static void t_timer_rearm(void)
 {
-	struct env *e = env_new(OBJ, 0, 0);
+	/* A real bpf_timer owns kernel state beyond the bytes in timer_ctl. */
+	struct env *e = env_new_isolated(OBJ, 0, 0);
 	struct frame f = {.n = 64};
-	f.b[14] = 1;
+	f.b[14] = ADMIN_TIMER_START;
 	CHECK(run_prog(e, "lapis_admin", &f) == XDP_PASS_, "first timer start succeeds");
-	f.b[14] = 2;
+	f.b[14] = ADMIN_TIMER_STOP;
 	CHECK(run_prog(e, "lapis_admin", &f) == XDP_PASS_, "timer stop succeeds");
-	f.b[14] = 1;
+	f.b[14] = ADMIN_TIMER_START;
 	CHECK(run_prog(e, "lapis_admin", &f) == XDP_PASS_, "timer restarts after stop");
-	f.b[14] = 2;
-	run_prog(e, "lapis_admin", &f);
+	f.b[14] = ADMIN_TIMER_STOP;
+	CHECK(run_prog(e, "lapis_admin", &f) == XDP_PASS_, "stop rearmed timer before closing object");
 	env_free(e);
 }
 

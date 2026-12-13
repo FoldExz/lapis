@@ -40,7 +40,10 @@ _LOGIN_HTML = """<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Sign in · LAPIS</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpolygon points='16,17.5 29,22.5 16,29 3,22.5' fill='%239A3412'/%3E%3Cpolygon points='16,11.5 29,16.5 16,22.5 3,16.5' fill='%23F97316'/%3E%3Cpolygon points='16,3 29,10 16,16.5 3,10' fill='%23F4F4F5'/%3E%3C/svg%3E">
-<style nonce="__NONCE__">""" + _CSS + """</style>
+<style nonce="__NONCE__">""" + _CSS + """
+.login .lang-btn[aria-pressed="true"], .login .primary { background: var(--palette-copper-700); }
+.login .primary:hover:not(:disabled) { background: var(--palette-copper-800); }
+</style>
 <script nonce="__NONCE__">
 try {
   const t = localStorage.getItem("lapis-workspace-theme");

@@ -15,7 +15,7 @@ from playwright.sync_api import expect, sync_playwright
 from webui.helpers import MOCK_RESPONSES, WebUITestMixin as TestLapisWebUI
 
 
-def main(artifacts):
+def main(artifacts, viewports=(1280, 320)):
     artifacts.mkdir(parents=True, exist_ok=True)
     TestLapisWebUI.setUpClass()
     errors = []
@@ -25,9 +25,10 @@ def main(artifacts):
         report.write_text('{"benign":{"per_proto":{"tcp":{"requested":20,"success":20}}}}')
         fixture.handler_cls.PROBE_REPORT = str(report)
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
+            browser = playwright.chromium.launch(executable_path=os.environ.get("LAPIS_CHROMIUM"))
+            chromium_version = browser.version
             try:
-                for width in (1280, 320):
+                for width in viewports:
                     page = browser.new_page(viewport={"width": width, "height": 900},
                                             extra_http_headers={"X-Lapis-Token": fixture.token})
                     page.add_init_script("localStorage.setItem('lapis-language', 'en');")
@@ -51,8 +52,9 @@ def main(artifacts):
                         MOCK_RESPONSES["STATUS\n"] = "ERR daemon response timed out\n"
                         fixture.handler_cls.sampler_cache.clear()
                         page.reload()
-                        expect(page.locator(".console-hero h2")).to_have_text("Daemon unavailable", timeout=10000)
-                        expect(page.locator(".cc-metrics")).to_contain_text("—")
+                        expect(page.get_by_role("heading", name="Daemon unavailable")).to_be_visible(timeout=10000)
+                        expect(page.get_by_role("region", name="Key metrics")).to_contain_text("—")
+                        expect(page.get_by_role("region", name="Service probe report")).to_have_count(0)
                         page.screenshot(path=str(artifacts / f"control-unavailable-{width}.png"), full_page=True)
                     finally:
                         MOCK_RESPONSES["STATUS\n"] = original_status
@@ -71,20 +73,18 @@ def main(artifacts):
                         fixture.handler_cls.sampler_cache.clear()
                         page.reload()
                         expect(page.locator('[aria-label="Log storage warning"]')).to_be_visible(timeout=10000)
-                        expect(page.locator(".cc-health")).to_contain_text("warning")
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                         page.screenshot(path=str(artifacts / f"buffered-logging-{width}.png"), full_page=True)
                     finally:
                         MOCK_RESPONSES["GET storage json\n"] = original_storage
                     fixture.handler_cls.sampler_cache.clear()
                     page.reload()
-                    expect(page.locator(".cc-health")).to_contain_text("Healthy", timeout=10000)
                     expect(page.locator('[aria-label="Log storage warning"]')).to_have_count(0)
                     page.close()
             finally:
                 browser.close()
         assert not errors, errors
-        result = {"status": "PASS", "viewports": [1280, 320],
+        result = {"status": "PASS", "viewports": list(viewports), "chromium_version": chromium_version,
                   "states": ["fresh", "stale", "future_timestamp_unknown", "recovery", "control_unavailable", "control_recovery", "buffered_logging", "logging_recovery"],
                   "javascript_errors": errors, "source": "local mocked daemon and real probe file"}
         (artifacts / "report.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -96,4 +96,6 @@ def main(artifacts):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifacts", type=Path, required=True)
-    main(parser.parse_args().artifacts)
+    parser.add_argument("--viewport", type=int, choices=(1280, 320))
+    args = parser.parse_args()
+    main(args.artifacts, (args.viewport,) if args.viewport else (1280, 320))

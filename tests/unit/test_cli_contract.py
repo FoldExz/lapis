@@ -9,8 +9,11 @@ links the real daemon dispatcher and command handlers.
 import json
 import os
 import re
+import struct
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -18,6 +21,7 @@ REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / os.environ.get("LAPIS_TEST_OUT", "build")
 CLI_BIN = OUT / "lapisctl"
 DAEMON_BIN = OUT / "cli_contract_host"
+PRIVILEGED = os.environ.get("LAPIS_CLI_CONTRACT_PRIVILEGED") == "1"
 
 SYNTAX_ERR_RE = re.compile(
     r"ERR\s+(unknown command|.*syntax|expected\b|usage:)", re.IGNORECASE
@@ -35,7 +39,11 @@ class CliContractE2ETests(unittest.TestCase):
         cls.root = Path(cls.tmp.name)
         cls.sock = cls.root / "ctl.sock"
         cls.state = cls.root / "state"
-        cls.state.mkdir()
+        cls.state.mkdir(mode=0o700)
+        if PRIVILEGED:
+            if os.geteuid() != 0:
+                raise AssertionError("privileged CLI contracts require root on the BPF runner")
+            cls.root.chmod(0o711)
 
         cls.daemon = subprocess.Popen(
             [str(DAEMON_BIN), str(cls.sock), str(cls.state)],
@@ -44,11 +52,14 @@ class CliContractE2ETests(unittest.TestCase):
             text=True,
         )
         ready = cls.daemon.stdout.readline().strip()
-        if ready != "READY":
+        if not re.fullmatch(r"READY \d+", ready):
             err = cls.daemon.stderr.read()
             cls.daemon.kill()
             cls.daemon.wait(timeout=3)
             raise AssertionError(f"cli_contract_host failed to start: ready={ready!r} err={err!r}")
+        cls.multi_map_id = int(ready.split()[1])
+        if PRIVILEGED != bool(cls.multi_map_id):
+            raise AssertionError(f"unexpected multi_blocks_fd setup: {ready}")
 
     @classmethod
     def tearDownClass(cls):
@@ -68,6 +79,7 @@ class CliContractE2ETests(unittest.TestCase):
         env = dict(os.environ)
         env.pop("LAPIS_INSTANCE", None)
         env["NO_COLOR"] = "1"
+        env["LAPIS_HISTFILE"] = "/dev/null"
         env["LAPIS_TOPOLOGY_SOCKET"] = str(self.root / "topology.sock")
         res = subprocess.run(
             [str(CLI_BIN), *args],
@@ -94,6 +106,8 @@ class CliContractE2ETests(unittest.TestCase):
         self.assertEqual(hres.returncode, 0, hres.stderr.decode())
         doc = json.loads(hres.stdout.decode())
         registry_keys = {(c["group"], c["verb"]) for c in doc["commands"]}
+        self.assertEqual(len(doc["commands"]), 80)
+        multi_err = None if self.multi_map_id else ("unavailable in ABI 15 (multi_blocks map disabled)",)
 
         # Map every (group, verb) -> list of (args, allow_semantic_err_substr_or_None)
         # None means daemon MUST return rc==0 ("OK ...").
@@ -248,8 +262,8 @@ class CliContractE2ETests(unittest.TestCase):
             # block (100% live-runtime)
             ("block", "add"): [(["block", "add", "203.0.113.77", "udp", "--ttl", "60"], None)],
             ("block", "del"): [(["block", "del", "203.0.113.77", "udp"], None)],
-            ("block", "multi-add"): [(["block", "multi-add", "any", "tcp", "192.168.20.3", "80,443", "--ttl", "60"], None)],
-            ("block", "multi-del"): [(["block", "multi-del", "any", "tcp", "192.168.20.3", "80,443"], None)],
+            ("block", "multi-add"): [(["block", "multi-add", "any", "tcp", "192.168.20.3", "80,443", "--ttl", "60"], multi_err)],
+            ("block", "multi-del"): [(["block", "multi-del", "any", "tcp", "192.168.20.3", "80,443"], multi_err)],
             ("block", "v4-add"): [(["block", "v4-add", "any", "udp", "192.168.20.3", "8443", "--ttl", "60"], None)],
             ("block", "v4-del"): [(["block", "v4-del", "any", "udp", "192.168.20.3", "8443"], None)],
             ("block", "v6-add"): [(["block", "v6-add", "2001:db8::/64", "--ttl", "60"], None)],
@@ -274,14 +288,8 @@ class CliContractE2ETests(unittest.TestCase):
             ("shell", "shell"): [],
         }
 
-        # Enforce 100% CLI_REGISTRY coverage
-        self.assertEqual(
-            set(samples.keys()),
-            registry_keys,
-            f"Coverage mismatch: missing={registry_keys - set(samples.keys())}, extra={set(samples.keys()) - registry_keys}",
-        )
-
         # Run every mapped sample against both --dry-run and real daemon
+        covered = set()
         for key, invocations in samples.items():
             for args, allowed_err in invocations:
                 with self.subTest(cmd=key, args=args):
@@ -305,31 +313,157 @@ class CliContractE2ETests(unittest.TestCase):
                             any(tok in combined for tok in allowed_err),
                             f"Unexpected response for {args}: rc={res.returncode} out={out!r} err={err!r}",
                         )
+                    covered.add(key)
 
         # Dynamic-generation tx commands: stage, batch, delete-revision
         self.run_cli("--socket", str(self.sock), "tx", "discard")
         gen = self._get_candidate_gen()
-        r_stage = self.run_cli("--socket", str(self.sock), "tx", "stage", gen, "SET mode observe|SET settle-ms 200")
+        stage_body = "SET mode observe|SET settle-ms 200"
+        r_stage = self.assert_wire_parity(("tx", "stage", gen, stage_body), f"STAGE {gen} {stage_body}")
         self.assertEqual(r_stage.returncode, 0, r_stage.stdout.decode() + r_stage.stderr.decode())
         self.assertTrue(r_stage.stdout.decode().startswith("OK"))
+        covered.add(("tx", "stage"))
 
-        r_batch = self.run_cli(
-            "--socket", str(self.sock), "tx", "batch", "-",
-            stdin_bytes=b"ddos mode observe\nddos settle-ms 250\n",
-        )
+        gen = self._get_candidate_gen()
+        batch_input = b"ddos mode observe\nddos settle-ms 250\n"
+        batch_body = "SET mode observe|SET settle-ms 250"
+        r_batch = self.assert_wire_parity(("tx", "batch", "-"), f"STAGE {gen} {batch_body}",
+                                          stdin_bytes=batch_input, implicit_generation=True)
         self.assertEqual(r_batch.returncode, 0, r_batch.stdout.decode() + r_batch.stderr.decode())
         self.assertTrue(r_batch.stdout.decode().startswith("OK"))
+        gen = self._get_candidate_gen()
+        r_batch = self.assert_wire_parity(("tx", "batch", "-", "--gen", gen), f"STAGE {gen} {batch_body}",
+                                          stdin_bytes=batch_input)
+        self.assertEqual(r_batch.returncode, 0, r_batch.stdout + r_batch.stderr)
+        covered.add(("tx", "batch"))
 
         gen2 = self._get_candidate_gen()
-        r_delrev = self.run_cli("--socket", str(self.sock), "tx", "delete-revision", "9999", gen2)
+        r_delrev = self.assert_wire_parity(("tx", "delete-revision", "9999", gen2), f"DELETE-REVISION 9999 IF {gen2}")
         combined_dr = r_delrev.stdout.decode() + r_delrev.stderr.decode()
         self.assertIsNone(SYNTAX_ERR_RE.search(combined_dr), combined_dr)
+        self.assertEqual(r_delrev.returncode, 1, combined_dr)
+        self.assertIn("revision", combined_dr.lower())
+        covered.add(("tx", "delete-revision"))
 
         # Local commands: help (depth 1/2/3) & shell
-        self.assertEqual(self.run_cli("help", "acl", "rule", "add").returncode, 0)
-        r_sh = self.run_cli("--socket", str(self.sock), "shell", stdin_bytes=b"inspect status\nquit\n")
+        offline = ("--socket", str(self.root / "missing.sock"))
+        for topic in [(), ("acl",), ("acl", "rule"), ("acl", "rule", "add")]:
+            with self.subTest(topic=topic):
+                help_live = self.run_cli(*offline, "help", *topic)
+                help_dry = self.run_cli(*offline, "--dry-run", "--trace-wire", "help", *topic)
+                self.assertEqual(help_live.returncode, 0, help_live.stderr.decode())
+                self.assertEqual((help_dry.returncode, help_dry.stdout, help_dry.stderr),
+                                 (0, help_live.stdout, b""))
+                self.assertTrue(help_dry.stdout)
+        covered.add(("help", "help"))
+        shell_input = b"help acl rule add\ninspect status\nquit\ninspect kernel\n"
+        r_sh = self.run_cli("--socket", str(self.sock), "shell", stdin_bytes=shell_input)
         self.assertEqual(r_sh.returncode, 0, r_sh.stderr.decode())
         self.assertIn("OK ", r_sh.stdout.decode())
+        r_dry = self.run_cli(*offline, "--dry-run", "shell", stdin_bytes=shell_input)
+        self.assertEqual((r_dry.returncode, r_dry.stderr), (0, b""))
+        self.assertEqual(r_dry.stdout, help_dry.stdout + b"DRY-RUN STATUS\n")
+        covered.add(("shell", "shell"))
+        self.assertSetEqual(covered, registry_keys)
+        print(f"registry parity {len(covered)}/{len(registry_keys)}", flush=True)
+
+    def assert_wire_parity(self, args, expected, stdin_bytes=None, implicit_generation=False):
+        offline_wire = expected
+        if implicit_generation:
+            offline_wire = "STAGE 0 " + expected.split(" ", 2)[2]
+        args_offline = ("--socket", str(self.root / "missing.sock"), "--dry-run", "--json")
+        dry = self.run_cli(*args_offline, *args, stdin_bytes=stdin_bytes)
+        self.assertEqual((dry.returncode, dry.stderr), (0, b""))
+        self.assertEqual(json.loads(dry.stdout), {"ok": True, "dry_run": True, "wire": offline_wire})
+        live = self.run_cli("--socket", str(self.sock), "--trace-wire", *args, stdin_bytes=stdin_bytes)
+        trace = ([b"> GET running"] if implicit_generation else []) + [f"> {expected}".encode()]
+        self.assertEqual([line for line in live.stderr.splitlines() if line.startswith(b"> ")], trace)
+        return live
+
+    @unittest.skipUnless(PRIVILEGED, "requires privileged CLI contract runner")
+    def test_rbac_real_peer_credentials(self):
+        client = """
+import os, socket, sys
+assert (os.getuid(), os.getgid()) == (int(sys.argv[3]), int(sys.argv[4]))
+with socket.socket(socket.AF_UNIX) as peer:
+    peer.settimeout(3)
+    peer.connect(sys.argv[1])
+    try:
+        peer.sendall(sys.argv[2].encode() + b'\\n')
+        with peer.makefile('rb') as response:
+            sys.stdout.buffer.write(response.readline())
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+"""
+        commands = ("STATUS", "SET settle-ms 200", "DISCARD")
+        roles = {
+            "observer": (61001, (b"OK", b"ERR permission denied: OPS", b"ERR permission denied: ADMIN")),
+            "operator": (61002, (b"OK", b"OK candidate changed", b"ERR permission denied: ADMIN")),
+            "admin": (61003, (b"OK", b"OK candidate changed", b"OK candidate discarded")),
+            "unauthorized": (61004, (b"", b"", b"")),
+        }
+        for role, (uid, expected) in roles.items():
+            for command, prefix in zip(commands, expected):
+                with self.subTest(role=role, uid=uid, command=command):
+                    result = subprocess.run(
+                        [sys.executable, "-c", client, str(self.sock), command, str(uid), str(uid)],
+                        user=uid, group=uid, extra_groups=[], capture_output=True, check=True, timeout=5,
+                    )
+                    if prefix:
+                        self.assertTrue(result.stdout.startswith(prefix), result.stdout)
+                    else:
+                        self.assertEqual(result.stdout, b"")
+        audit = [json.loads(line) for line in (self.state / "audit.jsonl").read_text().splitlines()]
+        denied = [(row["uid"], row["tier"], row["result"]) for row in audit
+                  if row["action"] == "control-access" and row["uid"] in {61001, 61002, 61004}]
+        self.assertCountEqual(denied, [(61001, "RO", "denied-tier-ro")] * 2
+                              + [(61002, "OPS", "denied-tier-ops")]
+                              + [(61004, "NONE", "denied")] * 3)
+        self.assertTrue(any(row["uid"] == 61003 and row["tier"] == "ADMIN"
+                            and row["action"] == "discard" and row["result"] == "accepted" for row in audit))
+        print("SO_PEERCRED matrix: 12 decisions, 6 permitted, 6 denied", flush=True)
+
+    @unittest.skipUnless(PRIVILEGED, "requires privileged CLI contract runner")
+    def test_multi_block_real_map(self):
+        def dump_map():
+            result = subprocess.run(
+                ["bpftool", "-j", "map", "dump", "id", str(self.multi_map_id)],
+                capture_output=True, check=True, timeout=5,
+            )
+            return {bytes(int(byte, 16) for byte in row["key"]):
+                    int.from_bytes(bytes(int(byte, 16) for byte in row["value"]), sys.byteorder)
+                    for row in json.loads(result.stdout)}
+
+        args = ("any", "tcp", "192.168.20.3", "80,443")
+        socket_opts = ("--socket", str(self.sock))
+
+        def kernel_count():
+            result = self.run_cli(*socket_opts, "--json", "inspect", "kernel")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return next(m["entries"] for m in json.loads(result.stdout)["bpf_maps"]
+                        if m["name"] == "multi_blocks")
+
+        self.assertEqual(dump_map(), {})
+        self.assertEqual(kernel_count(), 0)
+        result = self.run_cli(*socket_opts, "block", "multi-add", *args, "--ttl", "60")
+        self.assertEqual((result.returncode, result.stdout), (0, b"OK block added\n"), result.stderr)
+        rows = dump_map()
+        self.assertEqual(len(rows), 2)
+        rule = next(key for key in rows if key[16] == 6)
+        gate = next(key for key in rows if key[16] == 255)
+        self.assertEqual(rule[:20], b"\0" * 4 + bytes((192, 168, 20, 3)) + b"\0" * 4
+                         + b"\xff" * 4 + bytes((6, 2, 0, 0)))
+        self.assertEqual(struct.unpack_from("=HHHH", rule, 20), (80, 80, 443, 443))
+        self.assertEqual(rows[rule], rows[gate])
+        self.assertGreater(rows[rule], time.monotonic_ns())
+        self.assertEqual(kernel_count(), 1)
+        result = self.run_cli(*socket_opts, "inspect", "blocks")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"dst=192.168.20.3 ports=80,443 kind=multi", result.stdout)
+        result = self.run_cli(*socket_opts, "block", "multi-del", *args)
+        self.assertEqual((result.returncode, result.stdout), (0, b"OK block removed\n"), result.stderr)
+        self.assertEqual(dump_map(), {})
+        self.assertEqual(kernel_count(), 0)
 
     def test_macro_engine_wire_contract(self):
         for engine in ("r-plus", "rule", "rule-based", "lapis-r-plus",

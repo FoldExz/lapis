@@ -351,9 +351,10 @@ function Sidebar({
   close?: () => void;
 }) {
   return <div class="sidebar-body">
-    <a href="#command-center" class="brand" aria-label="LAPIS Overview" onClick={close}>
+    <a href="#command-center" class="brand" onClick={close}>
       <span class="brand-icon"><LapisMark size={22} /></span>
       <span><strong>LAPIS</strong><small>{tr("DDoS Protection")}</small></span>
+      <span class="sr-only">{tr("Overview")}</span>
     </a>
 
     <nav class="navigation" aria-label={tr("Console")}>
@@ -733,11 +734,11 @@ function Topbar({
         <button
           type="button"
           class="icon-button topbar-jump-btn"
-          aria-label={tr("Quick jump (Ctrl+K)")}
           title={tr("Quick jump (Ctrl+K)")}
           onClick={onOpenQuickJump}
         >
           <Search size={14} aria-hidden="true" />
+          <span class="sr-only">{tr("Quick jump")}</span>
           <kbd class="kbd-key topbar-jump-kbd">Ctrl+K</kbd>
         </button>
         <button type="button" class={`icon-button cli-toggle-btn${(browserSsh ? sshOpen : cliOpen) ? " active" : ""}`}

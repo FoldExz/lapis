@@ -1866,6 +1866,7 @@ static void print_global_help(FILE *out)
 		"  --json                 JSON output (alias for --format json)\n"
 		"  --format text|json|jsonl  Select output format\n"
 		"  --dry-run              Validate and print wire command without connecting\n"
+		"  --completion SHELL     Generate completion for bash or zsh\n"
 		"  --trace-wire           Trace wire commands/byte counts to stderr\n"
 		"  --redact               Redact sensitive management fields/args\n"
 		"  --canonical            Emit RFC 8785 JCS canonical JSON + RFC 5952 + config_sha256\n"
@@ -5077,6 +5078,73 @@ static int is_sensitive_repl_line(const char *line_copy, int eff_argc, char **ef
 	return 0;
 }
 
+static void print_shell_choices(void)
+{
+	fputs("  case \"$1:$2\" in\n"
+	      "    :) printf '%s\\n' '", stdout);
+	for (size_t i = 0; i < CLI_REGISTRY_COUNT; i++) {
+		const char *group = CLI_REGISTRY[i].group;
+		if (i == 0 || strcmp(CLI_REGISTRY[i - 1].group, group))
+			printf(" %s", group);
+	}
+	fputs("';;\n", stdout);
+	for (size_t i = 0; i < CLI_REGISTRY_COUNT;) {
+		const char *group = CLI_REGISTRY[i].group;
+		printf("    %s:) printf '%%s\\n' '", group);
+		do {
+			printf(" %s", CLI_REGISTRY[i++].verb);
+		} while (i < CLI_REGISTRY_COUNT && !strcmp(CLI_REGISTRY[i].group, group));
+		fputs("';;\n", stdout);
+	}
+	for (size_t i = 0; i < CLI_REGISTRY_COUNT; i++) {
+		const struct cli_cmd_spec *spec = &CLI_REGISTRY[i];
+		if (!spec->subverbs) continue;
+		printf("    %s:%s) printf '%%s\\n' '", spec->group, spec->verb);
+		for (const char *c = spec->subverbs; *c; c++)
+			putchar(*c == '|' ? ' ' : *c);
+		fputs("';;\n", stdout);
+	}
+	fputs("  esac\n", stdout);
+}
+
+static int print_shell_completion(const char *shell)
+{
+	int bash = !strcmp(shell, "bash");
+	if (!bash && strcmp(shell, "zsh")) {
+		fprintf(stderr, "usage: lapisctl --completion bash|zsh\n");
+		return LAPIS_EXIT_SYNTAX_ERR;
+	}
+	fputs("_lapisctl_choices() {\n"
+	      "  while (( $# )); do\n"
+	      "    case \"$1\" in\n"
+	      "      --socket|--instance|--actor|--timeout|--format)\n"
+	      "        (( $# >= 2 )) || return 0\n"
+	      "        shift 2;;\n"
+	      "      --) shift; break;;\n"
+	      "      -*) shift;;\n"
+	      "      *) break;;\n"
+	      "    esac\n"
+	      "  done\n"
+	      "  (( $# < 3 )) || return 0\n", stdout);
+	print_shell_choices();
+	fputs("}\n", stdout);
+	if (bash)
+		fputs("_lapisctl_complete() {\n"
+		      "  local choices\n"
+		      "  choices=$(_lapisctl_choices \"${COMP_WORDS[@]:1:COMP_CWORD-1}\")\n"
+		      "  mapfile -t COMPREPLY < <(compgen -W \"$choices\" -- \"${COMP_WORDS[COMP_CWORD]}\")\n"
+		      "}\n"
+		      "complete -F _lapisctl_complete lapisctl\n", stdout);
+	else
+		fputs("_lapisctl_complete() {\n"
+		      "  local choices\n"
+		      "  choices=$(_lapisctl_choices \"${words[@]:1:$((CURRENT - 2))}\")\n"
+		      "  compadd -- ${=choices}\n"
+		      "}\n"
+		      "compdef _lapisctl_complete lapisctl\n", stdout);
+	return LAPIS_EXIT_OK;
+}
+
 static int run_shell_repl(const struct cli_opts *opts)
 {
 	char hist_path[PATH_MAX] = "";
@@ -5486,6 +5554,8 @@ int main(int argc, char **argv)
 {
 	setlocale(LC_ALL, "C");
 	signal(SIGPIPE, SIG_IGN);
+	if (argc > 1 && !strcmp(argv[1], "--completion"))
+		return print_shell_completion(argc == 3 ? argv[2] : "");
 
 	struct cli_opts opts;
 	memset(&opts, 0, sizeof(opts));
