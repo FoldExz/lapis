@@ -143,6 +143,7 @@ const char *v5_mode_name(__u8 mode);
 int parse_v5_mode(const char *s, __u8 *out);
 const char *v5_macro_engine_name(__u8 eng);
 int parse_v5_macro_engine(const char *s, __u8 *out);
+int parse_v5_macro_engine_ex(const char *s, __u8 *out, int allow_supervised);
 const char *v5_src_action_name(__u8 act);
 int parse_class(const char *s);
 int parse_ip(const char *s, __u32 *out);

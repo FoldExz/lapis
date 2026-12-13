@@ -2376,12 +2376,14 @@ static int translate_ddos(int argc, char **argv, struct translated_cmd *out)
 		return append_token(out->wire, sizeof(out->wire), &used, argv[a]) ? LAPIS_EXIT_SYNTAX_ERR : LAPIS_EXIT_OK;
 	}
 	if (!strcmp(verb, "macro-engine")) {
-		if (a + 1 != argc || (strcmp(argv[a], "r-plus") && strcmp(argv[a], "hst") && strcmp(argv[a], "loda"))) {
-			fprintf(stderr, "usage: ddos macro-engine <r-plus|hst|loda>\n");
+		if (a + 1 != argc || (strcmp(argv[a], "rule") && strcmp(argv[a], "r-plus") &&
+				     strcmp(argv[a], "hst") && strcmp(argv[a], "loda"))) {
+			fprintf(stderr, "usage: ddos macro-engine <rule|r-plus|hst|loda>\n");
 			return LAPIS_EXIT_SYNTAX_ERR;
 		}
+		const char *engine = !strcmp(argv[a], "rule") ? "r-plus" : argv[a];
 		append_token(out->wire, sizeof(out->wire), &used, "SET macro-engine");
-		return append_token(out->wire, sizeof(out->wire), &used, argv[a]) ? LAPIS_EXIT_SYNTAX_ERR : LAPIS_EXIT_OK;
+		return append_token(out->wire, sizeof(out->wire), &used, engine) ? LAPIS_EXIT_SYNTAX_ERR : LAPIS_EXIT_OK;
 	}
 	if (!strcmp(verb, "window-ms")) {
 		if (a + 1 != argc || parse_u64_dec_str(argv[a], 100, 60000, NULL)) {

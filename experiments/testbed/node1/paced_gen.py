@@ -47,12 +47,18 @@ REGIMES = (
     "legitimate_cron_size_shift",
 )
 
-# Disjoint IP pools inside 192.168.10.0/24
-BENIGN_PROBE_IPS = tuple(f"192.168.10.{i}" for i in range(100, 108))
-CROWD_BENIGN_IPS = tuple(f"192.168.10.{i}" for i in range(60, 74))
-SAFE_LAB_OCTETS = tuple(range(10, 60)) + tuple(range(120, 255))
-SAFE_LAB_IPS = tuple(f"192.168.10.{o}" for o in SAFE_LAB_OCTETS)
-ALLOWED_VICTIM_IPS = (frames.VICTIM_IP, frames.GATEWAY_IP)
+# Disjoint IP pools aligned to testbed v2 (benign 198.18.10.0/24, CGNAT 100.64.24.0/24, botnet 198.19.0.0/16)
+BENIGN_PROBE_IPS = tuple(f"198.18.10.{i}" for i in range(10, 18))
+CROWD_BENIGN_IPS = tuple(f"198.18.10.{i}" for i in range(42, 74))
+CGNAT_BENIGN_IPS = tuple(f"100.64.24.{i}" for i in range(10, 42))
+SAFE_LAB_OCTETS = tuple(range(1, 255))
+SAFE_LAB_IPS = tuple(f"198.19.1.{o}" for o in SAFE_LAB_OCTETS)
+ALLOWED_VICTIM_IPS = tuple(dict.fromkeys((
+    env.get_env("LAPIS_VIP_V4", "198.18.20.10"),
+    "198.18.20.10",
+    frames.VICTIM_IP,
+    frames.GATEWAY_IP,
+)))
 
 REFLECTION_PORTS = frozenset({19, 53, 69, 123, 161, 389, 1900, 3702, 5353, 5683, 11211})
 UDP_ECHO_PORTS = (9000, 9001, 9002)
@@ -71,8 +77,8 @@ MAX_TOTAL_DURATION_S = 900.0
 
 TCP_WIRE_HDR_TS = 66    # 14B Eth + 20B IPv4 + 32B TCP (with 12B RFC 7323 timestamps)
 TCP_WIRE_HDR_NOTS = 54  # 14B Eth + 20B IPv4 + 20B TCP (no options)
-MIN_HTTP_REQ = b"GET /tiny.bin HTTP/1.1\r\nHost: lab\r\n\r\n"
-_HTTP_PAD_PREFIX = b"GET /tiny.bin HTTP/1.1\r\nHost: lab\r\nX-Pad: "
+MIN_HTTP_REQ = b"GET /1k.bin HTTP/1.1\r\nHost: lab\r\n\r\n"
+_HTTP_PAD_PREFIX = b"GET /1k.bin HTTP/1.1\r\nHost: lab\r\nX-Pad: "
 _HTTP_PAD_SUFFIX = b"\r\n\r\n"
 
 # 8 wire-length bins matching bpf/pktpath.h: <=64, <=128, <=256, <=512, <=768, <=1024, <=1400, >1400
@@ -1240,7 +1246,7 @@ def run_live(args) -> dict:
 
         promoted_tuples = 0
         if args.regime == "verified_udp_slow_ramp":
-            udp_pool = _PromotedUdpPool(args.dst_ip, SAFE_LAB_IPS[:8], rng, n_tuples=16)
+            udp_pool = _PromotedUdpPool(args.dst_ip, CGNAT_BENIGN_IPS[:8], rng, n_tuples=16)
             promoted_tuples = len(udp_pool.sockets)
         else:
             http_pool = _HttpKeepAlivePool(args.dst_ip, HTTP_PORT, CROWD_BENIGN_IPS, rng)
@@ -1304,7 +1310,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--l3-rate", type=int, default=1000)
     p.add_argument("--iface", default=env.get_env("LAPIS_NODE1_IFACE", "ens21"))
     p.add_argument("--dst-mac", default=env.get_env("LAPIS_NODE2_OUTSIDE_MAC", "bc:24:11:62:80:25"))
-    p.add_argument("--dst-ip", default=env.get_env("LAPIS_PROTECTED_IP", "192.168.20.3"))
+    p.add_argument("--dst-ip", default=env.get_env("LAPIS_VIP_V4", env.get_env("LAPIS_PROTECTED_IP", "198.18.20.10")))
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--transport", choices=("auto", "raw", "socket"), default="auto")
     p.add_argument("--start-ns", type=int, default=None)

@@ -34,17 +34,22 @@ import sys
 import time
 import zlib
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
+import env as _env  # noqa: E402
+
 SCENARIOS = ("s1_lowrate_pulsing", "s2_shared24_mixed", "s3_benign_stress")
 
-BASE_BENIGN_IPS = tuple(f"192.168.10.{i}" for i in range(100, 108))
-NORMAL_BENIGN_IPS = tuple(f"192.168.10.{i}" for i in range(100, 114))
-POWER_USER_IPS = ("192.168.10.114", "192.168.10.115")
-ALL_BENIGN_16_IPS = NORMAL_BENIGN_IPS + POWER_USER_IPS
-CRON_SHIFT_IPS = ("192.168.10.112", "192.168.10.113")
-FLASH_CROWD_IPS = tuple(f"192.168.10.{i}" for i in range(116, 124))
-BOT_IPS = tuple(f"192.168.10.{i}" for i in range(150, 166))
+PURE_BENIGN_IPS = tuple(f"198.18.10.{i}" for i in range(10, 26))
+NORMAL_BENIGN_IPS = tuple(f"100.64.24.{i}" for i in range(10, 24))
+POWER_USER_IPS = ("100.64.24.24", "100.64.24.25")
+CGNAT_BENIGN_IPS = NORMAL_BENIGN_IPS + POWER_USER_IPS
+ALL_BENIGN_16_IPS = CGNAT_BENIGN_IPS
+CRON_SHIFT_IPS = ("100.64.24.22", "100.64.24.23")
+FLASH_CROWD_IPS = tuple(f"100.64.24.{i}" for i in range(26, 34))
+BOT_IPS = tuple(f"100.64.24.{i}" for i in range(100, 116))
 
-EXTRA_ALIAS_IPS = tuple(f"192.168.10.{i}" for i in range(108, 124)) + BOT_IPS
+BASE_BENIGN_IPS = PURE_BENIGN_IPS + tuple(f"100.64.24.{i}" for i in range(10, 42))
+EXTRA_ALIAS_IPS = BOT_IPS
 
 UDP_ECHO_PORTS = (9000, 9001, 9002)
 DNS_PORT = 53
@@ -53,12 +58,12 @@ HTTPS_PORT = 8443
 
 UDP_SIZES_NORMAL = (48, 64, 128, 200, 320, 512, 768, 1024, 1200)
 HTTP_CHOICES_NORMAL = (
-    ("/tiny.bin", 64),
-    ("/small.bin", 1024),
-    ("/small.bin", 1024),
-    ("/medium.bin", 16384),
+    ("/1k.bin", 1024),
+    ("/1k.bin", 1024),
+    ("/16k.bin", 16384),
 )
-DNS_LABELS = ("web", "api", "cdn", "mail", "static", "edge", "app", "auth")
+DNS_ZONE = b"\x03lab\x05lapis\x08internal\x00"
+DNS_LABELS = ("", "vip", "ns1")
 
 
 def _ip_rng(seed: int, ip: str, salt: str = "") -> random.Random:
@@ -67,8 +72,11 @@ def _ip_rng(seed: int, ip: str, salt: str = "") -> random.Random:
 
 
 def _build_dns_query(txid: int, label: str) -> bytes:
-    lbl = label.encode("ascii")
-    qname = bytes([len(lbl)]) + lbl + b"\x03lab\x04test\x00"
+    if label:
+        lbl = label.encode("ascii")
+        qname = bytes([len(lbl)]) + lbl + DNS_ZONE
+    else:
+        qname = DNS_ZONE
     return struct.pack("!HHHHHH", txid & 0xFFFF, 0x0100, 1, 0, 0, 0) + qname + struct.pack("!HH", 1, 1)
 
 
@@ -88,7 +96,7 @@ def _build_icmp_echo(ident: int, seq: int, payload: bytes) -> bytes:
 
 
 def setup_ip_aliases(iface: str, ips: tuple[str, ...] = EXTRA_ALIAS_IPS, dry_run: bool = False) -> dict:
-    """Idempotently add secondary /24 aliases to iface."""
+    """Idempotently add secondary /32 aliases to iface (preserving testbed v2 routes)."""
     added = []
     if dry_run:
         return {"iface": iface, "added": list(ips), "dry_run": True}
@@ -102,24 +110,24 @@ def setup_ip_aliases(iface: str, ips: tuple[str, ...] = EXTRA_ALIAS_IPS, dry_run
                 existing.add(parts[idx + 1].split("/")[0])
     for ip in ips:
         if ip not in existing:
-            r = subprocess.run(["sudo", "-n", "ip", "addr", "add", f"{ip}/24", "dev", iface],
+            r = subprocess.run(["sudo", "-n", "ip", "addr", "replace", f"{ip}/32", "dev", iface],
                                capture_output=True, text=True)
             if r.returncode == 0 or "File exists" in r.stderr:
                 added.append(ip)
             else:
-                raise RuntimeError(f"failed to add {ip}/24 on {iface}: {r.stderr.strip()}")
+                raise RuntimeError(f"failed to add {ip}/32 on {iface}: {r.stderr.strip()}")
     return {"iface": iface, "added_count": len(added), "total_target": len(ips)}
 
 
 def cleanup_ip_aliases(iface: str, ips: tuple[str, ...] = EXTRA_ALIAS_IPS, dry_run: bool = False) -> dict:
-    """Remove only extra aliases added for Phase 3, preserving base .100..107."""
+    """Remove only extra bot aliases added for S7, preserving base benign & CGNAT pools."""
     removed = []
     if dry_run:
         return {"iface": iface, "removed": list(ips), "dry_run": True}
     for ip in ips:
         if ip in BASE_BENIGN_IPS:
             continue
-        r = subprocess.run(["sudo", "-n", "ip", "addr", "del", f"{ip}/24", "dev", iface],
+        r = subprocess.run(["sudo", "-n", "ip", "addr", "del", f"{ip}/32", "dev", iface],
                            capture_output=True, text=True)
         if r.returncode == 0:
             removed.append(ip)
@@ -492,11 +500,11 @@ async def _benign_client_worker(
             seq += 1
             r = rng.random()
             if is_cron and ph == "sustain":
-                # Permanent cron size shift: 1400 B UDP echo + 64 KiB HTTP transfers
+                # Permanent cron size shift: 1400 B UDP echo + 16 KiB HTTP transfers
                 if r < 0.70:
                     t = asyncio.create_task(_run_udp(ph, 1400, seq))
                 elif r < 0.90:
-                    t = asyncio.create_task(_run_http(ph, "/large.bin", 65536, False))
+                    t = asyncio.create_task(_run_http(ph, "/16k.bin", 16384, False))
                 else:
                     t = asyncio.create_task(_run_dns(ph, (seq + icmp_ident) & 0xFFFF))
             else:
@@ -510,7 +518,7 @@ async def _benign_client_worker(
                     path, exp_len = rng.choice(HTTP_CHOICES_NORMAL)
                     t = asyncio.create_task(_run_http(ph, path, exp_len, False))
                 elif r < 0.95 or not enable_icmp:
-                    path, exp_len = rng.choice(HTTP_CHOICES_NORMAL[:3])
+                    path, exp_len = rng.choice(HTTP_CHOICES_NORMAL)
                     t = asyncio.create_task(_run_http(ph, path, exp_len, True))
                 else:
                     t = asyncio.create_task(_run_icmp(ph, seq))
@@ -553,7 +561,7 @@ async def _verified_bot_worker(
     dns_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     dns_sock.bind((src_ip, 0))
     dns_sock.setblocking(False)
-    dns_pkt = _build_dns_query(0x4242, "web")
+    dns_pkt = _build_dns_query(0x4242, "vip")
 
     tx_pkts = 0
     rx_pkts = 0
@@ -659,7 +667,14 @@ async def run_generator(args) -> dict:
     enable_icmp = (args.scenario == "s2_shared24_mixed") and (os.geteuid() == 0)
 
     tasks: list[asyncio.Task] = []
-    # 14 normal benign IPs + 2 power user IPs
+    # Pure benign cohort (198.18.10.10..17)
+    active_pure_ips = PURE_BENIGN_IPS[:8]
+    for ip in active_pure_ips:
+        tasks.append(asyncio.create_task(_benign_client_worker(
+            ip, "pure_benign", args.dst_ip, args.scenario, args.seed, clock, tracker, ssl_ctx,
+            deadline_s=args.deadline_ms / 1000.0, enable_icmp=enable_icmp,
+        )))
+    # 14 CGNAT normal benign IPs + 2 CGNAT power user IPs (100.64.24.10..25)
     for ip in NORMAL_BENIGN_IPS:
         grp = "cron_shift" if (args.scenario == "s3_benign_stress" and ip in CRON_SHIFT_IPS) else "normal"
         tasks.append(asyncio.create_task(_benign_client_worker(
@@ -694,11 +709,38 @@ async def run_generator(args) -> dict:
 
     tot_bot_tx = sum(v["tx_pkts"] for v in bot_stats.values())
     tot_bot_rx = sum(v["rx_pkts"] for v in bot_stats.values())
+    tot_bot_blocked = max(0, tot_bot_tx - tot_bot_rx)
     ver_bots = sum(1 for v in bot_stats.values() if v["verified_handshake_ok"])
     warmup_actual_s = (
         round(clock.sustain_start_mono - clock.start_mono, 3)
         if clock.sustain_start_mono is not None else round(time.monotonic() - clock.start_mono, 3)
     )
+
+    benign_summary = tracker.summarize()
+    sustain_per_ip = benign_summary["per_ip"].get("sustain") or {}
+    eval_per_ip = sustain_per_ip if sustain_per_ip else (
+        next(iter(benign_summary["per_ip"].values()), {})
+    )
+
+    def _cohort_stats(ips_tuple):
+        per = {ip: eval_per_ip[ip] for ip in ips_tuple if ip in eval_per_ip}
+        att = sum(int(v["attempted"]) for v in per.values())
+        ok = sum(int(v["succeeded"]) for v in per.values())
+        blocked = sum(1 for v in per.values() if v["attempted"] > 0 and (v["succeeded"] / v["attempted"]) < 0.5)
+        return {
+            "attempted": att,
+            "succeeded": ok,
+            "sr_pct": round(100.0 * ok / att, 3) if att else None,
+            "blocked_ips": blocked,
+            "total_ips": len(ips_tuple),
+            "per_ip": per,
+        }
+
+    pure_stats = _cohort_stats(active_pure_ips)
+    cgnat_ips = CGNAT_BENIGN_IPS + (FLASH_CROWD_IPS if args.scenario == "s3_benign_stress" else ())
+    cgnat_stats = _cohort_stats(cgnat_ips)
+    benign_summary["attempted"] = pure_stats["attempted"]
+    benign_summary["succeeded"] = pure_stats["succeeded"]
 
     return {
         "scenario": args.scenario,
@@ -714,15 +756,23 @@ async def run_generator(args) -> dict:
             "total_actual_s": round(time.monotonic() - clock.start_mono, 3),
         },
         "pools": {
+            "pure_benign_ips": list(active_pure_ips),
             "normal_benign_ips": list(NORMAL_BENIGN_IPS),
             "power_user_ips": list(POWER_USER_IPS),
+            "cgnat_benign_ips": list(cgnat_ips),
             "flash_crowd_ips": list(FLASH_CROWD_IPS) if args.scenario == "s3_benign_stress" else [],
             "bot_ips": list(BOT_IPS) if args.scenario != "s3_benign_stress" else [],
         },
-        "benign": tracker.summarize(),
+        "pure_benign": pure_stats,
+        "cgnat_benign": cgnat_stats,
+        "benign": benign_summary,
         "bots": {
             "count": len(bot_stats),
             "verified_handshake_count": ver_bots,
+            "tx_packets": tot_bot_tx,
+            "offered_packets": tot_bot_tx,
+            "rx_packets": tot_bot_rx,
+            "blocked_packets": tot_bot_blocked,
             "total_tx_pkts": tot_bot_tx,
             "total_rx_pkts": tot_bot_rx,
             "client_drop_pct": round(100.0 * (1.0 - tot_bot_rx / tot_bot_tx), 3) if tot_bot_tx else None,
@@ -745,7 +795,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_run = sub.add_parser("run", help="Run benign + bot traffic for a Phase 3 scenario")
     p_run.add_argument("--scenario", choices=SCENARIOS, required=True)
-    p_run.add_argument("--dst-ip", default="192.168.20.3")
+    p_run.add_argument("--dst-ip", default=_env.get_env("LAPIS_VIP_V4", "198.18.20.10"))
     p_run.add_argument("--seed", type=int, default=8001)
     p_run.add_argument("--max-warmup-s", type=float, default=60.0)
     p_run.add_argument("--sustain-s", type=float, default=60.0)

@@ -69,9 +69,16 @@ class V4PacedGenTests(unittest.TestCase):
         self.assertTrue(safe_set.isdisjoint(crowd_set))
         self.assertTrue(probe_set.isdisjoint(crowd_set))
 
-        for bad_atk in ("192.168.10.100", "192.168.10.107", "192.168.10.60", "192.168.10.2", "10.0.0.1"):
+        for bad_atk in ("192.168.10.100", "192.168.10.107", "192.168.10.60", "192.168.10.2",
+                        "198.18.10.10", "198.18.20.10", "10.0.0.1"):
             with self.assertRaises(ValueError):
                 v4gen.validate_params("low_and_slow_ramp", pps=1000, attack_ips=[bad_atk])
+
+        # VIP 198.18.20.10 is permitted and HTTP template uses nginx v2 /1k.bin
+        v4gen.validate_params("low_and_slow_ramp", pps=1000, dst_ip="198.18.20.10")
+        self.assertIn(b"GET /1k.bin HTTP/1.1", v4gen.MIN_HTTP_REQ)
+        # burst_sender disjoint pool stays in 198.19.0.0/16 botnet range
+        self.assertTrue(all(burst_sender._disjoint_src_ip(i).startswith("198.19.") for i in range(512)))
 
     def test_all_six_regimes_default_rfc9411_lifecycle(self):
         for reg in v4gen.REGIMES:
@@ -574,7 +581,8 @@ class V4PacedGenTests(unittest.TestCase):
             await srv.wait_closed()
             return counters.snapshot([])
 
-        snap = asyncio.run(_run_loopback_close_check())
+        with mock.patch.dict(node3_service.FILES, {"/1k.bin": 1024, "/16k.bin": 16384}):
+            snap = asyncio.run(_run_loopback_close_check())
         http_stats = snap.get("services", {}).get("http", {}).get("127.0.0.1", {})
         self.assertEqual(http_stats.get("served", 0), 12)
         self.assertEqual(http_stats.get("aborted", 0), 0)

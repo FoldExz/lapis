@@ -106,8 +106,18 @@ def wait_for(predicate, timeout, runner, step=0.1):
     return predicate()
 
 
+BENCH_SYSTEMD_UNITS = (
+    "lapis-bench-nginx.service",
+    "lapis-bench-coredns.service",
+    "lapis-bench-udp-echo.service",
+    "lapis-bench-sshd.service",
+    "lapis-bench-iperf3-v4.service",
+    "lapis-bench-iperf3-v6.service",
+)
+
+
 def recover_between_passes(cfg: dict, runner: Runner, cooldown_s=None) -> None:
-    """Flush stale data-plane neighbor/conntrack state on Node 2 and pause between passes."""
+    """Flush stale data-plane neighbor/conntrack state on Node 2 and verify v2 benchmark systemd units."""
     wait_s = float(cfg.get("cooldown_s", 2.0) if cooldown_s is None else cooldown_s)
     if not isinstance(runner, DryRunner):
         if runner.run(["sudo", "-n", "true"], timeout=5).returncode == 0:
@@ -115,13 +125,19 @@ def recover_between_passes(cfg: dict, runner: Runner, cooldown_s=None) -> None:
             for iface in (cfg.get("outside"), cfg.get("inside")):
                 if iface:
                     runner.run(["sudo", "-n", "ip", "neigh", "flush", "dev", str(iface), "nud", "failed"], timeout=10)
+        units_str = " ".join(BENCH_SYSTEMD_UNITS)
+        recover_units_cmd = (
+            f"for u in {units_str}; do "
+            'st="$(systemctl show --property=LoadState --value "$u" 2>/dev/null || echo not-found)"; '
+            'if [ "$st" != "not-found" ]; then '
+            'systemctl is-active --quiet "$u" || sudo -n systemctl restart "$u"; '
+            "fi; done"
+        )
+        topology = cfg.get("topology", "inline")
         node3_ssh = cfg.get("node3")
-        if node3_ssh and cfg.get("remote_dir"):
-            n3_script = str(Path(cfg["remote_dir"]).parent / "node3" / "node3_service.py")
-            reset_cmd = (
-                f"sudo -n /usr/bin/python3 {shlex.quote(n3_script)} --reset 2>/dev/null "
-                f"|| sudo -n pkill -USR2 -f node3_service.py 2>/dev/null || true"
-            )
-            runner.run(["ssh", "-o", "BatchMode=yes", "--", node3_ssh, reset_cmd], timeout=8)
+        if topology == "host":
+            runner.run(["bash", "-lc", recover_units_cmd], timeout=20)
+        elif node3_ssh:
+            runner.ssh(node3_ssh, ["bash", "-lc", recover_units_cmd], timeout=20)
     if wait_s > 0:
         runner.sleep(wait_s)

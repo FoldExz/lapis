@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -25,6 +26,7 @@ import bpf_metrics  # noqa: E402
 import env as testbed_env  # noqa: E402
 import node1_util  # noqa: E402
 import runner_util  # noqa: E402
+from experiments.benchmarks import baselines, engine_names  # noqa: E402
 
 
 class TestConfigEnvDualStack(unittest.TestCase):
@@ -36,9 +38,9 @@ class TestConfigEnvDualStack(unittest.TestCase):
                     [
                         "bash",
                         "-uc",
-                        f'source "{cfg_path}" && printf "%s|%s|%s|%s|%s|%s\\n" '
+                        f'source "{cfg_path}" && printf "%s|%s|%s|%s|%s|%s|%s\\n" '
                         '"$LAPIS_VIP_V4" "$LAPIS_VIP_V6" "$LAPIS_BENCH_V4_PREFIX" '
-                        '"$LAPIS_CGNAT_V4_PREFIX" "$LAPIS_BENCH_V6_PREFIX" "$LAPIS_RUN_BIN"',
+                        '"$LAPIS_CGNAT_V4_PREFIX" "$LAPIS_BENCH_V6_PREFIX" "$LAPIS_RUN_BIN" "$LAPIS_IPERF3_PORT"',
                     ],
                     env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
                     capture_output=True,
@@ -52,11 +54,13 @@ class TestConfigEnvDualStack(unittest.TestCase):
                 self.assertEqual(fields[3], "100.64.24.0/24")
                 self.assertEqual(fields[4], "2001:2::/48")
                 self.assertTrue(fields[5].endswith("/build/lapis_run"), fields[5])
+                self.assertEqual(fields[6], "5201")
 
     def test_python_env_loader_expands_shell_defaults(self):
         loaded = testbed_env.load_env(ROOT / "experiments/testbed/config.env.example", override=False)
         self.assertEqual(loaded["LAPIS_VIP_V4"], "198.18.20.10")
         self.assertEqual(loaded["LAPIS_VIP_V6"], "2001:2:0:20::10")
+        self.assertEqual(loaded["LAPIS_IPERF3_PORT"], "5201")
         self.assertNotIn("${", loaded["LAPIS_RUN_BIN"])
         self.assertTrue(loaded["LAPIS_RUN_BIN"].endswith("/build/lapis_run"))
         self.assertNotIn("${", loaded["LAPIS_REMOTE_DIR"])
@@ -91,6 +95,224 @@ class TestSetupTestbedV2Script(unittest.TestCase):
         self.assertIn("--bind-v4 ${VIP_V4} --bind-v6 ${VIP_V6}", text)
         self.assertIn("MGMT_NODE2_IP", text)
         self.assertIn("MGMT_NODE3_IP", text)
+
+    def run_function_fixture(self, commands):
+        definitions, dispatch, _ = self.SCRIPT.read_text().partition("\nrequire_local_dut\n")
+        self.assertTrue(dispatch, "expected the provisioner to guard its main dispatch")
+        with tempfile.TemporaryDirectory(prefix="lapis-setup-test-") as tmp:
+            fixture = Path(tmp) / "fixture.sh"
+            fixture.write_text(f"{definitions}\n{commands}")
+            return subprocess.run(
+                ["bash", str(fixture), "--config", str(ROOT / "experiments/testbed/config.env.example")],
+                text=True, capture_output=True, timeout=5,
+            )
+
+    def test_cgnat_rules_are_idempotent_and_reject_tailscale_route(self):
+        result = self.run_function_fixture(r"""
+fixture_rules=$'5000:\tfrom all to 100.64.24.0/24 lookup main'
+ip() {
+    case "$*" in
+        "-4 rule show pref 5000") printf '%s\n' "$fixture_rules" ;;
+        "-4 route get 100.64.24.10") printf '100.64.24.10 dev %s src 192.168.10.2\n' "$route_dev" ;;
+        *) return 99 ;;
+    esac
+}
+sudo() {
+    [ "$*" = "-n ip -4 rule add from 100.64.24.0/24 lookup main pref 5000" ] || return 99
+    fixture_rules+=$'\n5000:\tfrom 100.64.24.0/24 lookup main'
+    echo added
+}
+ensure_cgnat_rules "$CGNAT_V4_PREFIX"
+ensure_cgnat_rules "$CGNAT_V4_PREFIX"
+route_dev=ens18
+check_cgnat_routing ens18 "$CGNAT_V4_PREFIX" node2
+route_dev=tailscale0
+if check_cgnat_routing ens18 "$CGNAT_V4_PREFIX" node2; then exit 1; fi
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines().count("added"), 1)
+        self.assertIn("data-plane route via ens18", result.stdout)
+        self.assertIn("dev tailscale0", result.stderr)
+
+    def test_offload_preflight_reads_effective_state(self):
+        result = self.run_function_fixture(r"""
+ethtool() {
+    [ "$*" = "-k ens18" ] || return 99
+    printf '%s\n' "generic-receive-offload: off" "generic-segmentation-offload: off" \
+        "tcp-segmentation-offload: off" "large-receive-offload: off [fixed]" "rx-vlan-offload: $vlan"
+}
+vlan=off
+check_offloads ens18
+vlan=on
+if check_offloads ens18; then exit 1; fi
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("rx-vlan-offload is not off", result.stderr)
+
+    def test_gateway_per_mode_and_iperf_units_stop(self):
+        result = self.run_function_fixture(r"""
+gateway_for_mode inline-3vm
+gateway_for_mode host-2vm
+systemctl() { echo loaded; }
+sudo() { printf '%s\n' "$*"; }
+stop_bench_services
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[:2], ["192.168.10.2", "192.168.10.100"])
+        for family in ("v4", "v6"):
+            self.assertIn(f"systemctl stop lapis-bench-iperf3-{family}.service", result.stdout)
+        text = self.SCRIPT.read_text()
+        self.assertIn('addr replace "${VIP_V6}/128" dev "${NODE2_OUT_IF}" nodad', text)
+        self.assertIn('ExecStart=$(command -v iperf3) -s -B ${vip} -p ${IPERF3_PORT}', text)
+
+    def test_iperf_preflight_requires_two_vip_listeners_and_detects_wildcards(self):
+        result = self.run_function_fixture(r"""
+check_listeners() {
+    {
+        cat <<'MOCK'
+systemctl() {
+    case "$*" in
+        "is-active --quiet lapis-bench-iperf3-v4.service"|"is-active --quiet lapis-bench-iperf3-v6.service") ;;
+        *) return 99 ;;
+    esac
+}
+ss() {
+    case "$*" in
+        "-tulnH")
+            if [ "$fixture" = wildcard ]; then echo 'tcp LISTEN 0 4096 *:5201 *:*'; fi ;;
+        "-H -ltn sport = :5201")
+            echo 'LISTEN 0 4096 198.18.20.10:5201 0.0.0.0:*'
+            if [ "$fixture" = dual ]; then echo 'LISTEN 0 4096 [2001:2:0:20::10]:5201 [::]:*'; fi ;;
+        *) return 99 ;;
+    esac
+}
+MOCK
+        check_no_wildcard_binds_script
+    } | fixture="$1" bash -s -- 8080 8443 8081 9153 9190 2222 5201 "$VIP_V4" "$VIP_V6"
+}
+check_listeners dual
+if check_listeners missing; then exit 1; fi
+if check_listeners wildcard; then exit 1; fi
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[2001:2:0:20::10]:5201", result.stdout)
+        self.assertIn("expected only iperf3 listeners", result.stderr)
+        self.assertIn("WILDCARD_BIND_DETECTED", result.stderr)
+
+
+class TestBenchmarkEngineContracts(unittest.TestCase):
+    def test_lapis_selectors_tracks_and_aliases(self):
+        expected = {
+            f"lapis-{mode}-{model}": (mode, model)
+            for mode in ("macro-only", "two-tier")
+            for model in ("rule", "hst", "loda", "dt", "rf", "mlp")
+        }
+        expected["lapis-shadow-rule"] = ("shadow", "rule")
+        self.assertEqual(engine_names.LAPIS_ENGINE_SPECS, expected)
+        self.assertIsInstance(engine_names.SUPERVISED_LAPIS_ENGINES, frozenset)
+        supervised = {selector for selector, (_, model) in expected.items() if model in {"dt", "rf", "mlp"}}
+        self.assertEqual(engine_names.SUPERVISED_LAPIS_ENGINES, supervised)
+        tracks = engine_names.LAPIS_ENGINE_TRACKS
+        self.assertEqual(tracks.keys(), expected.keys())
+        self.assertEqual({name for name, track in tracks.items() if track == "supervised_reference_ml"}, supervised)
+        self.assertEqual({name for name, track in tracks.items() if track == "deterministic"},
+                         {"lapis-macro-only-rule", "lapis-shadow-rule"})
+        self.assertEqual({name for name, track in tracks.items() if track == "adaptive_inline_ml"},
+                         expected.keys() - supervised - {"lapis-macro-only-rule", "lapis-shadow-rule"})
+        self.assertEqual(len(engine_names.LEGACY_LAPIS_ENGINE_ALIASES), 7)
+        for alias, canonical in engine_names.LEGACY_LAPIS_ENGINE_ALIASES.items():
+            self.assertEqual(engine_names.canonical_lapis_engine_name(alias), canonical)
+            self.assertEqual(engine_names.LAPIS_ENGINE_SPECS_WITH_ALIASES[alias], expected[canonical])
+
+    def test_comparator_capabilities(self):
+        names = {"none", "nftables", "xdpfw", "xdp-filter", "ebpf-firewall", "suricata", "snort3"}
+        self.assertEqual(baselines.BASELINE_CAPABILITIES.keys(), names)
+        for engine, caps in baselines.BASELINE_CAPABILITIES.items():
+            with self.subTest(engine=engine):
+                self.assertEqual(caps.keys(), {"inline", "host", "ipv4", "ipv6"})
+                self.assertIs(caps["inline"], True)
+                self.assertIs(caps["host"], True)
+                self.assertIs(caps["ipv4"], True)
+                self.assertIs(caps["ipv6"], engine != "ebpf-firewall")
+
+    def test_dual_stack_nftables_raw_hook(self):
+        for hook in ("forward", "input"):
+            with self.subTest(hook=hook):
+                rules = baselines.render_nftables_ruleset("ens18", "ens20", hook=hook)
+                self.assertIn("table inet lapis_bench", rules)
+                self.assertIn("type filter hook prerouting priority raw", rules)
+                self.assertIn("ip daddr 198.18.20.10 jump", rules)
+                self.assertIn("ip6 daddr 2001:2:0:20::10 jump", rules)
+                self.assertIn("set flood_syn { type ipv4_addr;", rules)
+                self.assertIn("set flood_syn_v6 { type ipv6_addr;", rules)
+                self.assertIn("icmpv6 type echo-request", rules)
+                self.assertIn("packet-too-big", rules)
+                reply = 'iifname "ens20"' if hook == "forward" else 'oifname "ens18"'
+                self.assertIn(f"{reply} ip saddr 198.18.20.10 notrack", rules)
+                self.assertIn(f"{reply} ip6 saddr 2001:2:0:20::10 notrack", rules)
+
+    def test_dual_stack_xdpfw_and_ips_configs(self):
+        with tempfile.TemporaryDirectory(prefix="lapis-baselines-") as tmp:
+            cfg = baselines.write_baseline_configs("xdpfw", Path(tmp) / "xdpfw", "ens18")
+            rules = cfg["config"].read_text()
+            self.assertEqual(rules.count('dst_ip = "198.18.20.10"'), 3)
+            self.assertEqual(rules.count('dst_ip6 = "2001:2:0:20::10"'), 3)
+            for pps in (500, 100, 80):
+                self.assertEqual(rules.count(f"ip_pps = {pps}L"), 2)
+            for engine in ("suricata", "snort3"):
+                for hook in ("forward", "input"):
+                    with self.subTest(engine=engine, hook=hook):
+                        cfg = baselines.write_baseline_configs(
+                            engine, Path(tmp) / engine / hook, "ens18", "ens20", hook=hook,
+                        )
+                        rules = cfg["rules"].read_text()
+                        queue = cfg["nfq_nft"].read_text()
+                        self.assertIn("drop tcp any any -> [198.18.20.10,2001:2:0:20::10]", rules)
+                        self.assertIn("drop udp any any -> [198.18.20.10,2001:2:0:20::10]", rules)
+                        self.assertRegex(rules, r"(?m)^drop icmp .*2001:2:0:20::10 .*itype:128;")
+                        self.assertIn(f"hook {hook}", queue)
+                        self.assertIn('iifname "ens18" ip daddr 198.18.20.10 counter queue num 0-1 fanout', queue)
+                        self.assertIn('iifname "ens18" ip6 daddr 2001:2:0:20::10 counter queue num 0-1 fanout', queue)
+                        self.assertNotIn("bypass", queue)
+                        if engine == "suricata":
+                            self.assertIn("fail-open: no", cfg["yaml"].read_text())
+                        else:
+                            self.assertNotIn("fail_open", cfg["lua"].read_text())
+
+    def test_nfq_counters_include_both_families(self):
+        data = {"nftables": [
+            {"rule": {"comment": "nfq_enqueue", "expr": [{"counter": {"packets": n, "bytes": n * 64}}]}}
+            for n in (3, 7)
+        ]}
+        stats = baselines.parse_nftables_table_counters(data)
+        self.assertEqual(stats["by_comment"]["nfq_enqueue"], {"packets": 10, "bytes": 640, "drop": False})
+
+    def test_xdp_filter_uses_only_exact_source_ips(self):
+        calls = []
+        runner = runner_util.DryRunner(out=calls.append)
+        with tempfile.TemporaryDirectory(prefix="lapis-xdp-filter-") as tmp, patch.object(
+            baselines, "detect_tools", return_value={"xdp-filter": {"path": None}},
+        ):
+            with baselines.activate_baseline(
+                "xdp-filter", tmp, "ens18", "ens20", runner, dry_run=True,
+                attacker_source_ips=["198.19.1.1", "100.64.24.100", "2001:2:0:a000::1", "100.64.24.100"],
+            ):
+                pass
+            self.assertIn("-p allow", calls[0])
+            self.assertIn("-f ipv4,ipv6", calls[0])
+            self.assertEqual(sum('ip -m src "$ip"' in call for call in calls), 1)
+            self.assertTrue(calls[1].endswith("198.19.1.1 100.64.24.100 2001:2:0:a000::1"), calls[1])
+            self.assertFalse(any("port -m" in call for call in calls))
+
+            for invalid in ("198.19.0.0/16", "198.18.20.10", "2001:2:0:20::10", "::ffff:198.18.20.10"):
+                calls.clear()
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    with baselines.activate_baseline(
+                        "xdp-filter", tmp, "ens18", "ens20", runner, dry_run=True,
+                        attacker_source_ips=[invalid],
+                    ):
+                        self.fail("invalid address reached activation")
+                self.assertEqual(calls, [])
 
 
 class TestUdpEchoSrvC(unittest.TestCase):

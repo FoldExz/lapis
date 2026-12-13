@@ -382,11 +382,7 @@ def run_one(cfg, engine, target_pps, seconds, runs_dir, *,
         lapis_log_path = lapis_log
         if with_benign and warmup_s > 0:
             t_warm0 = time.monotonic()
-            warm_remote = shlex.join([
-                "sudo", "-n", "python3", f"{remote_dir}/node1_gen.py", "benign",
-                "--job", remote_warm_job, "--benign-cfg", remote_ben_cfg,
-                "--out", remote_warm_out, "--isolated-confirmed",
-            ])
+            warm_remote = bp._remote_benign_cmd(remote_dir, remote_warm_job, remote_warm_out, remote_ben_cfg)
             runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh, warm_remote], timeout=int(warmup_s) + 45)
             runner.sleep(0.5)
             sim_elapsed = float(warmup_s)
@@ -415,11 +411,9 @@ def run_one(cfg, engine, target_pps, seconds, runs_dir, *,
                         local_warm_ext = run_dir / "warmup-ext-job.json"
                         save(local_warm_ext, ext_job)
                         runner.put(node1_ssh, local_warm_ext, remote_warm_ext_job)
-                        ext_remote = shlex.join([
-                            "sudo", "-n", "python3", f"{remote_dir}/node1_gen.py", "benign",
-                            "--job", remote_warm_ext_job, "--benign-cfg", remote_ben_cfg,
-                            "--out", remote_warm_ext_out, "--isolated-confirmed",
-                        ])
+                        ext_remote = bp._remote_benign_cmd(
+                            remote_dir, remote_warm_ext_job, remote_warm_ext_out, remote_ben_cfg,
+                        )
                         runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh, ext_remote], timeout=slice_s + 45)
                         runner.sleep(0.5)
                         sim_elapsed += slice_s
@@ -447,11 +441,7 @@ def run_one(cfg, engine, target_pps, seconds, runs_dir, *,
 
             p_ben = None
             if with_benign:
-                ben_remote = shlex.join([
-                    "sudo", "-n", "python3", f"{remote_dir}/node1_gen.py", "benign",
-                    "--job", remote_job, "--benign-cfg", remote_ben_cfg,
-                    "--out", remote_ben_out, "--isolated-confirmed",
-                ])
+                ben_remote = bp._remote_benign_cmd(remote_dir, remote_job, remote_ben_out, remote_ben_cfg)
                 p_ben = subprocess.Popen(
                     ["ssh", "-o", "BatchMode=yes", "--", node1_ssh, ben_remote],
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -559,7 +549,8 @@ def run_one(cfg, engine, target_pps, seconds, runs_dir, *,
                         p.terminate()
                 if (p_atk.poll() is None) or (p_ben is not None and p_ben.poll() is None):
                     runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
-                                "sudo -n pkill -TERM -f multi_attack_gen.py || true; sudo -n pkill -TERM -f node1_gen.py || true"], timeout=8)
+                                "sudo -n pkill -TERM -f multi_attack_gen.py || true; "
+                                "sudo -n pkill -TERM -f '^python3 -m benign --job /tmp/multi5-benign-' || true"], timeout=8)
 
     if gate_failed:
         if v5_status_samples or v5_pre_snap or v5_sources_samples:

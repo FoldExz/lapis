@@ -21,6 +21,7 @@ REPO = Path(__file__).resolve().parents[2]
 OUT = REPO / os.environ.get("LAPIS_TEST_OUT", "build")
 CLI_BIN = OUT / "lapisctl"
 DAEMON_BIN = OUT / "cli_contract_host"
+LAPIS_RUN_BIN = OUT / "lapis_run"
 PRIVILEGED = os.environ.get("LAPIS_CLI_CONTRACT_PRIVILEGED") == "1"
 
 SYNTAX_ERR_RE = re.compile(
@@ -164,6 +165,7 @@ class CliContractE2ETests(unittest.TestCase):
             ("ddos", "mode"): [(["ddos", "mode", "observe"], None)],
             ("ddos", "detection-mode"): [(["ddos", "detection-mode", "two-tier"], None)],
             ("ddos", "macro-engine"): [
+                (["ddos", "macro-engine", "rule"], None),
                 (["ddos", "macro-engine", "hst"], None),
                 (["ddos", "macro-engine", "loda"], None),
                 (["ddos", "macro-engine", "r-plus"], None),
@@ -475,9 +477,19 @@ with socket.socket(socket.AF_UNIX) as peer:
 
         for engine in ("dt", "rf", "mlp", "v4-dt", "v4-rf", "v4-mlp"):
             with self.subTest(engine=engine):
+                r = self.run_cli("--socket", str(self.sock), "ddos", "macro-engine", engine)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
                 r = self.run_cli("--socket", str(self.sock), "SET", "macro-engine", engine)
                 self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
                 self.assertIn(b"ERR macro-engine must be r-plus|hst|loda", r.stdout + r.stderr)
+
+    def test_hierarchical_macro_engine_rule_is_canonical(self):
+        opts = ("--socket", str(self.sock))
+        r = self.run_cli(*opts, "ddos", "macro-engine", "rule")
+        self.assertEqual((r.returncode, r.stdout), (0, b"OK candidate changed\n"), r.stderr)
+        r = self.run_cli(*opts, "GET", "config")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(b"macro_engine=r-plus", r.stdout)
 
     def test_negative_fail_closed_contracts(self):
         """F-01, F-02, F-03, F-08 must fail closed on both CLI and daemon."""
@@ -540,6 +552,37 @@ with socket.socket(socket.AF_UNIX) as peer:
         rb = self.run_cli("--socket", str(self.sock), "acl", "import-json", str(bulk_file))
         self.assertEqual(rb.returncode, 0, rb.stdout.decode() + rb.stderr.decode())
         self.assertIn("OK ", rb.stdout.decode())
+
+
+@unittest.skipUnless(LAPIS_RUN_BIN.is_file(), "lapis_run is built by test-host")
+class DaemonMacroEngineOptionsTests(unittest.TestCase):
+    def test_supervised_macro_engines_require_startup_opt_in(self):
+        with tempfile.TemporaryDirectory(prefix="lapis-macro-options-") as tmp:
+            root = Path(tmp)
+            args = [
+                str(LAPIS_RUN_BIN), str(root / "missing.bpf.o"), "--standby", str(root / "events"),
+                "--config", str(root / "config"), "--audit", str(root / "audit"),
+                "--control-socket", str(root / "socket"), "--tc-lease", str(root / "lease"),
+            ]
+            for mode in ("macro-only", "two-tier"):
+                for engine in ("dt", "rf", "mlp"):
+                    with self.subTest(mode=mode, engine=engine):
+                        opts = ["--detection-mode", mode, "--macro-engine", engine]
+                        rejected = subprocess.run([*args, *opts], capture_output=True, text=True, timeout=5)
+                        self.assertEqual(rejected.returncode, 2)
+                        self.assertEqual(rejected.stderr, "invalid --macro-engine (expected r-plus|hst|loda)\n")
+
+                        accepted = subprocess.run(
+                            [*args, *opts, "--allow-supervised-engines"], capture_output=True, text=True, timeout=5,
+                        )
+                        self.assertEqual(accepted.stderr.splitlines()[-1:], ["open failed"], accepted.stderr)
+
+            rejected_shadow = subprocess.run(
+                [*args, "--allow-supervised-engines", "--macro-engine", "dt", "--detection-mode", "shadow"],
+                capture_output=True, text=True, timeout=5,
+            )
+            self.assertEqual(rejected_shadow.returncode, 2)
+            self.assertIn("requires macro-only or two-tier", rejected_shadow.stderr)
 
 
 if __name__ == "__main__":

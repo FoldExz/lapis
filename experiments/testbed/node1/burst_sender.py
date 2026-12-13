@@ -44,10 +44,10 @@ _LIBC.sendmmsg.restype = ctypes.c_int
 
 
 def _disjoint_src_ip(idx):
-    """Map index to a disjoint RFC 2544 / RFC 6890 source IP across 254 /24 prefixes (198.18.1..254.1..254)."""
+    """Map index to a disjoint RFC 2544 / RFC 6890 botnet source IP across 254 /24 prefixes (198.19.1..254.1..254)."""
     third = 1 + (idx % 254)
     fourth = 1 + ((idx // 254) % 254)
-    return f"198.18.{third}.{fourth}"
+    return f"198.19.{third}.{fourth}"
 
 
 def _build_pool(profile, src_mac, dst_mac, pool_size=256, ip_mode="shared24", seed=None):
@@ -199,7 +199,7 @@ def main():
     p.add_argument("--dst-mac", default=env.get_env("LAPIS_NODE2_OUTSIDE_MAC", "bc:24:11:62:80:25"))
     p.add_argument("--profile", choices=("syn", "udp", "mix"), default="syn")
     p.add_argument("--ip-mode", choices=("shared24", "disjoint"), default="shared24",
-                   help="Source IP topology: shared24 (legacy 192.168.10.x) or disjoint (4096 IPs across 198.18.1..254.0/24)")
+                   help="Source IP topology: shared24 (legacy 192.168.10.x) or disjoint (4096 IPs across botnet 198.19.1..254.0/24)")
     p.add_argument("--pps", type=int, default=100000, help="Target PPS (0 = unthrottled wire max)")
     p.add_argument("--seconds", type=float, default=15.0)
     p.add_argument("--batch", type=int, default=64)

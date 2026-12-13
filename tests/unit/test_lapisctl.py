@@ -218,7 +218,7 @@ class LapisctlTests(unittest.TestCase):
         self.assertIn("[REDACTED_SENSITIVE_WIRE]", res.stdout.decode())
 
         bad_cases = [
-            ["ddos", "macro-engine", "rule"],
+            ["ddos", "macro-engine", "dt"],
             ["acl", "rule", "add", "seq=10", "act=drop", "bogus=1"],
             ["acl", "rule", "add", "seq=10", "act=drop", "log-rate=50"],
             ["acl", "rule", "add", "seq=10", "act=drop", "log-sample=10"],

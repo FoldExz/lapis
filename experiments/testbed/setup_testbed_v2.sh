@@ -10,6 +10,7 @@
 #                       with ens20 DOWN, VIPs bound directly on node2:ens18 (NOT lo),
 #                       target services local on node2 with OOB telemetry on 10.0.0.102.
 #   --mode check        Read-only preflight verification of the active topology.
+#   --mode teardown     Stop benchmark target services on both target hosts.
 #
 # Safety Invariants:
 #   - NEVER touches OOB management interface ens19 (10.0.0.101..103) or sshd :22.
@@ -35,7 +36,7 @@ usage() {
 Usage: setup_testbed_v2.sh [options]
 
 Options:
-  --mode <inline-3vm|host-2vm|check>   Execution mode (default: inline-3vm)
+  --mode <inline-3vm|host-2vm|check|teardown>   Execution mode (default: inline-3vm)
   --expect-mode <inline-3vm|host-2vm>  Expected topology during --mode check
   --config <path>                      Path to config.env (default: experiments/testbed/config.env)
   --skip-install                       Skip package/binary installation if already present
@@ -86,8 +87,12 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "${MODE}" in
-	inline-3vm|host-2vm|check) ;;
-	*) echo "ERR: unsupported --mode '${MODE}' (expected inline-3vm, host-2vm, or check)" >&2; exit 2 ;;
+	inline-3vm|host-2vm|check|teardown) ;;
+	*) echo "ERR: unsupported --mode '${MODE}'" >&2; exit 2 ;;
+esac
+case "${EXPECT_MODE}" in
+	""|inline-3vm|host-2vm) ;;
+	*) echo "ERR: unsupported --expect-mode '${EXPECT_MODE}'" >&2; exit 2 ;;
 esac
 
 if [ ! -f "${CONFIG_FILE}" ]; then
@@ -148,6 +153,7 @@ DNS_ZONE="${LAPIS_DNS_ZONE:-lab.lapis.internal}"
 UDP_ECHO_PORTS="${LAPIS_UDP_ECHO_PORTS:-9000,9001,9002}"
 UDP_ECHO_STATUS_PORT="${LAPIS_UDP_ECHO_STATUS_PORT:-9190}"
 BENCH_SSH_PORT="${LAPIS_BENCH_SSH_PORT:-2222}"
+IPERF3_PORT="${LAPIS_IPERF3_PORT:-5201}"
 CTL_SOCKET="${LAPIS_CTL_SOCKET:-/run/lapis/lapisd.sock}"
 
 log_step() { printf '\n==> %s\n' "$*"; }
@@ -164,10 +170,78 @@ resolve_lapisctl() {
 	fi
 }
 
-disable_offloads_local() {
+disable_offloads() {
 	local iface="$1"
-	sudo -n ethtool -K "${iface}" tso off gso off gro off >/dev/null 2>&1 || true
-	sudo -n ethtool -K "${iface}" rx-gro-hw off >/dev/null 2>&1 || true
+	sudo -n ethtool -K "${iface}" tso off gso off gro off lro off rxvlan off >/dev/null 2>&1 || true
+	sudo -n ethtool -K "${iface}" rx-gro-hw off 2>/dev/null || true
+}
+
+check_offloads() {
+	local iface="$1" eth_out feature
+	eth_out="$(ethtool -k "${iface}")" || return 1
+	for feature in generic-receive-offload generic-segmentation-offload tcp-segmentation-offload \
+		large-receive-offload rx-vlan-offload; do
+		if ! grep -Eq "^${feature}: off([[:space:]]|$)" <<< "${eth_out}"; then
+			echo "FAIL: ${iface} ${feature} is not off" >&2
+			return 1
+		fi
+	done
+}
+
+cgnat_rule_present() {
+	local rules="$1" direction="$2" prefix="$3"
+	local selector="from ${prefix}"
+	if [ "${direction}" = "to" ]; then
+		selector="from all to ${prefix}"
+	fi
+	awk -v want="5000: ${selector} lookup main" '
+		{$1=$1; if ($0 == want) found=1}
+		END {exit !found}
+	' <<< "${rules}"
+}
+
+ensure_cgnat_rules() {
+	local prefix="$1" rules direction
+	rules="$(ip -4 rule show pref 5000)"
+	for direction in to from; do
+		if ! cgnat_rule_present "${rules}" "${direction}" "${prefix}"; then
+			sudo -n ip -4 rule add "${direction}" "${prefix}" lookup main pref 5000
+		fi
+	done
+}
+
+check_cgnat_routing() {
+	local iface="$1" prefix="$2" role="$3" rules route
+	rules="$(ip -4 rule show pref 5000)"
+	if ! cgnat_rule_present "${rules}" to "${prefix}" || ! cgnat_rule_present "${rules}" from "${prefix}"; then
+		echo "FAIL: ${role} missing CGNAT policy rules at pref 5000" >&2
+		return 1
+	fi
+	route="$(ip -4 route get 100.64.24.10)" || return 1
+	if [ "${role}" = "node1" ] && [[ "${route}" == "local "* && " ${route} " == *" dev lo "* ]]; then
+		# This client address is local to node1. Check its owning NIC and an on-link peer.
+		ip -4 -o addr show dev "${iface}" | grep -F " 100.64.24.10/32 " >/dev/null || return 1
+		route="$(ip -4 route get 100.64.24.100)" || return 1
+	fi
+	if [[ " ${route} " != *" dev ${iface} "* ]]; then
+		echo "FAIL: ${role} CGNAT route must use ${iface}: ${route}" >&2
+		return 1
+	fi
+	printf '  [OK] %s CGNAT rules pref 5000 and data-plane route via %s\n' "${role}" "${iface}"
+}
+
+run_on() {
+	local target="$1"
+	shift
+	if [ "${target}" = "local" ]; then
+		bash -s -- "$@"
+	else
+		local remote_args=""
+		if [ "$#" -gt 0 ]; then
+			printf -v remote_args ' %q' "$@"
+		fi
+		ssh "${SSH_OPTS[@]}" "${target}" "bash -s --${remote_args}"
+	fi
 }
 
 wait_ipv6_dad_local() {
@@ -182,16 +256,31 @@ wait_ipv6_dad_local() {
 	return 1
 }
 
-stop_local_bench_services() {
-	for unit in lapis-bench-nginx.service lapis-bench-coredns.service lapis-bench-udp-echo.service lapis-bench-sshd.service; do
-		if systemctl list-unit-files "${unit}" >/dev/null 2>&1; then
-			sudo -n systemctl stop "${unit}" >/dev/null 2>&1 || true
+stop_bench_services() {
+	local unit state
+	for unit in lapis-bench-{nginx,coredns,udp-echo,sshd,iperf3-v4,iperf3-v6}.service; do
+		state="$(systemctl show --property=LoadState --value "${unit}")" || return 1
+		if [ "${state}" != "not-found" ]; then
+			sudo -n systemctl stop "${unit}" || return 1
 		fi
 	done
 }
 
-# Build a shell snippet that installs & configures the VIP-bound dual-stack
-# target service stack (nginx, coredns, udp_echo_srv, benchmark sshd) on a host.
+stop_node3_bench_services() {
+	local rc
+	if run_on "${NODE3_SSH}" <<< "$(declare -f stop_bench_services); stop_bench_services"; then
+		return 0
+	else
+		rc=$?
+	fi
+	if [ "${rc}" -eq 255 ] && ! ip -4 route show "${VIP_V4_PREFIX}" dev "${NODE2_IN_IF}" | grep . >/dev/null; then
+		printf '  [INFO] node3 unreachable in the two-VM topology\n'
+		return 0
+	fi
+	return "${rc}"
+}
+
+# Install and configure the VIP-bound dual-stack target services.
 # Runs either locally (host-2vm on node2) or via SSH (inline-3vm on node3).
 provision_target_services_on() {
 	local target_where="$1" # "local" or SSH target
@@ -228,6 +317,7 @@ BENCH_SSH_PORT="${12}"
 SKIP_INSTALL="${13}"
 COREDNS_VERSION="${14}"
 N1_PUB_KEY="${15}"
+IPERF3_PORT="${16}"
 
 # Stop legacy Python node3_service.py if running on data-plane ports
 sudo -n pkill -TERM -f 'node3_service\.py' 2>/dev/null || true
@@ -242,6 +332,19 @@ if ! command -v nginx >/dev/null 2>&1; then
 	sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx openssl gcc
 fi
 sudo -n systemctl disable --now nginx.service >/dev/null 2>&1 || true
+
+if ! command -v iperf3 >/dev/null 2>&1; then
+	if [ "${SKIP_INSTALL}" -eq 1 ]; then
+		echo "ERR: iperf3 missing and --skip-install set" >&2
+		exit 1
+	fi
+	sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+	sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iperf3
+fi
+# Distro packages may automatically start their wildcard listener.
+if [ "$(systemctl show --property=LoadState --value iperf3.service)" != "not-found" ]; then
+	sudo -n systemctl disable --now iperf3.service
+fi
 
 # 2. Install CoreDNS binary if missing
 if [ ! -x /usr/local/bin/coredns ]; then
@@ -480,12 +583,33 @@ RestartSec=2
 WantedBy=multi-user.target
 UNIT_EOF
 
+for family in v4 v6; do
+	vip="${VIP_V4}"
+	if [ "${family}" = "v6" ]; then
+		vip="${VIP_V6}"
+	fi
+	sudo -n tee "/etc/systemd/system/lapis-bench-iperf3-${family}.service" >/dev/null <<UNIT_EOF
+[Unit]
+Description=LAPIS Benchmark Target iperf3 (${family} VIP)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=$(command -v iperf3) -s -B ${vip} -p ${IPERF3_PORT}
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+UNIT_EOF
+done
+
 sudo -n systemctl daemon-reload
-for u in lapis-bench-nginx.service lapis-bench-coredns.service lapis-bench-udp-echo.service lapis-bench-sshd.service; do
+for u in lapis-bench-{nginx,coredns,udp-echo,sshd,iperf3-v4,iperf3-v6}.service; do
 	sudo -n systemctl restart "${u}"
 done
 sleep 0.6
-for u in lapis-bench-nginx.service lapis-bench-coredns.service lapis-bench-udp-echo.service lapis-bench-sshd.service; do
+for u in lapis-bench-{nginx,coredns,udp-echo,sshd,iperf3-v4,iperf3-v6}.service; do
 	sudo -n systemctl is-active --quiet "${u}" || {
 		echo "ERR: ${u} failed to start" >&2
 		sudo -n journalctl -u "${u}" -n 20 --no-pager >&2 || true
@@ -495,31 +619,18 @@ done
 EOS
 )"
 
-	if [ "${target_where}" = "local" ]; then
-		bash -s -- \
-			"${VIP_V4}" "${VIP_V6}" "${oob_ip}" \
-			"${HTTP_PORT}" "${HTTPS_PORT}" "${NGINX_STATUS_PORT}" \
-			"${DNS_PORT}" "${DNS_METRICS_PORT}" "${DNS_ZONE}" \
-			"${UDP_ECHO_PORTS}" "${UDP_ECHO_STATUS_PORT}" "${BENCH_SSH_PORT}" \
-			"${skip_inst}" "${COREDNS_VERSION}" "${n1_pub_key}" <<< "${runner_script}"
-	else
-		ssh "${SSH_OPTS[@]}" "${target_where}" bash -s -- \
-			"${VIP_V4}" "${VIP_V6}" "${oob_ip}" \
-			"${HTTP_PORT}" "${HTTPS_PORT}" "${NGINX_STATUS_PORT}" \
-			"${DNS_PORT}" "${DNS_METRICS_PORT}" "${DNS_ZONE}" \
-			"${UDP_ECHO_PORTS}" "${UDP_ECHO_STATUS_PORT}" "${BENCH_SSH_PORT}" \
-			"${skip_inst}" "${COREDNS_VERSION}" "${n1_pub_key}" <<< "${runner_script}"
-	fi
+	run_on "${target_where}" "${VIP_V4}" "${VIP_V6}" "${oob_ip}" \
+		"${HTTP_PORT}" "${HTTPS_PORT}" "${NGINX_STATUS_PORT}" \
+		"${DNS_PORT}" "${DNS_METRICS_PORT}" "${DNS_ZONE}" \
+		"${UDP_ECHO_PORTS}" "${UDP_ECHO_STATUS_PORT}" "${BENCH_SSH_PORT}" \
+		"${skip_inst}" "${COREDNS_VERSION}" "${n1_pub_key}" "${IPERF3_PORT}" <<< "${runner_script}"
 }
 
 provision_node1() {
 	log_step "Provisioning node1 (${NODE1_SSH}): ens18 DOWN, dual-stack transit, benign+CGNAT pools, wrk"
-	ssh "${SSH_OPTS[@]}" "${NODE1_SSH}" bash -s -- \
-		"${NODE1_IF}" "${NODE1_DOWN_IF}" \
-		"${TRANSIT_OUT_V4_N1}" "${TRANSIT_OUT_V4_N2}" \
-		"${TRANSIT_OUT_V6_N1}" "${TRANSIT_OUT_V6_N2}" \
-		"${VIP_V4_PREFIX}" "${VIP_V6_PREFIX}" \
-		"${SKIP_INSTALL}" <<'EOS'
+	{
+		declare -f disable_offloads cgnat_rule_present ensure_cgnat_rules
+		cat <<'EOS'
 set -euo pipefail
 N1_IF="$1"
 N1_DOWN_IF="$2"
@@ -530,7 +641,7 @@ T_V6_N2="$6"
 VIP_V4_PFX="$7"
 VIP_V6_PFX="$8"
 SKIP_INST="$9"
-
+C_V4="${10}"
 # 1. Disable ens18 and clear duplicate routes via ens18 (NEVER touch ens19!)
 if ip link show dev "${N1_DOWN_IF}" >/dev/null 2>&1; then
 	sudo -n ip link set dev "${N1_DOWN_IF}" down
@@ -546,8 +657,7 @@ sudo -n ip -4 addr replace "${T_V4_N1}/24" dev "${N1_IF}"
 sudo -n ip -6 addr replace "${T_V6_N1}/64" dev "${N1_IF}"
 
 # 3. Disable NIC offloads (RFC 2544 / 9411 deterministic baseline)
-sudo -n ethtool -K "${N1_IF}" tso off gso off gro off >/dev/null 2>&1 || true
-sudo -n ethtool -K "${N1_IF}" rx-gro-hw off >/dev/null 2>&1 || true
+disable_offloads "${N1_IF}"
 
 # 4. Install benign IPv4/IPv6 pool (64 IPs) and CGNAT benign pool (32 IPs) via ip -batch
 {
@@ -572,7 +682,8 @@ done
 # 5. Forward routes to VIP and inside transit via node2, plus lab containment routes on ens21
 #    so no RFC 2544 / RFC 6598 / RFC 5180 lab prefix can ever leak onto ens19 or tailscale0.
 sudo -n ip -4 route replace 198.18.0.0/15 dev "${N1_IF}"
-sudo -n ip -4 route replace 100.64.24.0/24 dev "${N1_IF}"
+sudo -n ip -4 route replace "${C_V4}" dev "${N1_IF}"
+ensure_cgnat_rules "${C_V4}"
 sudo -n ip -4 route replace "${VIP_V4_PFX}" via "${T_V4_N2}" dev "${N1_IF}"
 sudo -n ip -4 route replace 192.168.20.0/24 via "${T_V4_N2}" dev "${N1_IF}"
 sudo -n ip -6 route replace 2001:2::/48 dev "${N1_IF}"
@@ -589,10 +700,23 @@ if ! command -v wrk >/dev/null 2>&1; then
 	sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wrk
 fi
 EOS
+	} | run_on "${NODE1_SSH}" "${NODE1_IF}" "${NODE1_DOWN_IF}" \
+		"${TRANSIT_OUT_V4_N1}" "${TRANSIT_OUT_V4_N2}" "${TRANSIT_OUT_V6_N1}" "${TRANSIT_OUT_V6_N2}" \
+		"${VIP_V4_PREFIX}" "${VIP_V6_PREFIX}" "${SKIP_INSTALL}" "${CGNAT_V4_PREFIX}"
 	log_ok "node1 configured (ens18 DOWN, dual-stack transit + benign/CGNAT pools + wrk)"
 }
 
+gateway_for_mode() {
+	if [ "$1" = "host-2vm" ]; then
+		printf '%s\n' "${TRANSIT_OUT_V4_N1}"
+	else
+		printf '%s\n' "${TRANSIT_OUT_V4_N2}"
+	fi
+}
+
 align_lapis_config_local() {
+	local gateway
+	gateway="$(gateway_for_mode "$1")"
 	local ctl
 	ctl="$(resolve_lapisctl)"
 	if [ -z "${ctl}" ] || ! sudo -n test -S "${CTL_SOCKET}"; then
@@ -601,10 +725,10 @@ align_lapis_config_local() {
 	fi
 	log_step "Aligning running LAPIS config on local node2 (protected=${VIP_V4}, bogon exemptions, VIP UDP services)"
 	local cur_cfg cur_svcs need_commit=0 p
-	cur_cfg="$(sudo -n "${ctl}" --socket "${CTL_SOCKET}" GET config | cat)"
+	cur_cfg="$(sudo -n "${ctl}" --socket "${CTL_SOCKET}" GET running-config)"
 	cur_svcs="$(sudo -n "${ctl}" --socket "${CTL_SOCKET}" GET services | cat)"
 	if ! grep -Fxq "protected=${VIP_V4}" <<< "${cur_cfg}" ||
-	   ! grep -Fxq "gateway=${TRANSIT_OUT_V4_N2}" <<< "${cur_cfg}" ||
+	   ! grep -Fxq "gateway=${gateway}" <<< "${cur_cfg}" ||
 	   ! grep -Fq "198.18.10.0,255.255.255.0" <<< "${cur_cfg}" ||
 	   ! grep -Fq "100.64.24.0,255.255.255.0" <<< "${cur_cfg}" ||
 	   ! grep -Fq "198.19.0.0,255.255.0.0" <<< "${cur_cfg}" ||
@@ -617,13 +741,13 @@ align_lapis_config_local() {
 		fi
 	done
 	if [ "${need_commit}" -eq 0 ]; then
-		log_ok "LAPIS running config already aligned (protected=${VIP_V4}, 4 bogon exemptions, VIP UDP services)"
+		log_ok "LAPIS running config already aligned (protected=${VIP_V4}, gateway=${gateway}, 4 bogon exemptions, VIP UDP services)"
 		return 0
 	fi
 
 	sudo -n "${ctl}" --socket "${CTL_SOCKET}" tx discard >/dev/null 2>&1 || true
 	sudo -n "${ctl}" --socket "${CTL_SOCKET}" ddos ip protected "${VIP_V4}" >/dev/null
-	sudo -n "${ctl}" --socket "${CTL_SOCKET}" ddos ip gateway "${TRANSIT_OUT_V4_N2}" >/dev/null
+	sudo -n "${ctl}" --socket "${CTL_SOCKET}" ddos ip gateway "${gateway}" >/dev/null
 	# Exempt the 4 lab source pools without overlapping protected VIP 198.18.20.10:
 	#   allow_0: pure benign 198.18.10.0/24
 	#   allow_1: CGNAT shared-/24 100.64.24.0/24
@@ -653,12 +777,12 @@ align_lapis_config_local() {
 	if grep -Fq "pending_confirm=1" <<< "${st}"; then
 		sudo -n "${ctl}" --socket "${CTL_SOCKET}" tx confirm --persist-id "${persist_id}" >/dev/null
 	fi
-	log_ok "LAPIS running config aligned (protected=${VIP_V4}, allow 198.18.10.0/24 + 100.64.24.0/24 + 198.19.0.0/16 + 198.18.200.0/24)"
+	log_ok "LAPIS running config aligned (protected=${VIP_V4}, gateway=${gateway}, allow 198.18.10.0/24 + 100.64.24.0/24 + 198.19.0.0/16 + 198.18.200.0/24)"
 }
 
 provision_node2_inline() {
 	log_step "Provisioning node2 (local DUT — inline-3vm): forwarding, rp_filter=0, dual-stack routes, offloads off"
-	stop_local_bench_services
+	stop_bench_services
 
 	# Remove any host-2vm VIPs bound on ens18
 	sudo -n ip -4 addr del "${VIP_V4}/32" dev "${NODE2_OUT_IF}" 2>/dev/null || true
@@ -682,8 +806,8 @@ provision_node2_inline() {
 	sudo -n ip -4 addr replace "${TRANSIT_IN_V4_N2}/24" dev "${NODE2_IN_IF}"
 	sudo -n ip -6 addr replace "${TRANSIT_IN_V6_N2}/64" dev "${NODE2_IN_IF}"
 
-	disable_offloads_local "${NODE2_OUT_IF}"
-	disable_offloads_local "${NODE2_IN_IF}"
+	disable_offloads "${NODE2_OUT_IF}"
+	disable_offloads "${NODE2_IN_IF}"
 	wait_ipv6_dad_local "${NODE2_OUT_IF}"
 	wait_ipv6_dad_local "${NODE2_IN_IF}"
 
@@ -691,6 +815,7 @@ provision_node2_inline() {
 	for pfx in "${BENIGN_V4_PREFIX}" "${CGNAT_V4_PREFIX}" "${BOTNET_V4_PREFIX}" "${REFL_V4_PREFIX}"; do
 		sudo -n ip -4 route replace "${pfx}" via "${TRANSIT_OUT_V4_N1}" dev "${NODE2_OUT_IF}"
 	done
+	ensure_cgnat_rules "${CGNAT_V4_PREFIX}"
 	for pfx in "${BENIGN_V6_PREFIX}" "${CGNAT_V6_PREFIX}" "${BOTNET_V6_PREFIX}" "${REFL_V6_PREFIX}"; do
 		sudo -n ip -6 route replace "${pfx}" via "${TRANSIT_OUT_V6_N1}" dev "${NODE2_OUT_IF}"
 	done
@@ -721,15 +846,16 @@ provision_node2_host2vm() {
 	sudo -n ip -4 addr replace "${TRANSIT_OUT_V4_N2}/24" dev "${NODE2_OUT_IF}"
 	sudo -n ip -6 addr replace "${TRANSIT_OUT_V6_N2}/64" dev "${NODE2_OUT_IF}"
 	sudo -n ip -4 addr replace "${VIP_V4}/32" dev "${NODE2_OUT_IF}"
-	sudo -n ip -6 addr replace "${VIP_V6}/128" dev "${NODE2_OUT_IF}"
+	sudo -n ip -6 addr replace "${VIP_V6}/128" dev "${NODE2_OUT_IF}" nodad
 
-	disable_offloads_local "${NODE2_OUT_IF}"
+	disable_offloads "${NODE2_OUT_IF}"
 	wait_ipv6_dad_local "${NODE2_OUT_IF}"
 
 	# Return routes to node1 via ens18
 	for pfx in "${BENIGN_V4_PREFIX}" "${CGNAT_V4_PREFIX}" "${BOTNET_V4_PREFIX}" "${REFL_V4_PREFIX}"; do
 		sudo -n ip -4 route replace "${pfx}" via "${TRANSIT_OUT_V4_N1}" dev "${NODE2_OUT_IF}"
 	done
+	ensure_cgnat_rules "${CGNAT_V4_PREFIX}"
 	for pfx in "${BENIGN_V6_PREFIX}" "${CGNAT_V6_PREFIX}" "${BOTNET_V6_PREFIX}" "${REFL_V6_PREFIX}"; do
 		sudo -n ip -6 route replace "${pfx}" via "${TRANSIT_OUT_V6_N1}" dev "${NODE2_OUT_IF}"
 	done
@@ -740,13 +866,9 @@ provision_node2_host2vm() {
 
 provision_node3() {
 	log_step "Provisioning node3 (${NODE3_SSH}): VIPs, dual-stack return routes, offloads off, target stack"
-	ssh "${SSH_OPTS[@]}" "${NODE3_SSH}" bash -s -- \
-		"${NODE3_IF}" \
-		"${TRANSIT_IN_V4_N3}" "${TRANSIT_IN_V4_N2}" \
-		"${TRANSIT_IN_V6_N3}" "${TRANSIT_IN_V6_N2}" \
-		"${VIP_V4}" "${VIP_V6}" \
-		"${BENIGN_V4_PREFIX}" "${CGNAT_V4_PREFIX}" "${BOTNET_V4_PREFIX}" "${REFL_V4_PREFIX}" \
-		"${BENIGN_V6_PREFIX}" "${CGNAT_V6_PREFIX}" "${BOTNET_V6_PREFIX}" "${REFL_V6_PREFIX}" <<'EOS'
+	{
+		declare -f disable_offloads cgnat_rule_present ensure_cgnat_rules
+		cat <<'EOS'
 set -euo pipefail
 N3_IF="$1"
 T_V4_N3="$2"
@@ -767,11 +889,12 @@ sudo -n sysctl -qw \
 
 sudo -n ip -4 addr replace "${T_V4_N3}/24" dev "${N3_IF}"
 sudo -n ip -6 addr replace "${T_V6_N3}/64" dev "${N3_IF}"
-sudo -n ip -4 addr replace "${VIP_V4}/32" dev "${N3_IF}"
-sudo -n ip -6 addr replace "${VIP_V6}/128" dev "${N3_IF}"
+sudo -n ip -4 addr del "${VIP_V4}/32" dev "${N3_IF}" 2>/dev/null || true
+sudo -n ip -6 addr del "${VIP_V6}/128" dev "${N3_IF}" 2>/dev/null || true
+sudo -n ip -4 addr replace "${VIP_V4}/32" dev lo
+sudo -n ip -6 addr replace "${VIP_V6}/128" dev lo nodad
 
-sudo -n ethtool -K "${N3_IF}" tso off gso off gro off >/dev/null 2>&1 || true
-sudo -n ethtool -K "${N3_IF}" rx-gro-hw off >/dev/null 2>&1 || true
+disable_offloads "${N3_IF}"
 
 for _ in $(seq 1 30); do
 	if ! ip -6 addr show dev "${N3_IF}" tentative 2>/dev/null | grep -q tentative; then
@@ -783,10 +906,16 @@ done
 for pfx in "${B_V4}" "${C_V4}" "${A_V4}" "${R_V4}"; do
 	sudo -n ip -4 route replace "${pfx}" via "${T_V4_N2}" dev "${N3_IF}"
 done
+ensure_cgnat_rules "${C_V4}"
 for pfx in "${B_V6}" "${C_V6}" "${A_V6}" "${R_V6}"; do
 	sudo -n ip -6 route replace "${pfx}" via "${T_V6_N2}" dev "${N3_IF}"
 done
 EOS
+	} | run_on "${NODE3_SSH}" "${NODE3_IF}" \
+		"${TRANSIT_IN_V4_N3}" "${TRANSIT_IN_V4_N2}" "${TRANSIT_IN_V6_N3}" "${TRANSIT_IN_V6_N2}" \
+		"${VIP_V4}" "${VIP_V6}" \
+		"${BENIGN_V4_PREFIX}" "${CGNAT_V4_PREFIX}" "${BOTNET_V4_PREFIX}" "${REFL_V4_PREFIX}" \
+		"${BENIGN_V6_PREFIX}" "${CGNAT_V6_PREFIX}" "${BOTNET_V6_PREFIX}" "${REFL_V6_PREFIX}"
 
 	provision_target_services_on "${NODE3_SSH}" "${MGMT_NODE3_IP}" "${SKIP_INSTALL}"
 	log_ok "node3 dual-stack network & VIP-bound target stack configured"
@@ -808,15 +937,15 @@ check_no_prefix_leak_script() {
 	cat <<'EOS'
 set -euo pipefail
 ROLE="$1"
-for ip4 in 198.18.10.10 198.18.20.10 100.64.24.10 198.19.1.1; do
-	out="$(ip -4 route get "${ip4}" 2>/dev/null || true)"
+for ip4 in 198.18.10.10 198.18.20.10 100.64.24.10 100.64.24.100 198.19.1.1 198.19.128.1 198.18.200.1; do
+	out="$(ip -4 route get "${ip4}")"
 	if grep -Eq '\bdev (ens19|tailscale0)\b' <<< "${out}"; then
 		echo "LEAK(${ROLE}): IPv4 ${ip4} routed via OOB/Tailscale: ${out}" >&2
 		exit 1
 	fi
 done
-for ip6 in 2001:2:0:10::10 2001:2:0:20::10 2001:2:0:64::10 2001:2:0:a000::1; do
-	out="$(ip -6 route get "${ip6}" 2>/dev/null || true)"
+for ip6 in 2001:2:0:10::10 2001:2:0:20::10 2001:2:0:64::10 2001:2:0:a000::1 2001:2:0:a100::1 2001:2:0:c800::1; do
+	out="$(ip -6 route get "${ip6}")"
 	if grep -Eq '\bdev (ens19|tailscale0)\b' <<< "${out}"; then
 		echo "LEAK(${ROLE}): IPv6 ${ip6} routed via OOB/Tailscale: ${out}" >&2
 		exit 1
@@ -828,15 +957,31 @@ EOS
 check_no_wildcard_binds_script() {
 	cat <<'EOS'
 set -euo pipefail
-PORTS_RE=":(53|${1}|${2}|${3}|${4}|${5}|${6}|9000|9001|9002)\b"
+PORTS_RE=":(53|${1}|${2}|${3}|${4}|${5}|${6}|${7}|9000|9001|9002)\b"
 # Check ss -tuln for wildcard (0.0.0.0, *, [::]) on benchmark service ports
-BAD="$(ss -tulnH | awk '{print $1, $5}' | grep -E "${PORTS_RE}" | grep -E ' (0\.0\.0\.0|\*|\[::\]):' || true)"
+listeners="$(ss -tulnH)"
+BAD="$(awk '{print $1, $5}' <<< "${listeners}" | grep -E "${PORTS_RE}" | grep -E ' (0\.0\.0\.0|\*|\[::\]):' || true)"
 if [ -n "${BAD}" ]; then
 	echo "WILDCARD_BIND_DETECTED:" >&2
 	echo "${BAD}" >&2
 	exit 1
 fi
+systemctl is-active --quiet lapis-bench-iperf3-v4.service
+systemctl is-active --quiet lapis-bench-iperf3-v6.service
+iperf_listeners="$(ss -H -ltn "sport = :$7" | awk '{print $4}' | sort)"
+expected="$(printf '%s\n' "$8:$7" "[$9]:$7" | sort)"
+if [ "${iperf_listeners}" != "${expected}" ]; then
+	echo "FAIL: expected only iperf3 listeners $8:$7 and [$9]:$7" >&2
+	printf '%s\n' "${iperf_listeners}" >&2
+	exit 1
+fi
+printf '  [OK] lapis-bench-iperf3-v4 and v6 active on %s:%s and [%s]:%s\n' "$8" "$7" "$9" "$7"
 EOS
+}
+
+require_local_dut() {
+	ip -4 addr show dev ens19 | grep -F "${MGMT_NODE2_IP}/" >/dev/null ||
+		{ log_fail "node2:ens19 missing ${MGMT_NODE2_IP}"; return 1; }
 }
 
 run_preflight_check() {
@@ -854,7 +999,7 @@ run_preflight_check() {
 	log_step "Running dual-stack preflight check (active_mode=${active_mode}, oob_telemetry=${oob_target_ip})"
 
 	# 1. Verify OOB ens19 untouched & zero lab-prefix leakage on node1, node2, (node3)
-	ip -4 addr show dev ens19 | grep -F "${MGMT_NODE2_IP}/" >/dev/null || { log_fail "node2:ens19 missing ${MGMT_NODE2_IP}"; exit 1; }
+	check_cgnat_routing "${NODE2_OUT_IF}" "${CGNAT_V4_PREFIX}" node2
 	bash -s -- "node2" <<< "$(check_no_prefix_leak_script)"
 	ssh "${SSH_OPTS[@]}" "${NODE1_SSH}" bash -s -- "node1" <<< "$(check_no_prefix_leak_script)"
 	if [ "${active_mode}" = "inline-3vm" ]; then
@@ -863,7 +1008,9 @@ run_preflight_check() {
 	log_ok "OOB ens19 intact & zero lab-prefix leakage onto default/Tailscale routes"
 
 	# 2. Verify node1 state (ens18 DOWN, offloads OFF, benign+CGNAT pools, wrk)
-	ssh "${SSH_OPTS[@]}" "${NODE1_SSH}" bash -s -- "${NODE1_IF}" "${NODE1_DOWN_IF}" "${BENIGN_PRI_V4}" "${BENIGN_PRI_V6}" <<'EOS'
+	{
+		declare -f check_offloads cgnat_rule_present check_cgnat_routing
+		cat <<'EOS'
 set -euo pipefail
 N1_IF="$1"; N1_DOWN="$2"; B4="$3"; B6="$4"
 if ip link show dev "${N1_DOWN}" 2>/dev/null | grep -F "state UP" >/dev/null; then
@@ -877,47 +1024,47 @@ addr6="$(ip -6 addr show dev "${N1_IF}")"
 grep -Fq "${B4}/32" <<< "${addr4}" || { echo "FAIL: missing ${B4} on ${N1_IF}" >&2; exit 1; }
 grep -Fq "${B6}/128" <<< "${addr6}" || { echo "FAIL: missing ${B6} on ${N1_IF}" >&2; exit 1; }
 grep -Fq "100.64.24.10/32" <<< "${addr4}" || { echo "FAIL: missing CGNAT pool on ${N1_IF}" >&2; exit 1; }
-eth_out="$(ethtool -k "${N1_IF}")"
-for f in tcp-segmentation-offload generic-segmentation-offload generic-receive-offload; do
-	grep -Eq "^${f}: off" <<< "${eth_out}" || { echo "FAIL: node1 ${N1_IF} ${f} not off" >&2; exit 1; }
-done
+check_offloads "${N1_IF}"
+check_cgnat_routing "${N1_IF}" "$5" node1
 command -v wrk >/dev/null 2>&1 || { echo "FAIL: wrk not installed on node1" >&2; exit 1; }
 EOS
+	} | run_on "${NODE1_SSH}" "${NODE1_IF}" "${NODE1_DOWN_IF}" "${BENIGN_PRI_V4}" "${BENIGN_PRI_V6}" "${CGNAT_V4_PREFIX}"
 	log_ok "node1 state verified (ens18 DOWN, offloads OFF, dual-stack benign+CGNAT pools, wrk present)"
 
 	# 3. Verify node2 sysctls, offloads, and VIP placement
+	check_offloads "${NODE2_OUT_IF}"
 	if [ "${active_mode}" = "inline-3vm" ]; then
 		[ "$(sysctl -n net.ipv4.ip_forward)" = "1" ] || { log_fail "node2 ip_forward != 1"; exit 1; }
 		[ "$(sysctl -n net.ipv6.conf.all.forwarding)" = "1" ] || { log_fail "node2 ipv6.forwarding != 1"; exit 1; }
 		for k in net.ipv4.conf.all.rp_filter net.ipv4.conf.default.rp_filter "net.ipv4.conf.${NODE2_OUT_IF}.rp_filter" "net.ipv4.conf.${NODE2_IN_IF}.rp_filter"; do
 			[ "$(sysctl -n "${k}")" = "0" ] || { log_fail "node2 ${k} != 0"; exit 1; }
 		done
-		for iface in "${NODE2_OUT_IF}" "${NODE2_IN_IF}"; do
-			local eth_out
-			eth_out="$(ethtool -k "${iface}")"
-			for f in tcp-segmentation-offload generic-segmentation-offload generic-receive-offload; do
-				grep -Eq "^${f}: off" <<< "${eth_out}" || { log_fail "node2 ${iface} ${f} not off"; exit 1; }
-			done
-		done
+		check_offloads "${NODE2_IN_IF}"
+		{
+			declare -f check_offloads cgnat_rule_present check_cgnat_routing
+			cat <<'EOS'
+set -euo pipefail
+check_offloads "$1"
+check_cgnat_routing "$1" "$2" node3
+ip -4 addr show dev lo | grep -F " $3/32 " >/dev/null
+ip -6 addr show dev lo | grep -F " $4/128 " >/dev/null
+EOS
+		} | run_on "${NODE3_SSH}" "${NODE3_IF}" "${CGNAT_V4_PREFIX}" "${VIP_V4}" "${VIP_V6}"
 	else
 		local n2_v4 n2_v6
 		n2_v4="$(ip -4 addr show dev "${NODE2_OUT_IF}")"
 		n2_v6="$(ip -6 addr show dev "${NODE2_OUT_IF}")"
 		grep -Fq "${VIP_V4}/32" <<< "${n2_v4}" || { log_fail "host-2vm missing VIP ${VIP_V4} on ${NODE2_OUT_IF}"; exit 1; }
-		grep -Fq "${VIP_V6}/128" <<< "${n2_v6}" || { log_fail "host-2vm missing VIP ${VIP_V6} on ${NODE2_OUT_IF}"; exit 1; }
+		grep -F "${VIP_V6}/128" <<< "${n2_v6}" | grep -F 'nodad' >/dev/null ||
+			{ log_fail "host-2vm missing VIP ${VIP_V6} with nodad on ${NODE2_OUT_IF}"; exit 1; }
 		wait_ipv6_dad_local "${NODE2_OUT_IF}"
 	fi
 	log_ok "node2 sysctls, offloads, and interface state verified (${active_mode})"
 
 	# 4. Verify zero wildcard binds on target host & OOB telemetry endpoints
-	if [ "${target_ssh}" = "local" ]; then
-		bash -s -- "${HTTP_PORT}" "${HTTPS_PORT}" "${NGINX_STATUS_PORT}" "${DNS_METRICS_PORT}" "${UDP_ECHO_STATUS_PORT}" "${BENCH_SSH_PORT}" \
-			<<< "$(check_no_wildcard_binds_script)"
-	else
-		ssh "${SSH_OPTS[@]}" "${target_ssh}" bash -s -- \
-			"${HTTP_PORT}" "${HTTPS_PORT}" "${NGINX_STATUS_PORT}" "${DNS_METRICS_PORT}" "${UDP_ECHO_STATUS_PORT}" "${BENCH_SSH_PORT}" \
-			<<< "$(check_no_wildcard_binds_script)"
-	fi
+	run_on "${target_ssh}" "${HTTP_PORT}" "${HTTPS_PORT}" "${NGINX_STATUS_PORT}" "${DNS_METRICS_PORT}" \
+		"${UDP_ECHO_STATUS_PORT}" "${BENCH_SSH_PORT}" "${IPERF3_PORT}" "${VIP_V4}" "${VIP_V6}" \
+		<<< "$(check_no_wildcard_binds_script)"
 	local nginx_st coredns_st udp_st
 	nginx_st="$(curl -fsS --max-time 4 "http://${oob_target_ip}:${NGINX_STATUS_PORT}/nginx_status")" || {
 		log_fail "nginx stub_status unreachable on ${oob_target_ip}:${NGINX_STATUS_PORT}"; exit 1;
@@ -947,11 +1094,11 @@ for p in ("9000", "9001", "9002"):
 	ssh "${SSH_OPTS[@]}" "${NODE1_SSH}" bash -s -- \
 		"${BENIGN_PRI_V4}" "${BENIGN_PRI_V6}" "${VIP_V4}" "${VIP_V6}" \
 		"${HTTP_PORT}" "${HTTPS_PORT}" "${DNS_PORT}" "${DNS_ZONE}" \
-		"${UDP_ECHO_PORTS}" "${BENCH_SSH_PORT}" <<'EOS'
+		"${UDP_ECHO_PORTS}" "${BENCH_SSH_PORT}" "${IPERF3_PORT}" <<'EOS'
 set -euo pipefail
 SRC4="$1"; SRC6="$2"; VIP4="$3"; VIP6="$4"
 HTTP_P="$5"; HTTPS_P="$6"; DNS_P="$7"; ZONE="$8"
-UDP_PORTS="$9"; SSH_P="${10}"
+UDP_PORTS="$9"; SSH_P="${10}"; IPERF_P="${11}"
 
 # Ping IPv4 + IPv6
 ping -c 2 -W 2 -I "${SRC4}" "${VIP4}" >/dev/null
@@ -984,9 +1131,9 @@ grep -Fxq "${VIP6}" <<< "${ans}"
 echo "  [OK] DNS :${DNS_P} (UDP+TCP, A/AAAA) dual-stack verified"
 
 # UDP Echo :9000,9001,9002 (IPv4 + IPv6) + SSH :2222 banner (IPv4 + IPv6)
-python3 - "${SRC4}" "${SRC6}" "${VIP4}" "${VIP6}" "${UDP_PORTS}" "${SSH_P}" <<'PY'
+python3 - "${SRC4}" "${SRC6}" "${VIP4}" "${VIP6}" "${UDP_PORTS}" "${SSH_P}" "${IPERF_P}" <<'PY'
 import socket, sys
-src4, src6, vip4, vip6, ports_csv, ssh_port = sys.argv[1:]
+src4, src6, vip4, vip6, ports_csv, ssh_port, iperf_port = sys.argv[1:]
 ports = [int(p) for p in ports_csv.split(",") if p.strip()]
 ssh_p = int(ssh_port)
 
@@ -1013,8 +1160,12 @@ for fam, src, dst in ((socket.AF_INET, src4, vip4), (socket.AF_INET6, src6, vip6
         st.connect((dst, ssh_p))
         banner = st.recv(128)
         assert banner.startswith(b"SSH-2.0-"), f"bad ssh banner from {dst}:{ssh_p}: {banner!r}"
+    with socket.socket(fam, socket.SOCK_STREAM) as st:
+        st.settimeout(3.0)
+        st.bind((src, 0))
+        st.connect((dst, int(iperf_port)))
 
-print(f"  [OK] UDP Echo {ports} & SSH :{ssh_p} dual-stack verified")
+print(f"  [OK] UDP Echo {ports}, SSH :{ssh_p} and iperf3 TCP :{iperf_port} dual-stack verified")
 PY
 EOS
 
@@ -1022,11 +1173,15 @@ EOS
 	local ctl
 	ctl="$(resolve_lapisctl)"
 	if [ -n "${ctl}" ] && sudo -n test -S "${CTL_SOCKET}"; then
-		local cfg svcs
-		cfg="$(sudo -n "${ctl}" --socket "${CTL_SOCKET}" GET config)"
+		local cfg svcs gateway
+		gateway="$(gateway_for_mode "${active_mode}")"
+		cfg="$(sudo -n "${ctl}" --socket "${CTL_SOCKET}" GET running-config)"
 		svcs="$(sudo -n "${ctl}" --socket "${CTL_SOCKET}" GET services)"
 		grep -Fxq "protected=${VIP_V4}" <<< "${cfg}" || {
 			log_fail "LAPIS running config protected_ip != ${VIP_V4}"; exit 1;
+		}
+		grep -Fxq "gateway=${gateway}" <<< "${cfg}" || {
+			log_fail "LAPIS running config gateway_ip != ${gateway}"; exit 1;
 		}
 		grep -Fq "198.18.10.0,255.255.255.0" <<< "${cfg}" || {
 			log_fail "LAPIS running config missing bogon exemption 198.18.10.0/24"; exit 1;
@@ -1045,7 +1200,7 @@ EOS
 				log_fail "LAPIS running config missing UDP service ${VIP_V4}:${p}"; exit 1;
 			}
 		done
-		log_ok "LAPIS running config verified (protected=${VIP_V4}, bogon exemptions, VIP UDP services)"
+		log_ok "LAPIS running config verified (protected=${VIP_V4}, gateway=${gateway}, bogon exemptions, VIP UDP services)"
 	else
 		log_ok "LAPIS daemon socket not active during check (network + target services verified)"
 	fi
@@ -1053,25 +1208,31 @@ EOS
 	printf '\nPREFLIGHT PASS (%s): dual-stack IPv4+IPv6 transit, VIP target services, OOB isolation, and LAPIS config verified.\n' "${active_mode}"
 }
 
+require_local_dut
 case "${MODE}" in
 	inline-3vm)
 		provision_node1
 		provision_node2_inline
 		provision_node3
 		if [ "${ALIGN_LAPIS}" -eq 1 ]; then
-			align_lapis_config_local
+			align_lapis_config_local "${MODE}"
 		fi
 		run_preflight_check
 		;;
 	host-2vm)
+		stop_node3_bench_services
 		provision_node1
 		provision_node2_host2vm
 		if [ "${ALIGN_LAPIS}" -eq 1 ]; then
-			align_lapis_config_local
+			align_lapis_config_local "${MODE}"
 		fi
 		run_preflight_check
 		;;
 	check)
 		run_preflight_check
+		;;
+	teardown)
+		stop_bench_services
+		stop_node3_bench_services
 		;;
 esac

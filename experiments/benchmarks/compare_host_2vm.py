@@ -4,7 +4,7 @@
 Topology (2 VMs, TOPOLOGY_HOST `--host ens18`):
   - Node 1 (SSH): External generator running:
       1. `multi_attack_gen.py --dst-ip 192.168.10.2 --dns-direct` (randomized 5-vector morphing attack)
-      2. `node1_gen.py benign` (7-protocol benign workload: HTTP, HTTPS, SSH, DNS, UDP, ICMP, ARP)
+      2. `python3 -m benign` (7-protocol benign workload: HTTP, HTTPS, SSH, DNS, UDP, ICMP, ARP)
       3. Multi-source independent TCP probe (`198.20/16` pre-verified + `198.21/16` fresh challenge peers)
       4. Outbound Responder (`192.168.10.100:19090` UDP echo & `:19053` DNS) for Host-as-Client testing
   - Node 2 (local DUT): Protected Host (`192.168.10.2`) running:
@@ -500,8 +500,9 @@ def _host_2vm_environment(cfg: dict, work_dir: Path, detach_existing: bool, demo
 
         # 4. Sync the benchmark and benign probe modules to Node 1.
         remote_node = PurePosixPath(cfg["remote_dir"])
-        for rel_p in ("node1/multi_attack_gen.py", "node1/node1_gen.py", "node1/benign/defaults.py",
-                      "node1/benign/probes.py", "common/benchmark_metrics.py"):
+        for rel_p in ("node1/multi_attack_gen.py", "node1/benign/__init__.py", "node1/benign/__main__.py",
+                      "node1/benign/defaults.py", "node1/benign/policy.py", "node1/benign/probes.py",
+                      "common/benchmark_metrics.py", "common/node1_util.py"):
             subdir, name = rel_p.split("/", 1)
             remote_path = (remote_node if subdir == "node1" else remote_node.parent / subdir) / name
             sync_res = runner.put(node1_ssh, ROOT / "experiments" / "testbed" / rel_p, str(remote_path))
@@ -931,10 +932,7 @@ def _start_node1_benign_segment(cfg: dict, runner: lc.Runner, run_id: str, seg_l
     save(l_cfg, bcfg)
     runner.put(cfg["node1"], l_job, remote_job)
     runner.put(cfg["node1"], l_cfg, remote_cfg)
-    cmd = shlex.join([
-        "sudo", "-n", "python3", f"{cfg['remote_dir']}/node1_gen.py", "benign",
-        "--job", remote_job, "--benign-cfg", remote_cfg, "--out", remote_out, "--isolated-confirmed",
-    ])
+    cmd = bp._remote_benign_cmd(cfg["remote_dir"], remote_job, remote_out, remote_cfg)
     proc = subprocess.Popen(
         ["ssh", "-o", "BatchMode=yes", "--", cfg["node1"], cmd],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -1813,7 +1811,8 @@ def run_one_2vm(cfg: dict, engine_name: str, spec: dict, build_map: dict[str, Pa
                     p.terminate()
             if p_atk.poll() is None:
                 runner.run(["ssh", "-o", "BatchMode=yes", "--", node1_ssh,
-                            "sudo -n pkill -TERM -f multi_attack_gen.py || true; sudo -n pkill -TERM -f node1_gen.py || true"], timeout=8)
+                            "sudo -n pkill -TERM -f multi_attack_gen.py || true; "
+                            "sudo -n pkill -TERM -f '^python3 -m benign --job /tmp/h2v-ben-job-' || true"], timeout=8)
 
         time.sleep(0.8)
         snap_post_sust = record_snap("post_sustain", lapisctl, sock_path)
@@ -1849,8 +1848,10 @@ def run_one_2vm(cfg: dict, engine_name: str, spec: dict, build_map: dict[str, Pa
         completed_segs = 0
         for s_label, rpath in seg_pairs:
             lp = run_dir / f"benign_{s_label}.json"
-            if runner.get(node1_ssh, rpath, lp).returncode == 0 and lp.exists():
-                seg_ops = json.loads(lp.read_text()).get("operations") or []
+            result = runner.ssh(node1_ssh, ["sudo", "-n", "cat", "--", rpath], timeout=30)
+            if result.returncode == 0:
+                lp.write_text(result.stdout)
+                seg_ops = json.loads(result.stdout).get("operations") or []
                 if seg_ops:
                     completed_segs += 1
                 for o in seg_ops:

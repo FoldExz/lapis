@@ -19,6 +19,13 @@ from labutil import read_proc_tree_stats, save  # noqa: E402
 IFACE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
 SNORT_VER_RE = re.compile(r"Version\s+(\d+)\.")
 SEARCH_PATH = "/usr/local/snort/bin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin"
+BENCH_VIP_V4 = "198.18.20.10"
+BENCH_VIP_V6 = "2001:2:0:20::10"
+
+BASELINE_CAPABILITIES: dict[str, dict[str, bool]] = {
+    engine: {"inline": True, "host": True, "ipv4": True, "ipv6": engine != "ebpf-firewall"}
+    for engine in ("none", "nftables", "xdpfw", "xdp-filter", "ebpf-firewall", "suricata", "snort3")
+}
 
 
 def _detect_snort_major(bin_path):
@@ -96,60 +103,89 @@ def _validate_hook(hook):
     return hook
 
 
-def render_nftables_ruleset(outside_if, inside_if=None, protected_ip="192.168.20.3", hook="forward"):
-    """Generate a high-performance stateless nftables table (`inet lapis_bench`, raw prerouting + notrack)."""
+def _protected_ipv6(protected_ip, protected_ip6):
+    if protected_ip6 is not None:
+        return str(ipaddress.IPv6Address(protected_ip6))
+    if protected_ip == BENCH_VIP_V4:
+        return BENCH_VIP_V6
+    return None
+
+
+def _render_nftables_family(family):
+    suffix = "_v6" if family == "ip6" else ""
+    addr_type = "ipv6_addr" if suffix else "ipv4_addr"
+    icmp = "icmpv6" if suffix else "icmp"
+    fragment = "frag frag-off != 0" if suffix else "ip frag-off & 0x1fff != 0"
+    icmp_types = "echo-request, echo-reply, destination-unreachable, time-exceeded"
+    if suffix:
+        icmp_types += ", packet-too-big, parameter-problem, nd-neighbor-solicit, nd-neighbor-advert"
+    sets = "\n".join(
+        f"    set flood_{name}{suffix} {{ type {addr_type}; size 65535; flags dynamic,timeout; timeout 10s; }}"
+        for name in ("syn", "rst", "tcp_other", "udp", "icmp", "dns_amp", "dns_qry")
+    )
+    return sets, f"""
+        {fragment} counter drop comment "drop_frag{suffix}"
+        tcp flags & (fin|syn|rst|psh|ack|urg) == 0 counter drop comment "drop_tcp_null{suffix}"
+        tcp flags & (fin|syn) == (fin|syn) counter drop comment "drop_tcp_synfin{suffix}"
+        tcp flags & (syn|rst) == (syn|rst) counter drop comment "drop_tcp_synrst{suffix}"
+        tcp flags & (fin|urg|psh) == (fin|urg|psh) counter drop comment "drop_tcp_xmas{suffix}"
+
+        tcp flags & (fin|syn|rst|ack) == syn add @flood_syn{suffix} {{ {family} saddr limit rate over 50/second burst 100 packets }} counter drop comment "drop_syn{suffix}"
+        tcp flags & rst == rst add @flood_rst{suffix} {{ {family} saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_rst{suffix}"
+        tcp flags & (syn|rst) == 0 add @flood_tcp_other{suffix} {{ {family} saddr limit rate over 200/second burst 400 packets }} counter drop comment "drop_tcp_other{suffix}"
+
+        udp sport 53 add @flood_dns_amp{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_dns_amp{suffix}"
+        udp dport 53 add @flood_dns_qry{suffix} {{ {family} saddr limit rate over 60/second burst 100 packets }} counter drop comment "drop_dns_qry{suffix}"
+        udp sport != 53 udp dport != 53 add @flood_udp{suffix} {{ {family} saddr limit rate over 100/second burst 200 packets }} counter drop comment "drop_udp{suffix}"
+
+        {icmp} type echo-request add @flood_icmp{suffix} {{ {family} saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_icmp{suffix}"
+        {icmp} type != {{ {icmp_types} }} counter drop comment "drop_icmp_other{suffix}"
+
+        notrack
+"""
+
+
+def render_nftables_ruleset(outside_if, inside_if=None, protected_ip=BENCH_VIP_V4, hook="forward",
+                            *, protected_ip6=None):
+    """Render VIP-scoped stateless filtering before conntrack."""
     _validate_hook(hook)
     if not IFACE_RE.fullmatch(outside_if):
         raise ValueError("invalid interface name")
     if hook == "forward" and (not inside_if or not IFACE_RE.fullmatch(inside_if)):
         raise ValueError("invalid interface name")
-    return_notrack = (
-        f'        iifname "{inside_if}" ip saddr {protected_ip} notrack accept\n'
-        if (hook == "forward" and inside_if) else ""
-    )
-    return f"""table inet lapis_bench {{
-    set flood_syn {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
-    set flood_rst {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
-    set flood_tcp_other {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
-    set flood_udp {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
-    set flood_icmp {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
-    set flood_dns_amp {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
-    set flood_dns_qry {{ type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }}
+    vip6 = _protected_ipv6(protected_ip, protected_ip6)
+    vip4 = str(ipaddress.IPv4Address(protected_ip))
+    families = [("ip", vip4)]
+    if vip6:
+        families.append(("ip6", vip6))
 
-    chain prerouting {{
-        type filter hook prerouting priority raw; policy accept;
-{return_notrack}        iifname != "{outside_if}" accept
-        ip daddr != {protected_ip} accept
+    sets, chains, ingress, reply = [], [], [], []
+    for family, vip in families:
+        family_sets, filters = _render_nftables_family(family)
+        sets.append(family_sets)
+        reply.append(f'{family} saddr {vip} notrack')
+        if vip6:
+            chain = f"protect_{family}"
+            ingress.append(f"        {family} daddr {vip} jump {chain}\n")
+            chains.append(f"    chain {chain} {{\n{filters}    }}\n")
+        else:
+            ingress.append(f"        {family} daddr != {vip} accept\n{filters}")
 
-        # Stateless raw-hook drops for IPv4 fragments and malformed TCP flag combinations (zero conntrack)
-        ip frag-off & 0x1fff != 0 counter drop comment "drop_frag"
-        tcp flags & (fin|syn|rst|psh|ack|urg) == 0 counter drop comment "drop_tcp_null"
-        tcp flags & (fin|syn) == (fin|syn) counter drop comment "drop_tcp_synfin"
-        tcp flags & (syn|rst) == (syn|rst) counter drop comment "drop_tcp_synrst"
-        tcp flags & (fin|urg|psh) == (fin|urg|psh) counter drop comment "drop_tcp_xmas"
-
-        # Per-source TCP SYN/RST/other flood protection (preserves normal benign HTTP/HTTPS/SSH bursts)
-        tcp flags & (fin|syn|rst|ack) == syn add @flood_syn {{ ip saddr limit rate over 50/second burst 100 packets }} counter drop comment "drop_syn"
-        tcp flags & rst == rst add @flood_rst {{ ip saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_rst"
-        tcp flags & (syn|rst) == 0 add @flood_tcp_other {{ ip saddr limit rate over 200/second burst 400 packets }} counter drop comment "drop_tcp_other"
-
-        # UDP flood & DNS amplification protection (keep moderate benign UDP/DNS bursts intact)
-        udp sport 53 add @flood_dns_amp {{ ip saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_dns_amp"
-        udp dport 53 add @flood_dns_qry {{ ip saddr limit rate over 60/second burst 100 packets }} counter drop comment "drop_dns_qry"
-        udp sport != 53 udp dport != 53 add @flood_udp {{ ip saddr limit rate over 100/second burst 200 packets }} counter drop comment "drop_udp"
-
-        # ICMP echo flood protection & non-essential ICMP drop
-        icmp type echo-request add @flood_icmp {{ ip saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_icmp"
-        icmp type != {{ echo-request, echo-reply, destination-unreachable, time-exceeded }} counter drop comment "drop_icmp_other"
-
-        notrack
-    }}
-}}
-"""
+    out = ["table inet lapis_bench {\n", "\n".join(sets), "\n\n", *chains]
+    out.append("    chain prerouting {\n        type filter hook prerouting priority raw; policy accept;\n")
+    if hook == "forward":
+        out.extend(f'        iifname "{inside_if}" {rule} accept\n' for rule in reply)
+    out.extend((f'        iifname != "{outside_if}" accept\n', *ingress, "    }\n"))
+    if hook == "input":
+        out.append("    chain output {\n        type filter hook output priority raw; policy accept;\n")
+        out.extend(f'        oifname "{outside_if}" {rule}\n' for rule in reply)
+        out.append("    }\n")
+    out.append("}\n")
+    return "".join(out)
 
 
 def render_nfq_queue_ruleset(outside_if, queue_num=0, hook="forward", protected_ip=None,
-                             queue_count=2, fail_open=False):
+                             queue_count=2, fail_open=False, *, protected_ip6=None):
     """Generate an isolated nftables table (`inet lapis_nfq`) forwarding outside-ingress L3 packets via multi-queue NFQ."""
     _validate_hook(hook)
     if not IFACE_RE.fullmatch(outside_if):
@@ -159,36 +195,53 @@ def render_nfq_queue_ruleset(outside_if, queue_num=0, hook="forward", protected_
     q_end = q_start + q_cnt - 1
     if not (0 <= q_start <= 65535 and 0 <= q_end <= 65535):
         raise ValueError("queue_num range must be 0..65535")
-    daddr_match = f"ip daddr {protected_ip} " if protected_ip else ""
     if q_cnt > 1:
         flags = "fanout,bypass" if fail_open else "fanout"
         q_expr = f"queue num {q_start}-{q_end} {flags}"
     else:
         q_expr = f"queue num {q_start} bypass" if fail_open else f"queue num {q_start}"
+    vips = []
+    if protected_ip:
+        vips.append(f"ip daddr {ipaddress.IPv4Address(protected_ip)} ")
+    if protected_ip6:
+        vips.append(f"ip6 daddr {ipaddress.IPv6Address(protected_ip6)} ")
+    rules = "\n".join(
+        f'        iifname "{outside_if}" {vip}counter {q_expr} comment "nfq_enqueue"'
+        for vip in vips or [""]
+    )
     return f"""table inet lapis_nfq {{
     chain {hook} {{
         type filter hook {hook} priority filter; policy accept;
-        iifname "{outside_if}" {daddr_match}counter {q_expr} comment "nfq_enqueue"
+{rules}
     }}
 }}
 """
 
 
-def render_ids_rules(protected_ip="192.168.20.3"):
+def render_ids_rules(protected_ip=BENCH_VIP_V4, *, protected_ip6=None):
     """Generate inline IPS drop rules compatible with both Suricata and Snort 3 syntax."""
+    return _render_ids_rules(protected_ip, _protected_ipv6(protected_ip, protected_ip6))
+
+
+def _render_ids_rules(protected_ip, protected_ip6):
     # Include `ttl:>0;` on stateless UDP rules so Suricata does not downgrade them to IP-only
     # (evaluated once per 5-tuple flow), and use `detection_filter` so every flood packet past the
     # per-source 1s rate cap is dropped cleanly rather than 1-per-N via `threshold:type threshold`.
-    return f"""# LAPIS benchmark baseline IPS rules (protecting {protected_ip})
-drop tcp any any -> {protected_ip} any (msg:"LAPIS_BENCH TCP SYN flood"; flags:S; detection_filter:track by_src, count 50, seconds 1; sid:9100001; rev:1;)
-drop udp any any -> {protected_ip} any (msg:"LAPIS_BENCH UDP flood"; ttl:>0; detection_filter:track by_src, count 100, seconds 1; sid:9100002; rev:1;)
-drop udp any 53 -> {protected_ip} any (msg:"LAPIS_BENCH DNS amplification burst"; ttl:>0; detection_filter:track by_src, count 40, seconds 1; sid:9100003; rev:1;)
+    protected_ip = str(ipaddress.IPv4Address(protected_ip))
+    dst = f"[{protected_ip},{protected_ip6}]" if protected_ip6 else protected_ip
+    rules = f"""# LAPIS benchmark baseline IPS rules
+drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP SYN flood"; flags:S; detection_filter:track by_src, count 50, seconds 1; sid:9100001; rev:1;)
+drop udp any any -> {dst} any (msg:"LAPIS_BENCH UDP flood"; ttl:>0; detection_filter:track by_src, count 100, seconds 1; sid:9100002; rev:1;)
+drop udp any 53 -> {dst} any (msg:"LAPIS_BENCH DNS amplification burst"; ttl:>0; detection_filter:track by_src, count 40, seconds 1; sid:9100003; rev:1;)
 drop icmp any any -> {protected_ip} any (msg:"LAPIS_BENCH ICMP flood"; itype:8; detection_filter:track by_src, count 20, seconds 1; sid:9100004; rev:1;)
-drop tcp any any -> {protected_ip} any (msg:"LAPIS_BENCH TCP RST flood"; flags:R; detection_filter:track by_src, count 20, seconds 1; sid:9100005; rev:1;)
-drop tcp any any -> {protected_ip} any (msg:"LAPIS_BENCH TCP ACK flood"; flags:A,12; detection_filter:track by_src, count 200, seconds 1; sid:9100006; rev:1;)
-drop tcp any any -> {protected_ip} any (msg:"LAPIS_BENCH TCP malformed flags"; flags:SF; sid:9100007; rev:1;)
+drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP RST flood"; flags:R; detection_filter:track by_src, count 20, seconds 1; sid:9100005; rev:1;)
+drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP ACK flood"; flags:A,12; detection_filter:track by_src, count 200, seconds 1; sid:9100006; rev:1;)
+drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP malformed flags"; flags:SF; sid:9100007; rev:1;)
 drop ip any any -> {protected_ip} any (msg:"LAPIS_BENCH IP fragment flood"; fragbits:M; detection_filter:track by_src, count 40, seconds 1; sid:9100008; rev:1;)
 """
+    if protected_ip6:
+        rules += f'drop icmp any any -> {protected_ip6} any (msg:"LAPIS_BENCH ICMPv6 echo flood"; itype:128; detection_filter:track by_src, count 20, seconds 1; sid:9100009; rev:1;)\n'
+    return rules
 
 
 def render_suricata_yaml(rules_path, log_dir, outside_if, inside_if, ips_mode="nfq", queue_num=0,
@@ -282,7 +335,7 @@ include {rules_path}
 
 
 def render_snort3_lua(rules_path, log_dir, outside_if, inside_if=None, ips_mode="nfq", queue_num=0,
-                      protected_ip="192.168.20.3", queue_count=2, fail_open=False):
+                      protected_ip=BENCH_VIP_V4, queue_count=2, fail_open=False, *, protected_ip6=None):
     """Render minimal self-contained Snort 3 Lua configuration for multi-queue inline NFQ or AF_PACKET DAQ (no per-packet alert disk I/O)."""
     if ips_mode == "nfq":
         q_start = int(queue_num)
@@ -307,6 +360,9 @@ def render_snort3_lua(rules_path, log_dir, outside_if, inside_if=None, ips_mode=
         raise ValueError(f"unsupported ips_mode: {ips_mode}")
 
     home_net = _cidr_24_for_ip(protected_ip)
+    vip6 = _protected_ipv6(protected_ip, protected_ip6)
+    if vip6:
+        home_net = f"[{ipaddress.IPv4Address(protected_ip)},{vip6}]"
     return f"""HOME_NET = '{home_net}'
 EXTERNAL_NET = 'any'
 network = {{ checksum_eval = 'none', checksum_drop = 'none' }}
@@ -350,7 +406,10 @@ def parse_nftables_table_counters(nft_obj):
                     is_drop = True
         if has_counter:
             comment = rule.get("comment") or f"handle_{rule.get('handle', 'unknown')}"
-            by_comment[comment] = {"packets": pkt, "bytes": byt, "drop": is_drop}
+            totals = by_comment.setdefault(comment, {"packets": 0, "bytes": 0, "drop": False})
+            totals["packets"] += pkt
+            totals["bytes"] += byt
+            totals["drop"] |= is_drop
             if is_drop:
                 drop_packets += pkt
                 drop_bytes += byt
@@ -521,10 +580,12 @@ def _popen_runner(runner, cmd, cwd=None, stderr_path=None, stdout_path=None):
     return runner.popen(cmd, **kwargs)
 
 
-def write_baseline_configs(engine, work_dir, outside_if, inside_if=None, protected_ip="192.168.20.3",
-                           ips_mode="nfq", queue_num=0, hook="forward", queue_count=None, fail_open=False):
+def write_baseline_configs(engine, work_dir, outside_if, inside_if=None, protected_ip=BENCH_VIP_V4,
+                           ips_mode="nfq", queue_num=0, hook="forward", queue_count=None, fail_open=False,
+                           *, protected_ip6=None):
     """Materialize configuration files for the chosen baseline engine in `work_dir`."""
     _validate_hook(hook)
+    vip6 = _protected_ipv6(protected_ip, protected_ip6) if engine != "snort" else None
     d = Path(work_dir)
     d.mkdir(parents=True, exist_ok=True)
     eff_qcount = int(queue_count) if queue_count is not None else (2 if engine in ("suricata", "snort3") else 1)
@@ -575,47 +636,45 @@ gre_fixed_check_duration = 15
         return {"config": cfg_path}
     if engine == "xdpfw":
         cfg_path = d / "xdpfw.conf"
-        cfg_content = f"""interface = "{outside_if}";
+        vips = [("dst_ip", ipaddress.IPv4Address(protected_ip))]
+        if vip6:
+            vips.append(("dst_ip6", vip6))
+        limits = (
+            ("tcp", "ip_pps = 500L"),
+            ("udp", "ip_pps = 100L"),
+            ("icmp", "ip_pps = 80L"),
+        )
+        filters = ",\n".join(
+            f"""    {{
+        enabled = true,
+        action = 0,
+        {match} = "{vip}",
+        {limit},
+        block_time = 10,
+        {proto}_enabled = true
+    }}"""
+            for match, vip in vips
+            for proto, limit in limits
+        )
+        cfg_path.write_text(f"""interface = "{outside_if}";
 update_time = 10;
 no_stats = true;
 verbose = 0;
 filters = (
-    {{
-        enabled = true,
-        action = 0,
-        dst_ip = "{protected_ip}",
-        ip_pps = 500L,
-        block_time = 10,
-        tcp_enabled = true
-    }},
-    {{
-        enabled = true,
-        action = 0,
-        dst_ip = "{protected_ip}",
-        ip_pps = 100L,
-        block_time = 10,
-        udp_enabled = true
-    }},
-    {{
-        enabled = true,
-        action = 0,
-        dst_ip = "{protected_ip}",
-        ip_pps = 80L,
-        block_time = 10,
-        icmp_enabled = true
-    }}
+{filters}
 );
-"""
-        cfg_path.write_text(cfg_content)
+""")
         return {"config": cfg_path}
-    nfq_daddr = protected_ip if hook == "input" else None
+    nfq_daddr = protected_ip if hook == "input" or vip6 else None
     if engine == "nftables":
         cfg_path = d / "lapis_bench.nft"
-        cfg_path.write_text(render_nftables_ruleset(outside_if, inside_if, protected_ip, hook=hook))
+        cfg_path.write_text(render_nftables_ruleset(
+            outside_if, inside_if, protected_ip, hook=hook, protected_ip6=vip6,
+        ))
         return {"ruleset": cfg_path}
     if engine == "suricata":
         rules = d / "lapis_bench.rules"
-        rules.write_text(render_ids_rules(protected_ip))
+        rules.write_text(_render_ids_rules(protected_ip, vip6))
         yaml_path = d / "suricata.yaml"
         yaml_path.write_text(render_suricata_yaml(
             rules, d, outside_if, inside_if, ips_mode, queue_num,
@@ -625,12 +684,12 @@ filters = (
         if ips_mode == "nfq":
             nfq_path.write_text(render_nfq_queue_ruleset(
                 outside_if, queue_num, hook=hook, protected_ip=nfq_daddr,
-                queue_count=eff_qcount, fail_open=fail_open,
+                queue_count=eff_qcount, fail_open=fail_open, protected_ip6=vip6,
             ))
         return {"rules": rules, "yaml": yaml_path, "nfq_nft": nfq_path if ips_mode == "nfq" else None}
     if engine == "snort":
         rules = d / "lapis_bench.rules"
-        rules.write_text(render_ids_rules(protected_ip))
+        rules.write_text(_render_ids_rules(protected_ip, None))
         conf_path = d / "snort_lapis.conf"
         conf_path.write_text(render_snort2_conf(rules, d, outside_if, inside_if, ips_mode, queue_num, protected_ip=protected_ip))
         alert_path = d / "alert_fast.txt"
@@ -645,17 +704,17 @@ filters = (
         return {"rules": rules, "conf": conf_path, "nfq_nft": nfq_path if ips_mode == "nfq" else None}
     if engine == "snort3":
         rules = d / "lapis_bench.rules"
-        rules.write_text(render_ids_rules(protected_ip))
+        rules.write_text(_render_ids_rules(protected_ip, vip6))
         lua_path = d / "snort_lapis.lua"
         lua_path.write_text(render_snort3_lua(
             rules, d, outside_if, inside_if, ips_mode, queue_num,
-            protected_ip=protected_ip, queue_count=eff_qcount, fail_open=fail_open,
+            protected_ip=protected_ip, queue_count=eff_qcount, fail_open=fail_open, protected_ip6=vip6,
         ))
         nfq_path = d / "lapis_nfq.nft"
         if ips_mode == "nfq":
             nfq_path.write_text(render_nfq_queue_ruleset(
                 outside_if, queue_num, hook=hook, protected_ip=nfq_daddr,
-                queue_count=eff_qcount, fail_open=fail_open,
+                queue_count=eff_qcount, fail_open=fail_open, protected_ip6=vip6,
             ))
         return {"rules": rules, "lua": lua_path, "nfq_nft": nfq_path if ips_mode == "nfq" else None}
     raise ValueError(f"unsupported baseline engine: {engine}")
@@ -670,14 +729,19 @@ def _read_stderr_tail(path, max_bytes=800):
 
 
 @contextmanager
-def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected_ip="192.168.20.3",
+def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected_ip=BENCH_VIP_V4,
                       ips_mode="nfq", queue_num=0, dry_run=False, hook="forward", duration_s=None,
-                      xdp_filter_mode="oracle", queue_count=None, fail_open=False):
-    """Context manager that starts a baseline inline/host engine cleanly and guarantees teardown on exit."""
+                      xdp_filter_mode="oracle", queue_count=None, fail_open=False,
+                      *, protected_ip6=None, attacker_source_ips=()):
+    """Start an inline/host baseline and clean it up on exit.
+
+    For xdp-filter, attacker_source_ips supplies the run's exact source blacklist.
+    An empty list leaves the default allow policy with no blacklist entries.
+    """
     eff_qcount = int(queue_count) if queue_count is not None else (2 if engine in ("suricata", "snort3") else 1)
     files = {} if dry_run else write_baseline_configs(
         engine, work_dir, outside_if, inside_if, protected_ip, ips_mode, queue_num,
-        hook=hook, queue_count=eff_qcount, fail_open=fail_open,
+        hook=hook, queue_count=eff_qcount, fail_open=fail_open, protected_ip6=protected_ip6,
     )
     d = Path(work_dir)
     proc = None
@@ -688,31 +752,36 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
         if engine == "none":
             pass
         elif engine == "xdp-filter":
+            if xdp_filter_mode not in ("oracle", "static_ports"):
+                raise ValueError(f"unsupported xdp_filter_mode: {xdp_filter_mode}")
+            vips = {ipaddress.IPv4Address(protected_ip), ipaddress.IPv4Address(BENCH_VIP_V4),
+                    ipaddress.IPv6Address(BENCH_VIP_V6)}
+            vip6 = _protected_ipv6(protected_ip, protected_ip6)
+            if vip6:
+                vips.add(ipaddress.IPv6Address(vip6))
+            sources = tuple(dict.fromkeys(ipaddress.ip_address(ip) for ip in attacker_source_ips))
+            if any(ip in vips or getattr(ip, "ipv4_mapped", None) in vips or "%" in str(ip)
+                   for ip in sources):
+                raise ValueError("xdp-filter requires exact, unscoped attacker IPs distinct from the protected VIPs")
             tools = detect_tools()
             if not dry_run and not tools["xdp-filter"]["installed"]:
                 raise RuntimeError("xdp-filter is not installed or built in third_party/xdp_tools")
             bin_path = tools["xdp-filter"]["path"] or "xdp-filter"
-            cmd_load = ["sudo", "-n", bin_path, "load", outside_if, "-m", "native", "-p", "allow", "-f", "all"]
+            cmd_load = ["sudo", "-n", bin_path, "load", outside_if, "-m", "native",
+                        "-p", "allow", "-f", "ipv4,ipv6"]
             res = runner.run(cmd_load, timeout=15)
             if not dry_run and res.returncode != 0:
                 raise RuntimeError(f"xdp-filter load failed: {res.stderr.strip()}")
             xdp_loaded = True
-            if xdp_filter_mode == "oracle":
-                # Non-adaptive static oracle blacklist (only valid as upper-bound static reference in shared24 mode).
-                atk_octets = tuple(range(10, 60)) + tuple(range(120, 255))
-                runner.run(
-                    [
-                        "bash", "-c",
-                        'bin="$1"; shift; for o in "$@"; do sudo -n "$bin" ip -m src "192.168.10.$o"; done',
-                        "bash", bin_path, *(str(o) for o in atk_octets),
-                    ],
+            if sources:
+                res = runner.run(
+                    ["bash", "-e", "-c",
+                     'bin="$1"; shift; for ip in "$@"; do sudo -n "$bin" ip -m src "$ip"; done',
+                     "bash", bin_path, *(str(ip) for ip in sources)],
                     timeout=30,
                 )
-            elif xdp_filter_mode != "static_ports":
-                raise ValueError(f"unsupported xdp_filter_mode: {xdp_filter_mode}")
-            # Static non-service TCP ports (9010..9023) without blocking benign services (8080, 8443, 53, 9000..9002).
-            for p in range(9010, 9012 if dry_run else 9024):
-                runner.run(["sudo", "-n", bin_path, "port", "-m", "dst", str(p), "-p", "tcp"], timeout=10)
+                if not dry_run and res.returncode != 0:
+                    raise RuntimeError(f"xdp-filter source blacklist failed: {res.stderr.strip()}")
         elif engine == "ebpf-firewall":
             tools = detect_tools()
             if not dry_run and not tools["ebpf-firewall"]["installed"]:
@@ -736,7 +805,7 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
             if not dry_run and not tools["xdpfw"]["installed"]:
                 raise RuntimeError("xdpfw is not built in third_party/xdp_firewall")
             bin_path = tools["xdpfw"]["path"] or "xdpfw"
-            cfg_abs = str(Path(files["config"]).resolve())
+            cfg_abs = str(files.get("config", d / "xdpfw.conf").resolve())
             cmd = ["sudo", "-n", bin_path, "-c", cfg_abs, "-i", outside_if]
             stderr_path = d / "xdpfw_stderr.txt"
             proc = runner.popen(cmd, cwd=str(d), stderr_path=stderr_path)

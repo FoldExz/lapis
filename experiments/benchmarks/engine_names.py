@@ -10,6 +10,26 @@ LAPIS_ENGINE_SPECS = {
     "lapis-macro-only-loda": ("macro-only", "loda"),
     "lapis-two-tier-hst": ("two-tier", "hst"),
     "lapis-two-tier-loda": ("two-tier", "loda"),
+    "lapis-macro-only-dt": ("macro-only", "dt"),
+    "lapis-macro-only-rf": ("macro-only", "rf"),
+    "lapis-macro-only-mlp": ("macro-only", "mlp"),
+    "lapis-two-tier-dt": ("two-tier", "dt"),
+    "lapis-two-tier-rf": ("two-tier", "rf"),
+    "lapis-two-tier-mlp": ("two-tier", "mlp"),
+}
+
+SUPERVISED_LAPIS_ENGINES: frozenset[str] = frozenset(
+    name for name, (_mode, model) in LAPIS_ENGINE_SPECS.items()
+    if model in ("dt", "rf", "mlp")
+)
+
+LAPIS_ENGINE_TRACKS: dict[str, str] = {
+    name: (
+        "supervised_reference_ml" if name in SUPERVISED_LAPIS_ENGINES
+        else "deterministic" if model == "rule" and mode != "two-tier"
+        else "adaptive_inline_ml"
+    )
+    for name, (mode, model) in LAPIS_ENGINE_SPECS.items()
 }
 
 LEGACY_LAPIS_ENGINE_ALIASES = {

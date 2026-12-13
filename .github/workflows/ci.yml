@@ -26,8 +26,8 @@ jobs:
           make -j2 BUILD_TYPE=debug OUT=build-debug all
           make -j2 BUILD_TYPE=asan OUT=build-asan all
           make -j2 BUILD_TYPE=release all
-      - name: Host tests
-        run: NO_COLOR=1 make test-host
+      - name: Host tests and ML invariants
+        run: NO_COLOR=1 make test-host test-ml-invariants
       - name: Contract, protocol, stress, testbed, and parser checks
         run: make verify-contracts protocol-host stress-host test-testbed fuzz-ctl
       - name: Build and test WebUI

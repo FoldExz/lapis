@@ -104,6 +104,7 @@ static void print_usage(const char *prog)
 		"  %s --cleanup-tc LEASE\n"
 		"options: [--replace-log | --append-log] [--enforce] [--require-native] [--generic] [--seconds N]\n"
 		"         [--detection-mode macro-only|two-tier|shadow] [--macro-engine r-plus|hst|loda] [--blind-egress] [--window-ms MS]\n"
+		"         [--allow-supervised-engines (benchmark opt-in for dt|rf|mlp with macro-only|two-tier)]\n"
 		"         [--control-socket PATH] [--control-user USER] [--config PATH] [--audit PATH] [--console-logs] [--pin-dir PATH]\n"
 		"         [--oob-mode-switch (trusted out-of-band WebUI only)]\n"
 		"         [--tc-clsact] [--tc-lease PATH] [--confirm-probe IPV4:PORT] [--confirm-probe-allow IPV4[/PREFIX]]\n"
@@ -244,6 +245,7 @@ int main(int argc, char **argv)
 
 	int enforce = 0, require_native = 0, force_generic = 0, replace_log = 0, blind_egress = 0;
 	int v5_mode_set = 0, macro_eng_set = 0;
+	int allow_supervised = 0, saw_supervised_engine = 0, supervised_engine = 0;
 	__u8 v5_mode = V5_MODE_TWOTIER, macro_eng = V4_ENG_R_PLUS;
 	double seconds = 0; __u64 window_ms = 0;
 	snprintf(ctl_socket_path, sizeof(ctl_socket_path), "%s", LAPIS_CTL_DEFAULT_SOCKET);
@@ -263,6 +265,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--enforce")) enforce = 1;
 		else if (!strcmp(argv[i], "--require-native")) require_native = 1;
 		else if (!strcmp(argv[i], "--generic")) force_generic = 1;
+		else if (!strcmp(argv[i], "--allow-supervised-engines")) allow_supervised = 1;
 		else if (!strcmp(argv[i], "--tc-clsact")) force_clsact = 1;
 		else if (!strcmp(argv[i], "--tc-lease") && i + 1 < argc) tc_lease = argv[++i];
 		else if (!strcmp(argv[i], "--confirm-probe") && i + 1 < argc) probe = argv[++i];
@@ -280,10 +283,13 @@ int main(int argc, char **argv)
 			v5_mode_set = 1;
 		}
 		else if (!strcmp(argv[i], "--macro-engine") && i + 1 < argc) {
-			if (parse_v5_macro_engine(argv[++i], &macro_eng)) {
+			const char *engine = argv[++i];
+			supervised_engine = parse_v5_macro_engine(engine, &macro_eng) != 0;
+			if (supervised_engine && parse_v5_macro_engine_ex(engine, &macro_eng, 1)) {
 				fprintf(stderr, "invalid --macro-engine (expected r-plus|hst|loda)\n");
 				return 2;
 			}
+			saw_supervised_engine |= supervised_engine;
 			macro_eng_set = 1;
 		}
 		else if (!strcmp(argv[i], "--blind-egress")) blind_egress = 1;
@@ -311,6 +317,14 @@ int main(int argc, char **argv)
 			if (!strcmp(path, "/sys/fs/bpf/lapis")) path = LAPIS_PIN_DIR;
 			if (snprintf(pin_dir, sizeof(pin_dir), "%s", path) >= (int)sizeof(pin_dir)) { fprintf(stderr, "pin dir path too long\n"); return 2; }
 		} else { fprintf(stderr, "unknown/incomplete option: %s\n", argv[i]); return 2; }
+	}
+	if (saw_supervised_engine && !allow_supervised) {
+		fprintf(stderr, "invalid --macro-engine (expected r-plus|hst|loda)\n");
+		return 2;
+	}
+	if (supervised_engine && v5_mode_set && v5_mode == V5_MODE_SHADOW) {
+		fprintf(stderr, "supervised --macro-engine requires macro-only or two-tier detection mode\n");
+		return 2;
 	}
 	if (oob_mode_switch && !webui_uid) {
 		fprintf(stderr, "--oob-mode-switch requires a dedicated --control-user\n");
@@ -454,6 +468,11 @@ int main(int argc, char **argv)
 	memset(rollback_services, 0, sizeof(rollback_services));
 	int config_present = 0;
 	if (load_config(&c, &config_present)) { fprintf(stderr, "invalid or unreadable config: %s\n", config_path); bpf_object__close(o); return 2; }
+	if (supervised_engine && !v5_mode_set && c.v5_mode == V5_MODE_SHADOW) {
+		fprintf(stderr, "supervised --macro-engine requires macro-only or two-tier detection mode\n");
+		bpf_object__close(o);
+		return 2;
+	}
 	/* Sub-Gate 2.4: load persisted ACL policy JSON before stage_generation_policy(). */
 	{
 		char acl_path[PATH_MAX], acl_err[256] = "";

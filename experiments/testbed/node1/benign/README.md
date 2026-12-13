@@ -2,7 +2,16 @@
 
 This package (`experiments/testbed/node1/benign/`) generates concurrent benign client traffic across seven protocols (`http`, `https`, `ssh`, `dns`, `udp`, `icmp`, and `arp`) for LAPIS v5 (ABI 15) live benchmarks and release-gate validation.
 
-Each protocol runs in its own `multiprocessing` (`spawn`) worker with an isolated `asyncio` event loop, fixed absolute scheduling slots (preventing coordinated omission), bounded in-flight concurrency (`policy.py`), and post-run record serialization so disk I/O never stalls the measurement path. The package is wired directly into `node1_gen.py`, `release_gates.py`, `live_ablation.py`, `multi_attack_bench.py`, `breaking_point.py`, and `compare_host_2vm.py`.
+Each protocol runs in its own `multiprocessing` (`spawn`) worker with an isolated `asyncio` event loop, fixed absolute scheduling slots (preventing coordinated omission), bounded in-flight concurrency (`policy.py`), and post-run record serialization so disk I/O never stalls the measurement path. The live benchmarks call `python3 -m benign` with the Node 1 testbed directory on `PYTHONPATH`.
+
+From the repository root on the isolated Node 1 testbed, run:
+
+```bash
+sudo -n env PYTHONPATH="$PWD/experiments/testbed/node1" python3 -m benign \
+  --job benign-job.json --benign-cfg benign-cfg.json --out benign-results.json --isolated-confirmed
+```
+
+`--benign-cfg` is optional. The job JSON can set `phase_seconds`, `benign_pattern`, `benign_sources`, and `benign_rates`. Use the configuration overrides for endpoints and credentials. The report contains per-operation records and per-protocol summaries.
 
 ## Verify the package import
 

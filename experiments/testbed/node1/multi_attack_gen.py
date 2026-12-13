@@ -70,13 +70,15 @@ _LIBC.sendmmsg.restype = ctypes.c_int
 # Reserved 192.168.10.0/24 octets excluding network(0), host(1), gateway(2), crowd(60..73), benign(100..107), bcast(255)
 SAFE_LAB_OCTETS = tuple(range(10, 60)) + tuple(range(120, 255))
 SAFE_LAB_IPS = tuple(f"192.168.10.{o}" for o in SAFE_LAB_OCTETS)
-# RFC 6890 / RFC 2544 benchmarking space (198.18.1.0/24 .. 198.18.254.0/24): 254 disjoint /24 prefixes
-# completely separate from benign 192.168.10.100..107 and DNS reflector 198.18.0.0/24.
+# RFC 6890 / RFC 2544 botnet space (198.19.1.0/24 .. 198.19.254.0/24): 254 disjoint /24 prefixes
+# completely separate from benign 198.18.10.0/24, VIP 198.18.20.0/24, and reflectors 198.18.200.0/24.
 DISJOINT_SLASH24_NETS = tuple(range(1, 255))
 DISJOINT_DEFAULT_POOL_SIZE = 4096
 DNS_ZONE = b"\x03amp\x03lab\x04test\0"
-DNS_REFLECTOR_IPS = tuple(env.get_env_list("LAPIS_REFLECTOR_IPS", ("198.18.0.2", "198.18.0.6", "198.18.0.10", "198.18.0.14")))
+DNS_REFLECTOR_IPS = tuple(env.get_env_list("LAPIS_REFLECTOR_IPS", ("198.18.200.1", "198.18.200.2", "198.18.200.3", "198.18.200.4")))
 ALLOWED_VICTIM_IPS = tuple(dict.fromkeys((
+    env.get_env("LAPIS_VIP_V4", "198.18.20.10"),
+    "198.18.20.10",
     frames.VICTIM_IP,
     env.get_env("LAPIS_NODE3_TRANSIT_IP", "192.168.20.3"),
     frames.GATEWAY_IP,
@@ -109,7 +111,7 @@ EPOCH_TACTICS = (
 
 
 def build_disjoint_ip_pool(count=DISJOINT_DEFAULT_POOL_SIZE):
-    """Build a deterministic pool of `count` unique IPs spread evenly across 254 disjoint /24 prefixes in 198.18.1..254.0/24."""
+    """Build a deterministic pool of `count` unique IPs spread evenly across 254 disjoint /24 prefixes in 198.19.1..254.0/24."""
     count = int(count)
     max_ips = len(DISJOINT_SLASH24_NETS) * 254
     if count < 1 or count > max_ips:
@@ -118,7 +120,7 @@ def build_disjoint_ip_pool(count=DISJOINT_DEFAULT_POOL_SIZE):
     # Stride across all 254 /24 prefixes first so even small counts cover many disjoint /24s.
     for host in range(1, 255):
         for third in DISJOINT_SLASH24_NETS:
-            ips.append(f"198.18.{third}.{host}")
+            ips.append(f"198.19.{third}.{host}")
             if len(ips) >= count:
                 return tuple(ips)
     return tuple(ips)
@@ -134,7 +136,7 @@ def validate_lab_ip_pool(ips, *, allow_disjoint_rfc2544=False):
             continue
         if allow_disjoint_rfc2544:
             parts = ip.split(".")
-            if len(parts) == 4 and parts[0] == "198" and parts[1] == "18":
+            if len(parts) == 4 and parts[0] == "198" and parts[1] == "19":
                 try:
                     c, d = int(parts[2]), int(parts[3])
                     if 1 <= c <= 254 and 1 <= d <= 254:
@@ -946,7 +948,7 @@ def build_parser():
                    help="Trigger morph/IP-rotation by deterministic packet budget (auto when --pps > 0) or wall clock")
     p.add_argument("--no-jitter", action="store_true", help="Disable inter-batch timing jitter in paced mode")
     p.add_argument("--ip-mode", choices=("shared24", "disjoint"), default="shared24",
-                   help="Source IP topology: shared24 (legacy 192.168.10.x) or disjoint (RFC 6890/2544 198.18.1..254.x)")
+                   help="Source IP topology: shared24 (legacy 192.168.10.x) or disjoint (RFC 6890/2544 botnet 198.19.1..254.x)")
     p.add_argument("--disjoint-ips", type=int, default=DISJOINT_DEFAULT_POOL_SIZE,
                    help="Unique spoofed source IPs in disjoint mode (spread across 254 /24 prefixes, default 4096)")
     p.add_argument("--ip-pool", default=None, help="Optional comma-separated subset of allowed lab IPs")

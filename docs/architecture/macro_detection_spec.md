@@ -342,7 +342,7 @@ Before promoting any modification to [include/lapis/ml/macro_detector.h](../../i
 
 ### 7.2 Promotion criteria
 
-Automated live promotion gates are implemented in `evaluate_v4_promotion_gates()` in [experiments/benchmarks/paced_eval.py](../../experiments/benchmarks/paced_eval.py) under the RFC 9411 paced methodology (`warmup -> sustain -> recovery` across `repeats >= 3` and all five protocol classes). To promote an opt-in macro ML engine (`hst` or `loda`) from shadow/opt-in to default active enforcement over `r-plus`, a campaign MUST pass all five criteria:
+See the [testing architecture](testing_architecture.md) for the live benchmark methodology and [the Layer 1 evaluator](../../ml/pipelines/macro/eval_layer1.py) for offline macro ML evaluation. For promotion, run the live warmup, sustain, and recovery phases across at least three repeats and all five protocol classes. To promote an opt-in macro ML engine (`hst` or `loda`) to default active enforcement over `r-plus`, a campaign MUST pass all five criteria:
 
 1. **Zero invalid runs:** Every scheduled run across all regimes and repeats MUST report `valid == true` (zero dataplane `rx_gap`, `softnet_drop`, `xdp_aborted`, or `v5_loss`, and generator pacing within tolerance).
 2. **Benign `ATTACK` FPR gate (`<= 0.1%`):** The maximum `ATTACK` false positive rate across all benign strata, all five protocol classes (`0..4`), and all repeats MUST NOT exceed `0.1%`. This covers warmup, sustain, and recovery for benign regimes, plus warmup (all classes), sustain (non-target classes), and post-cooldown recovery for attack regimes.

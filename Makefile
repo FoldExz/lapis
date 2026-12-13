@@ -45,7 +45,7 @@ PROFILE_STAMP = $(OUT)/.lapis-profile
 HDRS = $(wildcard include/lapis/*.h include/lapis/parse/*.h include/lapis/net/*.h include/lapis/ml/*.h include/lapis/userspace/*.h src/bpf/*.h src/bpf/l3/*.h src/bpf/proto/*.h src/bpf/acl/*.h src/bpf/policy/*.h src/bpf/ml/*.h) src/models/macro_models.h $(PROFILE_STAMP)
 PREFIX ?= /usr/local
 DESTDIR ?=
-.PHONY: all bpf host test test-host test-epoch-bank test-deploy-install test-live-netns protocol-host validate-generation-host stress-host test-testbed poc-host fuzz-ctl verify-contracts verify-contracts-privileged clean install check-tools webui webui-check ae-smoke dist-blind codegen-check FORCE
+.PHONY: all bpf host test test-host test-ml-invariants test-epoch-bank test-deploy-install test-live-netns test-live-netns-full protocol-host validate-generation-host stress-host test-testbed poc-host fuzz-ctl verify-contracts verify-contracts-privileged clean install check-tools webui webui-check ae-smoke dist-blind codegen-check FORCE
 all: bpf host $(OUT)/lapisd.service
 bpf: $(OUT)/lapis.bpf.o $(OUT)/lapis.test.bpf.o $(OUT)/xdp_pass.bpf.o
 $(OUT)/xdp_pass.bpf.o: tests/kernel_bpf/xdp_pass.bpf.c $(PROFILE_STAMP) | $(OUT)
@@ -154,7 +154,7 @@ $(OUT)/cli_contract_host: tests/host_c/cli_contract_host.c $(DAEMON_OBJS) $(DAEM
 	  -Wl,--wrap=bpf_xdp_detach,--wrap=bpf_xdp_query_id \
 	  -Wl,--wrap=bpf_map_lookup_batch,--wrap=bpf_map_update_batch \
 	  -Wl,--wrap=getgrnam_r $(HOST_LDFLAGS)
-test-host: $(OUT)/acl_compiler_host $(OUT)/timed_blocks_restore_host $(OUT)/prim_test $(OUT)/security_host $(OUT)/async_log_test $(OUT)/storage_paths_test $(OUT)/control_plane_host $(OUT)/cli_contract_host $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/lapis.bpf.o $(OUT)/xdp_pass.bpf.o webui-check validate-generation-host test-deploy-install test-epoch-bank
+test-host: $(OUT)/acl_compiler_host $(OUT)/timed_blocks_restore_host $(OUT)/prim_test $(OUT)/security_host $(OUT)/async_log_test $(OUT)/storage_paths_test $(OUT)/control_plane_host $(OUT)/cli_contract_host $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/lapis.bpf.o $(OUT)/xdp_pass.bpf.o webui-check validate-generation-host test-deploy-install test-epoch-bank test-ml-invariants
 	bash tests/harness/test_deployment_rollback.sh
 	python3 -m unittest -v tests/unit/test_local_launcher.py
 	LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_storage_paths.py
@@ -174,6 +174,9 @@ test-host: $(OUT)/acl_compiler_host $(OUT)/timed_blocks_restore_host $(OUT)/prim
 test-deploy-install:
 	python3 -m unittest -v tests/unit/test_deploy_install.py
 
+test-ml-invariants:
+	LAPIS_TEST_OUT=$(OUT) python3 -m unittest ml/pipelines/test_ml_invariants.py
+
 test-testbed:
 	PYTHONPATH=. python3 -m unittest discover -s tests/unit/testbed_and_eval -p "test_*.py" -v
 
@@ -188,17 +191,52 @@ LIVE_NETNS_UNSHARE_TESTS = \
 	tests/live_netns/restart_recovery_live.py \
 	tests/live_netns/tcp_observer_live.py
 
+LIVE_NETNS_RUN = $(KERN_TEST_RUNNER) timeout 120 unshare --mount --net --propagation private env LAPIS_TEST_OUT=$(OUT) python3 -B
+
 test-live-netns: $(OUT)/lapis.bpf.o $(OUT)/xdp_pass.bpf.o $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/lapisd.service
 	@set -eu; \
 	for t in $(LIVE_NETNS_UNSHARE_TESTS); do \
 		echo "=== [live-netns] $$t ==="; \
-		$(KERN_TEST_RUNNER) timeout 120 unshare --mount --net --propagation private env LAPIS_TEST_OUT=$(OUT) python3 -B "$$t"; \
+		$(LIVE_NETNS_RUN) "$$t"; \
 	done; \
 	echo "=== [live-netns] tests/live_netns/systemd_live.py ==="; \
 	$(KERN_TEST_RUNNER) timeout 120 env LAPIS_TEST_OUT=$(OUT) python3 -B tests/live_netns/systemd_live.py; \
 	echo "=== [live-netns] tests/live_netns/box_black_3vm.py --dry-run ==="; \
 	python3 -B tests/live_netns/box_black_3vm.py --dry-run >/dev/null; \
 	echo "ALL single-host live_netns suites PASSED."
+
+LIVE_NETNS_ROOTFS = $(abspath $(OUT))/live-netns-rootfs
+LIVE_NETNS_STALL = $(abspath $(OUT))/live-netns-stall_log_flush.so
+LIVE_NETNS_STORAGE_FAULT = $(abspath $(OUT))/live-netns-fault_storage_sync.so
+
+$(OUT)/live-netns-%.so: tests/live_netns/fault_injectors/%.c $(PROFILE_STAMP) | $(OUT)
+	$(CC) -O2 -fPIC -shared $< -o $@ -ldl
+
+test-live-netns-full: test-live-netns $(OUT)/live-netns-stall_log_flush.so $(OUT)/live-netns-fault_storage_sync.so
+	$(MAKE) OUT="$(OUT)" LAPIS_TEST_OUT="$(OUT)" PREFIX=/usr/local DESTDIR="$(LIVE_NETNS_ROOTFS)" install
+	@set -eu; \
+	artifacts=$$(mktemp -d "$(abspath $(OUT))/live-netns.XXXXXX"); \
+	echo "Live fault and storage artifacts at $$artifacts"; \
+	echo "=== [live-netns] staging_live.py ==="; \
+	$(LIVE_NETNS_RUN) tests/live_netns/staging_live.py "$(LIVE_NETNS_ROOTFS)"; \
+	echo "=== [live-netns] io_stall_live.py ==="; \
+	$(LIVE_NETNS_RUN) tests/live_netns/io_stall_live.py "$(LIVE_NETNS_ROOTFS)" \
+		--preload "$(LIVE_NETNS_STALL)" --artifacts "$$artifacts/io-stall"; \
+	for kind in inodes bytes quota-create quota-sync read-only; do \
+		echo "=== [live-netns] exhaustion_live.py ($$kind) ==="; \
+		$(LIVE_NETNS_RUN) tests/live_netns/io_stall_live.py "$(LIVE_NETNS_ROOTFS)" \
+			--preload "$(LIVE_NETNS_STORAGE_FAULT)" --exhaustion "$$kind" --artifacts "$$artifacts/exhaustion-$$kind"; \
+	done; \
+	for kind in inodes bytes; do \
+		echo "=== [live-netns] shared_storage_live.py ($$kind) ==="; \
+		$(LIVE_NETNS_RUN) tests/live_netns/io_stall_live.py "$(LIVE_NETNS_ROOTFS)" \
+			--preload "$(LIVE_NETNS_STORAGE_FAULT)" --exhaustion "$$kind" --shared-storage \
+			--artifacts "$$artifacts/shared-storage-$$kind"; \
+	done; \
+	echo "=== [live-netns] storage_fault_live.py ==="; \
+	$(LIVE_NETNS_RUN) tests/live_netns/io_stall_live.py "$(LIVE_NETNS_ROOTFS)" \
+		--preload "$(LIVE_NETNS_STORAGE_FAULT)" --pinned --storage-faults --storage-preload "$(LIVE_NETNS_STORAGE_FAULT)" \
+		--artifacts "$$artifacts/storage-faults"
 
 # Cross-CPU window accounting under thread concurrency (host emulation, exact accounting assertion; NOT a kernel test).
 $(OUT)/window_stress: tests/host_c/window_stress.c tests/host_c/security_host.c $(SECURITY_HOST_DEPS) src/bpf/lapis.bpf.c tests/fixtures/frames.h tests/fixtures/mock/bpf/bpf_helpers.h tests/fixtures/mock/bpf/bpf_endian.h $(HDRS) | $(OUT)

@@ -51,7 +51,7 @@ Only Pillar 2 cross-engine comparisons on Node 2 require the six external compet
 
 - **Six external competitor engines:** `nftables` (`nft`), `suricata` (2-queue NFQ inline mode), `snort3` (built from source with `libdaq` `v3.0.29` and Snort `3.13.2.0` into `/usr/local/snort` using `deploy/provisioning/install_snort3.sh` so it does not conflict with Ubuntu's Snort 2.9 package), `xdp-filter`, `ebpf-firewall`, and `xdpfw`.
 - **Supporting lab tools:** `tc` (`iproute2`), `mpstat` (`sysstat`), `tshark`, `tcpdump`, `ping`, `arping`, and passwordless SSH (`BatchMode=yes`) with non-interactive `sudo -n` from Node 2 to Node 1 and Node 3.
-- Verify competitor availability on Node 2 with `python3 experiments/benchmarks/compare_baselines.py --check-tools`.
+- Verify competitor availability from the repository root on Node 2 with `python3 -c 'from experiments.benchmarks.baselines import detect_tools; import json; print(json.dumps(detect_tools(), indent=2))'`.
 
 ## A.3 Setup and kick-the-tires basic test
 

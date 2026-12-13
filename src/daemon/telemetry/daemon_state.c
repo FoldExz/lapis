@@ -405,14 +405,24 @@ const char *v5_macro_engine_name(__u8 eng)
 	}
 }
 
-int parse_v5_macro_engine(const char *s, __u8 *out)
+int parse_v5_macro_engine_ex(const char *s, __u8 *out, int allow_supervised)
 {
 	if (!s || !out) return -1;
 	if (!strcmp(s, "rule") || !strcmp(s, "rule-based") ||
 	    !strcmp(s, "r-plus") || !strcmp(s, "lapis-r-plus")) { *out = V4_ENG_R_PLUS; return 0; }
 	if (!strcmp(s, "hst") || !strcmp(s, "v4a-hst"))         { *out = V4_ENG_HST; return 0; }
 	if (!strcmp(s, "loda") || !strcmp(s, "v4a-loda"))       { *out = V4_ENG_LODA; return 0; }
+	if (allow_supervised) {
+		if (!strcmp(s, "dt"))  { *out = V4_ENG_DT; return 0; }
+		if (!strcmp(s, "rf"))  { *out = V4_ENG_RF; return 0; }
+		if (!strcmp(s, "mlp")) { *out = V4_ENG_MLP; return 0; }
+	}
 	return -1;
+}
+
+int parse_v5_macro_engine(const char *s, __u8 *out)
+{
+	return parse_v5_macro_engine_ex(s, out, 0);
 }
 
 const char *v5_src_action_name(__u8 act)

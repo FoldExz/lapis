@@ -221,10 +221,12 @@ class MultiAttackGenTests(unittest.TestCase):
         self.assertEqual(len(pool), 1024)
         slash24s = {".".join(ip.split(".")[:3]) for ip in pool}
         self.assertEqual(len(slash24s), 254)
-        self.assertTrue(all(ip.startswith("198.18.") and not ip.startswith("198.18.0.") for ip in pool))
+        self.assertTrue(all(ip.startswith("198.19.") and not ip.startswith("198.19.0.") for ip in pool))
         self.assertEqual(mag.validate_lab_ip_pool(pool[:10], allow_disjoint_rfc2544=True), pool[:10])
-        with self.assertRaises(ValueError):
-            mag.validate_lab_ip_pool(["198.18.0.2"], allow_disjoint_rfc2544=True)
+        for forbidden in ("198.18.0.2", "198.18.10.10", "198.18.20.10", "198.18.200.1"):
+            with self.assertRaises(ValueError):
+                mag.validate_lab_ip_pool([forbidden], allow_disjoint_rfc2544=True)
+        self.assertEqual(mag.validate_victim_ip("198.18.20.10"), "198.18.20.10")
         rng = random.Random(77)
         prof = mag.sample_morph_profile(rng, pool, epoch_idx=0, include_dns_direct=True)
         self.assertGreaterEqual(len(prof["active_ips"]), 256)
@@ -235,7 +237,7 @@ class MultiAttackGenTests(unittest.TestCase):
                 self.assertIn(spa, mag.SAFE_LAB_IPS)
             else:
                 src = socket.inet_ntoa(pkt[26:30])
-                self.assertTrue(src.startswith("198.18.") and not src.startswith("198.18.0."))
+                self.assertTrue(src.startswith("198.19.") and not src.startswith("198.19.0."))
 
 
 if __name__ == "__main__":
