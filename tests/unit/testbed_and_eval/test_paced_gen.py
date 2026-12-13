@@ -555,16 +555,33 @@ class V4PacedGenTests(unittest.TestCase):
         frac_half = tot_atk_half / float(tot_tx_half)
         self.assertTrue(0.14 <= frac_half <= 0.22, f"unexpected coupled attack_frac={frac_half:.3f}")
 
-        # 3. _HttpKeepAlivePool.close() sends clean FIN (shutdown SHUT_WR) and yields 0 node3 aborted resets
-        sys.path.insert(0, str(ROOT / "experiments" / "testbed" / "node3"))
-        import node3_service  # noqa: E402
-
+        # 3. _HttpKeepAlivePool.close() sends clean FIN (shutdown SHUT_WR) and yields 0 aborted resets
         async def _run_loopback_close_check():
-            counters = node3_service.Counters()
-            srv = await asyncio.start_server(
-                lambda r, w: node3_service.http_client(r, w, "http", counters),
-                "127.0.0.1", 0,
-            )
+            stats = {"served": 0, "aborted": 0}
+
+            async def _handle(reader, writer):
+                try:
+                    while True:
+                        req = await reader.readuntil(b"\r\n\r\n")
+                        if not req:
+                            break
+                        body = b"x" * 1024
+                        resp = (
+                            f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n"
+                            "Connection: keep-alive\r\n\r\n"
+                        ).encode("ascii") + body
+                        writer.write(resp)
+                        await writer.drain()
+                        stats["served"] += 1
+                except asyncio.IncompleteReadError as exc:
+                    if exc.partial:
+                        stats["aborted"] += 1
+                except ConnectionResetError:
+                    stats["aborted"] += 1
+                finally:
+                    writer.close()
+
+            srv = await asyncio.start_server(_handle, "127.0.0.1", 0)
             port = srv.sockets[0].getsockname()[1]
             pool = v4gen._HttpKeepAlivePool("127.0.0.1", port, ("127.0.0.1",), random.Random(9))
             loop = asyncio.get_running_loop()
@@ -579,11 +596,9 @@ class V4PacedGenTests(unittest.TestCase):
             await asyncio.sleep(0.05)
             srv.close()
             await srv.wait_closed()
-            return counters.snapshot([])
+            return stats
 
-        with mock.patch.dict(node3_service.FILES, {"/1k.bin": 1024, "/16k.bin": 16384}):
-            snap = asyncio.run(_run_loopback_close_check())
-        http_stats = snap.get("services", {}).get("http", {}).get("127.0.0.1", {})
+        http_stats = asyncio.run(_run_loopback_close_check())
         self.assertEqual(http_stats.get("served", 0), 12)
         self.assertEqual(http_stats.get("aborted", 0), 0)
 

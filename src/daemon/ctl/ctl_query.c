@@ -768,7 +768,7 @@ static void format_kernel_json(char *why, size_t why_sz)
 		"\"prog_id\":%u,\"prog_tag\":\"%s\","
 		"\"bpf_map_memory_bytes\":\"%llu\",\"bpf_maps\":[%s],"
 		"\"hook_capabilities\":{\"xdp_native\":%s,\"xdp_generic\":true,"
-		"\"tc_egress\":%s,\"xdp_frags\":false,\"bpf_link\":%s,\"tail_call_max\":33},"
+		"\"tc_egress\":%s,\"xdp_frags\":true,\"bpf_link\":%s,\"tail_call_max\":33},"
 		"\"parser_limits\":{\"max_vlan\":2,\"max_mpls\":3,\"max_ipv6_ext\":4,\"reject_ipv4_mapped_v6\":true},"
 		"\"map_full_errors\":\"%llu\",\"ops_blocks_high_watermark_alerts\":\"%llu\","
 		"\"ringbuf_drops\":\"%llu\",\"counter_epoch\":\"%llu\","

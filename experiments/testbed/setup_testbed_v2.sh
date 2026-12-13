@@ -201,13 +201,20 @@ cgnat_rule_present() {
 }
 
 ensure_cgnat_rules() {
-	local prefix="$1" rules direction
+	local prefix="$1" iface="${2:-}" rules direction
 	rules="$(ip -4 rule show pref 5000)"
 	for direction in to from; do
 		if ! cgnat_rule_present "${rules}" "${direction}" "${prefix}"; then
 			sudo -n ip -4 rule add "${direction}" "${prefix}" lookup main pref 5000
 		fi
 	done
+	# Tailscale installs `ts-input -s 100.64.0.0/10 ! -i tailscale0 -j DROP`, which drops
+	# RFC 6598 CGNAT lab traffic (100.64.24.0/24) arriving on the data-plane NIC.
+	if [ -n "${iface}" ] && command -v iptables >/dev/null 2>&1 && sudo -n iptables -S ts-input >/dev/null 2>&1; then
+		if ! sudo -n iptables -C ts-input -s "${prefix}" -i "${iface}" -j RETURN >/dev/null 2>&1; then
+			sudo -n iptables -I ts-input 1 -s "${prefix}" -i "${iface}" -j RETURN
+		fi
+	fi
 }
 
 check_cgnat_routing() {
@@ -226,6 +233,12 @@ check_cgnat_routing() {
 	if [[ " ${route} " != *" dev ${iface} "* ]]; then
 		echo "FAIL: ${role} CGNAT route must use ${iface}: ${route}" >&2
 		return 1
+	fi
+	if command -v iptables >/dev/null 2>&1 && sudo -n iptables -S ts-input >/dev/null 2>&1; then
+		if ! sudo -n iptables -C ts-input -s "${prefix}" -i "${iface}" -j RETURN >/dev/null 2>&1; then
+			echo "FAIL: ${role} missing Tailscale ts-input bypass for ${prefix} on ${iface}" >&2
+			return 1
+		fi
 	fi
 	printf '  [OK] %s CGNAT rules pref 5000 and data-plane route via %s\n' "${role}" "${iface}"
 }
@@ -651,7 +664,7 @@ fi
 
 # 2. Configure outside transit interface ens21 (IPv4 + IPv6)
 sudo -n ip link set dev "${N1_IF}" up
-sudo -n sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0 \
+sudo -n sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0 \
 	"net.ipv4.conf.${N1_IF}.rp_filter=0" "net.ipv6.conf.${N1_IF}.disable_ipv6=0"
 sudo -n ip -4 addr replace "${T_V4_N1}/24" dev "${N1_IF}"
 sudo -n ip -6 addr replace "${T_V6_N1}/64" dev "${N1_IF}"
@@ -683,7 +696,7 @@ done
 #    so no RFC 2544 / RFC 6598 / RFC 5180 lab prefix can ever leak onto ens19 or tailscale0.
 sudo -n ip -4 route replace 198.18.0.0/15 dev "${N1_IF}"
 sudo -n ip -4 route replace "${C_V4}" dev "${N1_IF}"
-ensure_cgnat_rules "${C_V4}"
+ensure_cgnat_rules "${C_V4}" "${N1_IF}"
 sudo -n ip -4 route replace "${VIP_V4_PFX}" via "${T_V4_N2}" dev "${N1_IF}"
 sudo -n ip -4 route replace 192.168.20.0/24 via "${T_V4_N2}" dev "${N1_IF}"
 sudo -n ip -6 route replace 2001:2::/48 dev "${N1_IF}"
@@ -815,7 +828,7 @@ provision_node2_inline() {
 	for pfx in "${BENIGN_V4_PREFIX}" "${CGNAT_V4_PREFIX}" "${BOTNET_V4_PREFIX}" "${REFL_V4_PREFIX}"; do
 		sudo -n ip -4 route replace "${pfx}" via "${TRANSIT_OUT_V4_N1}" dev "${NODE2_OUT_IF}"
 	done
-	ensure_cgnat_rules "${CGNAT_V4_PREFIX}"
+	ensure_cgnat_rules "${CGNAT_V4_PREFIX}" "${NODE2_OUT_IF}"
 	for pfx in "${BENIGN_V6_PREFIX}" "${CGNAT_V6_PREFIX}" "${BOTNET_V6_PREFIX}" "${REFL_V6_PREFIX}"; do
 		sudo -n ip -6 route replace "${pfx}" via "${TRANSIT_OUT_V6_N1}" dev "${NODE2_OUT_IF}"
 	done
@@ -855,7 +868,7 @@ provision_node2_host2vm() {
 	for pfx in "${BENIGN_V4_PREFIX}" "${CGNAT_V4_PREFIX}" "${BOTNET_V4_PREFIX}" "${REFL_V4_PREFIX}"; do
 		sudo -n ip -4 route replace "${pfx}" via "${TRANSIT_OUT_V4_N1}" dev "${NODE2_OUT_IF}"
 	done
-	ensure_cgnat_rules "${CGNAT_V4_PREFIX}"
+	ensure_cgnat_rules "${CGNAT_V4_PREFIX}" "${NODE2_OUT_IF}"
 	for pfx in "${BENIGN_V6_PREFIX}" "${CGNAT_V6_PREFIX}" "${BOTNET_V6_PREFIX}" "${REFL_V6_PREFIX}"; do
 		sudo -n ip -6 route replace "${pfx}" via "${TRANSIT_OUT_V6_N1}" dev "${NODE2_OUT_IF}"
 	done
@@ -906,7 +919,7 @@ done
 for pfx in "${B_V4}" "${C_V4}" "${A_V4}" "${R_V4}"; do
 	sudo -n ip -4 route replace "${pfx}" via "${T_V4_N2}" dev "${N3_IF}"
 done
-ensure_cgnat_rules "${C_V4}"
+ensure_cgnat_rules "${C_V4}" "${N3_IF}"
 for pfx in "${B_V6}" "${C_V6}" "${A_V6}" "${R_V6}"; do
 	sudo -n ip -6 route replace "${pfx}" via "${T_V6_N2}" dev "${N3_IF}"
 done

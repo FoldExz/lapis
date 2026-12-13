@@ -2,7 +2,7 @@
 
 **Layered Admission and Protection In-Kernel System** — Linux eBPF/XDP DDoS mitigation
 
-> **Status: Active development (`0.x`)**
+> **Status: Active development**
 > LAPIS is currently under active development and is **not yet production-ready**. Internal APIs, control-plane behavior, WebUI workflows, and packaging are still evolving and may change without notice.
 
 LAPIS filters volumetric and protocol-level L3/L4 floods at the Linux XDP ingress hook. It uses an optional TCX or TC egress hook for stateful tracking and provides a C control daemon (`lapis_run`), a CLI (`lapisctl`), and a browser WebUI (`lapis-webui`).

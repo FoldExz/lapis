@@ -117,14 +117,28 @@ BENCH_SYSTEMD_UNITS = (
 
 
 def recover_between_passes(cfg: dict, runner: Runner, cooldown_s=None) -> None:
-    """Flush stale data-plane neighbor/conntrack state on Node 2 and verify v2 benchmark systemd units."""
-    wait_s = float(cfg.get("cooldown_s", 2.0) if cooldown_s is None else cooldown_s)
+    """Reset inter-run IP/MAC/conntrack/offload/generator/service state across all 3 VMs and cool down."""
+    wait_s = float(cfg.get("cooldown_s", 5.0) if cooldown_s is None else cooldown_s)
     if not isinstance(runner, DryRunner):
         if runner.run(["sudo", "-n", "true"], timeout=5).returncode == 0:
             runner.run(["sudo", "-n", "conntrack", "-F"], timeout=10)
             for iface in (cfg.get("outside"), cfg.get("inside")):
                 if iface:
-                    runner.run(["sudo", "-n", "ip", "neigh", "flush", "dev", str(iface), "nud", "failed"], timeout=10)
+                    for nud in ("failed", "incomplete", "stale"):
+                        runner.run(["sudo", "-n", "ip", "neigh", "flush", "dev", str(iface), "nud", nud], timeout=10)
+                    runner.run(["sudo", "-n", "ethtool", "-K", str(iface), "gro", "off", "tso", "off", "gso", "off"], timeout=10)
+        node1_ssh = cfg.get("node1")
+        node1_if = cfg.get("node1_if")
+        if node1_ssh and node1_if:
+            n1_if_q = str(node1_if)
+            n1_reset_cmd = (
+                "for p in burst_sender.py paced_gen.py multi_attack_gen.py ablation_gen.py; do "
+                'sudo -n pkill -TERM -f "$p" 2>/dev/null || true; done; '
+                f"for i in $(seq 100 115); do sudo -n ip -4 addr del 100.64.24.${{i}}/32 dev {n1_if_q} 2>/dev/null || true; done; "
+                f"for nud in failed incomplete stale; do sudo -n ip neigh flush dev {n1_if_q} nud \"$nud\" 2>/dev/null || true; done; "
+                f"sudo -n ethtool -K {n1_if_q} gro off tso off gso off 2>/dev/null || true"
+            )
+            runner.ssh(node1_ssh, ["bash", "-lc", n1_reset_cmd], timeout=20)
         units_str = " ".join(BENCH_SYSTEMD_UNITS)
         recover_units_cmd = (
             f"for u in {units_str}; do "
@@ -135,9 +149,16 @@ def recover_between_passes(cfg: dict, runner: Runner, cooldown_s=None) -> None:
         )
         topology = cfg.get("topology", "inline")
         node3_ssh = cfg.get("node3")
+        node3_if = cfg.get("node3_if")
         if topology == "host":
             runner.run(["bash", "-lc", recover_units_cmd], timeout=20)
         elif node3_ssh:
-            runner.ssh(node3_ssh, ["bash", "-lc", recover_units_cmd], timeout=20)
+            n3_extra = "sudo -n conntrack -F 2>/dev/null || true; "
+            if node3_if:
+                n3_extra += (
+                    f"for nud in failed incomplete stale; do "
+                    f"sudo -n ip neigh flush dev {node3_if} nud \"$nud\" 2>/dev/null || true; done; "
+                )
+            runner.ssh(node3_ssh, ["bash", "-lc", n3_extra + recover_units_cmd], timeout=20)
     if wait_s > 0:
         runner.sleep(wait_s)

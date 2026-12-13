@@ -135,15 +135,13 @@ class TestEvalProtocol(unittest.TestCase):
         self.assertEqual(es.cliffs_delta(xs, ys), 1.0)
         self.assertEqual(es.holm_bonferroni([0.00195, 0.03]), [0.0039, 0.03])
 
-    def test_host_2vm_v5_engine_resolution(self):
-        from experiments.benchmarks import compare_host_2vm as h2
-        sp = h2.resolve_engine_spec("lapis-two-tier-rule")
-        self.assertEqual(sp["profile"], "v5")
-        self.assertEqual(sp["v5_mode"], "two-tier")
-        self.assertEqual(sp["model"], "rule")
+    def test_v5_engine_resolution(self):
+        from experiments.benchmarks import engine_names as en
+        canonical = en.normalize_lapis_engine_name("lapis-two-tier-rule")
+        self.assertEqual(canonical, "lapis-two-tier-rule")
         with self.assertWarns(FutureWarning):
-            legacy_sp = h2.resolve_engine_spec("lapis-v5-twotier")
-        self.assertEqual(legacy_sp["name"], "lapis-two-tier-rule")
+            legacy = en.normalize_lapis_engine_name("lapis-v5-twotier")
+        self.assertEqual(legacy, "lapis-two-tier-rule")
 
 
 if __name__ == "__main__":

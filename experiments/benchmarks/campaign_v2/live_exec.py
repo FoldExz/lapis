@@ -282,6 +282,16 @@ def terminate_process(runner: Runner, proc) -> None:
         _kill_lapis_process_hard(runner, proc)
 
 
+def _cleanup_orphan_lapis_run(runner: Runner, cfg: dict) -> None:
+    """Ensure no orphaned child/grandchild lapis_run still holds the control socket."""
+    ctl_sock = str(cfg.get("ctl_socket") or "/run/lapis/lapisd.sock")
+    pattern = f"lapis_run.*--control-socket {ctl_sock}"
+    res = runner.run(["sudo", "-n", "pkill", "-TERM", "-f", pattern], timeout=10)
+    if res.returncode == 0:
+        runner.sleep(0.5)
+        runner.run(["sudo", "-n", "pkill", "-KILL", "-f", pattern], timeout=10)
+
+
 def stop_system_lapisd(runner: Runner) -> bool:
     """Stop system lapisd.service if active so benchmark lapis_run owns /run/lapis/lapisd.sock."""
     chk = runner.run(["systemctl", "is-active", "--quiet", "lapisd.service"], timeout=5)
@@ -512,6 +522,7 @@ def activate_engine(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
             yield handle
         finally:
             terminate_process(runner, handle.proc)
+            _cleanup_orphan_lapis_run(runner, cfg)
             reset_bpf_pin_dir(runner, cfg)
             restore_system_lapisd(runner, lapisd_was_active)
         return
@@ -1189,9 +1200,13 @@ def _run_node1_traffic_v2(runner: Runner, cfg: dict, args: list[str], *, sudo: b
 @contextmanager
 def _reflectors_active(runner: Runner, cfg: dict):
     """Setup isolated node1 DNS reflectors and lab routes on node2/node3 (reflector.py lives on node1 only)."""
+    # Idempotent cleanup of any stale reflector setup journal from an interrupted prior run
+    _run_node1_script(runner, cfg, "reflector.py", ["remove"], sudo=True, timeout=30)
     setup_res = _run_node1_script(runner, cfg, "reflector.py", ["setup"], sudo=True, timeout=30)
     if setup_res.returncode != 0:
-        raise RuntimeError(f"reflector.py setup failed on node1 (rc={setup_res.returncode})")
+        detail = (setup_res.stderr or setup_res.stdout or "").strip()
+        suffix = f": {detail[:240]}" if detail else ""
+        raise RuntimeError(f"reflector.py setup failed on node1 (rc={setup_res.returncode}){suffix}")
     ref_first = (cfg.get("reflector_ips") or ("198.18.200.1",))[0]
     ref_cidr = f"{ref_first.rsplit('.', 1)[0]}.0/24"
     r2 = runner.run(
@@ -1623,18 +1638,21 @@ def _exec_s4(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         try:
             acl_before = parse_acl_stats(run_lapisctl(runner, cfg, "inspect", "acl", "stats", check=True).stdout) if handle.is_lapis else None
             eth_before = runner.run(["ethtool", "-S", out_if], timeout=10).stdout or ""
-            # Enable GRO on node2:ens18 and TCP segmentation on node1:ens21 so iperf3 bulk TCP
-            # produces genuine GRO-coalesced frames (> 1514B) traversing the XDP ACL permit-inspect rule.
-            runner.run(["sudo", "-n", "ethtool", "-K", out_if, "gro", "on"], timeout=15)
-            runner.ssh(cfg["node1_ssh"], ["sudo", "-n", "ethtool", "-K", cfg["node1_if"], "tso", "on", "gso", "on"], timeout=15)
+            # GRO on node2:ens18 must be enabled before XDP attaches (virtio_net returns -EBUSY
+            # if GRO is toggled while XDP is attached). Verify state here and ensure node1 TSO/GSO.
             chk = runner.run(["ethtool", "-k", out_if], timeout=15)
             gro_enabled = bool(re.search(r"generic-receive-offload:\s*on", chk.stdout or ""))
+            if not gro_enabled:
+                runner.run(["sudo", "-n", "ethtool", "-K", out_if, "gro", "on"], timeout=15)
+                chk = runner.run(["ethtool", "-k", out_if], timeout=15)
+                gro_enabled = bool(re.search(r"generic-receive-offload:\s*on", chk.stdout or ""))
+            runner.ssh(cfg["node1_ssh"], ["sudo", "-n", "ethtool", "-K", cfg["node1_if"], "tso", "on", "gso", "on"], timeout=15)
             iperf_port = int(cfg.get("iperf3_port", 5201))
             cap_proc = runner.popen(
                 [
                     "sudo", "-n", "tcpdump", "-nn", "-l", "-Q", "in", "-i", out_if, "-c", "2000",
                     "dst", "host", cfg["vip_v4"], "and", "tcp", "dst", "port", str(iperf_port),
-                    "and", "greater", "1514",
+                    "and", "greater", "1515",
                 ],
                 stdout_path=tcpdump_log,
                 stderr_path=work_dir / "s4_4_tcpdump_stderr.log",
@@ -1850,7 +1868,8 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     up_res = _run_node1_script(runner, cfg, "ablation_gen.py", ["setup-ips", "--iface", cfg["node1_if"]], timeout=30)
     if up_res.returncode != 0:
         raise RuntimeError(f"{scenario} ablation_gen setup-ips failed (rc={up_res.returncode})")
-    total_probe_s = float(max(10, sched["baseline_s"]) + max(10, sched["sustain_s"]) + max(5, sched["recovery_s"]))
+    warmup_limit_s = max(45, int(sched["baseline_s"])) if run["engine"].startswith("lapis-two-tier-") else max(10, int(sched["baseline_s"]))
+    total_probe_s = float(warmup_limit_s + max(10, sched["sustain_s"]) + max(5, sched["recovery_s"]))
     probe_h = None
     gen_proc = None
     t_run_start = monotonic()
@@ -1867,7 +1886,7 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                 "--scenario", ablation_scenario,
                 "--dst-ip", cfg["vip_v4"],
                 "--seed", str(run["seed"]),
-                "--max-warmup-s", str(max(10, sched["baseline_s"])),
+                "--max-warmup-s", str(warmup_limit_s),
                 "--sustain-s", str(max(10, sched["sustain_s"])),
                 "--recovery-s", str(max(5, sched["recovery_s"])),
                 "--trigger-file", trigger_path,
@@ -1889,7 +1908,7 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                     return ml_ready and pop_obs >= min_obs
                 return verified_sources > 0
 
-            wait_for(_check_ready, timeout=max(10.0, float(sched["baseline_s"])), runner=runner, step=0.5)
+            wait_for(_check_ready, timeout=float(warmup_limit_s), runner=runner, step=0.5)
         t_sustain_start = monotonic()
         runner.ssh(cfg["node1_ssh"], ["touch", trigger_path], timeout=10)
         if gen_proc is not None:
@@ -2385,9 +2404,14 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
     try:
         runner.sleep(2.0)
         if handle.is_lapis:
-            # Exercise live transaction + SIGKILL crash to real child lapis_run + bpffs link adoption
-            run_lapisctl(runner, cfg, "tx", "lock", "--ttl", "30", check=True)
-            run_lapisctl(runner, cfg, "tx", "unlock", "--discard-dirty", check=True)
+            # Exercise live candidate transaction (stage + validate + discard) under 50k pps load,
+            # then inject SIGKILL to real child lapis_run and verify bpffs link adoption.
+            run_lapisctl(runner, cfg, "tx", "discard", check=True)
+            run_lapisctl(runner, cfg, "acl", "rule", "add", "seq=20", "acl=1",
+                         "dir=ingress", "stage=pre", "if=outside", "act=drop",
+                         "src=198.19.98.0/24", "proto=udp", "dport=9002", check=True)
+            run_lapisctl(runner, cfg, "tx", "validate", check=True)
+            run_lapisctl(runner, cfg, "tx", "discard", check=True)
             t_kill = monotonic()
             t_kill_rel = round(max(0.0, t_kill - t_probe_start), 3)
             killed_pids = _kill_lapis_process_hard(runner, handle.proc)
@@ -2647,10 +2671,20 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
             }
 
         if topology != "offline":
+            _cleanup_orphan_lapis_run(runner, cfg)
+            detach_stale_xdp(runner, cfg, topology=topology)
             recover_between_passes(
-                {"outside": cfg["outside_if"], "inside": cfg["inside_if"],
-                 "node3": cfg["node3_ssh"], "remote_dir": cfg["remote_node1_dir"],
-                 "topology": topology, "cooldown_s": 0.5},
+                {
+                    "outside": cfg["outside_if"],
+                    "inside": cfg["inside_if"],
+                    "node1": cfg["node1_ssh"],
+                    "node1_if": cfg["node1_if"],
+                    "node3": cfg["node3_ssh"],
+                    "node3_if": cfg["node3_if"],
+                    "remote_dir": cfg["remote_node1_dir"],
+                    "topology": topology,
+                    "cooldown_s": float(cfg.get("inter_run_cooldown_s", 5.0)),
+                },
                 runner,
             )
 
@@ -2664,48 +2698,58 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
 
         engine_crash = False
         lapis_log_path: Path | None = None
-        with activate_engine(protocol, run, work_dir=work_dir, cfg=cfg, runner=runner) as handle:
-            lapis_log_path = handle.log_path
-            t_start = monotonic()
-            n1_b = read_node1_tx_snapshot(runner, cfg) if topology != "offline" else {}
-            n2_b = read_node2_snapshot(runner, cfg, is_lapis=is_lapis, topology=topology) if topology != "offline" else {}
-            n3_b = read_node3_snapshot(runner, cfg, topology) if topology != "offline" else {}
-            if scenario == "S1.1":
-                payload = _exec_s1_1(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
-            elif scenario == "S1.2":
-                payload = _exec_s1_2(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
-            elif scenario == "S1.3":
-                payload = _exec_s1_3(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
-            elif group == "S2":
-                payload = _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
-            elif group == "S3":
-                payload = _exec_s3(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
-            elif group == "S4":
-                payload = _exec_s4(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
-            elif group == "S5":
-                payload = _exec_s5(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
-            elif group == "S6":
-                payload = _exec_s6(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
-            elif group == "S7":
-                payload = _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
-            elif group == "S8":
-                payload = _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
-            elif scenario == "S9.2":
-                payload = _exec_s9_2(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
-            elif scenario == "S10":
-                payload = _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
-            elif scenario == "S11":
-                opts = dict(soak_options or {})
-                payload = _exec_s11(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic, **opts)
-            else:
-                raise ValueError(f"unsupported live scenario: {scenario}")
+        s4_4_gro_preenabled = False
+        if scenario == "S4.4" and topology != "offline":
+            # virtio_net rejects GRO toggles (-EBUSY) while XDP is attached; enable GRO before
+            # activate_engine() attaches XDP and restore it after XDP detaches.
+            runner.run(["sudo", "-n", "ethtool", "-K", cfg["outside_if"], "gro", "on"], timeout=15)
+            s4_4_gro_preenabled = True
+        try:
+            with activate_engine(protocol, run, work_dir=work_dir, cfg=cfg, runner=runner) as handle:
+                lapis_log_path = handle.log_path
+                t_start = monotonic()
+                n1_b = read_node1_tx_snapshot(runner, cfg) if topology != "offline" else {}
+                n2_b = read_node2_snapshot(runner, cfg, is_lapis=is_lapis, topology=topology) if topology != "offline" else {}
+                n3_b = read_node3_snapshot(runner, cfg, topology) if topology != "offline" else {}
+                if scenario == "S1.1":
+                    payload = _exec_s1_1(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif scenario == "S1.2":
+                    payload = _exec_s1_2(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif scenario == "S1.3":
+                    payload = _exec_s1_3(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif group == "S2":
+                    payload = _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif group == "S3":
+                    payload = _exec_s3(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif group == "S4":
+                    payload = _exec_s4(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif group == "S5":
+                    payload = _exec_s5(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif group == "S6":
+                    payload = _exec_s6(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif group == "S7":
+                    payload = _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif group == "S8":
+                    payload = _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif scenario == "S9.2":
+                    payload = _exec_s9_2(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif scenario == "S10":
+                    payload = _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif scenario == "S11":
+                    opts = dict(soak_options or {})
+                    payload = _exec_s11(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic, **opts)
+                else:
+                    raise ValueError(f"unsupported live scenario: {scenario}")
 
-            if not payload.get("expected_chaos_restart"):
-                handle.check_alive()
-            engine_crash = handle.unexpected_crash
-            n1_a = read_node1_tx_snapshot(runner, cfg) if topology != "offline" else {}
-            n2_a = read_node2_snapshot(runner, cfg, is_lapis=is_lapis, topology=topology) if topology != "offline" else {}
-            n3_a = read_node3_snapshot(runner, cfg, topology) if topology != "offline" else {}
+                if not payload.get("expected_chaos_restart"):
+                    handle.check_alive()
+                engine_crash = handle.unexpected_crash
+                n1_a = read_node1_tx_snapshot(runner, cfg) if topology != "offline" else {}
+                n2_a = read_node2_snapshot(runner, cfg, is_lapis=is_lapis, topology=topology) if topology != "offline" else {}
+                n3_a = read_node3_snapshot(runner, cfg, topology) if topology != "offline" else {}
+        finally:
+            if s4_4_gro_preenabled:
+                runner.run(["sudo", "-n", "ethtool", "-K", cfg["outside_if"], "gro", "off", "tso", "off", "gso", "off"], timeout=15)
 
         elapsed = max(0.001, monotonic() - t_start)
         baseline_diag = None if is_lapis or topology == "offline" else baselines.collect_baseline_diag(run["engine"], work_dir)

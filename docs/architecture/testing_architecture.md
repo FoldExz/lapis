@@ -1,11 +1,11 @@
-# LAPIS 0.x Testing, Scenario Matrix, and Evaluation Architecture
+# LAPIS Testing, Scenario Matrix, and Evaluation Architecture
 
 **Document Type:** Architecture & Evaluation Specification (Single Source of Truth)
-**Release Track:** LAPIS `0.x` (pre-release, active control-plane and dataplane contract)
+**Release Track:** LAPIS (active development, current control-plane and dataplane contract)
 
 > The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC 2119] [RFC 8174] when, and only when, they appear in all capitals, as shown here.
 
-This document is the unified Single Source of Truth (SSOT) for verifying, hardening, and benchmarking **LAPIS (`0.x`)** across its eBPF/XDP dataplane, control-plane daemon, inline machine learning engines, CLI, WebUI, deployment units, and live multi-node anti-DDoS deployments. It combines the high-level architecture, dual-stack network/service inventory, all **19 engine configurations**, attacker source regimes, complete **11-group scenario catalog (`S1`–`S11`)**, **metrics catalog with formulas**, and exact time-budgeted execution profiles in one canonical reference to eliminate cross-document drift.
+This document is the unified Single Source of Truth (SSOT) for verifying, hardening, and benchmarking **LAPIS** across its eBPF/XDP dataplane, control-plane daemon, inline machine learning engines, CLI, WebUI, deployment units, and live multi-node anti-DDoS deployments. It combines the high-level architecture, dual-stack network/service inventory, all **19 engine configurations**, attacker source regimes, complete **11-group scenario catalog (`S1`–`S11`)**, **metrics catalog with formulas**, and exact time-budgeted execution profiles in one canonical reference to eliminate cross-document drift.
 
 ---
 
@@ -13,7 +13,7 @@ This document is the unified Single Source of Truth (SSOT) for verifying, harden
 
 Every verification pillar, scenario, metric, and pass/fail threshold is anchored to established industry and research standards:
 
-| Domain | Normative Reference | Application in LAPIS `0.x` |
+| Domain | Normative Reference | Application in LAPIS |
 | :--- | :--- | :--- |
 | **Network Interconnect & IPv6** | RFC 2544 (§§9.1, 26), RFC 6815, RFC 5180, RFC 8219 (§1.1, §5.1.1) | Isolated lab benchmarking, Ethernet frame sizes up to 1518 B (IPv4 `64B`–`1518B`; IPv6 `64B` L3-only baseline per RFC 5180 / `84B` UDP+ID minimum per RFC 8219 §5.1.1 + `IMIX`), NDR baseline with supplemental PDR and latency histograms; RFC 8219 §1.1 dual-stack referral to RFC 2544/5180 plus applicable RFC 8219 forwarding measurements. |
 | **Security Device Benchmarking** | RFC 9411 (§5, Appendix A), RFC 4732 | Security benchmark profiles, testbed capacity calibration (§5), and mitigation effectiveness methodology (Appendix A), extended by LAPIS-defined `baseline → sustain → recovery` schedules and deterministic-vs-ML mode separation. |
@@ -94,7 +94,7 @@ flowchart LR
 | | `ens18` | **DOWN** | — | — | Administratively disabled to prevent duplicate routes and ARP flux. |
 | | `ens21` | UP | `192.168.10.100/24` | `2001:2:0:1::1/64` | Outside point-to-point transit link to `node2:ens18`. |
 | | Pure Benign Pool (`ens21`/netns) | UP | `198.18.10.10–.73/24` (64 IPs) | `2001:2:0:10::10–::4f/64` | Legitimate clients that never send attack traffic (true FPR & availability). |
-| | CGNAT Shared-`/24` Pool (`ens21`/netns) | UP | `100.64.24.10–.41` (benign) & `.100–.163` (bots) | `2001:2:0:64::10–::2f` (benign) & `::100–::13f` (bots) | IPv4 shared-`/24` collateral-immunity tests in `0.x` (RFC 6598; requires Tailscale policy-routing bypass, §3.2; single-IP NAT multiplexing requires a separate scenario). |
+| | CGNAT Shared-`/24` Pool (`ens21`/netns) | UP | `100.64.24.10–.41` (benign) & `.100–.163` (bots) | `2001:2:0:64::10–::2f` (benign) & `::100–::13f` (bots) | IPv4 shared-`/24` collateral-immunity tests (RFC 6598; requires Tailscale policy-routing + `ts-input` data-plane bypass, §3.2; single-IP NAT multiplexing requires a separate scenario). |
 | | Botnet & Spoofed Pool (`ens21` TX) | TX | `198.19.1.0/24–64.0/24` (routable bots) & `198.19.128.0/17` (spoofed random) | `2001:2:0:a000::/56` (bots) & `2001:2:0:a100::/56` (spoofed) | Distributed volumetric, protocol, evasion, and spoofed-source floods. |
 | | Controlled Reflectors (`netns`) | UP | `198.18.200.1–.16/24` | `2001:2:0:c800::1–::10/64` | Lab-contained DNS & NTP amplification reflectors (RFC 5358 / BCP 38). |
 | **`node2`** (DUT / Firewall, 2 vCPU, 3.8 GiB) | `ens19` | UP | `10.0.0.102/24` | `fd00:10::102/64` | OOB management: SSH `:22`, Prometheus exporter, `lapisctl` socket `/run/lapis/lapisd.sock`. *(Note: `lapis-webui` binds to `127.0.0.1` or `node2`'s dedicated Tailscale IP outside `100.64.24.0/24` per `server.py` bind validation.)* |
@@ -141,7 +141,7 @@ flowchart LR
 ### 3.3 Two Supported Evaluation Topologies
 
 - **Mode 1 — Network-Based Inline Protection (3-VM):** `node1 → node2 (XDP ens18 + ens20, forwarding enabled, gateway_ip = 192.168.10.2) → node3 (VIP 198.18.20.10 / 2001:2:0:20::10)`. Validates inline forwarding, symmetric reverse-evidence observation across `ens20`, and multi-service protection. *(Note: when IPv6 `local_scope` is empty in inline mode, document the exact scope of IPv6 guards so results are not misread as VIP-exclusive filtering.)*
-- **Mode 2 — Host-Based Local Shield (2-VM):** `node2:ens20` administratively DOWN; **VIPs `198.18.20.10/32` and `2001:2:0:20::10/128` MUST be bound directly on `node2:ens18` (NOT `lo`)** so netlink `local_scope` (`ifa_index`) discovers them (using `nodad` or waiting for IPv6 DAD completion and `local_scope` readiness), and **`gateway_ip` MUST be set to upstream router `192.168.10.100` (`node1:ens21`)** to align with `scope->gateway_mac` for RFC 5227 ARP anti-spoof (`src/bpf/proto/arp.h`, `src/bpf/policy/stage_policy.h`). Target services (`nginx`, `coredns`, dedicated benchmark `sshd`, C UDP Echo, `iperf3`) bind strictly to the VIPs on `node2:ens18` (never wildcard `0.0.0.0`/`::` to avoid colliding with `lapis-webui` on `8080`, Tailscale `8443`, `systemd-resolved` `127.0.0.53:53`, or management `sshd:22`). LAPIS attaches XDP ingress + `tcx/egress` on `ens18` and cgroup `sock_ops` (noting `sock_ops` reverse evidence covers IPv4 and IPv4-mapped flows in `0.x`). Validates single-host self-protection and RFC 6192 management survivability on `ens19`.
+- **Mode 2 — Host-Based Local Shield (2-VM):** `node2:ens20` administratively DOWN; **VIPs `198.18.20.10/32` and `2001:2:0:20::10/128` MUST be bound directly on `node2:ens18` (NOT `lo`)** so netlink `local_scope` (`ifa_index`) discovers them (using `nodad` or waiting for IPv6 DAD completion and `local_scope` readiness), and **`gateway_ip` MUST be set to upstream router `192.168.10.100` (`node1:ens21`)** to align with `scope->gateway_mac` for RFC 5227 ARP anti-spoof (`src/bpf/proto/arp.h`, `src/bpf/policy/stage_policy.h`). Target services (`nginx`, `coredns`, dedicated benchmark `sshd`, C UDP Echo, `iperf3`) bind strictly to the VIPs on `node2:ens18` (never wildcard `0.0.0.0`/`::` to avoid colliding with `lapis-webui` on `8080`, Tailscale `8443`, `systemd-resolved` `127.0.0.53:53`, or management `sshd:22`). LAPIS attaches XDP ingress + `tcx/egress` on `ens18` and cgroup `sock_ops` (noting `sock_ops` reverse evidence covers IPv4 and IPv4-mapped flows). Validates single-host self-protection and RFC 6192 management survivability on `ens19`.
 
 ---
 
@@ -191,7 +191,7 @@ To satisfy **RFC 9411 §5** (neither target services nor traffic generators may 
 
 ### 5.1 LAPIS Configurations (12 Active + 1 Diagnostic Shadow) and Benchmark Opt-In
 
-In LAPIS `0.x`, the kernel dataplane (`include/lapis/ml/macro_detector.h` and `src/bpf/timer.h`) implements all **six** macro engines (**`R`**, `DT`, `RF`, `MLP`, `HST`, `LODA`) plus per-source micro `LODA` under the same active struct layouts.
+In LAPIS, the kernel dataplane (`include/lapis/ml/macro_detector.h` and `src/bpf/timer.h`) implements all **six** macro engines (**`R`**, `DT`, `RF`, `MLP`, `HST`, `LODA`) plus per-source micro `LODA` under the same active struct layouts.
 
 To preserve production hardening while enabling complete empirical live comparison:
 - **Production Default (Strict):** `lapis_run` and `lapisctl ddos macro-engine` / `SET macro-engine` MUST accept only the three label-free production engines (`--macro-engine rule` for **`R`**, `hst`, `loda`) and MUST reject static supervised models (`dt`, `rf`, `mlp`). *(Implementation note: `lapis_run` already accepts `rule`; add the `rule` alias to `src/cli/lapisctl.c` alongside existing wire compatibility.)*
@@ -277,16 +277,16 @@ Every report MUST declare per-engine capability (`supported` vs `unsupported`) a
 - **`S3.2` Adaptive Multi-Vector Morphing:** Randomized parameter stream (Regime C) rotating attack vector every `5s–10s` with source IP rotation (`0.3s–1.8s`), verifying rapid transition without detection blind spots.
 - **`S3.3` Asymmetric Volumetric + State Exhaustion:** Concurrent volumetric SYN/UDP flood + high-CPS TCP/TLS/SSH connection exhaustion (`:8443`, `:2222`) + spoofed SYN-ACK/ACK/RST flood.
 
-#### Group S4 — Fragmentation & Multi-Buffer (`xdp.frags`) — Scoped Accurately to `0.x`
+#### Group S4 — Fragmentation & Multi-Buffer (`xdp.frags`) — Current Scope
 - **`S4.1` Benign Valid Fragmented Traffic:** Valid fragmented UDP/ICMP datagrams (`2000B–4000B` over `MTU 1500`) during clean operation, confirming admitted traversal within `LV_IPV4_FRAG` / `LV_IPV6_FRAG` budgets without false drops.
 - **`S4.2` Malformed / Evasion Fragment Torture (IPv4 & IPv6):** Tiny fragments, overlapping offset (`frag_off == 1`), RFC 7112 split L4 headers, zero-length final fragments, reassembly overflow `> 65535B`, and fragmented ND/MLD (RFC 6980, including atomic fragments). **Pass criterion: `100%` fail-closed DROP.**
 - **`S4.3` Fragment Flood Under Attack:** First and non-first IPv4/IPv6 fragment floods during active attack state, verifying `acl_frag_cache`, `frag=lf` rules, `LV_IPV4_FRAG` policing, and `v6_attack` fragment drop.
-- **`S4.4` `gro=on` Multi-Buffer (`xdp.frags`) Profile (ACL Path):** Explicitly enables `gro on`, verifies observed non-linear XDP frame delivery, and confirms `bpf_dynptr_from_xdp()` / `bpf_dynptr_slice()` in **`src/bpf/acl/*`** maintains identical ACL verdicts with zero linear-head bypass. *(Transparent `0.x` boundary: the DDoS S0 parser uses linear `ctx->data..ctx->data_end` bounds and is NOT claimed as multi-buffer `dynptr`.)*
+- **`S4.4` `gro=on` Multi-Buffer (`xdp.frags`) Profile (ACL Path):** Explicitly enables `gro on` prior to XDP attach, verifies observed non-linear XDP frame delivery (`> 1514B`), and confirms `bpf_dynptr_from_xdp()` / `bpf_dynptr_slice()` in **`src/bpf/acl/*`** maintains identical ACL verdicts with zero linear-head bypass. *(Transparent boundary: the DDoS S0 parser uses linear `ctx->data..ctx->data_end` bounds and is NOT claimed as multi-buffer `dynptr`.)*
 
-#### Group S5 — IPv6 Volumetric & Protocol Torture (`0.x` Scope)
-- **`S5.1` IPv6 Volumetric Floods:** IPv6 UDP, ICMPv6 Echo, and IPv6 TCP SYN floods targeting `2001:2:0:20::10` with concurrent IPv6 benign probes (`nginx`, `coredns`, `udp_echo_srv`, `iperf3`). Evaluates `0.x` IPv6 GCRA budgets (`LV_IPV6_L4`/`CTRL`/`FRAG`), dynamic `v6_source_blocked` blocklist, and IPv6 ACL rate-limiters.
+#### Group S5 — IPv6 Volumetric & Protocol Torture (Current Scope)
+- **`S5.1` IPv6 Volumetric Floods:** IPv6 UDP, ICMPv6 Echo, and IPv6 TCP SYN floods targeting `2001:2:0:20::10` with concurrent IPv6 benign probes (`nginx`, `coredns`, `udp_echo_srv`, `iperf3`). Evaluates IPv6 GCRA budgets (`LV_IPV6_L4`/`CTRL`/`FRAG`), dynamic `v6_source_blocked` blocklist, and IPv6 ACL rate-limiters.
 - **`S5.2` IPv6 Protocol & Extension-Header Torture:** Routing Header Type 0 (RFC 5095), extension-header chains `> 6`, ND packets with `hop_limit != 255`, rogue Router Advertisements from non-gateway MAC (RFC 6105), spoofed `::1`/`::`, multicast TCP (RFC 9293), and forged ICMPv6 PTB/error messages lacking a quoted valid flow. [IPv6 guard](../../src/bpf/l3/ipv6.h)
-- *Explicit `0.x` Boundary:* IPv6 Tier-2B per-source micro `LODA` and IPv6 SYN challenge are deferred to `0.2` and are NOT claimed in `S5`.
+- *Explicit Scope Boundary:* IPv6 Tier-2B per-source micro `LODA` and IPv6 SYN challenge are deferred to a future milestone and are NOT claimed in `S5`.
 
 #### Group S6 — ACL Enforcement & Rule-Scaling Suite (IPv4 & IPv6)
 - **`S6.1` Functional ACL Matrix (Live 3-VM):** Verifies LPM prefix matching (`/32`, `/24`, `/128`, `/64`), port ranges, TCP flags, DSCP, `frag=lf`, rule priority across all **valid LAPIS ACL actions** (`permit-inspect` / `accept`, `permit-bypass` / `bypass`, `drop`, `reject`, `redirect` per `include/lapis/acl.h` & `acl_cli_parse.c`), per-ACE GCRA rate-limit meters, and time-window schedules across IPv4 and IPv6.
@@ -366,7 +366,7 @@ To keep confirmatory runs scientifically rigorous **and** achievable on a single
 
 ### 7.2 Security & Anti-DDoS Effectiveness Metrics (RFC 9411)
 
-| Metric | Unit | Formula / Definition | Target (`0.x`) |
+| Metric | Unit | Formula / Definition | Target |
 | :--- | :--- | :--- | :--- |
 | **Benign Service Availability (BSR)** | `%` | $\text{Completed Valid Benign Tx} / \text{Attempted Benign Tx} \times 100$ (reported separately for Pure Benign & CGNAT Benign) | `>= 98%` sustain (`>= 99%` soak) |
 | **Attack Drop Rate (ADR)** | `%` | $\text{Attack Packets Dropped} / \text{Attack Packets Offered} \times 100$ | `>= 95%` volumetric (`>= 90%` CGNAT bots) |
@@ -409,7 +409,7 @@ Evaluated at two explicit granularities: **(a) Macro Epoch Level** (per-window b
 
 ---
 
-## 8. Execution Cadence, Time Budgets, Script Disposition, and `0.x` Scope Alignment
+## 8. Execution Cadence, Time Budgets, Script Disposition, and Current Scope Alignment
 
 ### 8.1 Four-Tier Execution Cadence & Tier-4 Profile Budgets
 
@@ -436,13 +436,13 @@ Evaluated at two explicit granularities: **(a) Macro Epoch Level** (per-window b
 | **`RETIRE / ARCHIVE`** | `experiments/testbed/node2/{lapis_campaign.py,lapis_controller.py,node2_recorder.py}`, `experiments/benchmarks/{compare_baselines.py,sweep_runner.py,summarize_enforce.py,paced_eval.py,runners/run_lapis_campaign.sh,micro/target_bench_live.py}`, `experiments/testbed/node1/{node1_gen.py,attack_profiles.py}`, `experiments/testbed/node3/node3_service.py`, plus obsolete legacy unit test modules in `tests/unit/testbed_and_eval/` that directly import retired scripts. | Retire obsolete runners and legacy unit tests cleanly as new declarative runners land; do not preserve dead legacy imports. |
 | **`NEW`** | Unified 3-VM declarative provisioner & preflight (`setup_testbed_v2.sh`), C UDP Echo dual-stack daemon (`udp_echo_srv.c`), `iperf3` TCP Bulk VIP service, `vitest` frontend suite, `schemathesis` OpenAPI contract suite, WebUI OWASP/a11y suite, CLI non-root RBAC matrix, declarative `S1`–`S11` RFC 2544/8219/9411 benchmark runner, and unified Full-System Soak orchestrator. | Build clean from first principles per Sections 3–7. |
 
-### 8.3 Core `0.x` vs `0.2` System Scope Alignment
+### 8.3 Current vs Future System Scope Alignment
 
-- **Included in `0.x` Scope:**
+- **Included in Current Scope:**
   1. **WebUI Read-Only Audit Query/Export API (`GET /api/v1/audit`):** Paginated, filterable read-only query and JSON/CSV export of daemon audit logs with RBAC enforcement, `Cache-Control: no-store`, formula-injection sanitization on all CSV text fields, explicit empty/unreadable/rotating log handling, OpenAPI 3.1 schema, and least-privilege group read access (`SupplementaryGroups=lapis-audit` in `deploy/systemd/lapis-webui.service`, surviving logrotate).
   2. **Admin Active-Session Listing & Revocation (`GET /api/v1/auth/sessions`, `POST /api/v1/auth/sessions/revoke`):** Opaque public `session_id` (never raw cookie tokens), atomic list/revoke under `sessions_lock`, strict `admin` RBAC + CSRF + `MUTATION_RATE_LIMITER`, immediate `401` rejection on subsequent HTTP requests, and bounded SSE stream termination on the next auth check frame.
-  3. **Systemd & Deploy Hardening:** `$LAPIS_WEBUI_ARGS` pass-through and `SupplementaryGroups=lapis-audit` in `deploy/systemd/lapis-webui.service`; `MemoryMax` in `deploy/systemd/lapis-topology@.service`; clean `deploy/lapis_deploy.sh`; verified `0.x` binaries installed on `node2`.
+  3. **Systemd & Deploy Hardening:** `$LAPIS_WEBUI_ARGS` pass-through and `SupplementaryGroups=lapis-audit` in `deploy/systemd/lapis-webui.service`; `MemoryMax` in `deploy/systemd/lapis-topology@.service`; clean `deploy/lapis_deploy.sh`; verified release binaries installed on `node2`.
   4. **CLI Completion, Alias & RBAC Parity:** Multi-UID non-root RBAC verification, `bash`/`zsh` completion support, `rule` alias in `lapisctl ddos macro-engine`, and benchmark opt-in `--allow-supervised-engines` in `lapis_run`.
-- **Deferred to `0.2` (Explicitly Documented in OpenAPI & Roadmap):**
-  - Multi-user CRUD management endpoint (`/api/v1/users`). Local credential file and `LoadCredential` management remain authoritative for `0.x`.
+- **Deferred to Future Milestones (Explicitly Documented in OpenAPI & Roadmap):**
+  - Multi-user CRUD management endpoint (`/api/v1/users`). Local credential file and `LoadCredential` management remain authoritative.
   - IPv6 Tier-2B per-source micro `LODA` detection and IPv6 SYN challenge support in `src/bpf/l3/ipv6.h`.
