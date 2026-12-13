@@ -10,8 +10,11 @@ After=lapis-topology.socket
 Type=simple
 User=lapis-webui
 Group=lapis-webui
+SupplementaryGroups=lapis-audit
 LoadCredential=admin:/etc/lapis/admin.json
-ExecStart=/usr/bin/python3 /usr/local/share/lapis/lapis_webui.py --bind 127.0.0.1:8080 --socket /run/lapis/lapisd.sock --secure-cookie --auth-file %d/admin --operations-db %S/lapis-webui/operations.sqlite3 --telemetry-log /var/log/lapis/lapis.jsonl --audit-log /var/log/lapis/lapisd.audit
+Environment="LAPIS_WEBUI_ARGS="
+EnvironmentFile=-/etc/lapis/lapis-webui.env
+ExecStart=/usr/bin/python3 /usr/local/share/lapis/lapis_webui.py --bind 127.0.0.1:8080 --socket /run/lapis/lapisd.sock --secure-cookie --auth-file %d/admin --operations-db %S/lapis-webui/operations.sqlite3 --telemetry-log /var/log/lapis/lapis.jsonl --audit-log /var/log/lapis/lapisd.audit $LAPIS_WEBUI_ARGS
 
 StateDirectory=lapis-webui
 StateDirectoryMode=0700

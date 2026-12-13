@@ -82,8 +82,20 @@ class TestbedConfig:
     known_hosts: Optional[str] = None
 
 
+_SHELL_DEFAULT_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):-([^}]*)\}")
+
+
+def _expand_shell_value(val: str, expansion_env: Dict[str, str]) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        name, default = match.group(1), match.group(2)
+        cur = expansion_env.get(name)
+        return cur if cur else default
+
+    return Template(_SHELL_DEFAULT_RE.sub(_repl, val)).safe_substitute(expansion_env)
+
+
 def parse_env_file(env_path: Path, repo_root: Path = REPO_ROOT) -> Dict[str, str]:
-    """Parse KEY=VALUE pairs from config.env with ${VAR} expansion (stdlib only)."""
+    """Parse KEY=VALUE pairs from config.env with ${VAR} and ${VAR:-default} expansion (stdlib only)."""
     if not env_path.is_file():
         raise FileNotFoundError(f"config file not found: {env_path}")
 
@@ -106,7 +118,7 @@ def parse_env_file(env_path: Path, repo_root: Path = REPO_ROOT) -> Dict[str, str
         val = val.strip()
         if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
             val = val[1:-1]
-        val = Template(val).safe_substitute(expansion_env)
+        val = _expand_shell_value(val, expansion_env)
         parsed[key] = val
         expansion_env[key] = val
     return parsed
@@ -126,8 +138,11 @@ def load_testbed_config(config_path: str) -> TestbedConfig:
 
     raw = parse_env_file(path)
 
-    benign_sources = _split_csv(raw.get("LAPIS_BENIGN_SOURCES", "192.168.10.100"))
-    benign_ip = raw.get("LAPIS_NODE1_OUTBOUND_IP", benign_sources[0] if benign_sources else "192.168.10.100")
+    benign_sources = _split_csv(raw.get("LAPIS_BENIGN_SOURCES", "198.18.10.10"))
+    benign_ip = raw.get(
+        "LAPIS_BENIGN_PRIMARY_V4",
+        benign_sources[0] if benign_sources else raw.get("LAPIS_NODE1_OUTBOUND_IP", "198.18.10.10"),
+    )
     # Pick a distinct benign source IP for BB-3 block/unblock if available so .100 stays clean.
     block_test_ip = next((ip for ip in benign_sources if ip != benign_ip), benign_ip)
 

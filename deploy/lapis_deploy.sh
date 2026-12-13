@@ -480,15 +480,15 @@ load_expected_policy() {
 	expected_tree="$(sed -n 's/^tree_id=//p' "${config}")"
 	expected_mode="$(sed -n 's/^mode=//p' "${config}")"
 	expected_window="$(sed -n 's/^window_ms=//p' "${config}")"
-	expected_v5="$(sed -n 's/^v5_mode=//p' "${config}")"
+	expected_tier_mode="$(sed -n 's/^v5_mode=//p' "${config}")"
 	expected_blind="$(sed -n 's/^blind_egress=//p' "${config}")"
 	expected_mask="$(sed -n 's/^macro_eval_mask=//p' "${config}")"
 	engine="$(sed -n 's/^macro_active_eng=//p' "${config}")"
-	# The saved config uses enum v4_engine IDs. GET v5-status reports their names.
+	# The saved config stores numeric macro engine IDs (0..5). GET v5-status reports their names.
 	local -a engines=(r-plus dt rf mlp hst loda)
 	[[ "${expected_revision}" =~ ^[0-9]+$ && "${expected_tree}" =~ ^[0-9a-zA-Z_-]+$ &&
 	   "${expected_mode}" =~ ^(observe|enforce)$ && "${expected_window}" =~ ^[1-9][0-9]{0,4}$ &&
-	   "${expected_v5}" =~ ^(macro-only|two-tier|shadow)$ && "${expected_blind}" =~ ^[01]$ &&
+	   "${expected_tier_mode}" =~ ^(macro-only|two-tier|shadow)$ && "${expected_blind}" =~ ^[01]$ &&
 	   "${expected_mask}" =~ ^[0-9]{1,3}$ && "${engine}" =~ ^[0-5]$ ]] ||
 		rollback_error "Missing or invalid saved policy fields in the live rollback snapshot."
 	expected_engine="${engines[engine]}"
@@ -671,27 +671,27 @@ EOF
 }
 
 matches_restored_policy() {
-	local running=" $1 " v5=" $2 " field
+	local running=" $1 " tier_status=" $2 " field
 	for field in "running_revision=${expected_revision}" "running_tree_id=${expected_tree}" "mode=${expected_mode}" \
 	             "window_ms=${expected_window}" pending_confirm=0 commit_preparing=0; do
 		[[ "${running}" == *" ${field} "* ]] || { printf 'Expected running policy field %s.\n' "${field}" >&2; return 1; }
 	done
-	for field in "v5_mode=${expected_v5}" "macro_engine=${expected_engine}" "macro_eval_mask=${expected_mask}" \
+	for field in "v5_mode=${expected_tier_mode}" "macro_engine=${expected_engine}" "macro_eval_mask=${expected_mask}" \
 	             "blind_egress=${expected_blind}"; do
-		[[ "${v5}" == *" ${field} "* ]] || { printf 'Expected running policy field %s.\n' "${field}" >&2; return 1; }
+		[[ "${tier_status}" == *" ${field} "* ]] || { printf 'Expected running policy field %s.\n' "${field}" >&2; return 1; }
 	done
 }
 
 verify_restored_policy() {
 	local snap="${1:-}"
-	local attempt reply v5
+	local attempt reply tier_status
 	if [ -n "${snap}" ]; then
 		verify_acl_checksum "${snap}" "${DESTDIR:-}" "${LIVE_CONFIG##*/}"
 	fi
 	for ((attempt = 0; attempt < 20; attempt++)); do
 		if reply="$(timeout 2 "${PREFIX}/sbin/lapisctl" --socket "${LIVE_SOCKET}" GET running 2>/dev/null)" &&
-		   v5="$(timeout 2 "${PREFIX}/sbin/lapisctl" --socket "${LIVE_SOCKET}" GET v5-status 2>/dev/null)"; then
-			if matches_restored_policy "${reply}" "${v5}"; then
+		   tier_status="$(timeout 2 "${PREFIX}/sbin/lapisctl" --socket "${LIVE_SOCKET}" GET v5-status 2>/dev/null)"; then
+			if matches_restored_policy "${reply}" "${tier_status}"; then
 				echo "${reply}"
 				if [ -n "${preserved_pins:-}" ] &&
 				   ! "${timed_block_restore}" "${preserved_pins}" "${LIVE_PINS}"; then
@@ -700,8 +700,8 @@ verify_restored_policy() {
 				fi
 				if verify_packet_path "${expected_path}"; then
 					reply="$(timeout 2 "${PREFIX}/sbin/lapisctl" --socket "${LIVE_SOCKET}" GET running 2>/dev/null)" || break
-					v5="$(timeout 2 "${PREFIX}/sbin/lapisctl" --socket "${LIVE_SOCKET}" GET v5-status 2>/dev/null)" || break
-					if matches_restored_policy "${reply}" "${v5}"; then
+					tier_status="$(timeout 2 "${PREFIX}/sbin/lapisctl" --socket "${LIVE_SOCKET}" GET v5-status 2>/dev/null)" || break
+					if matches_restored_policy "${reply}" "${tier_status}"; then
 						return
 					fi
 				fi
@@ -733,7 +733,7 @@ do_rollback() {
 		rollback_error "The backup snapshot must be inside ${BACKUP_BASE}."
 	verify_snapshot_checksums "${snap}"
 	local start_daemon=0 start_webui=0 start_exporter=0 was_running=0 config_fd pin_fd source_fd expected_revision expected_tree expected_mode expected_path snapshot_path
-	local expected_window expected_v5 expected_engine expected_mask expected_blind
+	local expected_window expected_tier_mode expected_engine expected_mask expected_blind
 	local preserved_pins= timed_block_restore= restore_build=
 	if systemd_live; then
 		prepare_live_rollback "${snap}"

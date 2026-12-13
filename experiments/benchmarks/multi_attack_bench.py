@@ -26,10 +26,9 @@ sys.path.insert(0, str(ROOT / "experiments" / "testbed" / "node2"))
 sys.path.insert(0, str(ROOT))
 
 import env  # noqa: E402
-import lapis_controller as lc  # noqa: E402
+import runner_util as lc  # noqa: E402
 from labutil import read_host_metrics, read_proc_tree_stats, save  # noqa: E402
 from experiments.benchmarks import baselines, breaking_point as bp  # noqa: E402
-from experiments.benchmarks import paced_eval as v4pe  # noqa: E402
 
 DEFAULT_ENGINES = (
     "none",

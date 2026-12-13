@@ -2,8 +2,21 @@
 import os
 import pwd
 from pathlib import Path
+import re
 import sys
 from string import Template
+
+_SHELL_DEFAULT_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):-([^}]*)\}")
+
+
+def _expand_shell_value(val, expansion_env):
+    def _repl(match):
+        name, default = match.group(1), match.group(2)
+        cur = expansion_env.get(name)
+        return cur if cur else default
+
+    expanded = _SHELL_DEFAULT_RE.sub(_repl, val)
+    return Template(expanded).safe_substitute(expansion_env)
 
 TESTBED_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = TESTBED_DIR.parents[1]
@@ -41,8 +54,9 @@ def load_env(env_path=None, override=False):
         val = val.strip()
         if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
             val = val[1:-1]
-        val = Template(val).safe_substitute(expansion_env)
+        val = _expand_shell_value(val, expansion_env)
         loaded[key] = val
+        expansion_env[key] = val
         if override or key not in os.environ:
             os.environ[key] = val
     return loaded

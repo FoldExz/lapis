@@ -1,28 +1,25 @@
 # LAPIS comparative and stress evaluation suite
 
-This guide explains how to validate evaluation protocols, run single-engine and multi-engine benchmarks, execute 2-VM host-mode comparisons, verify ABI 15 release gates, and run the read-only shadow profiler under `experiments/benchmarks/`.
+This guide explains how to validate evaluation protocols, run single-engine and multi-engine benchmarks, execute 2-VM host-mode comparisons, verify `0.x` release gates, and run the read-only shadow profiler under `experiments/benchmarks/`.
 
 ## Suite architecture
 
 | Module or script | Role |
 | :--- | :--- |
 | `eval_protocol.py` | Centralized protocol validator and launcher driven by [experiments/protocols/eval_protocol.json](../protocols/eval_protocol.json) (Stage 0, Pillar 1 ML, Pillar 2 3-VM, Pillar 3 2-VM) |
-| `engine_names.py` | Canonical LAPIS v5 engine selector registry and deprecated `lapis-v5-*` alias normalizer |
+| `engine_names.py` | Canonical LAPIS `0.x` engine selector registry and deprecated alias normalizer |
 | `eval_stats.py` | Paired statistical analyzer (two-sided Wilcoxon signed-rank, Holm-Bonferroni, Cliff's delta, 95% bootstrap percentile CI) |
-| `baselines.py` & `compare_baselines.py` | Config/ruleset generators, lifecycle managers, and `--check-tools` detector for external inline and host baselines (`nftables`, `suricata`, `snort3`, `xdp-filter`, `ebpf-firewall`, `xdpfw`) |
+| `baselines.py` | Config/ruleset generators, lifecycle managers, and `--check-tools` detector for external inline and host baselines (`nftables`, `suricata`, `snort3`, `xdp-filter`, `ebpf-firewall`, `xdpfw`) |
 | `live_ablation.py` | 3-VM live ablation harness for `s1_lowrate_pulsing`, `s2_shared24_mixed`, and `s3_benign_stress` |
 | `multi_attack_bench.py` | 5-vector adaptive morphing multi-attack benchmark (ARP, ICMP, TCP, UDP, DNS) with concurrent 7-protocol benign probes and fail-closed `ml_ready` warmup polling |
 | `breaking_point.py` | Zero-PCAP breaking-point PPS sweep (`50k..wire-max`) recording 1 Hz kernel, host, and benign telemetry |
-| `paced_eval.py` | Paired 3-VM RFC 9411 paced harness comparing macro engines across 60 s warmup, 300–600 s sustain, and 60 s recovery |
 | `compare_host_2vm.py` | 2-VM host-mode (`--host ens18`) multi-run benchmark covering XDP, TCX, `sock_ops`, outbound client traffic, and management-plane isolation |
 | `host_2vm_security_scenarios.py` | Targeted 2-VM host-mode adversarial scenarios (`syn_evasion_tfo`, `cgnat_post_auth_containment`, `ipv6_extension_nd_guard`) |
-| `summarize_enforce.py` | Aggregates run directories into JSON and Markdown tables (mitigation ratio, TTM, RFC 9411 benign SR and P95/P99 latency, CPU%, RSS) |
-| `release_gates.py` | Evaluates preregistered ABI 15 release evidence for deployment profiles A–E (V1–V14) |
-| `shadow_profile.py` | Read-only baseline floor profiler operating on labeled benign intervals from ABI 15 daemon JSONL logs |
+| `release_gates.py` | Evaluates preregistered `0.x` release evidence for deployment profiles A–E (V1–V14) |
+| `shadow_profile.py` | Read-only baseline floor profiler operating on labeled benign intervals from active-contract daemon JSONL logs |
 | `runners/run_multi_attack_10m.sh` | Shell wrapper for 5-vector multi-attack campaigns with `--detach` (`setsid`) and `--resume` support |
 | `runners/run_breaking_point.sh` | Shell wrapper for breaking-point sweeps with `--detach` and `--resume` support |
 | `runners/run_final_campaigns.sh` | Detached orchestrator for Campaigns 4A and 4B with automatic monitoring service stop/restore |
-| `runners/run_lapis_campaign.sh` | End-to-end 36-job campaign wrapper for legacy `lapis_controller.py` PCAP collection |
 | `deploy/provisioning/install_snort3.sh` | Builds and installs `libdaq` (`v3.0.29`) and Snort 3 (`3.13.2.0`) into `/usr/local/snort` on Node 2 |
 
 ## Canonical engine selectors
@@ -74,7 +71,7 @@ External baseline selectors are `none`, `nftables`, `suricata`, `snort3`, `xdp-f
 Check baseline tool readiness (`nft`, `suricata`, `snort3`, `xdp-filter`, `ebpf-firewall`, `xdpfw`):
 
 ```bash
-python3 experiments/benchmarks/compare_baselines.py --check-tools
+python3 experiments/benchmarks/baselines.py --check-tools
 ```
 
 Run a 10-minute matched-load multi-attack campaign (pass `--pps 0` for wire-max or `--detach` to survive SSH disconnects):
@@ -89,15 +86,6 @@ Run a breaking-point PPS sweep:
 ```bash
 bash experiments/benchmarks/runners/run_breaking_point.sh \
   --profile mix --pps-list 50000 100000 150000 200000 0 --seconds 60 --repeats 3
-```
-
-Summarize a run directory into JSON and Markdown reports:
-
-```bash
-python3 experiments/benchmarks/summarize_enforce.py \
-  --runs-dir experiments/results/compare_v2 \
-  --out-json experiments/results/compare_v2/comparison_summary.json \
-  --out-md experiments/results/compare_v2/comparison_summary.md
 ```
 
 ## Run 2-VM host-mode benchmarks
@@ -119,7 +107,7 @@ python3 experiments/benchmarks/host_2vm_security_scenarios.py \
 
 Each run writes structured telemetry (`run_summary.json`, `events.jsonl`, `daemon.stderr`, and per-run probe metrics), and multi-run comparisons emit `comparison_report.json`, `comparison_report.md`, and `all_runs_summary.csv`.
 
-## Evaluate ABI 15 release gates
+## Evaluate `0.x` release gates
 
 `experiments/benchmarks/release_gates.py` evaluates preregistered evidence for a single deployment profile (A–E) against the contracts in [docs/architecture/architecture_spec.md](../../docs/architecture/architecture_spec.md), [docs/architecture/control_plane.md](../../docs/architecture/control_plane.md), and [RFC 9411 Section 4](https://www.rfc-editor.org/rfc/rfc9411.html#section-4).
 
@@ -135,7 +123,7 @@ The minimum soak duration for every release profile is `600` seconds. Profile re
 
 - **Profile A (Host IPv4 TCX):** `topology: "host"`, `hook: "tcx"`, `ipv6_guard: false`.
 - **Profile B (Host IPv6):** Enables `ipv6_guard: true` and requires scenario V11.
-- **Profile C (Linux 6.1 `clsact` + DNAT):** Uses Linux 6.1, `clsact`, and transaction evidence through a DNAT backend.
+- **Profile C (Linux 6.4–6.5 `clsact` + DNAT):** Uses Linux `6.4–6.5`, `clsact`, and transaction evidence through a DNAT backend.
 - **Profile D (Macro promotion + Q14 parity):** Includes promotion rollback evidence and Q14 parity verification.
 - **Profile E (Two-NIC inline IPv4):** Uses `topology: "inline"`, `hook: "xdp-native"`, `ipv6_guard: false`, native-pair lifecycle evidence in V5, and dual-NIC endpoint transaction evidence in V12.
 
@@ -196,7 +184,7 @@ sudo /usr/bin/unshare --mount --net --propagation private \
 
 ## Run the read-only shadow profiler
 
-`experiments/benchmarks/shadow_profile.py` computes read-only `floor_pps` recommendations from one labeled benign interval in an ABI 15 daemon JSONL event log (`abi == 15`). Select `start_ns` and `end_ns` spanning complete windows, use `confirmed_gen_id` from bracketing `health` records, and provide `shadow-plan.json` with `gen_id`, `start_ns`, `end_ns`, `min_windows`, `benign_label_verified`, `egress_observation_complete`, and per-class bounds (`arp`, `icmp`, `tcp`, `udp`, `dns` with `floor_min_abs`, `ceil_max_abs`, and `previous_pps`):
+`experiments/benchmarks/shadow_profile.py` computes read-only `floor_pps` recommendations from one labeled benign interval in an active-contract daemon JSONL event log. Select `start_ns` and `end_ns` spanning complete windows, use `confirmed_gen_id` from bracketing `health` records, and provide `shadow-plan.json` with `gen_id`, `start_ns`, `end_ns`, `min_windows`, `benign_label_verified`, `egress_observation_complete`, and per-class bounds (`arp`, `icmp`, `tcp`, `udp`, `dns` with `floor_min_abs`, `ceil_max_abs`, and `previous_pps`):
 
 ```bash
 python3 -m experiments.benchmarks.shadow_profile shadow-plan.json lapis-events.jsonl > recommendation.json

@@ -15,7 +15,7 @@ Tests (inside private mount + network namespaces):
        reboot restores the last confirmed policy (not the unconfirmed trial).
 
 Run after `make all`:
-  sudo unshare --mount --net --propagation private python3 tests/boot_fault_live.py
+  sudo unshare --mount --net --propagation private python3 tests/live_netns/boot_fault_live.py
 """
 
 import json
@@ -177,10 +177,10 @@ def run_scenarios(root: Path, bpffs: Path, peer_proc: subprocess.Popen):
         require(_call(sock, "SET flag udp-defdrop 1").startswith("OK"), "SET udp-defdrop failed")
         require(_call(sock, "SET window-ms 700").startswith("OK"), "SET window-ms failed")
         require(_call(sock, f"SET service add {HOST} 19001 udp server").startswith("OK"), "SET service failed")
-        c_rep = _call(sock, "COMMIT 30")
-        require(c_rep in ("OK committed-confirmed", "OK preparing-commit"), f"COMMIT failed: {c_rep}")
+        c_rep = _call(sock, "COMMIT 30 PERSIST boot-init")
+        require(c_rep.startswith(("OK committed-confirmed", "OK preparing-commit")), f"COMMIT failed: {c_rep}")
         wait_for_commit(lambda c: _call(sock, c))
-        require(_call(sock, "CONFIRM").startswith("OK confirmed"), "CONFIRM failed")
+        require(_call(sock, "CONFIRM PERSIST boot-init").startswith("OK confirmed"), "CONFIRM failed")
         wait_for(lambda: _kv(_call(sock, "GET running")).get("pending_confirm"),
                  lambda v: v == "0", "initial confirm persistence")
 
@@ -224,8 +224,8 @@ def run_scenarios(root: Path, bpffs: Path, peer_proc: subprocess.Popen):
     try:
         _wait_ready(sock, proc, stderr_log)
         require(_call(sock, "SET window-ms 1500").startswith("OK"), "SET window-ms 1500 failed")
-        t_rep = _call(sock, "COMMIT 30")
-        require(t_rep in ("OK committed-confirmed", "OK preparing-commit"), f"COMMIT failed: {t_rep}")
+        t_rep = _call(sock, "COMMIT 30 PERSIST boot-trial")
+        require(t_rep.startswith(("OK committed-confirmed", "OK preparing-commit")), f"COMMIT failed: {t_rep}")
         wait_for_commit(lambda c: _call(sock, c))
         # Sudden power cut: SIGKILL + truncated unterminated JSON line in event log + wipe volatile bpffs/run.
         proc.send_signal(signal.SIGKILL)

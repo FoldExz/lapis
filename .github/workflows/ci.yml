@@ -30,10 +30,11 @@ jobs:
         run: NO_COLOR=1 make test-host
       - name: Contract, protocol, stress, testbed, and parser checks
         run: make verify-contracts protocol-host stress-host test-testbed fuzz-ctl
-      - name: Build WebUI
+      - name: Build and test WebUI
         working-directory: src/webui/frontend
         run: |
           npm ci
+          npm test
           npx tsc --noEmit
           npx vite build --outDir /tmp/lapis_vite_ci
       - name: Check double-blind archive

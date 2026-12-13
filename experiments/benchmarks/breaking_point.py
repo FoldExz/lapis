@@ -22,11 +22,11 @@ sys.path.insert(0, str(ROOT / "experiments" / "testbed" / "node2"))
 sys.path.insert(0, str(ROOT))
 
 import env  # noqa: E402
-import lapis_controller as lc  # noqa: E402
+import runner_util as lc  # noqa: E402
 from labutil import read_host_metrics, read_proc_softnet, read_proc_tree_stats, save  # noqa: E402
 from experiments.benchmarks import baselines  # noqa: E402
 from experiments.benchmarks import engine_names  # noqa: E402
-from experiments.benchmarks import paced_eval as v4pe  # noqa: E402
+import bpf_metrics as v4pe  # noqa: E402
 
 TESTBED_LOCK_PATH = "/tmp/lapis_testbed.lock"
 MONITORING_SERVICES = ("grafana-server", "prometheus", "prometheus-node-exporter")

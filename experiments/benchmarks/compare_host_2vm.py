@@ -44,7 +44,7 @@ sys.path.insert(0, str(ROOT))
 
 import env  # noqa: E402
 from benchmark_metrics import benign_completion, delta_wire, latency_p99  # noqa: E402
-import lapis_controller as lc  # noqa: E402
+import runner_util as lc  # noqa: E402
 from labutil import (  # noqa: E402
     HOST_TCP_MIB_FIELDS,
     read_host_metrics,
@@ -55,7 +55,7 @@ from labutil import (  # noqa: E402
     save,
 )
 from experiments.benchmarks import baselines, breaking_point as bp  # noqa: E402
-import target_bench_live as tbl  # noqa: E402
+import bpf_metrics as tbl  # noqa: E402
 
 BPFTOOL = "/usr/sbin/bpftool"
 HOST_IP = "192.168.10.2"

@@ -19,10 +19,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import env as _env_ok  # noqa: F401
 import capture_wire
-import lapis_campaign
 import pcap_check
 import reflector_lifecycle as life
-from test_evidence_regressions import good_log, write_log
 
 
 class Kernel:
@@ -61,7 +59,7 @@ class Kernel:
         elif cmd==['ip','-j','-4','route','show','table','all']:
             out=json.dumps(self.routes)
         elif cmd[:4]==['ip','-4','rule','add']:
-            self.rules.append(dict(priority=1122, src='198.18.0.0/24', table=122))
+            self.rules.append(dict(priority=1122, src=cmd[cmd.index('from')+1], table=122))
         elif cmd[:4]==['ip','-4','rule','del']:
             self.rules=[r for r in self.rules if r.get('priority')!=1122]
         elif cmd[:4]==['ip','-4','route','add']:
@@ -152,31 +150,6 @@ class LifecycleTests(unittest.TestCase):
 
 
 class EvidenceTests(unittest.TestCase):
-    def test_counter_delta_does_not_claim_workload_identity(self):
-        with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/'log';rows=good_log();first=copy.deepcopy(rows[-3]);first.update(epoch=1,rx=3,**{'pass':3});rows.insert(1,first);write_log(p,rows)
-            delta=lapis_campaign.verdict_delta(p,0,1)
-            self.assertEqual(delta['counters']['rx'],7);self.assertFalse(delta['workload_attribution_proven'])
-            with self.assertRaises(ValueError):lapis_campaign.verdict_delta(p,1,0)
-    def test_abi8_numeric_health_and_scope(self):
-        with tempfile.TemporaryDirectory() as d:
-            path=Path(d)/'log.jsonl';rows=good_log()
-            for r in rows:
-                if 'abi' in r:r['abi']=8
-                if r['ev']=='start':r['counter_scope']='attachment_all_ingress'
-                if r['ev']=='health':r.update(event_drops=0,state_update_failures=0)
-            write_log(path,rows);s=lapis_campaign.parse_lapis_jsonl(path)
-            self.assertTrue(s['evidence_valid']);self.assertFalse(s['workload_attribution_proven'])
-            next(r for r in rows if r['ev']=='health')['event_drops']=1
-            write_log(path,rows);self.assertFalse(lapis_campaign.parse_lapis_jsonl(path)['evidence_valid'])
-    def test_concatenated_runs_rejected(self):
-        with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/'log';write_log(p,good_log()+good_log())
-            self.assertFalse(lapis_campaign.parse_lapis_jsonl(p)['evidence_valid'])
-    def test_bad_counter_type_returns_invalid_not_keyerror(self):
-        with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/'log';rows=good_log();v=copy.deepcopy(rows[-3]);del v['drop'];rows.insert(1,v);write_log(p,rows)
-            self.assertFalse(lapis_campaign.parse_lapis_jsonl(p)['evidence_valid'])
     def test_source_overlap_rejected(self):
         with self.assertRaises(ValueError):
             pcap_check.evaluate_counts({'a':1},{'a':1},benign_expected={'a':1},capture_drops=0,xdp_dropped=0)

@@ -42,7 +42,7 @@ sys.path.insert(0, str(ROOT / "experiments" / "testbed" / "node2"))
 sys.path.insert(0, str(ROOT))
 
 import env  # noqa: E402
-import lapis_controller as lc  # noqa: E402
+import runner_util as lc  # noqa: E402
 import ablation_gen as v5gen  # noqa: E402
 from experiments.benchmarks import engine_names  # noqa: E402
 from experiments.benchmarks import baselines  # noqa: E402

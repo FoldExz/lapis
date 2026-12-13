@@ -31,10 +31,9 @@ sys.path.insert(0, str(ROOT / "experiments" / "benchmarks" / "micro"))
 sys.path.insert(0, str(ROOT))
 
 import env  # noqa: E402
-import lapis_controller as lc  # noqa: E402
+import runner_util as lc  # noqa: E402
 from labutil import save  # noqa: E402
 from experiments.benchmarks import baselines, compare_host_2vm as ch2, engine_names  # noqa: E402
-import target_bench_live as tbl  # noqa: E402
 
 ALL_SCENARIOS = ("syn_evasion_tfo", "cgnat_post_auth_containment", "ipv6_extension_nd_guard")
 HOST_V6_IP = "fd00:20::2"

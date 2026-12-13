@@ -45,7 +45,7 @@ PROFILE_STAMP = $(OUT)/.lapis-profile
 HDRS = $(wildcard include/lapis/*.h include/lapis/parse/*.h include/lapis/net/*.h include/lapis/ml/*.h include/lapis/userspace/*.h src/bpf/*.h src/bpf/l3/*.h src/bpf/proto/*.h src/bpf/acl/*.h src/bpf/policy/*.h src/bpf/ml/*.h) src/models/macro_models.h $(PROFILE_STAMP)
 PREFIX ?= /usr/local
 DESTDIR ?=
-.PHONY: all bpf host test test-host test-epoch-bank test-deploy-install protocol-host validate-generation-host stress-host test-testbed poc-host fuzz-ctl verify-contracts verify-contracts-privileged clean install check-tools webui webui-check ae-smoke dist-blind codegen-check FORCE
+.PHONY: all bpf host test test-host test-epoch-bank test-deploy-install test-live-netns protocol-host validate-generation-host stress-host test-testbed poc-host fuzz-ctl verify-contracts verify-contracts-privileged clean install check-tools webui webui-check ae-smoke dist-blind codegen-check FORCE
 all: bpf host $(OUT)/lapisd.service
 bpf: $(OUT)/lapis.bpf.o $(OUT)/lapis.test.bpf.o $(OUT)/xdp_pass.bpf.o
 $(OUT)/xdp_pass.bpf.o: tests/kernel_bpf/xdp_pass.bpf.c $(PROFILE_STAMP) | $(OUT)
@@ -177,6 +177,29 @@ test-deploy-install:
 test-testbed:
 	PYTHONPATH=. python3 -m unittest discover -s tests/unit/testbed_and_eval -p "test_*.py" -v
 
+LIVE_NETNS_UNSHARE_TESTS = \
+	tests/live_netns/acl_live.py \
+	tests/live_netns/boot_fault_live.py \
+	tests/live_netns/challenge_evasion_live.py \
+	tests/live_netns/host_tc_egress_live.py \
+	tests/live_netns/lifecycle_recovery_live.py \
+	tests/live_netns/overload_mgmt_live.py \
+	tests/live_netns/post_auth_cgnat_live.py \
+	tests/live_netns/restart_recovery_live.py \
+	tests/live_netns/tcp_observer_live.py
+
+test-live-netns: $(OUT)/lapis.bpf.o $(OUT)/xdp_pass.bpf.o $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/lapisd.service
+	@set -eu; \
+	for t in $(LIVE_NETNS_UNSHARE_TESTS); do \
+		echo "=== [live-netns] $$t ==="; \
+		$(KERN_TEST_RUNNER) timeout 120 unshare --mount --net --propagation private env LAPIS_TEST_OUT=$(OUT) python3 -B "$$t"; \
+	done; \
+	echo "=== [live-netns] tests/live_netns/systemd_live.py ==="; \
+	$(KERN_TEST_RUNNER) timeout 120 env LAPIS_TEST_OUT=$(OUT) python3 -B tests/live_netns/systemd_live.py; \
+	echo "=== [live-netns] tests/live_netns/box_black_3vm.py --dry-run ==="; \
+	python3 -B tests/live_netns/box_black_3vm.py --dry-run >/dev/null; \
+	echo "ALL single-host live_netns suites PASSED."
+
 # Cross-CPU window accounting under thread concurrency (host emulation, exact accounting assertion; NOT a kernel test).
 $(OUT)/window_stress: tests/host_c/window_stress.c tests/host_c/security_host.c $(SECURITY_HOST_DEPS) src/bpf/lapis.bpf.c tests/fixtures/frames.h tests/fixtures/mock/bpf/bpf_helpers.h tests/fixtures/mock/bpf/bpf_endian.h $(HDRS) | $(OUT)
 	$(CC) $(HOSTFLAGS) -Wno-unused-function -Wno-misleading-indentation -Itests/fixtures/mock -Isrc/bpf -Itests/fixtures $< -o $@ $(HOST_LDFLAGS)
@@ -287,7 +310,8 @@ dist-blind: | $(OUT)
 		':(exclude)AGENTS.md' ':(exclude)CITATION.cff' ':(exclude)docs/audits' \
 		':(exclude)validation' ':(exclude).github/context-mode' ':(exclude)dont touch' \
 		':(exclude)runs*' ':(exclude)eval_results*' ':(exclude)experiments/results' \
-		':(exclude)third_party' ':(exclude)paper/design_refs' > "$$stage/files"; \
+		':(exclude)third_party' ':(exclude)paper/design_refs' \
+		| python3 -c 'import os, sys; raw = sys.stdin.buffer.read().split(b"\0"); sys.stdout.buffer.write(b"\0".join(p for p in raw if p and os.path.lexists(p)) + b"\0")' > "$$stage/files"; \
 	tar --mtime="@$(SOURCE_DATE_EPOCH)" --owner=0 --group=0 --numeric-owner \
 		--transform='flags=rh;s,^,lapis-artifact/,' --no-recursion \
 		-I 'gzip -n' -cf "$$stage/lapis-blind.tar.gz" --null -T "$$stage/files"; \

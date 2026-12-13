@@ -1,7 +1,7 @@
-"""Exercise ABI 10 timeout, SIGKILL recovery, and PMTUD on two routed veth pairs.
+"""Exercise ABI 15 timeout, SIGKILL recovery, and PMTUD on two routed veth pairs.
 
 Run after make all:
-    sudo unshare --mount --net --propagation private python3 tests/lifecycle_recovery_live.py
+    sudo unshare --mount --net --propagation private python3 tests/live_netns/lifecycle_recovery_live.py
 """
 
 import os

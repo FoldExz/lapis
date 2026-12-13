@@ -19,9 +19,9 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "experiments" / "benchmarks" / "micro"))
+sys.path.insert(0, str(ROOT / "experiments" / "testbed" / "common"))
 
-import target_bench_live as tbl  # noqa: E402
+import bpf_metrics as tbl  # noqa: E402
 
 
 def _stat_summary(values: list[float | int | None]) -> dict | None:

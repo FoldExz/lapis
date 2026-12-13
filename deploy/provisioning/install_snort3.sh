@@ -57,5 +57,6 @@ sudo ln -sf "${PREFIX}/bin/snort" /usr/local/bin/snort3
 echo "[5/5] Verifying Snort 3 and NFQ/AF_PACKET DAQ modules..."
 /usr/local/bin/snort3 -V
 /usr/local/bin/snort3 --daq-dir "${PREFIX}/lib/daq" --daq-list
-python3 "$(dirname "$0")/compare_baselines.py" --check-tools
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+python3 "${REPO_ROOT}/experiments/benchmarks/baselines.py" --check-tools
 rm -rf "${WORKDIR}"

@@ -1,12 +1,12 @@
 """Validate actual systemd unit execution, $VAR argument splitting, sandbox caps, and RestartSec=5 crash recovery.
 
 Creates a temporary isolated systemd service unit in /run/systemd/system/ derived
-from build-production/lapisd.service, bound to a dedicated network namespace
+from build/lapisd.service, bound to a dedicated network namespace
 (NetworkNamespacePath=/var/run/netns/lapis-sdtest) so running host services are
 completely untouched. Cleans up everything on exit.
 
-Run after `make PROFILE=production all`:
-  sudo python3 tests/systemd_live.py
+Run after `make all`:
+  sudo python3 tests/live_netns/systemd_live.py
 """
 
 import json
@@ -20,10 +20,7 @@ import threading
 import time
 
 REPO = Path(__file__).resolve().parents[2]
-BUILD = REPO / os.environ.get(
-    "LAPIS_TEST_OUT",
-    "build-production" if (REPO / "build-production" / "lapisd.service").exists() else "build",
-)
+BUILD = REPO / os.environ.get("LAPIS_TEST_OUT", "build")
 UNIT_NAME = "lapisd-verify-test.service"
 UNIT_PATH = Path("/run/systemd/system") / UNIT_NAME
 NETNS = "lapis-sdtest"
@@ -79,7 +76,7 @@ def main():
 
     src_unit = BUILD / "lapisd.service"
     if not src_unit.exists():
-        raise RuntimeError(f"Missing {src_unit}; run make PROFILE=production all")
+        raise RuntimeError(f"Missing {src_unit}; run make all")
 
     env_file = Path("/etc/lapis/lapisd-verify-test.env")
     bin_dir = Path("/usr/local/libexec/lapis-sdtest")
@@ -105,28 +102,26 @@ def main():
         'LAPIS_XDP_MODE_ARGS=""\n'
         'LAPIS_CONFIRM_PROBE_ARGS=""\n'
         'LAPIS_TCP_OBSERVER_ARGS="--tcp-observer-cgroup /sys/fs/cgroup"\n'
-        'LAPIS_EXTRA_ARGS=""\n',
+        f'LAPIS_EXTRA_ARGS="--tc-lease {run_dir / "tc_lease.json"}"\n',
         encoding="utf-8",
     )
     os.chmod(env_file, 0o640)
 
-    # Derive temporary systemd unit preserving ALL directives from build-production/lapisd.service
+    # Derive temporary systemd unit preserving ALL directives from build/lapisd.service
     unit_text = src_unit.read_text(encoding="utf-8")
     replacements = {
         "/usr/local/sbin/lapis_run": str(bin_dir / "lapis_run"),
         "/usr/local/lib/lapis/lapis.bpf.o": str(bin_dir / "lapis.bpf.o"),
         "/etc/lapis/lapisd.env": str(env_file),
+        "EnvironmentFile=-/etc/lapis/lapisd-topology.env": "# topology env isolated for test",
         "/run/lapis/lapisd.sock": str(run_dir / "lapisd.sock"),
         "/run/lapis/tc_lease.json": str(run_dir / "tc_lease.json"),
         "--config /var/lib/lapis/config-abi15 ": f"--config {state_dir / 'config-abi15'} ",
-        "--config /var/lib/lapis/config-production ": f"--config {state_dir / 'config-production'} ",
         "--config /var/lib/lapis/config ": f"--config {state_dir / 'config'} ",
         "/var/log/lapis/lapis.jsonl": str(log_dir / "lapis.jsonl"),
         "/var/log/lapis/lapisd.audit": str(log_dir / "lapisd.audit"),
         "--pin-dir /sys/fs/bpf/lapis ": f"--pin-dir {pin_dir} ",
         "--pin-dir /sys/fs/bpf/lapis/abi15 ": f"--pin-dir {pin_dir} ",
-        "--pin-dir /sys/fs/bpf/lapis/abi10-production ": f"--pin-dir {pin_dir} ",
-        "--pin-dir /sys/fs/bpf/lapis/abi10 ": f"--pin-dir {pin_dir} ",
         "RuntimeDirectory=lapis": "RuntimeDirectory=lapis-sdtest",
         "StateDirectory=lapis": "StateDirectory=lapis-sdtest",
         "LogsDirectory=lapis": "LogsDirectory=lapis-sdtest",
@@ -198,11 +193,11 @@ def main():
             r = call_ctl(sock, cmd)
             if not r.startswith("OK"):
                 raise RuntimeError(f"{cmd} failed: {r}")
-        c_rep = call_ctl(sock, "COMMIT 30")
-        if c_rep not in ("OK committed-confirmed", "OK preparing-commit"):
+        c_rep = call_ctl(sock, "COMMIT 30 PERSIST sdtest-init")
+        if not c_rep.startswith(("OK committed-confirmed", "OK preparing-commit")):
             raise RuntimeError(f"COMMIT failed: {c_rep}")
         wait_for(lambda: kv(call_ctl(sock, "GET running")).get("pending_confirm"), lambda v: v == "1", "trial pending")
-        if not call_ctl(sock, "CONFIRM").startswith("OK confirmed"):
+        if not call_ctl(sock, "CONFIRM PERSIST sdtest-init").startswith("OK confirmed"):
             raise RuntimeError("CONFIRM failed")
         wait_for(lambda: kv(call_ctl(sock, "GET running")).get("pending_confirm"), lambda v: v == "0", "confirm saved")
         if not call_ctl(sock, f"BLOCK-IPV4 any tcp {HOST_IP} 2323 300").startswith("OK"):

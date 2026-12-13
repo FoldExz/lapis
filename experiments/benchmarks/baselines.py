@@ -866,3 +866,20 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
             runner.run(["sudo", "-n", bin_path, "unload", outside_if, "--all"], timeout=15)
             runner.run(["sudo", "-n", "ip", "link", "set", "dev", outside_if, "xdp", "off"], timeout=15)
 
+
+def main(argv=None):
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Inspect available baseline mitigation tools on this host.")
+    parser.add_argument("--check-tools", action="store_true", help="Emit JSON availability report for external baselines")
+    args = parser.parse_args(argv)
+    if args.check_tools:
+        print(json.dumps(detect_tools(), indent=2, sort_keys=True))
+        return 0
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+

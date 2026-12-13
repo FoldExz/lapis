@@ -521,7 +521,7 @@ if __name__ == "__main__":
     parser.add_argument("--preload", type=Path, required=True)
     peer = parser.add_mutually_exclusive_group()
     peer.add_argument("--peer-xdp-pass", type=Path,
-                        default=Path(__file__).resolve().parents[2] / os.environ.get("LAPIS_TEST_OUT", "build-production") / "xdp_pass.bpf.o",
+                        default=Path(__file__).resolve().parents[2] / os.environ.get("LAPIS_TEST_OUT", "build") / "xdp_pass.bpf.o",
                         help="test-only native XDP_PASS object enabling veth peer XDP_TX reception")
     peer.add_argument("--no-peer-xdp-pass", dest="peer_xdp_pass", action="store_const", const=None,
                       help="negative control: leave peer without native XDP receive setup")

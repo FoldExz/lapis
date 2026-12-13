@@ -45,26 +45,22 @@ Common override variables:
 
 | Path | Role |
 | :--- | :--- |
-| `config.env` | Centralized IP, MAC, interface, SSH target, and binary path defaults |
-| `setup_disjoint_topology.sh` | Idempotent setup and health check for `198.18.0.0/15` routes, `ip_forward`/`rp_filter` sysctls, `node3_service.py`, and the 4 DNS reflectors (`ddr0h..ddr3h`) |
-| `common/` | `env.py` (`config.env` loader) and `labutil.py` (safe subprocess helpers, atomic `fsync` JSON writes, SHA-256 helpers) |
-| `node1/` | `node1_gen.py` (`run`, `dns`, `benign`), `attack_profiles.py` (36 scenarios), `multi_attack_gen.py` (5-vector adaptive morphing generator), `burst_sender.py` (high-PPS breaking-point sender), `frames.py`, `reflector.py`, `reflector_lifecycle.py`, and [benign/](node1/benign/README.md) |
-| `node2/` | `lapis_controller.py`, `lapis_campaign.py`, `node2_recorder.py`, `capture_wire.py`, `verify_arrivals.py`, and `pcap_check.py` |
-| `node3/` | `node3_service.py` (UDP Echo `9000–9002`, DNS `*.lab.test` EDNS0, HTTP `8080`, HTTPS `8443`, and `/proc/net/{udp,snmp,netstat}` snapshots) |
+| `config.env` | Centralized `set -u`-safe dual-stack IP, MAC, interface, SSH target, and binary path defaults (`0.x` active contract) |
+| `setup_testbed_v2.sh` | Idempotent clean-slate dual-stack provisioner & preflight (`--mode inline-3vm \| host-2vm \| check`) for `node1`, local `node2`, and VIP-bound target daemons (`nginx`, `coredns`, `udp_echo_srv`, benchmark `sshd`) |
+| `setup_disjoint_topology.sh` | Legacy IPv4 disjoint-`/24` reflector helper (`ddr0h..ddr3h`) |
+| `common/` | `env.py` (`config.env` loader), `labutil.py`, `bpf_metrics.py`, `node1_util.py`, and `runner_util.py` |
+| `node1/` | `multi_attack_gen.py` (5-vector adaptive morphing generator), `burst_sender.py` (high-PPS breaking-point sender), `paced_gen.py`, `ablation_gen.py`, `frames.py`, `reflector.py`, `reflector_lifecycle.py`, and [benign/](node1/benign/README.md) |
+| `node2/` | `capture_wire.py`, `verify_arrivals.py`, and `pcap_check.py` |
+| `node3/` | `udp_echo_srv.c` (C11/POSIX `epoll` + `recvmmsg`/`sendmmsg` dual-stack VIP-bound UDP Echo daemon) and `node3_service.py` (auxiliary legacy harness) |
 | `tests/unit/testbed_and_eval/` | Automated unit and regression suite (`make test-testbed`) |
 
-## Set up the disjoint topology and verify health
+## Provision and verify the dual-stack testbed
 
-Run the idempotent topology setup script from Node 2 before starting live benchmarks.
-
-```bash
-bash experiments/testbed/setup_disjoint_topology.sh
-```
-
-To verify routes, sysctls, Node 3 services, and end-to-end DNS reflector reachability without modifying host state:
+Run the idempotent v2 provisioner and read-only preflight from Node 2:
 
 ```bash
-bash experiments/testbed/setup_disjoint_topology.sh --check-only
+bash experiments/testbed/setup_testbed_v2.sh --mode inline-3vm
+bash experiments/testbed/setup_testbed_v2.sh --mode check
 ```
 
 Run the testbed and evaluation protocol unit suite locally (no VMs required):
@@ -73,12 +69,6 @@ Run the testbed and evaluation protocol unit suite locally (no VMs required):
 make test-testbed
 ```
 
-## Live campaigns and archived calibration workflows
+## Live campaigns
 
 For live evaluations with the active contract, run campaigns through [experiments/benchmarks/eval_protocol.py](../benchmarks/eval_protocol.py) or the benchmark runners (`live_ablation.py`, `multi_attack_bench.py`, `breaking_point.py`, and `compare_host_2vm.py`) documented in [experiments/benchmarks/README.md](../benchmarks/README.md).
-
-`experiments/testbed/node2/lapis_campaign.py` and `experiments/testbed/node2/lapis_controller.py` retain plan validation for archived 36-job PCAP calibration workflows. Run the controller's `check` command to test SSH and interface reachability across all three nodes.
-
-```bash
-python3 experiments/testbed/node2/lapis_controller.py check
-```

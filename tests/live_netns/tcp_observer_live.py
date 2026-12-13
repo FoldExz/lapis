@@ -1,7 +1,7 @@
 """Check TCP establishment telemetry against live Linux sockets.
 
 Run after make all:
-    sudo unshare --mount --net --propagation private python3 tests/tcp_observer_live.py
+    sudo unshare --mount --net --propagation private python3 tests/live_netns/tcp_observer_live.py
 """
 
 import json

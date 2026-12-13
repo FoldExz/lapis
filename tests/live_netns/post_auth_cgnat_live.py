@@ -1,7 +1,7 @@
 """Verify post-verification SYN containment + RFC 6269 CGNAT session survival + /24 L2 scaling.
 
 Run after make all:
-    sudo timeout 45 unshare --mount --net --propagation private python3 tests/post_auth_cgnat_live.py
+    sudo timeout 45 unshare --mount --net --propagation private python3 tests/live_netns/post_auth_cgnat_live.py
 """
 
 import json
@@ -16,11 +16,11 @@ import time
 
 _ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_ROOT / "tests" / "harness"))
-sys.path.insert(0, str(_ROOT / "experiments" / "benchmarks" / "micro"))
+sys.path.insert(0, str(_ROOT / "experiments" / "testbed" / "common"))
 from live_harness import (
     BUILD, BPFTOOL, HOST, IP, NSENTER, PEER, peer_run, require, run, run_isolated, wait_for,
 )
-from target_bench_live import parse_why_lookup
+from bpf_metrics import parse_why_lookup
 
 PEER_OTHER24 = "198.18.0.10"
 

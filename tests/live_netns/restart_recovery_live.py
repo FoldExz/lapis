@@ -9,7 +9,7 @@ Pass criteria include:
      pre-crash configuration, and a SIGKILL during TX_PENDING safely rolls back.
 
 Run after `make all`:
-  sudo unshare --mount --net --propagation private python3 tests/restart_recovery_live.py
+  sudo unshare --mount --net --propagation private python3 tests/live_netns/restart_recovery_live.py
 """
 
 import json
@@ -282,10 +282,10 @@ def run_restart_scenarios(root: Path, bpffs: Path, peer_proc: subprocess.Popen):
         require(_call(sock, "SET window-ms 700").startswith("OK"), "SET window-ms failed")
         require(_call(sock, f"SET service add {HOST} 19001 udp server").startswith("OK"), "SET service udp failed")
         require(_call(sock, f"SET service add {HOST} 19002 tcp server").startswith("OK"), "SET service tcp failed")
-        commit_reply = _call(sock, "COMMIT 30")
-        require(commit_reply in ("OK committed-confirmed", "OK preparing-commit"), f"COMMIT failed: {commit_reply}")
+        commit_reply = _call(sock, "COMMIT 30 PERSIST restart-init")
+        require(commit_reply.startswith(("OK committed-confirmed", "OK preparing-commit")), f"COMMIT failed: {commit_reply}")
         wait_for_commit(lambda c: _call(sock, c))
-        confirm_reply = _call(sock, "CONFIRM")
+        confirm_reply = _call(sock, "CONFIRM PERSIST restart-init")
         require(confirm_reply.startswith("OK confirmed"), f"CONFIRM failed: {confirm_reply}")
         wait_for(lambda: _kv(_call(sock, "GET running")).get("pending_confirm"),
                  lambda v: v == "0", "confirmation persistence completed")
@@ -348,8 +348,8 @@ def run_restart_scenarios(root: Path, bpffs: Path, peer_proc: subprocess.Popen):
 
         # 3. SIGKILL during unconfirmed TX_PENDING trial -> restart after expiry must restore confirmed policy.
         require(_call(sock, "SET window-ms 1200").startswith("OK"), "SET window-ms 1200 failed")
-        trial_reply = _call(sock, "COMMIT 2")
-        require(trial_reply in ("OK committed-confirmed", "OK preparing-commit"), f"COMMIT 2 failed: {trial_reply}")
+        trial_reply = _call(sock, "COMMIT 2 PERSIST restart-trial")
+        require(trial_reply.startswith(("OK committed-confirmed", "OK preparing-commit")), f"COMMIT 2 failed: {trial_reply}")
         wait_for_commit(lambda c: _call(sock, c))
         proc.send_signal(signal.SIGKILL)
         proc.wait(timeout=5)

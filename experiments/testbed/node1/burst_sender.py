@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import env  # noqa: E402
 import frames  # noqa: E402
-import node1_gen  # noqa: E402
+import node1_util as node1_gen  # noqa: E402
 
 _LIBC = ctypes.CDLL("libc.so.6", use_errno=True)
 

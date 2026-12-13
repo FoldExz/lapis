@@ -37,8 +37,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import env  # noqa: E402
 import frames  # noqa: E402
-import attack_profiles as suite  # noqa: E402
-import node1_gen  # noqa: E402
+import node1_util as suite  # noqa: E402
+import node1_util as node1_gen  # noqa: E402
 from labutil import run, save  # noqa: E402
 
 _LIBC = ctypes.CDLL("libc.so.6", use_errno=True)
@@ -76,7 +76,11 @@ DISJOINT_SLASH24_NETS = tuple(range(1, 255))
 DISJOINT_DEFAULT_POOL_SIZE = 4096
 DNS_ZONE = b"\x03amp\x03lab\x04test\0"
 DNS_REFLECTOR_IPS = tuple(env.get_env_list("LAPIS_REFLECTOR_IPS", ("198.18.0.2", "198.18.0.6", "198.18.0.10", "198.18.0.14")))
-ALLOWED_VICTIM_IPS = (frames.VICTIM_IP, frames.GATEWAY_IP)
+ALLOWED_VICTIM_IPS = tuple(dict.fromkeys((
+    frames.VICTIM_IP,
+    env.get_env("LAPIS_NODE3_TRANSIT_IP", "192.168.20.3"),
+    frames.GATEWAY_IP,
+)))
 RAW_CLASSES = ("arp", "icmp", "tcp", "udp")
 ALL_FIVE_CLASSES = ("arp", "icmp", "tcp", "udp", "dns")
 

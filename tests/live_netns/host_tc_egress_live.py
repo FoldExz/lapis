@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import signal
 import socket
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "harness"))
@@ -16,11 +17,23 @@ from live_harness import (
 )
 
 
+def safe_scoped_addresses(instance, family, af):
+    try:
+        return scoped_addresses(instance, family, af)
+    except subprocess.CalledProcessError:
+        return set()
+
+
+def safe_scoped_ipv4(instance):
+    return safe_scoped_addresses(instance, 1, socket.AF_INET)
+
+
 def scenarios(instance, peer):
     lease = instance.root / "tc_lease.json"
     instance.start("--enforce", "--tc-lease", lease, host="laphost")
     instance.ready()
-    require(HOST in scoped_ipv4(instance), "initial snapshot missed the protected interface address")
+    wait_for(lambda: safe_scoped_ipv4(instance), lambda addresses: HOST in addresses,
+             "initial snapshot missed the protected interface address")
     require(udp_reply(peer, HOST), "Host UDP request lost its associated reply")
     require((instance.pins / "links/egress").exists(), "confirmed TCX link is not pinned")
     print("PASS Host TCX recorded egress evidence and admitted the associated return traffic", flush=True)
@@ -28,18 +41,18 @@ def scenarios(instance, peer):
     aliases = {f"2001:db8::{i:x}" for i in range(1, 35)}
     for address in sorted(aliases):
         run(IP, "-6", "addr", "add", f"{address}/64", "dev", "laphost", "nodad")
-    wait_for(lambda: scoped_addresses(instance, 2, socket.AF_INET6),
+    wait_for(lambda: safe_scoped_addresses(instance, 2, socket.AF_INET6),
              lambda addresses: aliases <= addresses, "all IPv6 aliases in one Host snapshot")
-    require(HOST in scoped_ipv4(instance) and udp_reply(peer, HOST), "IPv6 aliases disrupted IPv4 policy")
+    require(HOST in safe_scoped_ipv4(instance) and udp_reply(peer, HOST), "IPv6 aliases disrupted IPv4 policy")
     print("PASS Host snapshots retained IPv4 policy with more than 32 IPv6 aliases", flush=True)
 
     instance.expect("SET window-ms 700", "OK candidate changed")
     instance.commit(60)
     run(IP, "addr", "add", f"{ALIAS}/24", "dev", "laphost")
-    wait_for(lambda: scoped_ipv4(instance), lambda addresses: ALIAS in addresses, "new address during TX_PENDING")
+    wait_for(lambda: safe_scoped_ipv4(instance), lambda addresses: ALIAS in addresses, "new address during TX_PENDING")
     require(udp_reply(peer, ALIAS), "newly scoped local address lost its associated reply")
     run(IP, "addr", "del", f"{ALIAS}/24", "dev", "laphost")
-    wait_for(lambda: scoped_ipv4(instance), lambda addresses: addresses == {HOST}, "removed address during TX_PENDING")
+    wait_for(lambda: safe_scoped_ipv4(instance), lambda addresses: addresses == {HOST}, "removed address during TX_PENDING")
     instance.rollback()
     print("PASS Host address update took effect during an unrelated pending commit", flush=True)
 
