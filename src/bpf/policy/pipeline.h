@@ -58,7 +58,12 @@ static __noinline void window_enter(struct epoch_s *e, struct pctx *x)
 	if (!w) goto unpinned;
 #pragma clang loop unroll(disable)
 	for (int tries = 0; tries < 8; tries++) {
+#if defined(__BPF__)
 		__u32 s1 = L_READ_ONCE(e->seq);
+#else
+		/* Acquire the rotation that publishes a bank for reuse after the timer's reads. */
+		__u32 s1 = L_LOAD_ACQ(e->seq);
+#endif
 		if (s1 & 1) {
 #if !defined(__BPF__) && (defined(__x86_64__) || defined(__i386__))
 			__builtin_ia32_pause();

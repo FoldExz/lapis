@@ -4229,7 +4229,9 @@ static char *repl_hints(const char *buf, int *color, int *bold)
 {
 	static const size_t REPL_HINT_MAX_LEN = 48;
 	static char hint_buf[256];
-	if (!buf || !buf[0] || !g_repl_use_color) return NULL;
+	if (!buf || !buf[0]) return NULL;
+	*color = g_repl_use_color ? 90 : -1;
+	*bold = 0;
 	const char *p = buf;
 	while (*p == ' ') p++;
 	if (!*p) return NULL;
@@ -4321,8 +4323,6 @@ static char *repl_hints(const char *buf, int *color, int *bold)
 							if (!strncmp(tok, cur, cur_len) && tok[cur_len] != '\0') {
 								rem = tok + cur_len;
 								snprintf(hint_buf, sizeof(hint_buf), "%s", rem);
-								*color = 90;
-								*bold = 0;
 								return hint_buf;
 							}
 						}
@@ -4341,8 +4341,6 @@ static char *repl_hints(const char *buf, int *color, int *bold)
 	} else {
 		snprintf(hint_buf, sizeof(hint_buf), "%s", rem);
 	}
-	*color = 90;
-	*bold = 0;
 	return hint_buf;
 }
 
@@ -5101,7 +5099,7 @@ static int run_shell_repl(const struct cli_opts *opts)
 
 	g_repl_use_color = repl_color_enabled(opts);
 	linenoiseSetCompletionCallback(repl_completion);
-	linenoiseSetHintsCallback(g_repl_use_color ? repl_hints : NULL);
+	linenoiseSetHintsCallback(repl_hints);
 	linenoiseSetHelpCallback(repl_instant_help);
 	linenoiseHistorySetMaxLen(500);
 	if (use_hist && hist_path[0])

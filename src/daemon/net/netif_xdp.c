@@ -1368,9 +1368,10 @@ int attach_pair_strict(const char *out_name, const char *in_name, enum attach_mo
 	if (persist_generation(0)) audit("attach", "persistence-pending");
 	remember_attachment(ifs, names, attached, link_fds, fallback);
 	g_strict_offload_active = strict_offload ? 1 : 0;
-	g_last_switch_mono_ns = mono_ns();
+	__u64 switch_ns = mono_ns();
+	__atomic_store_n(&g_last_switch_mono_ns, switch_ns, __ATOMIC_RELEASE);
 	g_counter_epoch++;
-	g_counter_reset_mono_ns = g_last_switch_mono_ns;
+	g_counter_reset_mono_ns = switch_ns;
 	attached_at = mono();
 	return 0;
 

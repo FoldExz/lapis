@@ -273,8 +273,12 @@ class LinenoisePtyTests(unittest.TestCase):
 
         # Group prefix shows remainder of group name
         os.write(master, b"ins")
-        h1 = read_until(master, b"pect")
-        self.assertIn(b"pect", h1)
+        h1 = read_until(master, b"ins\x1b[0;90;49mpect" if not os.environ.get("NO_COLOR") else b"inspect")
+        if os.environ.get("NO_COLOR"):
+            self.assertIn(b"inspect", h1)
+            self.assertNotIn(b"\x1b[0;90;49m", h1)
+        else:
+            self.assertIn(b"ins\x1b[0;90;49mpect", h1)
 
         # Complete group + trailing space shows no verb hint
         os.write(master, b"\x15acl ")

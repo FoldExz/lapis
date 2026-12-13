@@ -199,6 +199,8 @@ class WebUITestMixin:
         self.handler_cls.login_attempts.clear()
         self.handler_cls.sampler_cache.clear()
         self.handler_cls.OPERATIONS = None
+        if getattr(self.handler_cls, "MUTATION_RATE_LIMITER", None) is not None:
+            self.handler_cls.MUTATION_RATE_LIMITER.reset()
 
     def _op(self, action, arguments, headers=None, *, instance="a" * 32, op_id=None):
         import secrets

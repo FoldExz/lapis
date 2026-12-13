@@ -38,7 +38,12 @@ static long win_scan_cb(__u32 cpu, void *vctx)
 	cpu &= LAPIS_MAXCPU - 1;
 	struct win_cpu_s *w = bpf_map_lookup_percpu_elem(&win_cpu, &z, cpu);
 	if (!w) return 0;
+#if defined(__BPF__) && !defined(__TARGET_ARCH_x86)
+	/* The fence below orders a successful scan without fencing the busy path. */
 	if (L_READ_ONCE(w->active[b])) {
+#else
+	if (L_LOAD_ACQ(w->active[b])) {
+#endif
 		sc->busy = 1;
 		return 1;
 	}
@@ -1032,11 +1037,11 @@ static __always_inline void tick_rebal(struct tstate *ts, const struct lapis_cfg
 	}                                                                       \
 	if (b->cfg.flags & F_PASSIVE) { tc->running = 0; return 0; }            \
 	const struct lapis_cfg *c = &b->cfg;                                    \
-	__u64 t0 = bpf_ktime_get_ns(), now = t0;
+	__u64 t0 = bpf_ktime_get_boot_ns(), now = t0;
 
 #define TICK_ADVANCE(next, delay)                                               \
 	do {                                                                    \
-		__u64 dur = bpf_ktime_get_ns() - t0;                            \
+		__u64 dur = bpf_ktime_get_boot_ns() - t0;                       \
 		if (dur > ts->cb_max_ns) ts->cb_max_ns = dur;                   \
 		if (bpf_timer_set_callback(&tc->t, next) ||                     \
 		    bpf_timer_start(&tc->t, (delay), 0)) tc->running = 0;       \
@@ -1061,7 +1066,7 @@ static int name(void *map, __u32 *key, struct tctl *tc)                         
 	/* A03-5: Re-arm at PH_ROTATE on transient error instead of permanently killing timer. */ \
 	if (done < 0) { ts->valid = 0; ts->phase = PH_ROTATE; TICK_ADVANCE(tick_rotate_cb, GAP_NS); } \
 	if (!done) {                                                            \
-		__u64 dur = bpf_ktime_get_ns() - t0;                            \
+		__u64 dur = bpf_ktime_get_boot_ns() - t0;                       \
 		if (dur > ts->cb_max_ns) ts->cb_max_ns = dur;                   \
 		if (bpf_timer_start(&tc->t, GAP_NS, 0)) tc->running = 0;        \
 		return 0;                                                       \

@@ -1,9 +1,9 @@
 # WebUI operations guide
 
 **Document Type:** How-To Guide
-**ABI Target:** LAPIS (ABI 15)
+**Release Track:** LAPIS 0.x (active control-plane contract)
 
-This guide walks you through building, deploying, securing, and operating the LAPIS WebUI (`lapis_webui.py`), a single-process Python 3 standard-library management console for the LAPIS eBPF/XDP Anti-DDoS and Access Control List (ACL) appliance (ABI 15).
+This guide walks you through building, deploying, securing, and operating the LAPIS WebUI (`lapis_webui.py`), a single-process Python 3 standard-library management console for the LAPIS eBPF/XDP Anti-DDoS and Access Control List (ACL) appliance (`0.x` pre-release, active contract).
 
 For control-plane architecture and Unix-socket internals, see the [LAPIS control plane specification](../architecture/control_plane.md). For complete HTTP API routes, headers, and error schemas, see the [LAPIS CLI and HTTP API reference](../reference/cli_and_api.md). For host installation, systemd hardening, and rollback procedures, see the [Production deployment and operations guide](deployment_production.md).
 
@@ -64,6 +64,7 @@ Key runtime flags and environment variables supported by `lapis_webui.py`:
 | `--auth-file <PATH>` | None | `$HOME/.config/lapis/admin.json` | Administrator and user credentials JSON file (passed via `LoadCredential=admin:/etc/lapis/admin.json` under systemd). |
 | `--bearer-tokens-file <PATH>` | None | Unset | Separate JSON file containing SHA-256 hashed scoped Bearer tokens. |
 | `--allowed-host <HOST>` | None | Loopback and bind IP | Repeatable allowlisted `Host` header values required behind a reverse proxy or Tailscale Serve. |
+| `--trusted-proxy <IP\|CIDR>` | None | Unset | Repeatable trusted reverse-proxy IP or CIDR allowed to supply `X-Forwarded-For` and `X-Forwarded-Proto` (ignored from untrusted peers). |
 | `--secure-cookie` | None | Disabled | Marks the `lapis_session` cookie `Secure` and requires HTTPS at the reverse proxy. |
 | `--trust-tailscale-serve` | None | Disabled | Trusts `Tailscale-User-Login` and `Tailscale-User-Role` headers from a loopback Tailscale Serve proxy (requires loopback `--bind` and `--secure-cookie`). |
 | `--operations-db <PATH>` | None | `$XDG_STATE_HOME/lapis/operations.sqlite3` | SQLite WAL operation and history journal (`/var/lib/lapis-webui/operations.sqlite3` under systemd). |
@@ -215,7 +216,7 @@ Tailscale Serve terminates HTTPS on your tailnet and proxies requests to `127.0.
 
 ### Option 2: Expose with an Nginx HTTPS reverse proxy
 
-If you terminate TLS with Nginx on the same host, keep `lapis-webui.service` bound to `127.0.0.1:8080` with `--secure-cookie` and `--allowed-host lapis.example.com`, and disable proxy buffering on `/api/v1/events` so Server-Sent Events (SSE) stream without delay:
+If you terminate TLS with Nginx on the same host, keep `lapis-webui.service` bound to `127.0.0.1:8080` with `--secure-cookie`, `--allowed-host lapis.example.com`, and `--trusted-proxy 127.0.0.1/32` (so `X-Forwarded-For` and `X-Forwarded-Proto` are accepted only from the local proxy), and disable proxy buffering on `/api/v1/events` so Server-Sent Events (SSE) stream without delay:
 
 ```nginx
 server {
@@ -273,11 +274,11 @@ The sidebar groups views under Monitor, Protect, and System. The header shows th
 
 ## Integrated Web CLI console
 
-The WebUI includes an integrated Web CLI console built on a hardened zero-shell IPC architecture. Commands never spawn a shell or subprocess: the backend validates every command against a strict `LapisSocket` allowlist, enforces caller RBAC (`observer`, `operator`, `admin`) and token scopes, attaches actor attribution for audit logging, and forwards translated wire commands to `lapisd` over its Unix control socket. The console uses `GET /api/v1/cli/banner` for its startup status banner, `POST /api/v1/cli/execute` for command execution and `--dry-run` previews, and a dedicated real-time Server-Sent Events (SSE) stream at `GET /api/v1/cli/stream` for live monitoring views.
+The WebUI includes an integrated Web CLI console built on a hardened zero-shell architecture. Commands never invoke a system shell (`shell=False`): the backend validates every command against a strict command catalog and allowlist, enforces caller RBAC (`observer`, `operator`, `admin`) and token scopes, and attaches actor attribution for audit logging. Depending on the command, the backend either forwards translated wire commands directly to `lapisd` over its Unix control socket (`LapisSocket`) or executes the installed `lapisctl` binary directly through a bounded, non-interactive subprocess (`cli_process.py` via `subprocess.Popen(..., shell=False)` with fixed argv, sanitized environment, concurrency limit, output cap, and timeout). The console uses `GET /api/v1/cli/banner` for its startup status banner, `POST /api/v1/cli/execute` for command execution and `--dry-run` previews, and a dedicated real-time Server-Sent Events (SSE) stream at `GET /api/v1/cli/stream` for live monitoring views.
 
 ### Native `lapisctl` parity
 
-- **Startup banner and prompt:** Opening the console displays the pixel startup logo and control-plane status banner (`ABI 15`, Unix socket path, daemon connectivity, caller role, running revision, and candidate state) followed by the native `lapis>` prompt.
+- **Startup banner and prompt:** Opening the console displays the pixel startup logo and control-plane status banner (active contract version, Unix socket path, daemon connectivity, caller role, running revision, and candidate state) followed by the native `lapis>` prompt.
 - **Exact help output and editing:** `help`, `?`, `help <group>`, and `help <group> <verb>` match native `lapisctl` output 1:1. Use `Tab` for completion, `Up`/`Down` to browse history, `Ctrl+C` to cancel the current line, and `clear` or `Ctrl+L` to clear the transcript.
 - **Safety and offline mode:** Use `--dry-run` to preview the translated wire command without contacting `lapisd`. Destructive commands require explicit confirmation. When `lapisd` is offline, the banner reports the offline state while local `help`, `?`, and `--dry-run` previews remain available.
 
@@ -308,7 +309,7 @@ The LAPIS WebUI follows the Network Management Datastore Architecture (RFC 8342)
 1. Click **Commit / Commit-Confirm** (`POST /api/v1/operations` with `action: "commit"`), choose a trial timeout (`30` seconds default, up to `3600` seconds), and enter an optional revision label.
 2. The WebUI requests a persistent confirmed commit (`PERSIST`) so temporary HTTP disconnects do not cancel the trial, and polls until the daemon completes asynchronous A/B bank preparation (`pending_confirm=1`).
 3. If `lapisd` is configured with `--confirm-probe <IPV4:PORT>` and XDP is attached, complete the TCP reachability check over the protected ingress path so the daemon marks the trial `verified=1`.
-4. Click **Confirm** before the countdown expires to lock in the new revision and persist `config-abi15`, `config-abi15.acl.json`, and the revision history snapshot to disk.
+4. Click **Confirm** before the countdown expires to lock in the new revision and persist the active daemon configuration, ACL policy JSON, and revision history snapshot to disk.
 5. If reachability fails or the countdown reaches zero without confirmation, the XDP data plane automatically reverts to the fallback bank (`fallback_slot`) in kernel space without operator intervention.
 
 If `lapisd.service` runs with `--oob-mode-switch` in a strictly out-of-band management network, an operator can switch between `OBSERVE` and `ENFORCE` directly from the WebUI header whenever the attachment is healthy and the candidate datastore is clean (`OBSERVE` still requires `admin` privileges).

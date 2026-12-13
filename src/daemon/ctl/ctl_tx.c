@@ -291,14 +291,14 @@ static const char *activate_commit_trial(struct lapis_admin_tx *trial, __u32 sec
 	if (generation_command(ADMIN_ARM_TX, trial)) {
 		restore_running_services(); return "bundle activation failed";
 	}
-	g_last_switch_mono_ns = mono_ns();
+	__atomic_store_n(&g_last_switch_mono_ns, mono_ns(), __ATOMIC_RELEASE);
 	/* W4-05: arm confirmation probe with the candidate's management source IP
 	 * (running_cfg is not updated until after activate_commit_trial succeeds). */
 	if (!direct_mode && g_xdp_attached) {
 		if (confirm_probe_start(trial->tx_id, trial->deadline_boot_ns, g_ifs[0], candidate_cfg->mgmt.src)) {
 			(void)ctl_sync_confirm_probe_guard();
 			int rc = generation_command(ADMIN_EXPIRE_TX, trial);
-			if (!rc) g_last_switch_mono_ns = mono_ns();
+			if (!rc) __atomic_store_n(&g_last_switch_mono_ns, mono_ns(), __ATOMIC_RELEASE);
 			if (rc && rc != -ESTALE) control_fault = 1;
 			restore_running_services(); return "TCP confirmation probe could not start (check listener and operator allowlist)";
 		}
@@ -503,7 +503,7 @@ int sync_pending_trial(void)
 	revision = rollback_rev;
 	running_parent_rev = rollback_parent_rev;
 	bundle_gen = rollback_gen;
-	g_last_switch_mono_ns = mono_ns();
+	__atomic_store_n(&g_last_switch_mono_ns, mono_ns(), __ATOMIC_RELEASE);
 	cfg_clean_generation_records(&tx);
 	candidate_base_rev = rollback_rev;
 	snprintf(running_tree_id, sizeof(running_tree_id), "%s", rollback_tree_id[0] ? rollback_tree_id : "1");
@@ -1195,7 +1195,7 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 				ctl_reply(rc == -ESTALE ? "ERR no pending confirmed commit\n" : "ERR confirmation failed\n");
 				return 1;
 			}
-			g_last_switch_mono_ns = mono_ns();
+			__atomic_store_n(&g_last_switch_mono_ns, mono_ns(), __ATOMIC_RELEASE);
 		}
 		if (!confirmation_operation[0]) memcpy(confirmation_operation, ctl_operation, sizeof(confirmation_operation));
 		int saved = finish_confirmation();

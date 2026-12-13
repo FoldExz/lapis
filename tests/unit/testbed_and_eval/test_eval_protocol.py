@@ -88,7 +88,7 @@ class TestEvalProtocol(unittest.TestCase):
         cmds = ep.build_stage_commands(cfg, "p3_2vm", resume=True)
         self.assertEqual(len(cmds), 2)
         self.assertIn("lapis-two-tier-rule", " ".join(cmds[0]))
-        self.assertIn("--sustain-s 300", " ".join(cmds[0]))
+        self.assertIn("--seconds 300", " ".join(cmds[0]))
         self.assertIn("--recovery-s 60", " ".join(cmds[0]))
 
         cfg["pillar3_host_2vm"]["status"] = "requires_abi15_runner_port"

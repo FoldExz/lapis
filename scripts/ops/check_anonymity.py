@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -16,6 +17,12 @@ FORBIDDEN_SUBPATHS = (("docs", "audits"),)
 IMAGE_EXTS = {".png", ".webp", ".jpg"}
 ALLOWED_EMAIL_DOMAINS = {"example.com", "example.org", "example.net", "localhost"}
 ALLOWED_FILE_URI_PATHS = {"tests/unit/webui/test_webui_auth.py"}
+SYSTEMD_UNIT_SUFFIXES = (".service", ".socket", ".target", ".timer")
+LOCAL_SKIP_DIRS = {
+    "node_modules", "build", "validation", ".venv", "venv", "__pycache__",
+    ".pytest_cache", "dont touch",
+}
+LOCAL_SKIP_PATHS = {".github/context-mode", "experiments/results"}
 
 # Build literal needle strings without embedding raw trigger substrings in source.
 NEEDLE_HOME = "/" + "home/"
@@ -104,22 +111,39 @@ def scan_text_bytes(rel_path: str, data: bytes) -> list[str]:
         findings.append(f"{rel_path}: contains '{NEEDLE_WIN_USERS}'")
     for m in EMAIL_RE_STR.finditer(text):
         domain = m.group(1)
+        if domain.lower().endswith(SYSTEMD_UNIT_SUFFIXES):
+            continue
         if not is_email_allowlisted(rel_path, domain):
             findings.append(f"{rel_path}: contains non-allowlisted email '{m.group(0)}'")
     return findings
 
 
-def scan_directory(root: Path, strip_single_root: bool = False) -> tuple[int, list[str]]:
+def scan_directory(root: Path, *, from_archive: bool = False) -> tuple[int, list[str]]:
     findings: list[str] = []
     scanned_files = 0
 
-    top_entries = [p.name for p in root.iterdir()] if root.exists() else []
-    has_single_root = strip_single_root and len(top_entries) == 1 and (root / top_entries[0]).is_dir()
+    top_entries = list(root.iterdir())
+    has_single_root = from_archive and len(top_entries) == 1 and top_entries[0].is_dir()
+    tracked = None
+    tracked_dirs = set()
+    if not from_archive and (root / ".git").exists():
+        index = subprocess.check_output(["git", "-C", str(root), "ls-files", "-z"])
+        tracked = set(os.fsdecode(index).split("\0")) - {""}
+        tracked_dirs = {parent.as_posix() for path in tracked for parent in Path(path).parents}
 
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         rel_dir = Path(dirpath).relative_to(root)
         for dname in list(dirnames):
             full_rel = normalize_rel(str(rel_dir / dname))
+            if tracked is not None and full_rel not in tracked_dirs:
+                dirnames.remove(dname)
+                continue
+            if not from_archive and (
+                dname in LOCAL_SKIP_DIRS or dname.startswith("build-")
+                or full_rel in LOCAL_SKIP_PATHS
+            ):
+                dirnames.remove(dname)
+                continue
             reason = is_forbidden_path(full_rel)
             if reason:
                 findings.append(f"{full_rel}: {reason}")
@@ -129,6 +153,8 @@ def scan_directory(root: Path, strip_single_root: bool = False) -> tuple[int, li
         for fname in filenames:
             fpath = Path(dirpath) / fname
             raw_rel = normalize_rel(str(rel_dir / fname))
+            if tracked is not None and raw_rel not in tracked:
+                continue
             check_rel = strip_archive_root(raw_rel, has_single_root)
             reason = is_forbidden_path(raw_rel)
             if reason:
@@ -173,7 +199,7 @@ def scan_tarball(archive_path: Path) -> tuple[int, list[str]]:
                         raise ValueError(f"Unsafe tar member path: {m.name}")
                     safe_members.append(m)
                 tf.extractall(tmpdir, members=safe_members)
-        scanned_files, dir_findings = scan_directory(Path(tmpdir), strip_single_root=True)
+        scanned_files, dir_findings = scan_directory(Path(tmpdir), from_archive=True)
         findings.extend(dir_findings)
     # Deduplicate while preserving order
     seen: set[str] = set()
@@ -187,7 +213,7 @@ def scan_tarball(archive_path: Path) -> tuple[int, list[str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check directory or .tar.gz for anonymity leaks.")
-    parser.add_argument("target", help="Directory or .tar.gz archive to scan")
+    parser.add_argument("target", help="Git checkout (tracked files), plain directory, or .tar.gz archive")
     args = parser.parse_args()
 
     target = Path(args.target)
@@ -196,7 +222,7 @@ def main() -> int:
         return 2
 
     if target.is_dir():
-        scanned_files, findings = scan_directory(target, strip_single_root=False)
+        scanned_files, findings = scan_directory(target)
     elif target.is_file() and (target.name.endswith(".tar.gz") or target.name.endswith(".tgz")):
         scanned_files, findings = scan_tarball(target)
     else:

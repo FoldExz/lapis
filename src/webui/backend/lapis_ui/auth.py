@@ -270,7 +270,87 @@ def _parse_host_header(raw_host: str) -> str | None:
     return None
 
 
+def parse_trusted_proxies(values) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """Parse trusted reverse-proxy IPs or CIDRs into immutable network objects."""
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for raw in values or ():
+        if isinstance(raw, (ipaddress.IPv4Network, ipaddress.IPv6Network)):
+            nets.append(raw)
+            continue
+        text = str(raw).strip()
+        if not text:
+            continue
+        nets.append(ipaddress.ip_network(text, strict=False))
+    return tuple(nets)
+
+
+def _normalize_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        addr = ipaddress.ip_address(str(raw).strip())
+    except ValueError:
+        return None
+    mapped = getattr(addr, "ipv4_mapped", None)
+    return mapped if mapped is not None else addr
+
+
+def _ip_in_networks(
+    addr: ipaddress.IPv4Address | ipaddress.IPv6Address | None,
+    networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...],
+) -> bool:
+    if addr is None or not networks:
+        return False
+    for net in networks:
+        if addr.version == net.version and addr in net:
+            return True
+    return False
+
+
 class AuthMixin:
+    TRUSTED_PROXIES: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
+
+    def _trusted_proxy_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        raw = getattr(self, "TRUSTED_PROXIES", ()) or ()
+        if not raw:
+            return ()
+        try:
+            return parse_trusted_proxies(raw)
+        except ValueError:
+            return ()
+
+    def _peer_ip(self) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+        client = getattr(self, "client_address", None)
+        if not client:
+            return None
+        return _normalize_ip(client[0])
+
+    def _is_trusted_proxy(self) -> bool:
+        return _ip_in_networks(self._peer_ip(), self._trusted_proxy_networks())
+
+    def _client_ip(self) -> str:
+        """Return effective client IP, honoring X-Forwarded-For only from configured trusted proxies."""
+        peer = self._peer_ip()
+        if peer is None:
+            return "unknown"
+        nets = self._trusted_proxy_networks()
+        if not _ip_in_networks(peer, nets):
+            return str(peer)
+        xff_headers = self.headers.get_all("X-Forwarded-For", [])
+        if not xff_headers:
+            return str(peer)
+        hops: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+        for hdr in xff_headers:
+            for part in hdr.split(","):
+                parsed = _normalize_ip(part)
+                if parsed is not None:
+                    hops.append(parsed)
+        if not hops:
+            return str(peer)
+        # Walk right-to-left skipping configured trusted proxy hops to defeat spoofed left-hand entries.
+        for candidate in reversed(hops):
+            if not _ip_in_networks(candidate, nets):
+                return str(candidate)
+        return str(hops[0])
+
     def _cookie_attrs(self) -> str:
         attrs = "HttpOnly; SameSite=Strict; Path=/"
         if self.SECURE_COOKIE:
@@ -307,8 +387,13 @@ class AuthMixin:
         if origin is None:
             return True
         host = (self.headers.get("Host", "") or "").strip()
-        fwd_proto = (self.headers.get("X-Forwarded-Proto", "") or "").split(",")[0].strip().lower()
-        schemes = ("https",) if self.SECURE_COOKIE else (("https", "http") if fwd_proto == "https" else ("http",))
+        if self.SECURE_COOKIE:
+            schemes: tuple[str, ...] = ("https",)
+        elif self._is_trusted_proxy():
+            fwd_proto = (self.headers.get("X-Forwarded-Proto", "") or "").split(",")[0].strip().lower()
+            schemes = ("https", "http") if fwd_proto == "https" else ("http",)
+        else:
+            schemes = ("http",)
         if any(hmac.compare_digest(origin.encode(), f"{s}://{host}".encode()) for s in schemes):
             return True
         allowed_origins = getattr(self, "ALLOWED_ORIGINS", ()) or ()
@@ -529,9 +614,8 @@ class AuthMixin:
         return not self._session_cookie() or self.headers.get("X-Requested-With") == "lapis-webui"
 
     def _login_peer(self) -> tuple[str, str]:
-        address = ipaddress.ip_address(self.client_address[0])
+        peer = self._client_ip()
         login, _ = self._tailscale_identity()
-        peer = str(getattr(address, "ipv4_mapped", None) or address)
         return (peer, login) if login else ("ip", peer)
 
     def _reserve_login_attempt(self, peer: tuple[str, str]) -> bool:

@@ -381,8 +381,7 @@ static struct lapis_acl_def *get_or_create_attach_acl(struct lapis_acl_policy *p
 	__u32 nid = max_id + 1U;
 	p->acls[free_acl].used = 1;
 	p->acls[free_acl].acl_id = nid;
-	p->acls[free_acl].def_act = stage == LAPIS_ACL_STAGE_PRE_DDOS
-		? LAPIS_ACL_ACT_PERMIT_INSPECT : LAPIS_ACL_ACT_PERMIT_INSPECT;
+	p->acls[free_acl].def_act = LAPIS_ACL_ACT_PERMIT_INSPECT;
 	p->acls[free_acl].frag_miss_act = LAPIS_ACL_ACT_DROP;
 	p->attaches[free_att] = (struct lapis_acl_attach_def){
 		.used = 1, .dir = dir, .hook = hook, .stage = stage,

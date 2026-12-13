@@ -1,22 +1,21 @@
 # Crash recovery and inline link adoption
 
 **Document Type:** Explanation
-**ABI Target:** LAPIS v5 (ABI 15)
 
 ## Purpose and scope
 
-When the LAPIS daemon terminates abruptly (for example, after `SIGKILL`), two operational risks arise: process-owned XDP attachments disappear unless their `bpf_link` objects are pinned in `bpffs`, and in-flight configuration or history temporary files can remain on disk. LAPIS v5 addresses both through `bpffs` map and link pinning, strict startup binding validation, compare-and-replace link adoption, and lock-guarded cleanup of abandoned temporary files.
+When the LAPIS daemon terminates abruptly (for example, after `SIGKILL`), two operational risks arise: process-owned XDP attachments disappear unless their `bpf_link` objects are pinned in `bpffs`, and in-flight configuration or history temporary files can remain on disk. LAPIS `0.x` addresses both through `bpffs` map and link pinning, strict startup binding validation, compare-and-replace link adoption, and lock-guarded cleanup of abandoned temporary files.
 
 For detection of empty, truncated, or corrupted configuration files on these paths, see [Storage integrity](storage_integrity.md). For startup path collision checks, see [Storage namespaces](storage_namespaces.md).
 
 ## BPF pin namespaces and design foundations
 
-LAPIS supports two standard `bpffs` pin namespaces under ABI 15:
+The service and local launcher use separate `bpffs` pin directories.
 
 - **Production default**: `/sys/fs/bpf/lapis` (`LAPIS_PIN_BASE` and `LAPIS_PIN_DIR` in `include/lapis/types.h`).
-- **Local background launcher**: `/sys/fs/bpf/lapis/local-abi15` (default in `scripts/ops/start_local_background.sh`, overridable via `LAPIS_LOCAL_PIN_DIR`), isolating local development runs from production services.
+- The checkout-local launcher `scripts/ops/start_local_background.sh` defaults to `/sys/fs/bpf/lapis/local-abi15`. Set `LAPIS_LOCAL_PIN_DIR` to use another local pin directory.
 
-When `--pin-dir` is configured, `claim_pin_dir()` verifies that the directory resides on `bpffs` (`BPF_FS_MAGIC`), opens it with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`, and acquires a non-blocking exclusive `flock(2)`. Before reusing pinned maps under `<PIN_DIR>/maps/`, `reuse_pinned_maps()` validates `abi_meta` (`abi_version == 15`, `LAPIS_SCHEMA_HASH`, nonzero `instance_uuid`, and valid `active_gen_id`) and checks every pinnable map's type, key size, value size, `max_entries`, and flags. Per-instance runtime and scratch maps (`timer_ctl`, `events`, per-CPU scratch, per-window observers, and test hooks) always start fresh.
+When `--pin-dir` is configured, `claim_pin_dir()` verifies that the directory resides on `bpffs` (`BPF_FS_MAGIC`), opens it with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`, and acquires a non-blocking exclusive `flock(2)`. Before reusing pinned maps under `<PIN_DIR>/maps/`, `reuse_pinned_maps()` validates `abi_meta` (the active `abi_version`, `LAPIS_SCHEMA_HASH`, nonzero `instance_uuid`, and valid `active_gen_id`) and checks every pinnable map's type, key size, value size, `max_entries`, and flags. Per-instance runtime and scratch maps (`timer_ctl`, `events`, per-CPU scratch, per-window observers, and test hooks) always start fresh.
 
 Design foundations:
 
@@ -67,4 +66,4 @@ Cleanup errors log a startup warning without aborting startup. Cleanup acts only
 
 ## Recovery boundaries
 
-Process crash recovery does not protect against sudden power loss, host reboot (which resets `bpffs`), storage media corruption, or manual deletion of `bpffs` pins by root. Event and audit records still queued in daemon memory are lost on `SIGKILL`; see [Asynchronous event and audit logging](async_logging.md), [Asynchronous commit preparation](async_commit.md), [Shared storage recovery](shared_storage_recovery.md), and the [LAPIS v5 control plane specification](../../architecture/control_plane.md) for related guarantees.
+Process crash recovery uses pins that survive daemon termination. A host reboot resets `bpffs`. Sudden power loss, storage corruption, and manual pin deletion can also prevent recovery. A `SIGKILL` discards event and audit records queued in daemon memory. See [Asynchronous event and audit logging](async_logging.md), [Asynchronous commit preparation](async_commit.md), [Shared storage recovery](shared_storage_recovery.md), and the [LAPIS control plane specification](../../architecture/control_plane.md).

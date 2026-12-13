@@ -37,7 +37,7 @@ static int mfd(struct bpf_object *o, const char *n)
 static __u64 now_mono_ns(void)
 {
 	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
+	clock_gettime(CLOCK_BOOTTIME, &ts);
 	return (__u64)ts.tv_sec * L_NS + (__u64)ts.tv_nsec;
 }
 

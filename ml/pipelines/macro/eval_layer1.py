@@ -30,6 +30,7 @@ import random
 import shutil
 import statistics
 import sys
+import tempfile
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -71,6 +72,7 @@ from verify_parity import (  # type: ignore
     CanonicalLODA,
     CanonicalNorm,
     DEFAULT_GATE0_DIR,
+    V4_ARP_MIN_FLOOR_PPS,
     V4_ENG_DT,
     V4_ENG_HST,
     V4_ENG_LODA,
@@ -82,6 +84,7 @@ from verify_parity import (  # type: ignore
     build_stress_episodes,
     compile_host_lib,
     fill_c_obs,
+    get_stress_generator,
     load_gate0_modules,
     obs_dict_from_v3,
     v4_extract_shared10_int,
@@ -430,13 +433,14 @@ def eval_real_pcap_suite(lib: ctypes.CDLL) -> Dict[str, Any]:
 
 def eval_long_term_stability_suite(lib: ctypes.CDLL, s_mod: Any) -> Dict[str, Any]:
     """Suite 1E: Long-term 1-10 year stability, poisoning, auto-rebaseline ablation, and blind spots."""
+    gen = get_stress_generator(s_mod)
     c_st = CV4ClsState()
     c_obs = CV4Obs()
     out: Dict[str, Any] = {}
 
     # 1. Permanent Benign Shift (30s warmup + 3600s = 1h permanent migration to backup/video profile)
-    perm_seq = [s_mod.make_tcp(3000, 0.0, sz_profile="api", top8_frac=0.10, l3_rate=15000) for _ in range(30)]
-    perm_seq += [s_mod.make_tcp(4500, 0.0, sz_profile="backup", top8_frac=0.65, l3_rate=15000) for _ in range(3600)]
+    perm_seq = [gen.make_tcp(3000, 0.0, sz_profile="api", top8_frac=0.10, l3_rate=15000) for _ in range(30)]
+    perm_seq += [gen.make_tcp(4500, 0.0, sz_profile="backup", top8_frac=0.65, l3_rate=15000) for _ in range(3600)]
     perm_res = {}
     for eng in range(V4_ENG_N):
         first = True
@@ -460,12 +464,12 @@ def eval_long_term_stability_suite(lib: ctypes.CDLL, s_mod: Any) -> Dict[str, An
     out["1_permanent_benign_shift_3600s"] = perm_res
 
     # 2. Ultra-Slow Boiling-Frog Poisoning (+0.1%/s verified UDP over 1800s)
-    bf_seq = [s_mod.make_udp(1000, 0.0, l3_rate=4000) for _ in range(60)]
+    bf_seq = [gen.make_udp(1000, 0.0, l3_rate=4000) for _ in range(60)]
     rate = 1000.0
     for w in range(1800):
         rate = min(8000.0, rate * 1.0012)  # +0.12%/s ultra-slow
         frac = max(0.0, (rate - 1000.0) / rate)
-        bf_seq.append(s_mod.make_udp(int(rate), frac, l3_rate=4000))
+        bf_seq.append(gen.make_udp(int(rate), frac, l3_rate=4000))
     bf_res = {}
     for eng in range(V4_ENG_N):
         first = True
@@ -518,6 +522,11 @@ def eval_long_term_stability_suite(lib: ctypes.CDLL, s_mod: Any) -> Dict[str, An
                 cand = M_SUSPECT
             else:
                 cand = M_NORMAL
+            atk_floor = int(od["floor_pps"])
+            if od["cls"] == C_ARP and atk_floor < V4_ARP_MIN_FLOOR_PPS:
+                atk_floor = V4_ARP_MIN_FLOOR_PPS
+            if cand == M_ATTACK and r_pps < atk_floor and (od["cls"] == C_ARP or (r_sc < 450 and not ver_ov)):
+                cand = M_SUSPECT
             if cand > mode:
                 mode = min(mode + 1, cand); calm = 0
             elif cand < mode:
@@ -557,12 +566,12 @@ def eval_long_term_stability_suite(lib: ctypes.CDLL, s_mod: Any) -> Dict[str, An
     # Adversarial Pre-Attack Shape Staging:
     # 60s normal UDP (1000 pps, small) -> 350s shape-staging (1500 pps < l3_rate=4000, flood packet size, r_score=0)
     # -> 150s verified UDP flood ramp (1500 -> 6000 pps, same flood packet size!)
-    staging_seq = [s_mod.make_udp(1000, 0.0, l3_rate=4000) for _ in range(60)]
-    staging_seq += [s_mod.make_udp(1500, 0.50, l3_rate=4000) for _ in range(350)]
+    staging_seq = [gen.make_udp(1000, 0.0, l3_rate=4000) for _ in range(60)]
+    staging_seq += [gen.make_udp(1500, 0.50, l3_rate=4000) for _ in range(350)]
     r_st = 1500.0
     for _ in range(150):
         r_st = min(7000.0, r_st * 1.015)
-        staging_seq.append(s_mod.make_udp(int(r_st), 0.75, l3_rate=4000))
+        staging_seq.append(gen.make_udp(int(r_st), 0.75, l3_rate=4000))
 
     ablation = {}
     for name, is_loda in (("v4A-HST", False), ("v4A-LODA", True)):
@@ -672,19 +681,17 @@ def main() -> int:
     ap.add_argument("--gate0-dir", type=pathlib.Path, default=DEFAULT_GATE0_DIR)
     args = ap.parse_args()
 
-    tmp_root = ROOT / "build" / ".v4_layer1_tmp"
-    if tmp_root.exists():
-        shutil.rmtree(tmp_root)
-    tmp_root.mkdir(parents=True, exist_ok=True)
+    tmp_root = pathlib.Path(tempfile.mkdtemp(prefix="lapis_v4_layer1_"))
     try:
         lib = compile_host_lib(tmp_root)
         _g_mod, s_mod = load_gate0_modules(args.gate0_dir)
+        stress_source = "legacy_gate0" if s_mod is not None else "builtin_synthetic"
         holdout_eps = build_split_episodes("holdout", seed_base=3003)
 
         print("[Layer1] Running Suite 1A (In-Distribution Holdout)...")
         s1a = eval_episode_set(lib, holdout_eps, scenario_filter=lambda sc, is_atk: (not is_atk) or (sc not in HELD_OUT_ATTACK_STRATA))
 
-        print("[Layer1] Running Suite 1B (Unseen Attacks + Stress Audit)...")
+        print(f"[Layer1] Running Suite 1B (Unseen Attacks + Stress Audit [{stress_source}])...")
         s1b_unseen = eval_episode_set(lib, holdout_eps, scenario_filter=lambda sc, is_atk: (not is_atk) or (sc in HELD_OUT_ATTACK_STRATA))
         s1b_stress = eval_stress_suite(lib, s_mod)
 
@@ -694,10 +701,13 @@ def main() -> int:
         print("[Layer1] Running Suite 1D (13 Real Testbed PCAPs, Zero Retrain)...")
         s1d = eval_real_pcap_suite(lib)
 
-        print("[Layer1] Running Suite 1E (Long-Term 1-10 Year Stability & Ablation)...")
+        print(f"[Layer1] Running Suite 1E (Long-Term 1-10 Year Stability & Ablation [{stress_source}])...")
         s1e = eval_long_term_stability_suite(lib, s_mod)
 
         report = {
+            "metadata": {
+                "stress_generator": stress_source,
+            },
             "suite_1a_in_dist": s1a,
             "suite_1b_unseen_attacks": s1b_unseen,
             "suite_1b_stress_audit": s1b_stress,

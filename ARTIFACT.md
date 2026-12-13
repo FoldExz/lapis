@@ -1,8 +1,8 @@
-# LAPIS v5 (ABI 15) artifact evaluation appendix
+# LAPIS `0.x` artifact evaluation appendix
 
 ## A.1 Abstract
 
-This artifact provides the complete source code, eBPF/XDP dataplane, user-space control plane, automated verification suites, fixed-point machine learning (ML) parity harnesses, and multi-VM benchmarking framework for **LAPIS v5 (ABI 15)**, a two-tier in-kernel adaptive DDoS mitigation system and network intrusion prevention system (NIPS). Evaluators can validate build reproducibility, Linux eBPF verifier acceptance, host and kernel dataplane invariants, and bit-exact Q14 integer ML parity on a single Linux host (*Available*, *Functional*, and *Reusable* criteria). Evaluators with a 2-VM or 3-VM isolated testbed can additionally reproduce the live network-based and host-based empirical comparisons against six external inline engines (*Reproduced* criterion).
+This artifact provides the complete source code, eBPF/XDP dataplane, user-space control plane, automated verification suites, fixed-point machine learning (ML) parity harnesses, and multi-VM benchmarking framework for **LAPIS `0.x`**, a two-tier in-kernel adaptive DDoS mitigation system and network intrusion prevention system (NIPS). Evaluators can validate build reproducibility, Linux eBPF verifier acceptance, host and kernel dataplane invariants, and bit-exact Q14 integer ML parity on a single Linux host (*Available*, *Functional*, and *Reusable* criteria). Evaluators with a 2-VM or 3-VM isolated testbed can additionally reproduce the live network-based and host-based empirical comparisons against six external inline engines (*Reproduced* criterion).
 
 ## A.2 Description and requirements
 
@@ -16,10 +16,10 @@ This artifact provides the complete source code, eBPF/XDP dataplane, user-space 
 
 - **Archival DOI:** `DOI: [Assigned upon camera-ready archival on Zenodo/ACM DL]`
 - **Release lifecycle:**
-  1. **Double-blind review (`dist-blind`):** Running `make dist-blind` creates a deterministic archive at `build/lapis-blind.tar.gz` (normalized `SOURCE_DATE_EPOCH=1767225600`, `0:0` numeric ownership, sorted entries, excluding `.git`, `CITATION.cff`, `experiments/results/`, and build outputs) and invokes `python3 scripts/ops/check_anonymity.py build/lapis-blind.tar.gz`. Documentation files in this repository are double-blind clean; however, pre-existing non-documentation Python scripts and test fixtures outside documentation scope still require separate code-level cleanup before `make dist-blind` exits with zero findings across the entire repository.
+  1. Run `make dist-blind` to build `build/lapis-blind.tar.gz` from the working-tree contents of eligible Git-tracked files. The target normalizes file order, ownership (`0:0`), and timestamps (`SOURCE_DATE_EPOCH`) and publishes the archive after the anonymity check passes.
   2. **Single-blind artifact evaluation:** Evaluators build from the source archive, run the single-host kick-the-tires and Pillar 1 checks, and optionally execute the 2-VM and 3-VM reproduction campaigns.
   3. **Camera-ready open-source release:** Upon camera-ready publication, the permanent archival DOI and `CITATION.cff` metadata file are added to the public release.
-- **Runtime outputs:** The `experiments/results/` and `build/` directories are gitignored and absent in clean checkouts. Archived empirical findings from the 261-run baseline and post-remediation study are recorded in [paper/reports/evaluation_report.md](paper/reports/evaluation_report.md), alongside archived v4 macro-engine studies in [paper/reports/benchmark_6engines.md](paper/reports/benchmark_6engines.md) and [paper/reports/external_benchmark_10m.md](paper/reports/external_benchmark_10m.md).
+- **Runtime outputs:** The `experiments/results/` and `build/` directories are gitignored and absent in clean checkouts. Archived empirical findings from the 261-run baseline and post-remediation study are recorded in [paper/reports/evaluation_report.md](paper/reports/evaluation_report.md), alongside archived macro-engine studies in [paper/reports/benchmark_6engines.md](paper/reports/benchmark_6engines.md) and [paper/reports/external_benchmark_10m.md](paper/reports/external_benchmark_10m.md).
 
 ### Hardware and OS matrix
 
@@ -27,7 +27,7 @@ The hardware and operating system requirements match the topology diagram in [pa
 
 | Evaluation tier | Host or VM role | CPU and memory | Operating system and kernel | Network configuration |
 | :--- | :--- | :--- | :--- | :--- |
-| Core single-host | Local Linux host or VM | `>= 2` vCPUs, `>= 4 GB` RAM | Linux `>= 5.15` (tested on Ubuntu 24.04 LTS, Linux `6.8.0-151-generic`) | Mounted `bpffs` at `/sys/fs/bpf`; disposable `veth` pairs in private `netns` |
+| Core single-host | Local Linux host or VM | `>= 2` vCPUs, `>= 4 GB` RAM | Linux `>= 6.4` (tested on Ubuntu 24.04 LTS, Linux `6.8.0-151-generic`) | Mounted `bpffs` at `/sys/fs/bpf`; disposable `veth` pairs in private `netns` |
 | 3-VM / 2-VM physical host | HP Z240 SFF workstation | Intel Core i5-6500 @ 3.20 GHz (4C/4T), 16 GB DDR4 RAM | Proxmox VE 9.2.2 (kernel `7.0.2-6-pve`) | Linux bridges `vmbr0` (`10.0.0.0/24` OOB), `vmbr10` (`192.168.10.0/24`), `vmbr20` (`192.168.20.0/24`) |
 | 3-VM / 2-VM Node 1 | `node1-attacker` (generator, benign client, DNS reflectors) | 3 vCPUs, 4 GB RAM | Ubuntu 24.04 LTS (Linux 6.8) | Single-queue VirtIO MTU 1500; `ens21` (`192.168.10.100..107/24`), `ens19` (`10.0.0.101/24`), 4 DNS reflectors (`198.18.0.2, .6, .10, .14`) |
 | 3-VM / 2-VM Node 2 | `node2-nips` (DUT inline router or `--host` target) | 2 vCPUs, 4 GB RAM | Ubuntu 24.04 LTS (Linux `6.8.0-151-generic`) | Single-queue VirtIO MTU 1500 (`XDP_FLAGS_DRV_MODE`); `ens18` outside (`192.168.10.2/24`), `ens20` inside (`192.168.20.2/24`), `ens19` (`10.0.0.102/24`) |
@@ -41,7 +41,7 @@ Dependencies are split into the core single-host toolchain and the optional 3-VM
 
 The script `scripts/check_env.sh` verifies every core prerequisite:
 
-- **Kernel and filesystem:** Linux `>= 5.15` with `bpffs` mounted at `/sys/fs/bpf` and `>= 2` online CPUs for multi-CPU stress tests.
+- **Kernel and filesystem:** Linux `>= 6.4` with `bpffs` mounted at `/sys/fs/bpf` and `>= 2` online CPUs for multi-CPU stress tests. Linux `>= 6.6` is recommended for native `tcx/egress`. Pass `--tc-clsact` on Linux 6.4 and 6.5.
 - **Compilers and utilities:** `clang-18`, `cc`, `make`, `bash`, `openssl`, `bpftool`, `python3 >= 3.10`, and `unshare` (`util-linux`).
 - **Development headers:** `libbpf-dev`, `libelf-dev`, `zlib1g-dev`, and `libssl-dev` (OpenSSL headers).
 
@@ -59,7 +59,7 @@ Run the following single-host steps from the repository root to verify the envir
 
 1. **Run the single-command smoke suite (`ae-smoke`):**
 
-   This target runs `bash scripts/check_env.sh`, `make all` (default `PROFILE=v5`, `ABI=15`), and `make test-host` (unit, CLI contract, storage safety, ACL compiler, WebUI, and host-emulated dataplane suites). Note that `PROFILE=v5` is the default build profile in `Makefile`; `PROFILE_FLAGS` is empty, so passing `PROFILE=production` (as listed in `experiments/protocols/eval_protocol.json` line 61) is a harmless no-op that builds the same ABI 15 binaries.
+   This target runs `bash scripts/check_env.sh`, builds the default release profile with `make all`, and runs `make test-host`. The host suite covers the CLI contract, storage, ACL compiler, WebUI, host-emulated dataplane, deployment, exporter, and benchmark parsing.
 
    ```bash
    make ae-smoke
@@ -138,7 +138,7 @@ Run the following single-host steps from the repository root to verify the envir
 
 The artifact separates **single-host evaluation** (*Functional* and *Reusable* badges: Stage 0 software/kernel checks and Pillar 1 ML parity/falsification) from **multi-VM evaluation** (*Reproduced* badge: Pillar 2 3-VM network campaigns and Pillar 3 2-VM host campaigns).
 
-All campaign parameters, durations, repeat counts, seeds, and pass/fail gates are defined centrally in [experiments/protocols/eval_protocol.json](experiments/protocols/eval_protocol.json) (`schema_version: lapis-eval-protocol-v5.2`, `abi: 15`) and orchestrated by `experiments/benchmarks/eval_protocol.py`.
+All campaign parameters, durations, repeat counts, seeds, and pass/fail gates are defined centrally in [experiments/protocols/eval_protocol.json](experiments/protocols/eval_protocol.json) and orchestrated by `experiments/benchmarks/eval_protocol.py`.
 
 ### Validating and inspecting the evaluation protocol
 
@@ -168,7 +168,7 @@ Lower-bound compute-hours for Pillar 2 and Pillar 3 are derived mathematically f
 
 | Claim | Experiment and environment | Command | Resource estimate | Primary evidence |
 | :--- | :--- | :--- | :--- | :--- |
-| `(C1)` Hardened ABI 15 build, Linux BPF verifier acceptance, dataplane/control-plane correctness, and WebUI/testbed unit integrity | `(E1)` Single-host Stage 0 software and kernel suite | `make ae-smoke && sudo make test && make protocol-host stress-host test-testbed webui-check` | `[5–10 human-minutes (est.) + 0.10–0.20 compute-hours (est.) + 0.5–1.0 GB disk (est.)]` | `build/lapis.bpf.o`, `build/lapis_run`, `build/lapisctl`, `tests/` |
+| `(C1)` Hardened release build for the active contract, Linux BPF verifier acceptance, dataplane/control-plane correctness, and WebUI/testbed unit integrity | `(E1)` Single-host Stage 0 software and kernel suite | `make ae-smoke && sudo make test && make protocol-host stress-host test-testbed webui-check` | `[5–10 human-minutes (est.) + 0.10–0.20 compute-hours (est.) + 0.5–1.0 GB disk (est.)]` | `build/lapis.bpf.o`, `build/lapis_run`, `build/lapisctl`, `tests/` |
 | `(C2)` Bit-exact Q14 integer parity (`Python == Host C == Kernel BPF`) and per-source micro LODA Gate 0 falsification and sensitivity ablation | `(E2)` Single-host Pillar 1 ML suite | `python3 experiments/benchmarks/eval_protocol.py --stage p1_ml --execute` | `[5–10 human-minutes (est.) + 0.15–0.30 compute-hours (est.) + 0.2–0.5 GB disk (est.)]` | `ml/pipelines/macro/verify_parity.py`, `ml/pipelines/micro/micro_loda_falsify.py`, `ml/pipelines/micro/ablation_sensitivity.py` |
 | `(C3)` Zero-false-block benign stability under clean stress (`s3_benign_stress`) | `(E3)` 3-VM Pillar 2 `N1_clean_baseline` (4 engines × 10 repeats × 385 s = 40 runs) | `python3 experiments/benchmarks/eval_protocol.py --stage p2_n1 --execute` | `[10–15 human-minutes (est.) + >=4.28 compute-hours + 0.5–1.5 GB disk (est.)]` | `experiments/results/final_eval_r2/p2_n1_clean_baseline/summary.json`, [paper/reports/evaluation_report.md](paper/reports/evaluation_report.md) |
 | `(C4)` High 5-vector multi-attack mitigation (`>=96%` L3 reduction post-R1) and benign survival at 50 kpps matched load versus six external engines | `(E4)` 3-VM Pillar 2 `N2_matched_load_multi_attack` (9 engines × 10 repeats × 385 s = 90 runs) | `python3 experiments/benchmarks/eval_protocol.py --stage p2_n2 --execute` | `[15–20 human-minutes (est.) + >=9.63 compute-hours + 1.5–3.0 GB disk (est.)]` | `experiments/results/final_eval_r2/p2_n2_matched_load_50k/multi5_summary.json`, [paper/reports/evaluation_report.md](paper/reports/evaluation_report.md) |
@@ -189,7 +189,7 @@ Summing all campaigns in [experiments/protocols/eval_protocol.json](experiments/
 The protocol validator (`eval_protocol.py`) and statistical helper (`experiments/benchmarks/eval_stats.py`) enforce these exact gates from `experiments/protocols/eval_protocol.json`:
 
 - **Measurement validity (RFC 9411 / RFC 2544):** `sustain_s >= 300.0 s` for confirmatory campaigns (`>= 60.0 s` for breaking-point sweeps), `sampling_interval_s = 1.0 s < 2.0 s`, `|rx_gap_pct| <= 5.0%`, `clean_failed_tx <= 0.001%` over `>= 100,000` clean operations, and `require_zero_gen_miss_in_stage0 = true`.
-- **Warmup and recovery bounds:** `warmup_min_s = 25.0 s`, `warmup_max_s = 90.0 s`, `v5_warmup_min_pop_obs >= 128`, `require_ml_ready = true` (verifying `ml_ready == 1` via `GET v5-status` before attack onset), and `recovery_s = 60.0 s >= v5_block_ttl_s (30.0 s) + recovery_min_margin_s (15.0 s)` with zero stuck blocks (`recovery_stuck_blocks == 0`).
+- Warmup lasts 25 to 90 seconds and requires at least 128 population observations. Check `ml_ready == 1` with `GET ddos-status` before the attack begins. The 60-second recovery window covers the 30-second block TTL and the 15-second minimum margin. Verify `recovery_stuck_blocks == 0`.
 - **Paired inferential statistics:** Two-sided Wilcoxon signed-rank test (`alpha = 0.05`, `min_n_wilcoxon_two_sided = 6`, `recommended_n_holm_multi_engine = 10`) with Holm-Bonferroni multiple-comparison correction, Cliff's delta effect size, 95% bootstrap percentile confidence intervals (`10,000` resamples), and per-repeat engine-order shuffling (`shuffle_engines_per_repeat = true`).
 - **Archived reports versus confirmatory protocol:** The archived 261-run study in [paper/reports/evaluation_report.md](paper/reports/evaluation_report.md) used `n = 3` repeats per cell (`mean ± sd` / `mean ± CI95`), whereas `eval_protocol.json` specifies `n = 6..10` repeats per cell (`536` Pillar 2 + Pillar 3 runs) to satisfy two-sided Wilcoxon + Holm-Bonferroni statistical power across all compared engines.
 

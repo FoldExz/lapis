@@ -1,15 +1,14 @@
-# LAPIS v5 quickstart tutorial
+# LAPIS quickstart tutorial
 
 **Document Type:** Tutorial
-**ABI Target:** LAPIS v5 (ABI 15)
 
-In this tutorial, you build LAPIS v5 (ABI 15), run the smoke test suite, launch `lapis_run` in standby mode, inspect daemon status with `lapisctl`, and execute a safe, non-mutating candidate transaction cycle.
+In this tutorial, you build LAPIS `0.x`, run the smoke tests, and launch `lapis_run` in standby mode. Then you inspect the daemon and validate a candidate change with `lapisctl`.
 
 ## Prerequisites
 
-You need a Linux host with kernel 5.15 or newer, root (`sudo`) access, mounted `bpffs` at `/sys/fs/bpf`, `clang-18`, `cc`, `bpftool`, `python3` (3.10 or newer), and development headers for `libbpf`, `libelf`, `zlib`, and OpenSSL. Run all commands from the repository root directory.
+You need Linux `>= 6.4`, root (`sudo`) access, `bpffs` mounted at `/sys/fs/bpf`, `clang-18`, `cc`, `bpftool`, `python3` (`>= 3.10`), and development headers for `libbpf`, `libelf`, `zlib`, and OpenSSL. For egress attachment, Linux `>= 6.6` is recommended for native `tcx/egress`. Pass `--tc-clsact` to `lapis_run` on Linux 6.4 and 6.5. Run all commands from the repository root.
 
-## Step 1: Build and smoke-verify LAPIS v5
+## Step 1: Build LAPIS and run the smoke tests
 
 Run the `ae-smoke` target to verify your host environment (`scripts/check_env.sh`), compile the BPF object and userspace binaries (`make all`), and execute the host-mode smoke test suite (`make test-host`):
 
@@ -51,7 +50,7 @@ On an interactive terminal, `lapisctl` prints a formatted status summary similar
   Detection   two-tier  engine=r-plus  pending_confirm=no
 ```
 
-When piped or captured in a script, `lapisctl` outputs the raw key-value line beginning with `OK running=yes attached=no ... health=standby abi=15 ... v5_mode=two-tier macro_engine=r-plus build_profile=v5`.
+When piped or captured in a script, `lapisctl` prints a raw key-value line. Look for `running=yes`, `attached=no`, and `health=standby`.
 
 ## Step 4: Run a safe candidate transaction cycle
 
@@ -107,6 +106,6 @@ Return to the first terminal running `lapis_run` and press `Ctrl+C` (or send `SI
 
 ## Next steps
 
-- Browse the [LAPIS v5 documentation hub](../README.md) to explore all guides and specifications.
+- Browse the guides and specifications in the [LAPIS documentation hub](../README.md).
 - Follow the [Production deployment guide](../operations/deployment_production.md) to install systemd units and attach LAPIS to live network interfaces.
 - Review the [CLI and HTTP API reference](../reference/cli_and_api.md) for the complete `lapisctl` command set and WebUI HTTP endpoints.

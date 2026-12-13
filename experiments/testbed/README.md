@@ -1,10 +1,10 @@
-# LAPIS 3-node testbed (Proxmox VE, ABI 15)
+# LAPIS 3-node testbed
 
-This guide explains how to configure, verify, and operate the isolated 3-VM network testbed under `experiments/testbed/` for LAPIS v5 (ABI 15) evaluations conforming to [RFC 9411 Section 4](https://www.rfc-editor.org/rfc/rfc9411.html#section-4) and [RFC 6815](https://www.rfc-editor.org/rfc/rfc6815.html).
+This guide explains how to configure, verify, and operate the isolated 3-VM network testbed under `experiments/testbed/` for LAPIS `0.x` evaluations conforming to [RFC 9411 Section 4](https://www.rfc-editor.org/rfc/rfc9411.html#section-4) and [RFC 6815](https://www.rfc-editor.org/rfc/rfc6815.html).
 
 ## Hardware and network topology
 
-The reference testbed runs on an **HP Z240 SFF workstation** (Intel Core i5-6500 4C/4T @ 3.20 GHz, 16 GB DDR4 RAM, Proxmox VE 9.2.2, kernel `7.0.2-6-pve`). Each VM runs Ubuntu Server 24.04 LTS with 4 GB RAM and single-queue VirtIO NICs at MTU 1500 (`XDP_FLAGS_DRV_MODE`). Interface names, IP addresses, and MAC addresses below match [experiments/testbed/config.env](config.env) and [paper/figures/testbed_topology.svg](../../paper/figures/testbed_topology.svg).
+The reference testbed uses Ubuntu Server 24.04 LTS guests with 4 GB RAM and single-queue VirtIO NICs at MTU 1500. The device under test uses native XDP (`XDP_FLAGS_DRV_MODE`). Copy [config.env.example](config.env.example) to `config.env` and set the interface names, IP addresses, and MAC addresses for your lab. See the [reference topology](../../paper/figures/testbed_topology.svg).
 
 | Node and role | Interface | IP / MAC | Function |
 | :--- | :--- | :--- | :--- |
@@ -55,7 +55,7 @@ Common override variables:
 
 ## Set up the disjoint topology and verify health
 
-Run the idempotent topology setup script from Node 2 before starting ABI 15 live benchmarks:
+Run the idempotent topology setup script from Node 2 before starting live benchmarks.
 
 ```bash
 bash experiments/testbed/setup_disjoint_topology.sh
@@ -73,11 +73,11 @@ Run the testbed and evaluation protocol unit suite locally (no VMs required):
 make test-testbed
 ```
 
-## ABI 15 campaigns versus legacy ABI 10 controller scripts
+## Live campaigns and archived calibration workflows
 
-For **LAPIS v5 (ABI 15)** live evaluations, run campaigns through [experiments/benchmarks/eval_protocol.py](../benchmarks/eval_protocol.py) or the ABI 15 benchmark runners (`live_ablation.py`, `multi_attack_bench.py`, `breaking_point.py`, and `compare_host_2vm.py`) documented in [experiments/benchmarks/README.md](../benchmarks/README.md).
+For live evaluations with the active contract, run campaigns through [experiments/benchmarks/eval_protocol.py](../benchmarks/eval_protocol.py) or the benchmark runners (`live_ablation.py`, `multi_attack_bench.py`, `breaking_point.py`, and `compare_host_2vm.py`) documented in [experiments/benchmarks/README.md](../benchmarks/README.md).
 
-Note that `experiments/testbed/node2/lapis_campaign.py` (`SUPPORTED_ABIS = (7, 8, 10)`) and `experiments/testbed/node2/lapis_controller.py` (which enforces `plan.get("abi") == 10`) retain legacy ABI 10 plan-validation checks for archived 36-job PCAP calibration workflows. You can still invoke `lapis_controller.py check` to test basic SSH and interface reachability across all three nodes:
+`experiments/testbed/node2/lapis_campaign.py` and `experiments/testbed/node2/lapis_controller.py` retain plan validation for archived 36-job PCAP calibration workflows. Run the controller's `check` command to test SSH and interface reachability across all three nodes.
 
 ```bash
 python3 experiments/testbed/node2/lapis_controller.py check

@@ -1,11 +1,10 @@
 # Production deployment and operations guide
 
 **Document Type:** How-To Guide
-**ABI Target:** LAPIS v5 (ABI 15)
 
-This guide explains how to install, harden, monitor, upgrade, and roll back LAPIS v5 (`lapisd.service`, `lapis-webui.service`, and `lapis-exporter.service`) on a Linux production host.
+This guide explains how to install, harden, monitor, upgrade, and roll back LAPIS `0.x` (`lapisd.service`, `lapis-webui.service`, and `lapis-exporter.service`) on a Linux production host.
 
-For control-plane architecture and transactional datastore internals, see the [LAPIS v5 control plane specification](../architecture/control_plane.md). For `lapisctl` commands and HTTP API routes, see the [LAPIS CLI and HTTP API reference](../reference/cli_and_api.md). For browser console configuration and workflows, see the [WebUI operations guide](webui_guide.md). For threat-model boundaries, see the [LAPIS security policy](../../SECURITY.md).
+For control-plane architecture and transactional datastore internals, see the [LAPIS control plane specification](../architecture/control_plane.md). For `lapisctl` commands and HTTP API routes, see the [LAPIS CLI and HTTP API reference](../reference/cli_and_api.md). For browser console configuration and workflows, see the [WebUI operations guide](webui_guide.md). For threat-model boundaries, see the [LAPIS security policy](../../SECURITY.md).
 
 ## Prerequisites and environment check
 
@@ -19,7 +18,7 @@ bash scripts/check_env.sh
 
 The script verifies the following requirements:
 
-- Linux kernel `5.15` or newer (Linux `6.6` or newer is recommended for native TCX egress links; Linux `6.1` LTS requires `--tc-clsact`).
+- Linux `>= 6.4`. Linux `>= 6.6` is recommended for native `tcx/egress`. Pass `--tc-clsact` on Linux 6.4 and 6.5.
 - `clang-18`, `cc`, `openssl`, `python3` (`3.10` or newer), and `bpftool`.
 - Development headers for `libbpf`, `libelf`, `zlib`, and `openssl`.
 - A mounted BPF filesystem (`bpf_fs`) at `/sys/fs/bpf`.
@@ -40,12 +39,12 @@ The installation target (`make install` or `deploy/lapis_deploy.sh install`) pla
 | Daemon binary | `/usr/local/sbin/lapis_run` | `root:root` | `0755` | Sole owner of BPF objects, maps, and `rtnetlink` hooks. |
 | CLI binary | `/usr/local/sbin/lapisctl` | `root:root` | `0755` | Unix-domain socket client for `/run/lapis/lapisd.sock`. |
 | Timed-block helper | `/usr/local/lib/lapis/restore-timed-blocks` | `root:root` | `0755` | Migrates active timed blocks across `bpffs` namespaces during rollback. |
-| BPF object | `/usr/local/lib/lapis/lapis.bpf.o` | `root:root` | `0644` | Compiled ABI 15 eBPF/XDP and TC/TCX object. |
+| BPF object | `/usr/local/lib/lapis/lapis.bpf.o` | `root:root` | `0644` | Compiled eBPF/XDP and TC/TCX object for the active contract. |
 | WebUI and exporter files | `/usr/local/share/lapis/` | `root:root` | `0755` | `lapis_webui.py`, `lapis_ui/`, `lapis_exporter.py`, `lapis_exporter_lib/`, `static/`, and `grafana_lapis_dashboard.json`. |
 | Environment configuration | `/etc/lapis/lapisd.env` | `root:root` | `0640` | Topology, XDP mode, confirmation probe, and extra daemon flags. |
 | WebUI credentials | `/etc/lapis/admin.json` | `root:root` | `0600` | Administrator password hashes loaded by systemd via `LoadCredential`. |
 | Persistent state | `/var/lib/lapis/` | `root:root` | `0750` | `config-abi15`, `config-abi15.acl.json`, `config-abi15.history/`, and `backups/`. |
-| BPF pin namespace | `/sys/fs/bpf/lapis` | `root:root` | `0700` | Pinned XDP/TCX links and ABI 15 maps (`cfg_bundles`, `tx_ctrl`, `abi_meta`, `ops_blocks`, `ops_block_ctrl`). |
+| BPF pin namespace | `/sys/fs/bpf/lapis` | `root:root` | `0700` | Pinned XDP/TCX links and maps (`cfg_bundles`, `tx_ctrl`, `abi_meta`, `ops_blocks`, `ops_block_ctrl`). |
 | Event and audit logs | `/var/log/lapis/` | `root:root` | `0750` | `lapis.jsonl` (telemetry events) and `lapisd.audit` (control-plane audit log). |
 | Runtime directory | `/run/lapis/` | `root:root` | `0755` | Managed by `RuntimeDirectory=lapis`; holds `lapisd.sock` (`0660`) and `tc_lease.json`. |
 | Systemd units | `/etc/systemd/system/lapisd.service`, `lapis-webui.service`, `lapis-exporter.service` | `root:root` | `0644` | Hardened service units for daemon, WebUI, and Prometheus exporter. |
@@ -53,14 +52,9 @@ The installation target (`make install` or `deploy/lapis_deploy.sh install`) pla
 
 ### Build profile and systemd unit generation
 
-In LAPIS v5, `Makefile` sets `PROFILE ?= v5` and locks `ABI ?= 15` (any other `ABI` value fails the build). Because `PROFILE_FLAGS` is empty in `Makefile`, passing `PROFILE=production` or `PROFILE=v5` produces the same ABI 15 binary layout (`PROFILE_ID = v5-abi15-<BUILD_TYPE>`). The deployment script `deploy/lapis_deploy.sh` retains `PROFILE="${PROFILE:-production}"` as a legacy default for compatibility with existing automation.
+The Makefile builds the active contract and defaults to `BUILD_TYPE=release`. Use a separate `OUT` directory for each build type. The deploy script accepts the legacy `PROFILE=production` setting for compatibility with existing automation.
 
-When you run `make` or `make install`, `Makefile` generates `build/lapisd.service` from `deploy/systemd/lapisd.service` using `sed` (`UNIT_CONFIG_SUFFIX = -abi15`):
-
-- Rewrites any `/sys/fs/bpf/lapis/abi15` reference to `/sys/fs/bpf/lapis`.
-- Rewrites `--config /var/lib/lapis/config` to `--config /var/lib/lapis/config-abi15`.
-
-Always install the generated `build/lapisd.service` through `make install` or `deploy/lapis_deploy.sh install` rather than copying `deploy/systemd/lapisd.service` manually. Manual copies omit the `-abi15` config suffix and fail live rollback validation.
+The Makefile generates `build/lapisd.service` with the pin directory and configuration path shown above. Install the generated unit with `make install` or `deploy/lapis_deploy.sh install` so live rollback can locate the persistent configuration.
 
 ### System accounts and RBAC group separation
 
@@ -71,7 +65,7 @@ The packaged `deploy/sysusers/lapis.conf` file creates two unprivileged system u
 - `lapis-audit`: Primary group of `lapisd.service` (`Group=lapis-audit`), separating audit log file ownership from control socket access.
 - `lapis-ctl`: Supplementary group of `lapisd.service` (`SupplementaryGroups=lapis-ctl`) for control-socket filesystem separation.
 
-`lapis-audit` and `lapis-ctl` govern filesystem access only and do not grant `SO_PEERCRED` RBAC tiers inside `lapis_run`. The three daemon RBAC groups (`lapis-admin`, `lapis-ops`, and `lapis-ro`) are optional and are not created by `deploy/sysusers/lapis.conf`. To delegate `lapisctl` access to local operator accounts beyond `root` and `lapis-webui`, create the required RBAC group on the host, add the operator account to that group, and grant the account access to `/run/lapis/lapisd.sock`. For the full RBAC command matrix, see the [LAPIS v5 control plane specification](../architecture/control_plane.md#three-tier-so_peercred-rbac).
+`lapis-audit` and `lapis-ctl` govern filesystem access only and do not grant `SO_PEERCRED` RBAC tiers inside `lapis_run`. The three daemon RBAC groups (`lapis-admin`, `lapis-ops`, and `lapis-ro`) are optional and are not created by `deploy/sysusers/lapis.conf`. To delegate `lapisctl` access to local operator accounts beyond `root` and `lapis-webui`, create the required RBAC group on the host, add the operator account to that group, and grant the account access to `/run/lapis/lapisd.sock`. For the full RBAC command matrix, see the [LAPIS control plane specification](../architecture/control_plane.md#three-tier-so_peercred-rbac).
 
 ## Initial production installation
 
@@ -109,7 +103,7 @@ Follow these steps to build, install, configure, and start LAPIS in production.
    # Optional cgroup v2 TCP observer (valid for --standby and --host):
    LAPIS_TCP_OBSERVER_ARGS="--tcp-observer-cgroup /sys/fs/cgroup"
 
-   # Optional extra flags (for example, --tc-clsact on Linux 6.1 LTS or
+   # Optional extra flags (for example, --tc-clsact on Linux 6.4 and 6.5 or
    # --oob-mode-switch when the WebUI is strictly out-of-band):
    LAPIS_EXTRA_ARGS=""
    ```
@@ -229,7 +223,7 @@ The `upgrade` command performs the following steps:
 3. Creates an atomic snapshot under `/var/lib/lapis/backups/<UTC_TIMESTAMP>/` and updates `/var/lib/lapis/backups/latest`. Each snapshot archives:
    - Binaries (`lapis_run`, `lapisctl`, `restore-timed-blocks`), `lapis.bpf.o`, and `/usr/local/share/lapis/`.
    - Systemd units (`lapisd.service`, `lapis-webui.service`, `lapis-exporter.service`), `lapis.conf`, `lapis` logrotate note, and `/etc/lapis/lapisd.env`.
-   - Persistent ABI 15 state: `config-abi15`, `config-abi15.acl.json`, `config-abi15.history/`, and any `.staging-*.conf`, `.staging-*.ml`, or `.staging-*.acl.json` files.
+   - Persistent state for the active contract: `config-abi15`, `config-abi15.acl.json`, `config-abi15.history/`, and any `.staging-*.conf`, `.staging-*.ml`, or `.staging-*.acl.json` files.
    - `packet-path` (captured active attachment path) and `SHA256SUMS` (mode `0600`, covering every file in the snapshot).
 4. Rebuilds and installs the new artifacts without overwriting `/etc/lapis/lapisd.env`.
 5. Reloads systemd, restarts active LAPIS services (`lapisd.service`, `lapis-webui.service`, `lapis-exporter.service`), verifies that `lapisd` restored the prior packet path, and runs `verify-perms`.
@@ -251,7 +245,7 @@ sudo BACKUP_ID=20261127T163000Z bash deploy/lapis_deploy.sh rollback
 Before stopping any service, `deploy/lapis_deploy.sh rollback` validates:
 
 - Snapshot integrity against `<SNAPSHOT>/SHA256SUMS` (`sha256sum -c --quiet`).
-- Presence of an ABI 15 configuration (`version=15`), valid policy fields, and no `lapisd.service` drop-in overrides or unsupported custom `--pin-dir`, `--config`, or `--control-socket` flags.
+- Presence of a configuration that matches the active contract, valid policy fields, and no `lapisd.service` drop-in overrides or unsupported custom `--pin-dir`, `--config`, or `--control-socket` flags.
 - Mode safety: if the snapshot was saved in `observe` mode, rollback aborts before stopping services if the restored unit or `/etc/lapis/lapisd.env` passes `--enforce`.
 
 The rollback sequence then runs as follows:
@@ -271,7 +265,7 @@ Before enabling `enforce` mode on production hardware, qualify the target kernel
 - **Multi-buffer `xdp.frags` and jumbo MTU**: The XDP parser reads headers within the linear head buffer (`data` to `data_end`). On NICs with jumbo MTU (`9000`) or split-buffer `xdp.frags`, verify with wire captures that L2 to L4 headers (including TCP options, DNS queries, and ICMPv6 Packet Too Big payloads) reside in the linear head and that valid jumbo frames incur zero unexpected drops or `XDP_ABORTED` counts.
 - **IPv6 GSO Packet Too Big (PTB) validation**: `valid_ptb` tracks the base TCP sequence number (`base_seq`). On links with IPv6 GSO enabled, verify path MTU discovery behavior when a downstream router returns a PTB referencing the second or later GSO segment.
 - **Physical NIC multi-queue RSS, `XDP_TX`, and BIG TCP**: Test on the exact target physical driver (`ixgbe`, `i40e`, `ice`, `mlx5_core`) with production RSS queue counts, TSO/GSO/GRO, and BIG TCP (`gro_ipv4_max_size > 65536`) enabled. Verify that TX queues are greater than or equal to RX queues for `XDP_TX` SYN-cookie challenges, that challenge frames on the wire are at least 60 bytes with valid checksums, and that per-CPU softnet and NIC RX ring drops remain within budget under load.
-- **Linux 6.1 LTS `clsact` compatibility**: If deploying on Linux `6.1` LTS (kernels older than `6.6`), pass `--tc-clsact` in `LAPIS_EXTRA_ARGS`, verify `loader --load-only /usr/local/lib/lapis/lapis.bpf.o` passes the 6.1 verifier, and test daemon restart and crash-recovery behavior to confirm the TC `clsact` egress observer reattaches cleanly alongside pinned XDP links.
+- On Linux 6.4 and 6.5, pass `--tc-clsact` in `LAPIS_EXTRA_ARGS`. Run `build/loader --load-only /usr/local/lib/lapis/lapis.bpf.o` on the target kernel. Restart the daemon and test crash recovery to verify that the TC `clsact` egress observer reattaches alongside pinned XDP links.
 - **ARM64 JIT execution**: Although `BPF_ARCH=arm64` builds pass verifier load checks during cross-verification, live ARM64 JIT code generation and weak memory-ordering behavior have not been qualified on physical ARM64 hardware. Do not deploy to ARM64 production hosts without completing full kernel-suite and multi-core soak qualification on the target ARM64 platform.
 - **IPv4-only `--confirm-probe`**: The remote confirmed-commit TCP probe accepts only non-loopback IPv4 addresses (`--confirm-probe <IPV4:PORT>` and `--confirm-probe-allow <IPV4_CIDR>`). IPv6 probe endpoints are not supported; plan an IPv4 ingress reachability path or out-of-band root CLI confirmation when managing IPv6-only edges.
 - **Shadow observe burn-in**: Attach in `observe` mode (`--require-native`, without `--enforce`) on production or mirrored traffic first, verify `would_drop` and `valid` window rates, and confirm `COMMIT` plus `CONFIRM` and auto-rollback timing over your out-of-band management path before switching to `enforce`.

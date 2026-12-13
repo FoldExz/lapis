@@ -17,7 +17,9 @@ Supports `--dry-run`, `--resume`, dynamic `ml_ready == 1` (`pop_ready_obs >= 128
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import fcntl
 import json
 import math
 import os
@@ -50,6 +52,27 @@ ENGINES = ("none", "lapis-macro-only-rule", "lapis-two-tier-rule", "xdpfw")
 DEFAULT_ENGINES = ("lapis-macro-only-rule", "lapis-two-tier-rule", "xdpfw")
 SCENARIOS = v5gen.SCENARIOS
 MONITORING_SERVICES = ("grafana-server", "prometheus", "prometheus-node-exporter")
+TESTBED_LOCK_PATH = "/tmp/lapis_testbed.lock"
+
+
+@contextmanager
+def _acquire_testbed_lock(lock_path: str | Path | None = None):
+    path = str(lock_path if lock_path is not None else TESTBED_LOCK_PATH)
+    lock_fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    lock_f = os.fdopen(lock_fd, "a")
+    try:
+        try:
+            fcntl.flock(lock_f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(
+                f"Another LAPIS testbed benchmark is already running ({path})! Refusing to collide."
+            )
+        yield lock_f
+    finally:
+        try:
+            fcntl.flock(lock_f, fcntl.LOCK_UN)
+        finally:
+            lock_f.close()
 
 # struct v5_src_state (16 bytes): cusum(u32), wins_seen(u32), last_score(u16), last_max_z(u16),
 # action(u8), calm(u8), abstained(u8), updated_pop(u8)
@@ -707,65 +730,66 @@ def main(argv=None) -> int:
           f"scenarios={scenarios} engines={engines} repeats={args.repeats} dry_run={args.dry_run}", flush=True)
 
     rows = []
-    try:
-        if not args.dry_run:
-            # Sync generator to Node 1 and setup IP aliases idempotently
-            runner.put(cfg["node1"], str(ROOT / "experiments" / "testbed" / "node1" / "ablation_gen.py"),
-                       f"{cfg['remote_dir']}/ablation_gen.py")
-            r_up = runner.ssh(cfg["node1"], [
-                "python3", f"{cfg['remote_dir']}/ablation_gen.py", "setup-ips", "--iface", cfg["node1_iface"],
-            ], timeout=30)
-            if r_up.returncode != 0:
-                raise RuntimeError(f"Node 1 setup-ips failed: {r_up.stderr.strip()}")
-            print(f"[setup-ips] {r_up.stdout.strip()}", flush=True)
+    with _acquire_testbed_lock():
+        try:
+            if not args.dry_run:
+                # Sync generator to Node 1 and setup IP aliases idempotently
+                runner.put(cfg["node1"], str(ROOT / "experiments" / "testbed" / "node1" / "ablation_gen.py"),
+                           f"{cfg['remote_dir']}/ablation_gen.py")
+                r_up = runner.ssh(cfg["node1"], [
+                    "python3", f"{cfg['remote_dir']}/ablation_gen.py", "setup-ips", "--iface", cfg["node1_iface"],
+                ], timeout=30)
+                if r_up.returncode != 0:
+                    raise RuntimeError(f"Node 1 setup-ips failed: {r_up.stderr.strip()}")
+                print(f"[setup-ips] {r_up.stdout.strip()}", flush=True)
 
-            if args.manage_monitoring:
-                print("[monitoring] stopping grafana-server, prometheus, prometheus-node-exporter", flush=True)
-                _set_monitoring(runner, "stop", dry_run=False)
+                if args.manage_monitoring:
+                    print("[monitoring] stopping grafana-server, prometheus, prometheus-node-exporter", flush=True)
+                    _set_monitoring(runner, "stop", dry_run=False)
 
-        for repeat in range(1, args.repeats + 1):
-            seed = args.base_seed + (repeat - 1)
-            for sc in scenarios:
-                for eng in engines:
-                    run_id = f"{sc}__{eng}__r{repeat}_s{seed}"
-                    run_dir = out_dir / "runs" / run_id
-                    res_path = run_dir / "result.json"
-                    if args.resume and res_path.is_file():
-                        try:
-                            prev = json.loads(res_path.read_text(encoding="utf-8"))
-                            if prev.get("valid"):
-                                print(f"[resume-skip] {run_id} (valid=True)", flush=True)
-                                rows.append(prev)
-                                continue
-                        except Exception:
-                            pass
-                    print(f"[run] {run_id} ...", flush=True)
-                    t0 = time.monotonic()
-                    res = _run_single(cfg, sc, eng, repeat, seed, args, run_dir, runner)
-                    dt = round(time.monotonic() - t0, 1)
-                    rows.append(res)
-                    print(f"[done] {run_id} ({dt}s) valid={res.get('valid')} "
-                          f"bots_blk={(res.get('bots') or {}).get('bots_blocked')} "
-                          f"bot_red={(res.get('bots') or {}).get('bot_red_pct')}% "
-                          f"ben_sr={(res.get('benign_sustain') or {}).get('all_benign_sr_pct')}% "
-                          f"fb={(res.get('benign_sustain') or {}).get('benign_false_blk')}", flush=True)
-                    # Write incremental summary after each run
-                    save(out_dir / "summary.json", {
-                        "generated_at": datetime.now(timezone.utc).isoformat(),
-                        "config": vars(args),
-                        "runs": rows,
-                        "aggregate": aggregate_results(rows),
-                    })
-                    if not args.dry_run:
-                        runner.sleep(3.0)
-    finally:
-        if not args.dry_run:
-            runner.ssh(cfg["node1"], [
-                "python3", f"{cfg['remote_dir']}/ablation_gen.py", "cleanup-ips", "--iface", cfg["node1_iface"],
-            ], timeout=30)
-            if args.manage_monitoring:
-                print("[monitoring] restoring grafana-server, prometheus, prometheus-node-exporter", flush=True)
-                _set_monitoring(runner, "start", dry_run=False)
+            for repeat in range(1, args.repeats + 1):
+                seed = args.base_seed + (repeat - 1)
+                for sc in scenarios:
+                    for eng in engines:
+                        run_id = f"{sc}__{eng}__r{repeat}_s{seed}"
+                        run_dir = out_dir / "runs" / run_id
+                        res_path = run_dir / "result.json"
+                        if args.resume and res_path.is_file():
+                            try:
+                                prev = json.loads(res_path.read_text(encoding="utf-8"))
+                                if prev.get("valid"):
+                                    print(f"[resume-skip] {run_id} (valid=True)", flush=True)
+                                    rows.append(prev)
+                                    continue
+                            except Exception:
+                                pass
+                        print(f"[run] {run_id} ...", flush=True)
+                        t0 = time.monotonic()
+                        res = _run_single(cfg, sc, eng, repeat, seed, args, run_dir, runner)
+                        dt = round(time.monotonic() - t0, 1)
+                        rows.append(res)
+                        print(f"[done] {run_id} ({dt}s) valid={res.get('valid')} "
+                              f"bots_blk={(res.get('bots') or {}).get('bots_blocked')} "
+                              f"bot_red={(res.get('bots') or {}).get('bot_red_pct')}% "
+                              f"ben_sr={(res.get('benign_sustain') or {}).get('all_benign_sr_pct')}% "
+                              f"fb={(res.get('benign_sustain') or {}).get('benign_false_blk')}", flush=True)
+                        # Write incremental summary after each run
+                        save(out_dir / "summary.json", {
+                            "generated_at": datetime.now(timezone.utc).isoformat(),
+                            "config": vars(args),
+                            "runs": rows,
+                            "aggregate": aggregate_results(rows),
+                        })
+                        if not args.dry_run:
+                            runner.sleep(3.0)
+        finally:
+            if not args.dry_run:
+                runner.ssh(cfg["node1"], [
+                    "python3", f"{cfg['remote_dir']}/ablation_gen.py", "cleanup-ips", "--iface", cfg["node1_iface"],
+                ], timeout=30)
+                if args.manage_monitoring:
+                    print("[monitoring] restoring grafana-server, prometheus, prometheus-node-exporter", flush=True)
+                    _set_monitoring(runner, "start", dry_run=False)
 
     agg = aggregate_results(rows)
     final_payload = {

@@ -16,11 +16,16 @@ HOST_LDFLAGS = -Wl,-z,relro,-z,now,-z,noexecstack -pie
 else ifeq ($(BUILD_TYPE),asan)
 HOST_HARDEN_CFLAGS = -O1 -U_FORTIFY_SOURCE -fsanitize=address,undefined -fno-omit-frame-pointer
 HOST_LDFLAGS = -fsanitize=address,undefined
+else ifeq ($(BUILD_TYPE),tsan)
+# GCC warns that ThreadSanitizer does not instrument standalone atomic fences.
+TSAN_FENCE_WARNING := $(shell $(CC) -Werror -Wno-error=tsan -fsyntax-only -x c /dev/null >/dev/null 2>&1 && printf '%s' -Wno-error=tsan)
+HOST_HARDEN_CFLAGS = -O1 -U_FORTIFY_SOURCE -fsanitize=thread -fno-omit-frame-pointer $(TSAN_FENCE_WARNING)
+HOST_LDFLAGS = -fsanitize=thread
 else ifeq ($(BUILD_TYPE),debug)
 HOST_HARDEN_CFLAGS = -O0 -U_FORTIFY_SOURCE
 HOST_LDFLAGS =
 else
-$(error Unsupported BUILD_TYPE=$(BUILD_TYPE); expected release, asan, or debug)
+$(error Unsupported BUILD_TYPE=$(BUILD_TYPE); expected release, asan, tsan, or debug)
 endif
 PROFILE_FLAGS =
 CC_MACHINE := $(shell $(CC) -dumpmachine)
@@ -40,7 +45,7 @@ PROFILE_STAMP = $(OUT)/.lapis-profile
 HDRS = $(wildcard include/lapis/*.h include/lapis/parse/*.h include/lapis/net/*.h include/lapis/ml/*.h include/lapis/userspace/*.h src/bpf/*.h src/bpf/l3/*.h src/bpf/proto/*.h src/bpf/acl/*.h src/bpf/policy/*.h src/bpf/ml/*.h) src/models/macro_models.h $(PROFILE_STAMP)
 PREFIX ?= /usr/local
 DESTDIR ?=
-.PHONY: all bpf host test test-host protocol-host validate-generation-host stress-host test-testbed poc-host fuzz-ctl verify-contracts clean install check-tools webui webui-check ae-smoke dist-blind codegen-check FORCE
+.PHONY: all bpf host test test-host test-deploy-install protocol-host validate-generation-host stress-host test-testbed poc-host fuzz-ctl verify-contracts clean install check-tools webui webui-check ae-smoke dist-blind codegen-check FORCE
 all: bpf host $(OUT)/lapisd.service
 bpf: $(OUT)/lapis.bpf.o $(OUT)/lapis.test.bpf.o $(OUT)/xdp_pass.bpf.o
 $(OUT)/xdp_pass.bpf.o: tests/kernel_bpf/xdp_pass.bpf.c $(PROFILE_STAMP) | $(OUT)
@@ -149,13 +154,14 @@ $(OUT)/cli_contract_host: tests/host_c/cli_contract_host.c $(DAEMON_OBJS) $(DAEM
 	  -Wl,--wrap=bpf_xdp_detach,--wrap=bpf_xdp_query_id \
 	  -Wl,--wrap=bpf_map_lookup_batch,--wrap=bpf_map_update_batch \
 	  -Wl,--wrap=getsockopt $(HOST_LDFLAGS)
-test-host: $(OUT)/acl_compiler_host $(OUT)/timed_blocks_restore_host $(OUT)/prim_test $(OUT)/security_host $(OUT)/async_log_test $(OUT)/storage_paths_test $(OUT)/control_plane_host $(OUT)/cli_contract_host $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/lapis.bpf.o $(OUT)/xdp_pass.bpf.o webui-check validate-generation-host
+test-host: $(OUT)/acl_compiler_host $(OUT)/timed_blocks_restore_host $(OUT)/prim_test $(OUT)/security_host $(OUT)/async_log_test $(OUT)/storage_paths_test $(OUT)/control_plane_host $(OUT)/cli_contract_host $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/lapis.bpf.o $(OUT)/xdp_pass.bpf.o webui-check validate-generation-host test-deploy-install
 	bash tests/harness/test_deployment_rollback.sh
 	python3 -m unittest -v tests/unit/test_local_launcher.py
 	LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_storage_paths.py
 	LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_lapisctl.py
 	LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_linenoise_pty.py
 	LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_cli_contract.py
+	LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_audit_regressions.py tests/unit/test_lapis_exporter.py tests/unit/test_profile_bench.py
 	$(OUT)/storage_paths_test
 	$(OUT)/acl_compiler_host
 	$(OUT)/timed_blocks_restore_host
@@ -164,6 +170,9 @@ test-host: $(OUT)/acl_compiler_host $(OUT)/timed_blocks_restore_host $(OUT)/prim
 	$(OUT)/security_host
 	$(OUT)/async_log_test
 	$(OUT)/control_plane_host $(OUT)/lapis.bpf.o
+
+test-deploy-install:
+	python3 -m unittest -v tests/unit/test_deploy_install.py
 
 test-testbed:
 	PYTHONPATH=. python3 -m unittest discover -s tests/unit/testbed_and_eval -p "test_*.py" -v
@@ -265,20 +274,18 @@ ae-smoke:
 	$(MAKE) test-host
 
 dist-blind: | $(OUT)
-	tar --sort=name --mtime="@$(SOURCE_DATE_EPOCH)" --owner=0 --group=0 --numeric-owner \
-		--exclude='./.git' --exclude='.git' \
-		--exclude='./$(OUT)' --exclude='$(OUT)' \
-		--exclude='./build*' --exclude='build*' \
-		--exclude='CITATION.cff' \
-		--exclude='./docs/audits' --exclude='docs/audits' \
-		--exclude='./experiments/results' --exclude='experiments/results' \
-		--exclude='./third_party' --exclude='third_party' \
-		--exclude='./paper/design_refs' --exclude='paper/design_refs' \
-		--exclude='.webui-admin.json' --exclude='operations.sqlite3*' \
-		--exclude='src/webui/frontend/node_modules' \
-		--exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' \
-		--transform='s,^\.,lapis-artifact,' \
-		-I 'gzip -n' -cf $(OUT)/lapis-blind.tar.gz .
-	python3 scripts/ops/check_anonymity.py $(OUT)/lapis-blind.tar.gz
+	@set -eu; \
+	stage=$$(mktemp -d "$(OUT)/.blind.XXXXXX"); \
+	trap 'rm -r -- "$$stage"' EXIT; \
+	git ls-files --cached --deduplicate -z -- . \
+		':(exclude)AGENTS.md' ':(exclude)CITATION.cff' ':(exclude)docs/audits' \
+		':(exclude)validation' ':(exclude).github/context-mode' ':(exclude)dont touch' \
+		':(exclude)runs*' ':(exclude)eval_results*' ':(exclude)experiments/results' \
+		':(exclude)third_party' ':(exclude)paper/design_refs' > "$$stage/files"; \
+	tar --mtime="@$(SOURCE_DATE_EPOCH)" --owner=0 --group=0 --numeric-owner \
+		--transform='flags=rh;s,^,lapis-artifact/,' --no-recursion \
+		-I 'gzip -n' -cf "$$stage/lapis-blind.tar.gz" --null -T "$$stage/files"; \
+	python3 scripts/ops/check_anonymity.py "$$stage/lapis-blind.tar.gz"; \
+	mv -f -- "$$stage/lapis-blind.tar.gz" "$(OUT)/lapis-blind.tar.gz"
 
 -include $(wildcard $(OUT)/*.d)

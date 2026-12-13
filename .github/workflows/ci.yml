@@ -1,0 +1,40 @@
+name: CI
+
+'on': [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 gcc libbpf-dev libelf-dev zlib1g-dev libssl-dev python3 nodejs
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Check tools and generated code
+        run: make check-tools codegen-check
+      - name: Build debug, sanitizer, and release profiles
+        run: |
+          make -j2 BUILD_TYPE=debug OUT=build-debug all
+          make -j2 BUILD_TYPE=asan OUT=build-asan all
+          make -j2 BUILD_TYPE=release all
+      - name: Host tests
+        run: NO_COLOR=1 make test-host
+      - name: Contract, protocol, stress, testbed, and parser checks
+        run: make verify-contracts protocol-host stress-host test-testbed fuzz-ctl
+      - name: Build WebUI
+        working-directory: src/webui/frontend
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npx vite build --outDir /tmp/lapis_vite_ci
+      - name: Check double-blind archive
+        run: make dist-blind

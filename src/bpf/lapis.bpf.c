@@ -380,4 +380,4 @@ SEC("xdp") int t_v5_micro_tick(struct xdp_md *ctx)
 }
 #endif
 
-char LICENSE[] SEC("license") = "GPL";
+char LICENSE[] SEC("license") = "Dual BSD/GPL";

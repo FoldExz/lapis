@@ -21,9 +21,9 @@ class ValidationTests(unittest.TestCase):
             cfg = Path(tmp) / "config.env"
             cfg.write_text("LAPIS_BENIGN_SSH_KEY=${HOME}/.ssh/xdp_lab_ed25519\n")
             with patch.dict(os.environ, {"HOME": "/root", "SUDO_USER": "bench-user"}), \
-                 patch.object(_env.pwd, "getpwnam", return_value=SimpleNamespace(pw_dir="/home/bench-user")):
+                 patch.object(_env.pwd, "getpwnam", return_value=SimpleNamespace(pw_dir="/srv/bench-user")):
                 loaded = _env.load_env(cfg, override=True)
-            self.assertEqual(loaded["LAPIS_BENIGN_SSH_KEY"], "/home/bench-user/.ssh/xdp_lab_ed25519")
+            self.assertEqual(loaded["LAPIS_BENIGN_SSH_KEY"], "/srv/bench-user/.ssh/xdp_lab_ed25519")
 
     def test_invalid_values_never_spawn(self):
         with patch.object(probes.mp, 'get_context') as context:

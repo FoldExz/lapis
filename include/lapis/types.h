@@ -513,7 +513,7 @@ struct win_cpu_s {
 		L_COMPILER_BARRIER(); \
 	} \
 } while (0)
-#if !defined(__BPF__) && !defined(__x86_64__) && !defined(__i386__)
+#if !defined(__BPF__)
 #define L_READ_ONCE(x)      __atomic_load_n(&(x), __ATOMIC_RELAXED)
 #define L_WRITE_ONCE(x, v)  __atomic_store_n(&(x), (v), __ATOMIC_RELAXED)
 #else

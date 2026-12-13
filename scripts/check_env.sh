@@ -19,10 +19,10 @@ kmaj="${kver%%.*}"
 krest="${kver#*.}"
 kmin="${krest%%.*}"
 kmin="${kmin%%[!0-9]*}"
-if [ "${kmaj:-0}" -gt 5 ] || { [ "${kmaj:-0}" -eq 5 ] && [ "${kmin:-0}" -ge 15 ]; }; then
+if [ "${kmaj:-0}" -gt 6 ] || { [ "${kmaj:-0}" -eq 6 ] && [ "${kmin:-0}" -ge 4 ]; }; then
     printf '[OK]   %-12s %s\n' "kernel" "$kver"
 else
-    printf '[FAIL] %-12s %s (require >= 5.15)\n' "kernel" "$kver" >&2
+    printf '[FAIL] %-12s %s (require >= 6.4)\n' "kernel" "$kver" >&2
     fail=1
 fi
 

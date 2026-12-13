@@ -5,7 +5,15 @@
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
-SOCKET="${1:-/run/lapis/lapisd.sock}"
+DEFAULT_SOCKET=/run/lapis/lapisd.sock
+SOCKET="${1:-$DEFAULT_SOCKET}"
+# Pass the daemon's --config path as the second argument for custom launches.
+CONFIG="${2:-}"
+if [[ -z "$CONFIG" && "$SOCKET" == "$DEFAULT_SOCKET" ]]; then
+	CONFIG=/run/lapis/lapisd-abi15.conf
+fi
+# Each lapisctl invocation uses a new session.
+PERSIST_ID="control-plane-test-$$"
 fail=0
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -75,7 +83,7 @@ run_ok "list interfaces (text)" "${CTL[@]}" GET interfaces
 run_ok "list interfaces (json)" "${CTL[@]}" GET interfaces json
 run_rejected "refuse attach loopback" "${CTL[@]}" ATTACH lo ens20
 run_ok "read candidate config" "${CTL[@]}" GET config
-run_ok "read running config" "${CTL[@]}" GET running
+run_ok "read running config" "${CTL[@]}" GET running-config
 run_ok "read running services" "${CTL[@]}" GET services
 run_ok "read operational mode" "${CTL[@]}" GET mode
 run_ok "read blocked list" "${CTL[@]}" GET blocked
@@ -139,26 +147,26 @@ done
 run_rejected "invalid macro-engine" "${CTL[@]}" SET macro-engine invalid
 
 run_ok "set repeated mode observe" "${CTL[@]}" SET mode observe
-run_ok "commit first change" "${CTL[@]}" COMMIT 30
+run_ok "commit first change" "${CTL[@]}" COMMIT 30 PERSIST "$PERSIST_ID"
 run_ok "wait for first trial activation" wait_control_state pending_confirm=1
-run_ok "confirm first change" "${CTL[@]}" CONFIRM
+run_ok "confirm first change" "${CTL[@]}" CONFIRM PERSIST "$PERSIST_ID"
 run_ok "wait for first durable confirmation" wait_control_state pending_confirm=0
 run_rejected "confirm without pending commit" "${CTL[@]}" CONFIRM
 
 run_ok "set repeated mode enforce" "${CTL[@]}" SET mode enforce
-run_ok "commit second change" "${CTL[@]}" COMMIT 30
+run_ok "commit second change" "${CTL[@]}" COMMIT 30 PERSIST "$PERSIST_ID"
 run_ok "wait for second trial activation" wait_control_state pending_confirm=1
-if [ "$SOCKET" = "/run/lapis/lapisd.sock" ] && $SUDO test -f /run/lapis/lapisd.conf; then
-	run_ok "unconfirmed commit does not overwrite disk config (RFC 6241)" $SUDO grep -qx "mode=observe" /run/lapis/lapisd.conf
+if [[ -n "$CONFIG" ]]; then
+	run_ok "unconfirmed commit preserves confirmed disk config (RFC 6241)" $SUDO grep -qx -- "mode=observe" "$CONFIG"
 fi
-run_ok "manual rollback" "${CTL[@]}" ROLLBACK
-run_ok "read after manual rollback" "${CTL[@]}" GET config
+run_ok "manual rollback" "${CTL[@]}" ROLLBACK PERSIST "$PERSIST_ID"
+run_ok "read after manual rollback" "${CTL[@]}" GET running-config
 
 run_ok "set mode before auto rollback" "${CTL[@]}" SET mode enforce
-run_ok "commit auto rollback test" "${CTL[@]}" COMMIT 2
+run_ok "commit auto rollback test" "${CTL[@]}" COMMIT 2 PERSIST "$PERSIST_ID"
 run_ok "wait for rollback trial activation" wait_control_state pending_confirm=1
-sleep 3
-run_ok "read after auto rollback" "${CTL[@]}" GET config
+run_ok "wait for automatic rollback" wait_control_state pending_confirm=0
+run_ok "read after auto rollback" "${CTL[@]}" GET running-config
 run_ok "status after auto rollback" "${CTL[@]}" STATUS
 
 ##

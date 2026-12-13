@@ -37,10 +37,11 @@ sys.path.insert(0, str(ROOT / "ml" / "pipelines" / "macro"))
 sys.path.insert(0, str(ROOT / "experiments" / "testbed" / "common"))
 
 from workload_corpus import build_split_episodes  # type: ignore
-from observation_spec import CLS_NAMES, C_N  # type: ignore
+from observation_spec import CLS_NAMES, C_ARP, C_N  # type: ignore
 from verify_parity import (  # type: ignore
     CanonicalNorm,
     Q14,
+    V4_ARP_MIN_FLOOR_PPS,
     V4_MIN_PKTS,
     obs_dict_from_v3,
     v4_extract_shared10_int,
@@ -114,6 +115,12 @@ def extract_z10_dataset(
                 cand = 1
             else:
                 cand = 0
+            # Match include/lapis/ml/macro_detector.h:922-929 floor_pps & V4_ARP_MIN_FLOOR_PPS guard
+            atk_floor = int(obs.floor_pps)
+            if od["cls"] == C_ARP and atk_floor < V4_ARP_MIN_FLOOR_PPS:
+                atk_floor = V4_ARP_MIN_FLOOR_PPS
+            if cand == 2 and _rp < atk_floor and (od["cls"] == C_ARP or (r_score < 450 and not ver_ov)):
+                cand = 1
             if cand > mode:
                 mode = min(2, mode + 1)
                 calm = 0

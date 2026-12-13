@@ -35,6 +35,7 @@ from .auth import (  # noqa: F401
     _read_bearer_tokens,
     _reset_admin_password,
     hash_bearer_token,
+    parse_trusted_proxies,
 )
 from .daemon_client import (
     BIND_DEFAULT,
@@ -177,6 +178,7 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
     BEARER_TOKENS: dict = {}
     ALLOWED_HOSTS: set[str] = set()
     ALLOWED_ORIGINS: tuple[str, ...] = ()
+    TRUSTED_PROXIES: tuple = ()
     ENABLE_LIFECYCLE_API: bool = False
     ADMIN = None
     TRUST_TAILSCALE_SERVE = False
@@ -199,6 +201,11 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
     CLI_RATE_LIMITER = (
         _auth_mod.ApiRateLimiter(max_requests=60, window_seconds=60.0)
         if getattr(_auth_mod, 'ApiRateLimiter', None) is not None
+        else None
+    )
+    MUTATION_RATE_LIMITER = (
+        _auth_mod.ApiRateLimiter(max_requests=120, window_seconds=60.0)
+        if getattr(_auth_mod, "ApiRateLimiter", None) is not None
         else None
     )
     sampler_lock = threading.Lock()
@@ -615,6 +622,10 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
 
         lapis = self._lapis(actor=auth_user)
 
+        if path in ("/api/v1/operations", "/api/v1/daemon/lifecycle", "/api/v1/daemon/startup-config"):
+            if not self._check_mutation_rate_limit(auth_user):
+                return
+
         if path == "/api/v1/operations":
             self._post_operation(lapis, auth_user, auth_role, body, scopes=scopes)
             return
@@ -629,11 +640,29 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
 
         self._problem(404, "not_found", "Endpoint not found.")
 
+    def _check_mutation_rate_limit(self, auth_user: str) -> bool:
+        limiter = getattr(self, "MUTATION_RATE_LIMITER", None)
+        if limiter is None:
+            return True
+        client_ip = self._client_ip()
+        rate_key = f"{auth_user or 'anon'}:{client_ip}"
+        allowed, retry_after = limiter.check(rate_key)
+        if not allowed:
+            wait_s = max(1, int(retry_after))
+            self._problem(
+                429,
+                "rate_limited",
+                "Too many mutation requests. Wait before retrying.",
+                extra={"retry_after": wait_s},
+                extra_headers=[("Retry-After", str(wait_s))],
+            )
+            return False
+        return True
 
     def _handle_cli_execute(self, body: dict, *, auth_user: str, auth_role: str, auth_scheme: str, scopes: frozenset[str]):
         limiter = getattr(self, "CLI_RATE_LIMITER", None)
         if limiter is not None:
-            client_ip = self.client_address[0] if getattr(self, "client_address", None) else "unknown"
+            client_ip = self._client_ip()
             rate_key = f"{auth_user or 'anon'}:{client_ip}"
             allowed, retry_after = limiter.check(rate_key)
             if not allowed:
@@ -699,6 +728,10 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
             return
 
         lapis = self._lapis(actor=auth_user)
+
+        if path in ("/api/v1/config/candidate", "/api/v1/v5/config"):
+            if not self._check_mutation_rate_limit(auth_user):
+                return
 
         if path == "/api/v1/config/candidate":
             body, status, err, ct = self._read_json_body(
@@ -813,6 +846,12 @@ def main():
     parser.add_argument("--auth-file", type=Path, default=Path.home() / ".config/lapis/admin.json", help="Administrator credentials (default: %(default)s)")
     parser.add_argument("--bearer-tokens-file", type=Path, default=None, help="JSON file with SHA-256 hashed scoped Bearer tokens")
     parser.add_argument("--allowed-host", action="append", default=[], help="Additional allowed Host header value (repeatable)")
+    parser.add_argument(
+        "--trusted-proxy",
+        action="append",
+        default=[],
+        help="Trusted reverse-proxy IP or CIDR allowed to supply X-Forwarded-For and X-Forwarded-Proto (repeatable)",
+    )
     parser.add_argument("--enable-lifecycle-api", action="store_true", help="Opt-in to POST /api/v1/daemon/lifecycle (default: off)")
     parser.add_argument("--init-admin", action="store_true", help="Create an administrator account, then exit")
     parser.add_argument("--reset-admin", action="store_true", help="Reset the existing primary administrator password, then exit")
@@ -902,6 +941,10 @@ def main():
         LapisHandler.BROWSER_SSH_NETWORK = args.browser_ssh_network
     except ValueError as exc:
         parser.error(str(exc))
+    try:
+        LapisHandler.TRUSTED_PROXIES = parse_trusted_proxies(args.trusted_proxy)
+    except ValueError as exc:
+        parser.error(f"Invalid --trusted-proxy value: {exc}")
     if args.allowed_host:
         LapisHandler.ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1", host, *args.allowed_host}
     db_path = args.operations_db or _default_operations_db()

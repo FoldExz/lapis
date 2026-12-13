@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Mock-free End-to-End CLI-to-Daemon wire contract test.
 
-Feeds real `lapisctl` invocations covering 100% of `CLI_REGISTRY` over a real
-AF_UNIX control socket to `cli_contract_host` (linked against real daemon C
-`ctl_command()` / `ctl_dispatch_*()` / `acl_cli_parse.c` with zero command mocks).
+Exercises every `CLI_REGISTRY` entry through real `lapisctl` invocations.
+Daemon commands use an AF_UNIX socket served by `cli_contract_host`, which
+links the real daemon dispatcher and command handlers.
 """
 
 import json
@@ -68,6 +68,7 @@ class CliContractE2ETests(unittest.TestCase):
         env = dict(os.environ)
         env.pop("LAPIS_INSTANCE", None)
         env["NO_COLOR"] = "1"
+        env["LAPIS_TOPOLOGY_SOCKET"] = str(self.root / "topology.sock")
         res = subprocess.run(
             [str(CLI_BIN), *args],
             input=stdin_bytes,
@@ -230,6 +231,10 @@ class CliContractE2ETests(unittest.TestCase):
             ("net", "detach"): [
                 (["net", "detach"], ("not attached", "root privileges required")),
             ],
+            ("net", "topology"): [
+                # The startup broker has its own socket. Exercise offline translation.
+                (["net", "topology", "set", "standby"], ("Startup topology configures only the system LAPIS service",)),
+            ],
             ("net", "service"): [
                 (["net", "service", "add", "192.168.20.3", "8443", "tcp", "server"], None),
                 (["net", "service", "del", "192.168.20.3", "8443", "tcp"], None),
@@ -325,6 +330,20 @@ class CliContractE2ETests(unittest.TestCase):
         r_sh = self.run_cli("--socket", str(self.sock), "shell", stdin_bytes=b"inspect status\nquit\n")
         self.assertEqual(r_sh.returncode, 0, r_sh.stderr.decode())
         self.assertIn("OK ", r_sh.stdout.decode())
+
+    def test_macro_engine_wire_contract(self):
+        for engine in ("r-plus", "rule", "rule-based", "lapis-r-plus",
+                       "hst", "v4a-hst", "loda", "v4a-loda"):
+            with self.subTest(engine=engine):
+                r = self.run_cli("--socket", str(self.sock), "SET", "macro-engine", engine)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(b"OK candidate changed", r.stdout)
+
+        for engine in ("dt", "rf", "mlp", "v4-dt", "v4-rf", "v4-mlp"):
+            with self.subTest(engine=engine):
+                r = self.run_cli("--socket", str(self.sock), "SET", "macro-engine", engine)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(b"ERR macro-engine must be r-plus|hst|loda", r.stdout + r.stderr)
 
     def test_negative_fail_closed_contracts(self):
         """F-01, F-02, F-03, F-08 must fail closed on both CLI and daemon."""

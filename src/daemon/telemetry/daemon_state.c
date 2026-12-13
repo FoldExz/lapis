@@ -412,9 +412,6 @@ int parse_v5_macro_engine(const char *s, __u8 *out)
 	    !strcmp(s, "r-plus") || !strcmp(s, "lapis-r-plus")) { *out = V4_ENG_R_PLUS; return 0; }
 	if (!strcmp(s, "hst") || !strcmp(s, "v4a-hst"))         { *out = V4_ENG_HST; return 0; }
 	if (!strcmp(s, "loda") || !strcmp(s, "v4a-loda"))       { *out = V4_ENG_LODA; return 0; }
-	if (!strcmp(s, "dt") || !strcmp(s, "v4-dt"))            { *out = V4_ENG_DT; return 0; }
-	if (!strcmp(s, "rf") || !strcmp(s, "v4-rf"))            { *out = V4_ENG_RF; return 0; }
-	if (!strcmp(s, "mlp") || !strcmp(s, "v4-mlp"))          { *out = V4_ENG_MLP; return 0; }
 	return -1;
 }
 

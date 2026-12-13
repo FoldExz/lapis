@@ -778,6 +778,10 @@ static void test_fase1a_cli_validate_and_analyze(void)
 	acl_policy_init(&pol);
 	char r_pre[] = "seq=10 dir=ingress stage=pre if=global act=drop proto=tcp dport=4444";
 	assert(acl_policy_add_rule_cli(&pol, r_pre, &cfg, err, sizeof(err)) == 0);
+	assert(pol.acls[0].def_act == LAPIS_ACL_ACT_PERMIT_INSPECT);
+	char r_egress[] = "seq=10 dir=egress stage=post if=global act=drop proto=tcp dport=4444";
+	assert(acl_policy_add_rule_cli(&pol, r_egress, &cfg, err, sizeof(err)) == 0);
+	assert(pol.acls[1].def_act == LAPIS_ACL_ACT_PERMIT_INSPECT);
 	char d_pre_drop[] = "ingress pre global drop";
 	assert(acl_policy_set_def_cli(&pol, d_pre_drop, &cfg, err, sizeof(err)) == 0);
 	char d_pre_bypass[] = "ingress pre global permit-bypass";
@@ -801,6 +805,7 @@ static void test_fase1a_cli_validate_and_analyze(void)
 	acl_policy_init(&pol);
 	char r_wild[] = "seq=10 dir=ingress stage=post if=global act=drop proto=tcp dport=2222";
 	assert(acl_policy_add_rule_cli(&pol, r_wild, &cfg, err, sizeof(err)) == 0);
+	assert(pol.acls[0].def_act == LAPIS_ACL_ACT_PERMIT_INSPECT);
 	assert(pol.acls[0].rules[0].l3_proto == 0);
 	struct lapis_cfg zero_if = {};
 	char r_out[] = "seq=10 dir=ingress stage=pre if=outside act=drop proto=udp dport=5555";

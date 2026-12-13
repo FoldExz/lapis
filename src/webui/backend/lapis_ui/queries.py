@@ -335,6 +335,27 @@ def _build_openapi_spec() -> dict:
         "description": "RFC 9457 Problem Details",
         "content": {"application/problem+json": {"schema": problem_ref}},
     }
+    rate_limit_resp = {
+        "description": "Too Many Requests (RFC 9457 Problem Details with Retry-After)",
+        "headers": {
+            "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {"type": "integer", "minimum": 1},
+            },
+        },
+        "content": {"application/problem+json": {"schema": problem_ref}},
+    }
+    ok_json = lambda desc, props=None: {  # noqa: E731
+        "description": desc,
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "properties": {"ok": {"type": "boolean"}, **(props or {})},
+                },
+            },
+        },
+    }
     return {
         "openapi": "3.1.0",
         "info": {
@@ -345,80 +366,298 @@ def _build_openapi_spec() -> dict:
         "servers": [{"url": "/"}],
         "security": [{"cookieAuth": []}, {"bearerAuth": []}],
         "paths": {
-            "/api/v1/health": {"get": {"summary": "WebUI liveness probe", "security": [], "responses": {"200": {"description": "OK"}}}},
-            "/api/v1/ready": {"get": {"summary": "Dataplane readiness probe", "responses": {"200": {"description": "Ready"}, "503": err_resp}}},
-            "/api/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 specification", "responses": {"200": {"description": "OpenAPI JSON"}, "304": {"description": "Not Modified"}}}},
-            "/metrics": {"get": {"summary": "OpenMetrics/Prometheus metrics", "responses": {"200": {"description": "OpenMetrics text"}}}},
-            "/api/v1/auth/login": {"post": {"summary": "Authenticate WebUI session", "security": [], "responses": {"200": {"description": "Authenticated"}, "401": err_resp, "422": err_resp, "429": err_resp}}},
-            "/api/v1/auth/logout": {"post": {"summary": "Terminate WebUI session", "responses": {"200": {"description": "Logged out"}}}},
-            "/api/v1/status": {"get": {"summary": "Daemon and session status", "responses": {"200": {"description": "Status"}}}},
-            "/api/v1/kernel": {"get": {"summary": "Kernel dataplane and BPF metadata (GET kernel json)", "responses": {"200": {"description": "Kernel XDP mode, bpf_link_id, prog_tag, bpf_map_memory_bytes, hook_capabilities, map_full_errors, ringbuf_drops, counter_epoch, counter_reset_mono_ns"}}}},
-            "/api/v1/live": {"get": {"summary": "Live traffic and directional verdicts", "responses": {"200": {"description": "Live frame"}}}},
-            "/api/v1/overview": {"get": {"summary": "Dashboard overview snapshot", "responses": {"200": {"description": "Overview"}}}},
-            "/api/v1/links": {"get": {"summary": "Interface throughput rates", "responses": {"200": {"description": "Link rates"}}}},
-            "/api/v1/readiness": {"get": {"summary": "v5 engine and service probe readiness", "responses": {"200": {"description": "Readiness"}}}},
-            "/api/v1/threats": {"get": {"summary": "Active blocks and v5 threat sources", "responses": {"200": {"description": "Threats"}}}},
-            "/api/v1/events": {"get": {"summary": "Isolated SSE telemetry stream or JSON poll", "responses": {"200": {"description": "Event stream or JSON"}, "503": err_resp}}},
-            "/api/v1/history": {"get": {"summary": "Indexed telemetry and audit replay", "responses": {"200": {"description": "History replay"}, "400": err_resp}}},
-            "/api/v1/v5": {"get": {"summary": "v5 two-tier ML status and TCP observer", "responses": {"200": {"description": "v5 status"}}}},
+            "/api/v1/health": {"get": {"summary": "WebUI liveness probe", "security": [], "responses": {"200": ok_json("OK", {"service": {"type": "string"}, "version": {"type": "string"}, "rss_mb": {"type": ["number", "null"]}})}}},
+            "/api/v1/ready": {"get": {"summary": "Dataplane readiness probe", "responses": {"200": ok_json("Ready", {"health": {"type": "string"}}), "401": err_resp, "503": err_resp}}},
+            "/api/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 specification", "responses": {"200": {"description": "OpenAPI JSON"}, "304": {"description": "Not Modified"}, "401": err_resp}}},
+            "/metrics": {"get": {"summary": "OpenMetrics/Prometheus metrics", "responses": {"200": {"description": "OpenMetrics text"}, "401": err_resp, "403": err_resp}}},
+            "/api/v1/auth/login": {
+                "post": {
+                    "summary": "Authenticate WebUI session",
+                    "security": [],
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "username": {"type": "string"},
+                                        "password": {"type": "string", "format": "password"},
+                                        "token": {"type": "string"},
+                                    },
+                                    "additionalProperties": False,
+                                },
+                            },
+                        },
+                    },
+                    "responses": {
+                        "200": ok_json("Authenticated", {"role": {"type": "string"}, "user": {"type": "string"}}),
+                        "400": err_resp,
+                        "401": err_resp,
+                        "403": err_resp,
+                        "415": err_resp,
+                        "422": err_resp,
+                        "429": rate_limit_resp,
+                        "503": err_resp,
+                    },
+                },
+            },
+            "/api/v1/auth/logout": {
+                "post": {
+                    "summary": "Terminate WebUI session",
+                    "requestBody": {
+                        "required": False,
+                        "content": {
+                            "application/json": {
+                                "schema": {"type": "object", "additionalProperties": False},
+                            },
+                        },
+                    },
+                    "responses": {"200": ok_json("Logged out"), "403": err_resp, "422": err_resp},
+                },
+            },
+            "/api/v1/status": {"get": {"summary": "Daemon and session status", "responses": {"200": {"description": "Status"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/kernel": {"get": {"summary": "Kernel dataplane and BPF metadata (GET kernel json)", "responses": {"200": {"description": "Kernel XDP mode, bpf_link_id, prog_tag, bpf_map_memory_bytes, hook_capabilities, map_full_errors, ringbuf_drops, counter_epoch, counter_reset_mono_ns"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/live": {"get": {"summary": "Live traffic and directional verdicts", "responses": {"200": {"description": "Live frame"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/overview": {"get": {"summary": "Dashboard overview snapshot", "responses": {"200": {"description": "Overview"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/links": {"get": {"summary": "Interface throughput rates", "responses": {"200": {"description": "Link rates"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/readiness": {"get": {"summary": "v5 engine and service probe readiness", "responses": {"200": {"description": "Readiness"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/threats": {"get": {"summary": "Active blocks and v5 threat sources", "responses": {"200": {"description": "Threats"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/events": {"get": {"summary": "Isolated SSE telemetry stream or JSON poll", "responses": {"200": {"description": "Event stream or JSON"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/history": {"get": {"summary": "Indexed telemetry and audit replay", "responses": {"200": {"description": "History replay"}, "400": err_resp, "401": err_resp, "503": err_resp}}},
+            "/api/v1/v5": {"get": {"summary": "v5 two-tier ML status and TCP observer", "responses": {"200": {"description": "v5 status"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/v5/config": {
                 "patch": {
                     "summary": "Stage v5 configuration changes (unjournaled, RFC 7396)",
                     "parameters": [{"name": "If-Match", "in": "header", "required": True, "schema": {"type": "string"}}],
-                    "responses": {"200": {"description": "Staged"}, "412": err_resp, "415": err_resp, "422": err_resp, "428": err_resp},
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/merge-patch+json": {
+                                "schema": {
+                                    "type": "object",
+                                    "description": "RFC 7396 JSON Merge Patch for two-tier ML detector parameters.",
+                                },
+                            },
+                        },
+                    },
+                    "responses": {
+                        "200": ok_json("Staged", {"generation": {"type": "string"}}),
+                        "400": err_resp,
+                        "401": err_resp,
+                        "403": err_resp,
+                        "412": err_resp,
+                        "413": err_resp,
+                        "415": err_resp,
+                        "422": err_resp,
+                        "428": err_resp,
+                        "429": rate_limit_resp,
+                        "503": err_resp,
+                    },
                 },
             },
-            "/api/v1/storage": {"get": {"summary": "Daemon log and config storage status", "responses": {"200": {"description": "Storage status"}, "503": err_resp}}},
-            "/api/v1/daemon": {"get": {"summary": "Daemon process status", "responses": {"200": {"description": "Daemon status"}}}},
+            "/api/v1/storage": {"get": {"summary": "Daemon log and config storage status", "responses": {"200": {"description": "Storage status"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/daemon": {"get": {"summary": "Daemon process status", "responses": {"200": {"description": "Daemon status"}, "401": err_resp}}},
             "/api/v1/daemon/startup-config": {
-                "get": {"summary": "Read the daemon startup topology", "responses": {"200": {"description": "Startup topology"}}},
-                "post": {"summary": "Save startup topology and optionally restart the daemon (Admin)", "responses": {"200": {"description": "Saved"}, "202": {"description": "Restart requested"}, "400": err_resp, "403": err_resp, "409": err_resp, "503": err_resp}},
+                "get": {"summary": "Read the daemon startup topology", "responses": {"200": {"description": "Startup topology"}, "401": err_resp}},
+                "post": {
+                    "summary": "Save startup topology and optionally restart the daemon (Admin)",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "topology": {"type": "string"},
+                                        "out_if": {"type": "string"},
+                                        "in_if": {"type": "string"},
+                                        "xdp_mode": {"type": "string"},
+                                        "restart": {"type": "boolean", "default": False},
+                                    },
+                                    "additionalProperties": False,
+                                },
+                            },
+                        },
+                    },
+                    "responses": {
+                        "200": ok_json("Saved", {"saved": {"type": "boolean"}, "restarting": {"type": "boolean"}, "startup_config": {"type": "object"}}),
+                        "202": ok_json("Restart requested", {"saved": {"type": "boolean"}, "restarting": {"type": "boolean"}, "startup_config": {"type": "object"}}),
+                        "400": err_resp,
+                        "401": err_resp,
+                        "403": err_resp,
+                        "409": err_resp,
+                        "415": err_resp,
+                        "422": err_resp,
+                        "429": rate_limit_resp,
+                        "503": err_resp,
+                    },
+                },
             },
-            "/api/v1/daemon/lifecycle": {"post": {"summary": "Opt-in daemon lifecycle control (systemd/Polkit)", "responses": {"202": {"description": "Accepted"}, "403": err_resp, "422": err_resp}}},
-            "/api/v1/interfaces": {"get": {"summary": "Host network interfaces", "responses": {"200": {"description": "Interfaces"}}}},
-            "/api/v1/services": {"get": {"summary": "Configured protected services (?view=running|candidate)", "responses": {"200": {"description": "Services"}, "400": err_resp}}},
-            "/api/v1/blocked": {"get": {"summary": "Active operational blocks", "responses": {"200": {"description": "Blocked entries"}}}},
-            "/api/v1/mode": {"get": {"summary": "Per-class detection modes", "responses": {"200": {"description": "Modes"}}}},
-            "/api/v1/scaler": {"get": {"summary": "Shadow adaptive scaler recommendations", "responses": {"200": {"description": "Scaler status"}}}},
-            "/api/v1/config": {"get": {"summary": "Candidate configuration with strong ETag (?redact=1)", "responses": {"200": {"description": "Config"}}}},
-            "/api/v1/config/running": {"get": {"summary": "Running configuration (?redact=1)", "responses": {"200": {"description": "Running config"}}}},
-            "/api/v1/diff": {"get": {"summary": "Authoritative running vs candidate diff (GET diff json) with ETag", "responses": {"200": {"description": "Diff"}, "503": err_resp}}},
+            "/api/v1/daemon/lifecycle": {
+                "post": {
+                    "summary": "Opt-in daemon lifecycle control (systemd/Polkit)",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["action"],
+                                    "properties": {
+                                        "action": {"type": "string", "enum": ["start", "stop", "restart"]},
+                                    },
+                                    "additionalProperties": False,
+                                },
+                            },
+                        },
+                    },
+                    "responses": {
+                        "200": ok_json("Lifecycle action completed"),
+                        "202": ok_json("Lifecycle action accepted"),
+                        "400": err_resp,
+                        "401": err_resp,
+                        "403": err_resp,
+                        "415": err_resp,
+                        "422": err_resp,
+                        "429": rate_limit_resp,
+                        "500": err_resp,
+                        "503": err_resp,
+                    },
+                },
+            },
+            "/api/v1/interfaces": {"get": {"summary": "Host network interfaces", "responses": {"200": {"description": "Interfaces"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/services": {"get": {"summary": "Configured protected services (?view=running|candidate)", "responses": {"200": {"description": "Services"}, "400": err_resp, "401": err_resp, "503": err_resp}}},
+            "/api/v1/blocked": {"get": {"summary": "Active operational blocks", "responses": {"200": {"description": "Blocked entries"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/mode": {"get": {"summary": "Per-class detection modes", "responses": {"200": {"description": "Modes"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/scaler": {"get": {"summary": "Shadow adaptive scaler recommendations", "responses": {"200": {"description": "Scaler status"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/config": {"get": {"summary": "Candidate configuration with strong ETag (?redact=1)", "responses": {"200": {"description": "Config"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/config/running": {"get": {"summary": "Running configuration (?redact=1)", "responses": {"200": {"description": "Running config"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/diff": {"get": {"summary": "Authoritative running vs candidate diff (GET diff json) with ETag", "responses": {"200": {"description": "Diff"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/config/candidate": {
-                "get": {"summary": "Candidate datastore with strong ETag", "responses": {"200": {"description": "Candidate config"}}},
+                "get": {"summary": "Candidate datastore with strong ETag", "responses": {"200": {"description": "Candidate config"}, "401": err_resp, "503": err_resp}},
                 "patch": {
                     "summary": "Unjournaled candidate draft patch (RFC 7396 / RFC 6902)",
                     "parameters": [{"name": "If-Match", "in": "header", "required": True, "schema": {"type": "string"}}],
-                    "responses": {"200": {"description": "Draft updated"}, "412": err_resp, "413": err_resp, "422": err_resp, "428": err_resp},
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/merge-patch+json": {
+                                "schema": {
+                                    "type": "object",
+                                    "description": "RFC 7396 JSON Merge Patch for candidate configuration.",
+                                },
+                            },
+                            "application/json-patch+json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "required": ["op", "path"],
+                                        "properties": {
+                                            "op": {"type": "string", "enum": ["add", "remove", "replace", "test"]},
+                                            "path": {"type": "string"},
+                                            "value": {},
+                                        },
+                                    },
+                                    "description": "RFC 6902 JSON Patch operations.",
+                                },
+                            },
+                        },
+                    },
+                    "responses": {
+                        "200": ok_json("Draft updated", {"generation": {"type": "string"}}),
+                        "400": err_resp,
+                        "401": err_resp,
+                        "403": err_resp,
+                        "412": err_resp,
+                        "413": err_resp,
+                        "415": err_resp,
+                        "422": err_resp,
+                        "428": err_resp,
+                        "429": rate_limit_resp,
+                        "503": err_resp,
+                    },
                 },
             },
-            "/api/v1/review": {"get": {"summary": "Running vs candidate diff and revisions", "responses": {"200": {"description": "Review"}, "409": err_resp}}},
-            "/api/v1/revisions": {"get": {"summary": "List revisions or fetch one revision (?rev=N)", "responses": {"200": {"description": "Revisions"}, "404": err_resp}}},
+            "/api/v1/review": {"get": {"summary": "Running vs candidate diff and revisions", "responses": {"200": {"description": "Review"}, "401": err_resp, "409": err_resp, "503": err_resp}}},
+            "/api/v1/revisions": {"get": {"summary": "List revisions or fetch one revision (?rev=N)", "responses": {"200": {"description": "Revisions"}, "401": err_resp, "404": err_resp, "503": err_resp}}},
             "/api/v1/revisions/{rev}": {
                 "get": {
                     "summary": "Fetch one saved revision by revision number",
                     "parameters": [{"name": "rev", "in": "path", "required": True, "schema": {"type": "string", "pattern": "^[0-9]{1,20}$"}}],
-                    "responses": {"200": {"description": "Revision"}, "400": err_resp, "404": err_resp},
+                    "responses": {"200": {"description": "Revision"}, "400": err_resp, "401": err_resp, "404": err_resp, "503": err_resp},
                 },
             },
-            "/api/v1/confirm-probe": {"get": {"summary": "Active trial TCP confirmation probe details", "responses": {"200": {"description": "Probe details"}, "403": err_resp}}},
-            "/api/v1/acl/policy": {"get": {"summary": "Programmable ACL policy (?view=running|candidate|effective)", "responses": {"200": {"description": "ACL policy"}}}},
-            "/api/v1/acl/stats": {"get": {"summary": "Per-rule ACL hit counters (RFC 7951 uint64 strings)", "responses": {"200": {"description": "ACL stats"}}}},
-            "/api/v1/acl/logs": {"get": {"summary": "ACL event ring buffer with monotonic cursor", "responses": {"200": {"description": "ACL logs"}}}},
-            "/api/v1/acl/analyze": {"get": {"summary": "ACL shadowing and hit analysis", "responses": {"200": {"description": "ACL analysis"}}}},
-            "/api/v1/blocks/preview": {"post": {"summary": "Read-only dry-run block rule preview (unjournaled)", "responses": {"200": {"description": "Preview"}, "400": err_resp, "422": err_resp}}},
+            "/api/v1/confirm-probe": {"get": {"summary": "Active trial TCP confirmation probe details", "responses": {"200": {"description": "Probe details"}, "401": err_resp, "403": err_resp, "503": err_resp}}},
+            "/api/v1/acl/policy": {"get": {"summary": "Programmable ACL policy (?view=running|candidate|effective)", "responses": {"200": {"description": "ACL policy"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/acl/stats": {"get": {"summary": "Per-rule ACL hit counters (RFC 7951 uint64 strings)", "responses": {"200": {"description": "ACL stats"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/acl/logs": {"get": {"summary": "ACL event ring buffer with monotonic cursor", "responses": {"200": {"description": "ACL logs"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/acl/analyze": {"get": {"summary": "ACL shadowing and hit analysis", "responses": {"200": {"description": "ACL analysis"}, "401": err_resp, "503": err_resp}}},
+            "/api/v1/blocks/preview": {
+                "post": {
+                    "summary": "Read-only dry-run block rule preview (unjournaled)",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "ip": {"type": "string"},
+                                        "cidr": {"type": "string"},
+                                        "class": {"type": "string"},
+                                        "ttl": {"type": "integer"},
+                                        "permanent": {"type": "boolean"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    "responses": {
+                        "200": ok_json("Preview", {"preview": {"type": "object"}}),
+                        "400": err_resp,
+                        "401": err_resp,
+                        "403": err_resp,
+                        "415": err_resp,
+                        "422": err_resp,
+                        "503": err_resp,
+                    },
+                },
+            },
             "/api/v1/operations": {
-                "get": {"summary": "List recent journaled operations", "responses": {"200": {"description": "Operations list"}}},
+                "get": {"summary": "List recent journaled operations", "responses": {"200": ok_json("Operations list", {"available": {"type": "boolean"}, "operations": {"type": "array", "items": {"type": "object"}}}), "401": err_resp}},
                 "post": {
                     "summary": "Submit idempotent journaled dataplane operation",
                     "parameters": [{"name": "Idempotency-Key", "in": "header", "required": False, "schema": {"type": "string"}}],
-                    "responses": {"200": {"description": "Completed"}, "202": {"description": "Accepted"}, "409": err_resp, "422": err_resp, "503": err_resp},
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {"$ref": "#/components/schemas/OperationRequest"},
+                            },
+                        },
+                    },
+                    "responses": {
+                        "200": ok_json("Completed", {"operation": {"type": "object"}}),
+                        "202": ok_json("Accepted", {"operation": {"type": "object"}}),
+                        "400": err_resp,
+                        "401": err_resp,
+                        "403": err_resp,
+                        "409": err_resp,
+                        "415": err_resp,
+                        "422": err_resp,
+                        "429": rate_limit_resp,
+                        "501": err_resp,
+                        "503": err_resp,
+                    },
                 },
             },
             "/api/v1/operations/{id}": {
                 "get": {
                     "summary": "Get journaled operation status",
                     "parameters": [{"name": "id", "in": "path", "required": True, "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}],
-                    "responses": {"200": {"description": "Operation"}, "404": err_resp},
+                    "responses": {"200": ok_json("Operation", {"operation": {"type": "object"}}), "401": err_resp, "404": err_resp},
                 },
             },
             "/api/v1/latency": {
@@ -566,10 +805,12 @@ def _build_openapi_spec() -> dict:
                             "content": {"application/json": {"schema": {"type": "object", "properties": {"ok": {"type": "boolean"}, "output": {"type": "string"}, "wire_command": {"type": "string"}}}}},
                         },
                         "400": err_resp,
+                        "401": err_resp,
                         "403": err_resp,
                         "409": err_resp,
                         "422": err_resp,
-                        "429": err_resp,
+                        "429": rate_limit_resp,
+                        "500": err_resp,
                         "503": err_resp,
                     },
                 },
@@ -581,6 +822,17 @@ def _build_openapi_spec() -> dict:
                 "bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "SHA-256 scoped token"},
             },
             "schemas": {
+                "OperationRequest": {
+                    "type": "object",
+                    "required": ["action"],
+                    "properties": {
+                        "action": {"type": "string", "description": "Journaled dataplane or policy operation name."},
+                        "id": {"type": "string", "pattern": "^[0-9a-f]{32}$", "description": "Optional 32-hex operation ID (or derived from Idempotency-Key)."},
+                        "instance": {"type": "string", "description": "Optional daemon instance guard."},
+                        "arguments": {"type": "object", "description": "Action-specific arguments object."},
+                    },
+                    "additionalProperties": False,
+                },
                 "ProblemDetails": {
                     "type": "object",
                     "required": ["type", "title", "status", "detail", "code", "correlation_id"],

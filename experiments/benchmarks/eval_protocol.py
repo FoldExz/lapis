@@ -504,7 +504,7 @@ def build_stage_commands(
                 str(int(c["seed_base"])),
                 "--baseline-s",
                 base_s,
-                "--sustain-s",
+                "--seconds",
                 str(int(round(float(c["sustain_s"])))),
                 "--recovery-s",
                 str(int(round(float(c["recovery_s"])))),

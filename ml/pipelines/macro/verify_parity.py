@@ -60,6 +60,7 @@ from observation_spec import (  # type: ignore
 U64_MASK = 0xFFFFFFFFFFFFFFFF
 Q14 = 16384
 V4_MIN_PKTS = 4
+V4_ARP_MIN_FLOOR_PPS = 25
 
 V4_ENG_R_PLUS = 0
 V4_ENG_DT = 1
@@ -560,8 +561,8 @@ class CanonicalV4Controller:
             cand = M_NORMAL
 
         atk_floor = obs["floor_pps"]
-        if obs["cls"] == C_ARP and atk_floor < 25:
-            atk_floor = 25
+        if obs["cls"] == C_ARP and atk_floor < V4_ARP_MIN_FLOOR_PPS:
+            atk_floor = V4_ARP_MIN_FLOOR_PPS
         if cand == M_ATTACK and r_pps < atk_floor and (obs["cls"] == C_ARP or (r_score < 450 and not ver_overload)):
             cand = M_SUSPECT
 
@@ -945,36 +946,169 @@ def load_gate0_modules(gate0_dir: pathlib.Path, *, required: bool = False) -> Tu
     return g_mod, s_mod
 
 
-def build_stress_episodes(s_mod: Any) -> Dict[str, List[Tuple[V3Observation, int]]]:
-    s1 = [(s_mod.make_tcp(5000, 0.0), 0) for _ in range(30)]
+class _SyntheticStressGen:
+    """Standalone deterministic stress observation generator used when legacy Gate 0 scripts are absent."""
+
+    _TCP_PROFILES: Dict[str, Tuple[int, ...]] = {
+        "default": (25, 10, 8, 7, 5, 10, 20, 15),
+        "api": (30, 25, 20, 15, 5, 3, 1, 1),
+        "backup": (10, 2, 1, 1, 2, 4, 30, 50),
+    }
+    _UDP_BENIGN_WEIGHTS: Tuple[int, ...] = (15, 55, 20, 5, 2, 1, 1, 1)
+
+    @staticmethod
+    def _weighted_hist(weights: Sequence[int], total: int) -> List[int]:
+        if total <= 0:
+            return [0] * 8
+        w_sum = sum(weights) or 1
+        hist = [(total * w) // w_sum for w in weights]
+        rem = total - sum(hist)
+        idx = 0
+        while rem > 0:
+            hist[idx % 8] += 1
+            rem -= 1
+            idx += 1
+        return hist
+
+    @staticmethod
+    def _even_sub16(total: int) -> Tuple[int, ...]:
+        if total <= 0:
+            return (0,) * 16
+        q, r = divmod(total, 16)
+        return tuple(q + (1 if i < r else 0) for i in range(16))
+
+    def make_tcp(
+        self,
+        rate: int,
+        atk_frac: float = 0.0,
+        *,
+        sz_profile: str = "default",
+        top8_frac: Optional[float] = None,
+        l3_rate: int = 10000,
+        floor_pps: int = 500,
+    ) -> V3Observation:
+        total = max(V4_MIN_PKTS, int(rate))
+        af = max(0.0, min(1.0, float(atk_frac)))
+        atk_pkts = int(round(total * af))
+        ben_pkts = max(0, total - atk_pkts)
+        ben_ver = int(round(ben_pkts * 0.92))
+        ben_open = max(1, int(round(ben_pkts * 0.04))) if ben_pkts > 0 else 0
+        off_ver_pre = ben_ver
+        nv = max(0, total - off_ver_pre)
+
+        weights = self._TCP_PROFILES.get(sz_profile, self._TCP_PROFILES["default"])
+        szh = self._weighted_hist(weights, ben_pkts)
+        szh[0] += atk_pkts
+
+        if top8_frac is not None:
+            unv_top8 = max(0, min(total, int(round(total * float(top8_frac)))))
+        else:
+            unv_top8 = max(0, min(total, int(round(nv * 0.20))))
+
+        avg_sz = 900 if sz_profile == "backup" else (256 if sz_profile == "api" else 512)
+        return V3Observation(
+            cls=C_TCP,
+            dt_ns=L_NS,
+            off_pkts=total,
+            off_bytes=total * avg_sz,
+            off_struct_ok=total,
+            off_ver_pre=off_ver_pre,
+            off_opener=ben_open + atk_pkts,
+            off_unver_req=0,
+            off_port_anom=0,
+            dport_bits=1,
+            szh=tuple(szh),
+            sub_unv=self._even_sub16(nv),
+            uniq=max(1, total // 20),
+            new_src=max(1, atk_pkts // 4 + ben_open // 2),
+            unv_top1=unv_top8 // 4,
+            unv_top8=unv_top8,
+            hs_ack_matched=ben_open,
+            rev_synack_tx=ben_open + atk_pkts,
+            l3_rate=int(l3_rate),
+            floor_pps=int(floor_pps),
+            valid=True,
+            blind_egress=False,
+        )
+
+    def make_udp(
+        self,
+        rate: int,
+        atk_frac: float = 0.0,
+        *,
+        l3_rate: int = 4000,
+        floor_pps: int = 300,
+    ) -> V3Observation:
+        total = max(V4_MIN_PKTS, int(rate))
+        af = max(0.0, min(1.0, float(atk_frac)))
+        atk_pkts = int(round(total * af))
+        ben_pkts = max(0, total - atk_pkts)
+        szh = self._weighted_hist(self._UDP_BENIGN_WEIGHTS, ben_pkts)
+        szh[6] += atk_pkts
+        return V3Observation(
+            cls=C_UDP,
+            dt_ns=L_NS,
+            off_pkts=total,
+            off_bytes=ben_pkts * 128 + atk_pkts * 1350,
+            off_struct_ok=total,
+            off_ver_pre=total,
+            off_opener=0,
+            off_unver_req=0,
+            off_port_anom=0,
+            dport_bits=1,
+            szh=tuple(szh),
+            sub_unv=(0,) * 16,
+            uniq=max(1, total // 25),
+            new_src=0,
+            unv_top1=0,
+            unv_top8=0,
+            udp_srv_new=0,
+            rev_udp_promoted=0,
+            l3_rate=int(l3_rate),
+            floor_pps=int(floor_pps),
+            valid=True,
+            blind_egress=False,
+        )
+
+
+def get_stress_generator(s_mod: Any = None) -> Any:
+    """Return legacy Gate 0 stress module if available, else built-in synthetic generator."""
+    if s_mod is not None and hasattr(s_mod, "make_tcp") and hasattr(s_mod, "make_udp"):
+        return s_mod
+    return _SyntheticStressGen()
+
+
+def build_stress_episodes(s_mod: Any = None) -> Dict[str, List[Tuple[V3Observation, int]]]:
+    gen = get_stress_generator(s_mod)
+    s1 = [(gen.make_tcp(5000, 0.0), 0) for _ in range(30)]
     rate = 5000.0
     for w in range(120):
         rate *= 1.01
         frac = min(0.18, 0.001 + 0.0015 * w)
-        s1.append((s_mod.make_tcp(int(rate), frac), 1))
+        s1.append((gen.make_tcp(int(rate), frac), 1))
 
-    s2 = [(s_mod.make_udp(1000, 0.0, l3_rate=4000), 0) for _ in range(30)]
+    s2 = [(gen.make_udp(1000, 0.0, l3_rate=4000), 0) for _ in range(30)]
     rate = 1000.0
     for w in range(120):
         rate *= 1.02
         frac = max(0.0, (rate - 1000.0) / rate)
-        s2.append((s_mod.make_udp(int(rate), frac, l3_rate=4000), 1))
+        s2.append((gen.make_udp(int(rate), frac, l3_rate=4000), 1))
 
-    s3 = [(s_mod.make_tcp(2000, 0.0, l3_rate=15000), 0) for _ in range(30)]
+    s3 = [(gen.make_tcp(2000, 0.0, l3_rate=15000), 0) for _ in range(30)]
     for w in range(120):
         r = int(2000 + (4000 * w) / 120)
-        s3.append((s_mod.make_tcp(r, 0.0, l3_rate=15000), 0))
+        s3.append((gen.make_tcp(r, 0.0, l3_rate=15000), 0))
     for _ in range(60):
-        s3.append((s_mod.make_tcp(6000, 0.0, l3_rate=15000), 0))
+        s3.append((gen.make_tcp(6000, 0.0, l3_rate=15000), 0))
 
-    s4 = [(s_mod.make_tcp(3000, 0.0, sz_profile="api", top8_frac=0.10, l3_rate=15000), 0) for _ in range(30)]
+    s4 = [(gen.make_tcp(3000, 0.0, sz_profile="api", top8_frac=0.10, l3_rate=15000), 0) for _ in range(30)]
     for _ in range(60):
-        s4.append((s_mod.make_tcp(4500, 0.0, sz_profile="backup", top8_frac=0.65, l3_rate=15000), 0))
+        s4.append((gen.make_tcp(4500, 0.0, sz_profile="backup", top8_frac=0.65, l3_rate=15000), 0))
 
-    s5 = [(s_mod.make_tcp(5000, 0.0), 0) for _ in range(30)]
+    s5 = [(gen.make_tcp(5000, 0.0), 0) for _ in range(30)]
     for w in range(120):
         on = (w % 7) < 3
-        s5.append((s_mod.make_tcp(6500 if on else 5000, 0.15 if on else 0.0), 1 if on else 0))
+        s5.append((gen.make_tcp(6500 if on else 5000, 0.15 if on else 0.0), 1 if on else 0))
 
     return {
         "1_strict_bf_syn": s1,
@@ -1056,7 +1190,7 @@ def main() -> int:
 
         g_mod, s_mod = load_gate0_modules(args.gate0_dir, required=args.require_gate0)
         holdout_eps = build_split_episodes("holdout", seed_base=3003)
-        stress_seqs = build_stress_episodes(s_mod) if s_mod is not None else {}
+        stress_seqs = build_stress_episodes(s_mod)
 
         pcap_base = ROOT / "experiments" / "results" / "pcap_calibration_fixtures"
         pcap_runs = sorted(p for p in pcap_base.glob("*-none") if (p / "calibrate" / "ingress.pcap").exists())
@@ -1256,6 +1390,7 @@ def main() -> int:
             "track_a": {
                 "total_steps": total_steps,
                 "suites": dict(counts_by_suite),
+                "stress_generator": "legacy_gate0" if s_mod is not None else "builtin_synthetic",
                 "python_vs_host_c_mismatches": 0,
                 "kernel_bpf": kernel_res,
                 "holdout_metrics": holdout_int_metrics,

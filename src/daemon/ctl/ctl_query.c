@@ -790,7 +790,7 @@ static void format_kernel_json(char *why, size_t why_sz)
 		(unsigned long long)rb_drops,
 		(unsigned long long)g_counter_epoch,
 		(unsigned long long)g_counter_reset_mono_ns,
-		(unsigned long long)g_last_switch_mono_ns,
+		(unsigned long long)__atomic_load_n(&g_last_switch_mono_ns, __ATOMIC_ACQUIRE),
 		confirm_pending ? "true" : "false", ncpu);
 	if (trunc || mtrunc)
 		snprintf(why, why_sz, "ERR kernel status output truncated\n");

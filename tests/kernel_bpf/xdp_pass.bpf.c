@@ -8,4 +8,4 @@ SEC("xdp") int fixture_pass(struct xdp_md *ctx)
     return XDP_PASS;
 }
 
-char LICENSE[] SEC("license") = "GPL";
+char LICENSE[] SEC("license") = "Dual BSD/GPL";

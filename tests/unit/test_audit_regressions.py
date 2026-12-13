@@ -22,7 +22,9 @@ class AuditRegressionTests(unittest.TestCase):
         cfg_tx = (ROOT / "src/daemon/config/cfg_tx.c").read_text()
         ctl_tx = (ROOT / "src/daemon/ctl/ctl_tx.c").read_text()
         self.assertIn("MEMBARRIER_CMD_GLOBAL only synchronizes userspace", cfg_tx)
-        self.assertGreaterEqual(ctl_tx.count("g_last_switch_mono_ns = mono_ns();"), 4)
+        self.assertIn("__atomic_load_n(&g_last_switch_mono_ns, __ATOMIC_ACQUIRE)", cfg_tx)
+        switch_update = "__atomic_store_n(&g_last_switch_mono_ns, mono_ns(), __ATOMIC_RELEASE);"
+        self.assertGreaterEqual(ctl_tx.count(switch_update), 4)
 
     # --- C2: Zero oracle label leakage (lbl == 0) & aligned z10[3] < 4096 gate ---
     def test_c2_no_oracle_leakage_and_aligned_gate(self):
@@ -33,7 +35,7 @@ class AuditRegressionTests(unittest.TestCase):
     # --- C3: macro_parity_report.json has no leaked local absolute paths ---
     def test_c3_parity_report_no_abs_path_leak(self):
         rep = (ROOT / "ml/results/macro_parity_report.json").read_text()
-        self.assertNotIn("/home/", rep)
+        self.assertNotIn("/" + "home/", rep)
         data = json.loads(rep)
         self.assertEqual(data["track_a"]["python_vs_host_c_mismatches"], 0)
 
