@@ -1,3 +1,4 @@
+import { Pause, Play } from "lucide-preact";
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { request, useQuery } from "./api";
@@ -333,12 +334,14 @@ function extractServiceHost(svc: string): string {
 
 export function LatencyPanel({
   compact = false,
+  heatmapOnly = false,
   refreshKey = 0,
   instance = "",
   canWrite = false,
   onChange,
 }: {
   compact?: boolean;
+  heatmapOnly?: boolean;
   refreshKey?: number;
   instance?: string;
   canWrite?: boolean;
@@ -660,8 +663,8 @@ export function LatencyPanel({
 
 
   return (
-    <div class={compact ? undefined : "operational-page"} style={{ display: "flex", flexDirection: "column", gap: compact ? "10px" : "12px", minWidth: 0 }}>
-      {!compact && (
+    <div class={compact || heatmapOnly ? undefined : "operational-page"} style={{ display: "flex", flexDirection: "column", gap: compact || heatmapOnly ? "10px" : "12px", minWidth: 0 }}>
+      {!compact && !heatmapOnly && (
         <PageHeader
           title="Latency"
           subtitle="Live passive eBPF RTT heatmap and active service probes."
@@ -853,35 +856,33 @@ export function LatencyPanel({
               type="button"
               aria-pressed={paused}
               aria-keyshortcuts="p"
+              aria-label={paused ? "Resume live updates" : "Pause live updates"}
               title={paused ? "Resume live updates (Shortcut: p)" : "Pause live updates (Shortcut: p)"}
               onClick={() => setPaused(prev => !prev)}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
-                gap: "6px",
+                gap: "4px",
                 border: `1px solid ${paused ? "var(--status-warn)" : "var(--border-default)"}`,
                 background: paused ? "var(--amber-bg)" : "var(--bg-subtle)",
-                color: paused ? "var(--status-warn)" : "var(--text-primary)",
-                fontSize: "11px",
-                fontWeight: 600,
-                padding: "4px 9px",
+                color: paused ? "var(--status-warn)" : "var(--text-secondary)",
+                padding: "4px 7px",
                 borderRadius: "var(--radius-xs, 2px)",
                 lineHeight: 1.2,
-                whiteSpace: "nowrap",
                 cursor: "pointer",
               }}
             >
               <span
                 aria-hidden="true"
                 style={{
-                  width: "7px",
-                  height: "7px",
+                  width: "6px",
+                  height: "6px",
                   borderRadius: "50%",
                   background: error ? "var(--status-drop)" : paused ? "var(--status-warn)" : "var(--status-pass)",
                   display: "inline-block",
                 }}
               />
-              <span>{error ? tr("Stale") : paused ? tr("Paused") : tr("Live")}</span>
+              {paused ? <Play size={11} aria-hidden="true" /> : <Pause size={11} aria-hidden="true" />}
             </button>}
 
             <div role="group" aria-label="Latency source" style={segGroupStyle}>
@@ -1201,6 +1202,7 @@ export function LatencyPanel({
         </div>
       </div>
 
+      {!heatmapOnly && <>
       {/* Dual Summary Strip (side-by-side cards) */}
       <div
         style={{
@@ -1525,6 +1527,7 @@ export function LatencyPanel({
           </div>
         )}
       </div>
+      </>}
     </div>
   );
 }

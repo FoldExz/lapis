@@ -2,8 +2,8 @@ import { AreaChart, LineChart, Palette, Pause, Play } from "lucide-preact";
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import uPlot from "uplot";
-import { format, shortTime } from "./api";
-import type { Point } from "./dashboard";
+import { format, shortTime, useQuery } from "./api";
+import type { DirectionRates, Point } from "./dashboard";
 import { tr } from "./language";
 
 export const rates = [
@@ -36,6 +36,8 @@ type ChartProps = {
   empty?: string;
   annotations?: readonly Annotation[];
   dragZoom?: boolean;
+  label?: string;
+  tooltipUnit?: TrafficUnit;
 };
 
 function aligned(points: Point[], series: readonly Series[]): uPlot.AlignedData {
@@ -119,6 +121,8 @@ export function TrafficChart({
   empty = "Waiting for traffic samples",
   annotations = noAnnotations,
   dragZoom = false,
+  label,
+  tooltipUnit,
 }: ChartProps) {
   const container = useRef<HTMLDivElement>(null);
   const chart = useRef<uPlot | null>(null);
@@ -126,6 +130,8 @@ export function TrafficChart({
   const tooltipTimeRef = useRef<HTMLSpanElement>(null);
   const tooltipValueRefs = useRef<(HTMLElement | null)[]>([]);
   tooltipValueRefs.current.length = series.length;
+  const tooltipUnitRef = useRef(tooltipUnit);
+  tooltipUnitRef.current = tooltipUnit;
 
   const [enabled, setEnabled] = useState<Partial<Record<Series["key"], boolean>>>({});
   const [zoomed, setZoomed] = useState(false);
@@ -267,7 +273,12 @@ export function TrafficChart({
           const valueNodes = tooltipValueRefs.current;
           for (let i = 0; i < activeSeries.length; i++) {
             const node = valueNodes[i];
-            if (node) node.textContent = format(point[activeSeries[i].key]);
+            if (node) {
+              const value = point[activeSeries[i].key];
+              const unit = tooltipUnitRef.current;
+              node.textContent = value == null || !unit ? format(value)
+                : unit === "bps" ? fmtBps(value) : `${format(value)} PPS`;
+            }
           }
         }],
       },
@@ -330,9 +341,9 @@ export function TrafficChart({
 
   const hasSamples = points.some(point => series.some(({ key }) => point[key] != null));
   const selected = annotations.find(annotation => annotation.selected);
-  const chartLabel = selected
+  const chartLabel = label ?? (selected
     ? `Time series of packet verdicts. Event selected at ${relative ? relativeTime(selected.t / 1000) : shortTime.format(selected.t)}.`
-    : "Time series of packet verdicts";
+    : "Time series of packet verdicts");
 
   const swatchProps = (key: Series["key"], color?: string) => {
     const custom = color ?? mutedAccent(key, isLight);
@@ -397,13 +408,17 @@ export function TrafficChart({
 
 /* ==========================================================================
    MultiModeTrafficPanel — CLI TUI `inspect traffic` 3-Mode Parity
-   Mode 1: Protocols (Stacked Total Area + Drop Overlay + Live Protocol Table)
+   Mode 1: Protocols (Stacked Total Area + Live Protocol Table)
    Mode 2: PASS / DROP (High-precision Throughput via TrafficChart)
    Mode 3: Directional (WAN/Outside vs Protected/Inside + Rolling 10s History)
    ========================================================================== */
 
 export type TrafficPanelMode = "protocols" | "pass_drop" | "directional";
 export type TrafficUnit = "PPS" | "bps";
+
+export type DirectionalHistoryPoint = { t: number } & Partial<
+  Record<"outside" | "inside", Pick<DirectionRates, "pass" | "drop">>
+>;
 
 export interface ClassHistoryPoint {
   ts: number;
@@ -425,6 +440,7 @@ export interface MultiModeTrafficPanelProps {
   points: any[];
   classHistory?: ClassHistoryPoint[];
   classTotals?: Record<string, { pass: number; drop: number }>;
+  directionalHistory?: readonly DirectionalHistoryPoint[];
   outIfName?: string;
   inIfName?: string;
   trafficHistorySamples?: Array<Record<string, string>>;
@@ -463,12 +479,12 @@ const TRAFFIC_PALETTES: readonly TrafficPalette[] = [
   {
     name: "Lapis",
     proto: {
-      tcp:   { top: "rgb(249,115,22)",  fill: "rgb(194,65,12)",  lightTop: "#C2410C", lightFill: "#FB923C" },
-      dns:   { top: "rgb(74,222,128)",  fill: "rgb(21,128,61)",  lightTop: "#15803D", lightFill: "#4ADE80" },
-      arp:   { top: "rgb(192,132,252)", fill: "rgb(126,58,186)", lightTop: "#7E22CE", lightFill: "#C084FC" },
-      icmp:  { top: "rgb(148,163,184)", fill: "rgb(100,116,139)", lightTop: "#475569", lightFill: "#94A3B8" },
-      udp:   { top: "rgb(250,204,21)",  fill: "rgb(185,125,14)", lightTop: "#A16207", lightFill: "#FACC15" },
-      other: { top: "rgb(161,161,170)", fill: "rgb(82,82,91)",   lightTop: "#52525B", lightFill: "#A1A1AA" },
+      tcp:   { top: "rgb(249,115,22)",  fill: "rgb(234,88,12)",  lightTop: "#EA580C", lightFill: "#EA580C" },
+      dns:   { top: "rgb(74,222,128)",  fill: "rgb(34,197,94)",  lightTop: "#16A34A", lightFill: "#16A34A" },
+      arp:   { top: "rgb(192,132,252)", fill: "rgb(168,85,247)", lightTop: "#9333EA", lightFill: "#9333EA" },
+      icmp:  { top: "rgb(148,163,184)", fill: "rgb(100,116,139)", lightTop: "#64748B", lightFill: "#64748B" },
+      udp:   { top: "rgb(250,204,21)",  fill: "rgb(234,179,8)",  lightTop: "#EAB308", lightFill: "#EAB308" },
+      other: { top: "rgb(161,161,170)", fill: "rgb(113,113,122)", lightTop: "#71717A", lightFill: "#71717A" },
     },
     rx:   { dark: "rgb(249,115,22)",  light: "#C2410C" },
     pass: { dark: "rgb(74,222,128)",  light: "#15803D" },
@@ -665,12 +681,6 @@ function normalizePoints(rawPoints: any[], scale = 1): Point[] {
   return out;
 }
 
-interface DirPoint {
-  tsMs: number;
-  pass: number;
-  drop: number;
-}
-
 interface RollingWindowRow {
   windowLabel: string;
   rx: number;
@@ -681,90 +691,33 @@ interface RollingWindowRow {
 }
 
 function MiniDirectionChart({
-  title,
-  data,
-  isDark,
-  unit,
-  passColor: passColorProp,
-  dropColor: dropColorProp,
-  lineMode = false,
+  title, data, theme, unit, archived, passColor, dropColor, lineMode,
 }: {
   title: string;
-  data: DirPoint[];
-  isDark: boolean;
+  data: Point[];
+  theme: string;
   unit: TrafficUnit;
-  passColor?: string;
-  dropColor?: string;
-  lineMode?: boolean;
+  archived: boolean;
+  passColor: string;
+  dropColor: string;
+  lineMode: boolean;
 }) {
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const w = useContainerWidth(wrapRef, 420);
-  const passColor = passColorProp ?? (isDark ? "rgb(74,222,128)" : "#15803D");
-  const dropColor = dropColorProp ?? (isDark ? "#F85149" : "#DA1E28");
-  const gridStroke = isDark ? "rgba(255, 255, 255, 0.07)" : "rgba(82, 91, 104, 0.14)";
-
-  const latest = data.length > 0 ? data[data.length - 1] : null;
-  const avgPass = data.length > 0 ? data.reduce((s, d) => s + d.pass, 0) / data.length : 0;
-  const avgDrop = data.length > 0 ? data.reduce((s, d) => s + d.drop, 0) / data.length : 0;
-  const curPass = latest?.pass ?? 0;
-  const curDrop = latest?.drop ?? 0;
-  const curTotal = curPass + curDrop;
-  const dropPct = curTotal > 0 ? (curDrop / curTotal) * 100 : 0;
-
-  const h = 136;
-  const padL = 46;
-  const padR = 10;
-  const padT = 10;
-  const padB = 22;
-  const plotW = Math.max(10, w - padL - padR);
-  const plotH = h - padT - padB;
-
-  const maxY = niceCeil(data.reduce((m, d) => Math.max(m, d.pass + d.drop), 0));
-  const yTicks = [0, maxY / 2, maxY];
-
-  const xAt = (i: number) =>
-    data.length <= 1 ? padL + plotW : padL + (i / (data.length - 1)) * plotW;
-  const yAt = (v: number) => padT + plotH - (Math.max(0, v) / maxY) * plotH;
-
-  const passPath = useMemo(() => {
-    if (data.length < 2) return "";
-    const top = data.map((d, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yAt(d.pass).toFixed(1)}`).join(" ");
-    return `${top} L${xAt(data.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} L${xAt(0).toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
-  }, [data, maxY, w]);
-
-  const passLine = useMemo(() => {
-    if (data.length < 2) return "";
-    return data.map((d, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yAt(d.pass).toFixed(1)}`).join(" ");
-  }, [data, maxY, w]);
-
-  const dropArea = useMemo(() => {
-    if (data.length < 2) return "";
-    const top = data.map((d, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yAt(d.pass + d.drop).toFixed(1)}`).join(" ");
-    const bot = [...data]
-      .reverse()
-      .map((d, ri) => {
-        const i = data.length - 1 - ri;
-        return `L${xAt(i).toFixed(1)},${yAt(d.pass).toFixed(1)}`;
-      })
-      .join(" ");
-    return `${top} ${bot} Z`;
-  }, [data, maxY, w]);
-
-  const dropLine = useMemo(() => {
-    if (data.length < 2) return "";
-    return data.map((d, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yAt(d.pass + d.drop).toFixed(1)}`).join(" ");
-  }, [data, maxY, w]);
-
-  const xLabels = useMemo(() => {
-    if (data.length === 0) return [] as Array<{ x: number; text: string; anchor: "start" | "middle" | "end" }>;
-    if (data.length === 1) return [{ x: padL + plotW / 2, text: fmt24(data[0].tsMs), anchor: "middle" as const }];
-    const mid = Math.floor((data.length - 1) / 2);
-    return [
-      { x: xAt(0), text: fmt24(data[0].tsMs), anchor: "start" as const },
-      { x: xAt(mid), text: fmt24(data[mid].tsMs), anchor: "middle" as const },
-      { x: xAt(data.length - 1), text: fmt24(data[data.length - 1].tsMs), anchor: "end" as const },
-    ];
-  }, [data, w]);
+  const latest = data.at(-1);
+  const measured = data.filter(point => point.pass != null && point.drop != null);
+  const avgPass = measured.length ? measured.reduce((sum, point) => sum + (point.pass ?? 0), 0) / measured.length : null;
+  const avgDrop = measured.length ? measured.reduce((sum, point) => sum + (point.drop ?? 0), 0) / measured.length : null;
+  const curPass = latest?.pass ?? null;
+  const curDrop = latest?.drop ?? null;
+  const total = (curPass ?? 0) + (curDrop ?? 0);
+  const dropPct = curPass == null || curDrop == null ? "—"
+    : `${(total > 0 ? (curDrop / total) * 100 : 0).toFixed(1)}%`;
+  const showRate = (rate: number | null) => rate == null ? "—" : fmtRate(rate, unit);
+  const series: Series[] = [
+    { key: "pass", label: "Pass", color: passColor, fill: !lineMode },
+    { key: "drop", label: "Drop", color: dropColor, fill: !lineMode },
+  ];
+  const end = latest?.t ?? Date.now();
+  const start = Math.min(data[0]?.t ?? end, end - 1000);
 
   return (
     <div class="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded px-3 py-2.5 min-w-0">
@@ -772,86 +725,49 @@ function MiniDirectionChart({
         <span class="text-[11px] font-bold tracking-[0.03em] text-[var(--text-primary)] truncate">
           {title}
         </span>
-        <span class={`mono tabular-nums text-[11px] shrink-0 ${dropPct > 0 ? "text-[var(--status-drop)] font-semibold" : "text-[var(--text-muted)]"}`}>
-          Drop {dropPct.toFixed(1)}%
+        <span class="mono tabular-nums text-[11px] shrink-0" style={{ color: curDrop ? dropColor : "var(--text-muted)" }}>
+          {tr("Drop")} {dropPct}
         </span>
       </div>
 
       <div class="grid grid-cols-4 gap-1.5 mb-2 text-[11px]">
         <div>
           <div class="text-[10px] text-[var(--text-muted)]">CUR PASS</div>
-          <div class="mono tabular-nums font-semibold" style={{ color: passColor }}>{fmtRate(curPass, unit)}</div>
+          <div class="mono tabular-nums font-semibold" style={{ color: passColor }}>{showRate(curPass)}</div>
         </div>
         <div>
           <div class="text-[10px] text-[var(--text-muted)]">CUR DROP</div>
-          <div class="mono tabular-nums font-semibold" style={{ color: curDrop > 0 ? dropColor : "var(--text-primary)" }}>
-            {fmtRate(curDrop, unit)}
-          </div>
+          <div class="mono tabular-nums font-semibold" style={{ color: dropColor }}>{showRate(curDrop)}</div>
         </div>
         <div>
           <div class="text-[10px] text-[var(--text-muted)]">AVG PASS</div>
-          <div class="mono tabular-nums font-medium">{fmtRate(avgPass, unit)}</div>
+          <div class="mono tabular-nums font-medium">{showRate(avgPass)}</div>
         </div>
         <div>
           <div class="text-[10px] text-[var(--text-muted)]">AVG DROP</div>
-          <div class="mono tabular-nums font-medium">{fmtRate(avgDrop, unit)}</div>
+          <div class="mono tabular-nums font-medium">{showRate(avgDrop)}</div>
         </div>
       </div>
 
-      <div ref={wrapRef} class="w-full overflow-hidden">
-        {data.length < 2 ? (
-          <div
-            class="flex items-center justify-center text-[11px] text-[var(--text-muted)] border border-dashed border-[var(--border-default)] rounded-sm"
-            style={{ height: `${h}px` }}
-          >
-            {tr("Waiting for directional samples")}
-          </div>
-        ) : (
-          <svg viewBox={`0 0 ${w} ${h}`} width={w} height={h} class="block w-full select-none">
-            <rect
-              x={padL}
-              y={padT}
-              width={plotW}
-              height={plotH}
-              rx={2}
-              fill={isDark ? "#09090B" : "#F8FAFC"}
-            />
-            {yTicks.map((tick, idx) => {
-              const y = yAt(tick);
-              return (
-                <g key={idx}>
-                  <line x1={padL} x2={padL + plotW} y1={y} y2={y} stroke={gridStroke} strokeWidth="1" />
-                  <text
-                    x={padL - 5}
-                    y={y + 3.5}
-                    text-anchor="end"
-                    fill="var(--text-muted)"
-                    class="mono tabular-nums text-[10px]"
-                  >
-                    {fmtAxisRate(tick, unit)}
-                  </text>
-                </g>
-              );
-            })}
-            {!lineMode && <path d={passPath} fill={passColor} fillOpacity={isDark ? 0.34 : 0.18} />}
-            <path d={passLine} fill="none" stroke={passColor} strokeWidth={lineMode ? "2" : "1.75"} />
-            {!lineMode && <path d={dropArea} fill={dropColor} fillOpacity={isDark ? 0.38 : 0.22} />}
-            <path d={dropLine} fill="none" stroke={dropColor} strokeWidth={lineMode ? "2" : "1.75"} />
-            {xLabels.map((lbl, idx) => (
-              <text
-                key={idx}
-                x={lbl.x}
-                y={padT + plotH + 15}
-                text-anchor={lbl.anchor}
-                fill="var(--text-muted)"
-                class="mono tabular-nums text-[10px]"
-              >
-                {lbl.text}
-              </text>
-            ))}
-          </svg>
-        )}
-      </div>
+      {measured.length ? (
+        <TrafficChart
+          points={data}
+          start={start}
+          end={end}
+          theme={theme}
+          height={136}
+          series={series}
+          label={title}
+          tooltipUnit={unit}
+        />
+      ) : (
+        <div
+          class="flex items-center justify-center px-2 text-center text-[11px] text-[var(--text-muted)] border border-dashed border-[var(--border-default)] rounded-sm"
+          style={{ height: "136px" }}
+        >
+          {tr(archived ? "Directional verdicts are available in Live view" : "Waiting for directional samples")}
+        </div>
+      )}
     </div>
   );
 }
@@ -860,6 +776,7 @@ export function MultiModeTrafficPanel({
   points,
   classHistory,
   classTotals,
+  directionalHistory,
   outIfName,
   inIfName,
   trafficHistorySamples,
@@ -870,10 +787,30 @@ export function MultiModeTrafficPanel({
   const theme = usePanelTheme();
   const isDark = theme === "dark";
   const [mode, setMode] = useState<TrafficPanelMode>(defaultMode);
+  const [timeRange, setTimeRange] = useState<"live" | "15m" | "1h" | "6h" | "24h" | "7d">("live");
+  const [archiveEnd, setArchiveEnd] = useState<number | null>(null);
   const [paused, setPaused] = useState(false);
   const [lineMode, setLineMode] = useState(false);
   const [paletteIdx, setPaletteIdx] = useState(0);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const archived = timeRange !== "live";
+  const archiveRangeMs: Record<"15m" | "1h" | "6h" | "24h" | "7d", number> = {
+    "15m": 900000,
+    "1h": 3600000,
+    "6h": 21600000,
+    "24h": 86400000,
+    "7d": 604800000,
+  };
+  const archiveQuery = useMemo(() => {
+    if (!archived) return "";
+    const qs = new URLSearchParams({ range: timeRange });
+    if (archiveEnd != null) qs.set("end", String(Math.round(archiveEnd)));
+    return `history?${qs}`;
+  }, [archived, timeRange, archiveEnd]);
+  const archiveHistory = useQuery<{
+    available?: boolean;
+    series?: Array<{ time_ms: number; pass?: number; drop?: number; tx?: number; redirect?: number; aborted?: number }>;
+  }>(archiveQuery || "history?range=15m", { enabled: archived });
   const activePalette = TRAFFIC_PALETTES[paletteIdx] ?? TRAFFIC_PALETTES[0];
   const protoTopColor = (key: ProtoKey) =>
     isDark ? activePalette.proto[key].top : activePalette.proto[key].lightTop;
@@ -890,6 +827,7 @@ export function MultiModeTrafficPanel({
     points,
     classHistory,
     classTotals,
+    directionalHistory,
     trafficHistorySamples,
   });
   if (!paused) {
@@ -897,12 +835,14 @@ export function MultiModeTrafficPanel({
       points,
       classHistory,
       classTotals,
+      directionalHistory,
       trafficHistorySamples,
     };
   }
   const activePoints = frozenRef.current.points;
   const activeClassHistory = frozenRef.current.classHistory;
   const activeClassTotals = frozenRef.current.classTotals;
+  const activeDirectionalHistory = frozenRef.current.directionalHistory;
   const activeHistorySamples = frozenRef.current.trafficHistorySamples;
 
   // Chart keyboard shortcuts: 1/2/3 (Modes), v / Shift+G (Area/Line), c (Palette), p / Space (Pause)
@@ -972,6 +912,20 @@ export function MultiModeTrafficPanel({
   );
 
   const normalizedPoints = useMemo(() => {
+    if (archived) {
+      const series = archiveHistory.data?.series ?? [];
+      return series
+        .map(s => {
+          const pass = Math.max(0, toNum(s.pass)) * unitScale;
+          const drop = Math.max(0, toNum(s.drop)) * unitScale;
+          const tx = Math.max(0, toNum(s.tx)) * unitScale;
+          const redirect = Math.max(0, toNum(s.redirect)) * unitScale;
+          const aborted = Math.max(0, toNum(s.aborted)) * unitScale;
+          const rx = pass + drop + tx + redirect + aborted;
+          return { t: toTsMs(s.time_ms), rx, pass, drop, tx, redirect, aborted };
+        })
+        .filter(p => p.t > 0);
+    }
     const live = normalizePoints(activePoints, unitScale);
     if (live.length >= 2) return live;
     if (Array.isArray(activeHistorySamples) && activeHistorySamples.length > 0) {
@@ -984,10 +938,30 @@ export function MultiModeTrafficPanel({
       if (fromHist.length > 0) return fromHist;
     }
     return live;
-  }, [activePoints, activeHistorySamples, unitScale]);
+  }, [archived, archiveHistory.data, activePoints, activeHistorySamples, unitScale]);
 
   // Build effective protocol history from classHistory, backfilling from trafficHistorySamples when sparse
   const protoSeries = useMemo<ClassHistoryPoint[]>(() => {
+    if (archived) {
+      const series = archiveHistory.data?.series ?? [];
+      return series
+        .map(s => ({
+          ts: toTsMs(s.time_ms),
+          arp: 0,
+          icmp: 0,
+          tcp: 0,
+          udp: 0,
+          dns: 0,
+          other: Math.max(0, toNum(s.pass)) * unitScale,
+          arpDrop: 0,
+          icmpDrop: 0,
+          tcpDrop: 0,
+          udpDrop: 0,
+          dnsDrop: 0,
+          otherDrop: Math.max(0, toNum(s.drop)) * unitScale,
+        }))
+        .filter(p => p.ts > 0);
+    }
     const fromHistory: ClassHistoryPoint[] = Array.isArray(activeHistorySamples)
       ? activeHistorySamples
           .map(s => ({
@@ -1038,7 +1012,7 @@ export function MultiModeTrafficPanel({
     }
 
     return fromHistory;
-  }, [activeClassHistory, activeHistorySamples, unitScale]);
+  }, [archived, archiveHistory.data, activeClassHistory, activeHistorySamples, unitScale]);
 
   // Show Other only if > 0 in history or classTotals
   const activeProtos = useMemo(() => {
@@ -1057,19 +1031,16 @@ export function MultiModeTrafficPanel({
   const plotW = Math.max(10, svgW - padL - padR);
   const plotH = svgH - padT - padB;
 
-  // Stack TOTAL (Pass + Drop) per protocol + compute total Dropped overlay line
-  const { maxStackY, stackedLayers, dropOverlay, hasDropOverlay } = useMemo(() => {
+  // Stack Pass + Drop per protocol.
+  const { maxStackY, stackedLayers } = useMemo(() => {
     const n = protoSeries.length;
     if (n === 0) {
       return {
         maxStackY: 10,
         stackedLayers: [] as Array<{ spec: ProtoMeta; y0: number[]; y1: number[] }>,
-        dropOverlay: [] as number[],
-        hasDropOverlay: false,
       };
     }
     const running = new Array<number>(n).fill(0);
-    const dropSums = new Array<number>(n).fill(0);
     const layers: Array<{ spec: ProtoMeta; y0: number[]; y1: number[] }> = [];
 
     for (const spec of activeProtos) {
@@ -1081,22 +1052,17 @@ export function MultiModeTrafficPanel({
         const totalVal = passVal + dropVal;
         y1[i] = y0[i] + totalVal;
         running[i] = y1[i];
-        dropSums[i] += dropVal;
       }
       layers.push({ spec, y0, y1 });
     }
 
     let peak = 0;
-    let anyDrop = false;
     for (let i = 0; i < n; i++) {
       if (running[i] > peak) peak = running[i];
-      if (dropSums[i] > 0) anyDrop = true;
     }
     return {
       maxStackY: niceCeil(peak),
       stackedLayers: layers,
-      dropOverlay: dropSums,
-      hasDropOverlay: anyDrop,
     };
   }, [protoSeries, activeProtos]);
 
@@ -1206,28 +1172,22 @@ export function MultiModeTrafficPanel({
   const mode2DropPct = mode2Total > 0 ? (mode2Drop / mode2Total) * 100 : 0;
 
   // Mode 3 (Directional) split series + Rolling 10s vnStat History
-  const { outSeries, inSeries, rollingWindows } = useMemo(() => {
-    const samples = Array.isArray(activeHistorySamples) ? activeHistorySamples : [];
-    const outPts: DirPoint[] = [];
-    const inPts: DirPoint[] = [];
+  const { outSeries, inSeries } = useMemo(() => {
+    const samples = archived ? [] : activeDirectionalHistory ?? [];
+    const points = (side: "outside" | "inside"): Point[] => samples.map(sample => {
+      const verdicts = sample[side];
+      return {
+        t: sample.t,
+        rx: null,
+        pass: verdicts ? verdicts.pass * unitScale : null,
+        drop: verdicts ? verdicts.drop * unitScale : null,
+      };
+    });
+    return { outSeries: points("outside"), inSeries: points("inside") };
+  }, [archived, activeDirectionalHistory, unitScale]);
 
-    if (samples.length > 0) {
-      for (const s of samples) {
-        const tsMs = toTsMs(s.t);
-        if (tsMs <= 0) continue;
-        const outPass = Math.max(0, toNum(s.out_pass ?? s.out)) * unitScale;
-        const outDrop = Math.max(0, toNum(s.out_drop ?? 0)) * unitScale;
-        const inPass = Math.max(0, toNum(s.in_pass ?? s.in)) * unitScale;
-        const inDrop = Math.max(0, toNum(s.in_drop ?? 0)) * unitScale;
-        outPts.push({ tsMs, pass: outPass, drop: outDrop });
-        inPts.push({ tsMs, pass: inPass, drop: inDrop });
-      }
-    } else if (normalizedPoints.length > 0) {
-      for (const p of normalizedPoints) {
-        outPts.push({ tsMs: p.t, pass: Math.max(0, p.pass ?? 0), drop: Math.max(0, p.drop ?? 0) });
-        inPts.push({ tsMs: p.t, pass: Math.max(0, p.tx ?? 0), drop: 0 });
-      }
-    }
+  const rollingWindows = useMemo(() => {
+    const samples = Array.isArray(activeHistorySamples) ? activeHistorySamples : [];
 
     // Build 10s rolling windows from trafficHistorySamples (or unscaled points when sparse)
     const buckets = new Map<number, { rxSum: number; passSum: number; dropSum: number; count: number }>();
@@ -1276,8 +1236,8 @@ export function MultiModeTrafficPanel({
         };
       });
 
-    return { outSeries: outPts, inSeries: inPts, rollingWindows: rows };
-  }, [activeHistorySamples, normalizedPoints, activePoints, unitScale]);
+    return rows;
+  }, [activeHistorySamples, activePoints, unitScale]);
 
   const hoveredPoint = hoverIdx != null && hoverIdx >= 0 && hoverIdx < protoSeries.length ? protoSeries[hoverIdx] : null;
   const hoveredTotal = hoveredPoint
@@ -1383,28 +1343,71 @@ export function MultiModeTrafficPanel({
             <span>{activePalette.name}</span>
           </button>
 
-          <button
-            type="button"
-            aria-pressed={paused}
-            aria-keyshortcuts="p"
-            title={tr("Pause or resume live chart (Shortcut: p)")}
-            class={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] leading-tight border transition-colors ${
-              paused
-                ? "bg-[var(--amber-bg,rgba(210,153,34,0.16))] border-[var(--amber)] text-[var(--amber)] font-semibold"
-                : "bg-[var(--bg-subtle)] border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-            onClick={() => setPaused(p => !p)}
-          >
-            <span
-              aria-hidden="true"
-              class={`inline-block w-1.5 h-1.5 rounded-full ${paused ? "bg-[var(--amber)]" : "bg-[var(--status-pass)]"}`}
-            />
-            {paused ? <Play size={12} aria-hidden="true" /> : <Pause size={12} aria-hidden="true" />}
-            <span>{paused ? tr("Paused") : tr("Live")}</span>
-          </button>
+          <label class="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+            <span>{tr("Time range")}</span>
+            <select
+              aria-label={tr("Telemetry time range")}
+              value={timeRange}
+              class="px-1.5 py-0.5 rounded-sm text-[11px] border bg-[var(--bg-subtle)] border-[var(--border-default)] text-[var(--text-primary)]"
+              onChange={e => {
+                setHoverIdx(null);
+                setTimeRange(e.currentTarget.value as "live" | "15m" | "1h" | "6h" | "24h" | "7d");
+                setArchiveEnd(null);
+              }}
+            >
+              <option value="live">{tr("Live")}</option>
+              <option value="15m">15m</option>
+              <option value="1h">1h</option>
+              <option value="6h">6h</option>
+              <option value="24h">24h</option>
+              <option value="7d">7d</option>
+            </select>
+          </label>
+
+          {archived && (
+            <div class="inline-flex items-center gap-1">
+              <button
+                type="button"
+                class="px-2 py-0.5 rounded-sm text-[11px] border bg-[var(--bg-subtle)] border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                onClick={() => setArchiveEnd((archiveEnd ?? Date.now()) - archiveRangeMs[timeRange])}
+              >
+                {tr("Earlier")}
+              </button>
+              <button
+                type="button"
+                disabled={archiveEnd == null}
+                class="px-2 py-0.5 rounded-sm text-[11px] border bg-[var(--bg-subtle)] border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                onClick={() => setArchiveEnd(null)}
+              >
+                {tr("Latest")}
+              </button>
+            </div>
+          )}
+
+          {!archived && (
+            <button
+              type="button"
+              aria-pressed={paused}
+              aria-keyshortcuts="p"
+              aria-label={paused ? tr("Resume live chart") : tr("Pause live chart")}
+              title={paused ? tr("Resume live chart (Shortcut: p)") : tr("Pause live chart (Shortcut: p)")}
+              class={`inline-flex items-center justify-center gap-1 px-2 py-1 rounded-sm text-[11px] leading-tight border transition-colors ${
+                paused
+                  ? "bg-[var(--amber-bg,rgba(210,153,34,0.16))] border-[var(--amber)] text-[var(--amber)]"
+                  : "bg-[var(--bg-subtle)] border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+              onClick={() => setPaused(p => !p)}
+            >
+              <span
+                aria-hidden="true"
+                class={`inline-block w-1.5 h-1.5 rounded-full ${paused ? "bg-[var(--amber)]" : "bg-[var(--status-pass)]"}`}
+              />
+              {paused ? <Play size={11} aria-hidden="true" /> : <Pause size={11} aria-hidden="true" />}
+            </button>
+          )}
         </div>
 
-        <span class="mono text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+        <span class="mono min-w-0 break-words text-[11px] text-[var(--text-muted)]">
           {outLabel} ⇄ {inLabel}
         </span>
       </div>
@@ -1429,16 +1432,6 @@ export function MultiModeTrafficPanel({
                 <span class="font-semibold text-[var(--text-primary)]">{spec.label}</span>
               </span>
             ))}
-            {hasDropOverlay && (
-              <span class="inline-flex items-center gap-1.5 text-[var(--status-drop)]">
-                <span
-                  aria-hidden="true"
-                  class="inline-block w-3.5 h-0 border-t-2 border-dashed"
-                  style={{ borderColor: dropStrokeColor }}
-                />
-                <span class="font-semibold">{tr("Dropped")}</span>
-              </span>
-            )}
             <span class="mono ml-auto text-[var(--text-muted)]">
               {paused ? `${tr("PAUSED")} · ` : ""}
               {unit === "bps" ? tr("Stacked bps (Pass + Drop)") : tr("Stacked PPS (Pass + Drop)")}
@@ -1572,9 +1565,6 @@ export function MultiModeTrafficPanel({
                         </g>
                       );
                     })}
-                    {hasDropOverlay && (
-                      <circle cx={padL + plotW} cy={yPos(dropOverlay[0])} r={3.5} fill={dropStrokeColor} />
-                    )}
                   </>
                 ) : (
                   <>
@@ -1600,19 +1590,6 @@ export function MultiModeTrafficPanel({
                         </g>
                       );
                     })}
-
-                    {/* Total Dropped overlay line */}
-                    {hasDropOverlay && (
-                      <path
-                        d={dropOverlay
-                          .map((v, i) => `${i === 0 ? "M" : "L"}${xPos(i).toFixed(1)},${yPos(v).toFixed(1)}`)
-                          .join(" ")}
-                        fill="none"
-                        stroke={dropStrokeColor}
-                        strokeWidth="1.75"
-                        strokeDasharray="5 3"
-                      />
-                    )}
                   </>
                 )}
 
@@ -1635,14 +1612,6 @@ export function MultiModeTrafficPanel({
                         cy={yPos(stackedLayers[stackedLayers.length - 1].y1[hoverIdx] ?? 0)}
                         r={3}
                         fill="var(--text-primary)"
-                      />
-                    )}
-                    {hasDropOverlay && (dropOverlay[hoverIdx] ?? 0) > 0 && (
-                      <circle
-                        cx={xPos(hoverIdx)}
-                        cy={yPos(dropOverlay[hoverIdx])}
-                        r={3}
-                        fill={dropStrokeColor}
                       />
                     )}
                   </g>
@@ -1909,8 +1878,9 @@ export function MultiModeTrafficPanel({
             <MiniDirectionChart
               title={`${outLabel} · PASS / DROP (${unitSuffix})`}
               data={outSeries}
-              isDark={isDark}
+              theme={theme}
               unit={unit}
+              archived={archived}
               passColor={passPaletteColor}
               dropColor={dropStrokeColor}
               lineMode={lineMode}
@@ -1918,8 +1888,9 @@ export function MultiModeTrafficPanel({
             <MiniDirectionChart
               title={`${inLabel} · PASS / DROP (${unitSuffix})`}
               data={inSeries}
-              isDark={isDark}
+              theme={theme}
               unit={unit}
+              archived={archived}
               passColor={passPaletteColor}
               dropColor={dropStrokeColor}
               lineMode={lineMode}

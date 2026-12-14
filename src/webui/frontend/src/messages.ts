@@ -1143,6 +1143,8 @@ export const indonesian: Record<string, string> = {
   "Protocols": "Protokol",
   "Pass / Drop": "Pass / Drop",
   "Directional": "Arah",
+  "Directional verdicts are available in Live view": "Data Pass / Drop per arah tersedia di tampilan Live",
+  "Waiting for directional samples": "Menunggu sampel Pass / Drop per arah",
   "Stage Restore": "Muat ke Kandidat",
   "Running and candidate policies are in sync": "Kebijakan aktif dan kandidat sudah sinkron",
   "In sync": "Sinkron",

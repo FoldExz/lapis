@@ -2,7 +2,7 @@ import { clearNotificationStorage, NotificationProvider, NotificationsButton, To
 import { render, type RefObject } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
-  Activity, ChevronDown, Cpu, FileText, GitCommitHorizontal, Globe2, History, Keyboard, LayoutDashboard, LogOut, Menu,
+  ChevronDown, Cpu, FileText, GitCommitHorizontal, Globe2, History, Keyboard, LayoutDashboard, LogOut, Menu,
   Moon, Network, PanelLeftClose, PanelLeftOpen, Radar, RefreshCw, Search, Shield, SlidersHorizontal, Sun,
   Terminal, Timer, User,
 } from "lucide-preact";
@@ -20,7 +20,6 @@ import {
 } from "./dashboard";
 import { ErrorBoundary } from "./error_boundary";
 import { HistoryPage } from "./history";
-import { LatencyPanel } from "./latency_panel";
 import { savedLanguage, setLanguageContext, tr, type Language } from "./language";
 import { NetworkPage } from "./network";
 import { OperationJournal } from "./operation_journal";
@@ -32,6 +31,7 @@ import "uplot/dist/uPlot.min.css";
 import "./style.css";
 
 const NAV_GROUPS_KEY = "lapis-nav-groups";
+const OVERVIEW_HASH = "#overview";
 
 type NavIcon = typeof LayoutDashboard;
 
@@ -62,20 +62,12 @@ const navigation: readonly NavGroup[] = [
     crumb: "Monitor",
     pages: [
       {
-        id: "command-center",
-        hash: "#command-center",
+        id: "overview",
+        hash: OVERVIEW_HASH,
         label: "Overview",
         icon: LayoutDashboard,
         section: "command-center",
         chord: "g d",
-      },
-      {
-        id: "latency",
-        hash: "#latency",
-        label: "Latency",
-        icon: Activity,
-        section: "latency",
-        chord: "g l",
       },
       {
         id: "history",
@@ -211,12 +203,14 @@ const pages: readonly ResolvedPage[] = navigation.flatMap(group =>
 
 const currentRoute = () => location.hash.slice(1).split("?")[0].split("/");
 
+function canonicalizeOverviewHash() {
+  const hash = location.hash.replace(/^#command-center(?=$|[/?])/, OVERVIEW_HASH);
+  if (hash !== location.hash) history.replaceState(history.state, "", hash);
+}
+
 function findPage(route: string[]): ResolvedPage {
-  if (route[0] === "overview") {
-    return pages.find(item => item.id === "command-center") ?? pages[0];
-  }
-  if (route[0] === "latency" || (route[0] === "history" && route[1] === "latency")) {
-    return pages.find(item => item.id === "latency") ?? pages[0];
+  if (route[0] === "command-center" || route[0] === "latency" || (route[0] === "history" && route[1] === "latency")) {
+    return pages.find(item => item.id === "overview") ?? pages[0];
   }
   if (route[0] === "journal" || (route[0] === "commit" && route[1] === "operations")) {
     return pages.find(item => item.id === "commit/operations") ?? pages[0];
@@ -312,8 +306,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 const CHORD_ROUTES: Record<string, string> = {
-  d: "#command-center",
-  l: "#latency",
+  d: OVERVIEW_HASH,
   h: "#history",
   t: "#threats",
   p: "#policy",
@@ -351,10 +344,9 @@ function Sidebar({
   close?: () => void;
 }) {
   return <div class="sidebar-body">
-    <a href="#command-center" class="brand" onClick={close}>
+    <a href={OVERVIEW_HASH} class="brand" aria-label={`LAPIS · ${tr("Overview")}`} onClick={close}>
       <span class="brand-icon"><LapisMark size={22} /></span>
-      <span><strong>LAPIS</strong><small>{tr("DDoS Protection")}</small></span>
-      <span class="sr-only">{tr("Overview")}</span>
+      <span class="brand-label"><strong>LAPIS</strong><small>{tr("DDoS Protection")}</small></span>
     </a>
 
     <nav class="navigation" aria-label={tr("Console")}>
@@ -960,10 +952,6 @@ function ShortcutHelpModal({ onClose, browserSsh }: { onClose: () => void; brows
           <dd><kbd class="kbd-key">g</kbd> <kbd class="kbd-key">d</kbd></dd>
         </div>
         <div>
-          <dt>{tr("Go to Latency")}</dt>
-          <dd><kbd class="kbd-key">g</kbd> <kbd class="kbd-key">l</kbd></dd>
-        </div>
-        <div>
           <dt>{tr("Go to History")}</dt>
           <dd><kbd class="kbd-key">g</kbd> <kbd class="kbd-key">h</kbd></dd>
         </div>
@@ -1229,6 +1217,7 @@ function App() {
   useEffect(() => {
     function updateRoute() {
       if (location.hash === "#workspace") { main.current?.focus(); return; }
+      canonicalizeOverviewHash();
       setRoute(currentRoute());
       setDrawerOpen(false);
       if (!document.activeElement?.closest("[role='tablist']")) main.current?.focus({ preventScroll: true });
@@ -1238,6 +1227,7 @@ function App() {
       setIsCompactViewport(compactMedia.matches);
       if (!compactMedia.matches) setDrawerOpen(false);
     }
+    canonicalizeOverviewHash();
     window.addEventListener("hashchange", updateRoute);
     compactMedia.addEventListener("change", handleViewportChange);
     return () => {
@@ -1560,7 +1550,6 @@ function App() {
             readAt={review.readAt} reviewStartedAt={review.startedAt}
             reviewReceivedAt={review.receivedAt}
             serviceProbe={readiness.data?.service_probe} operator={canWrite} isAdmin={isAdmin} onChange={onChange} />}
-          {page.section === "latency" && <LatencyPanel refreshKey={revision} instance={status?.instance_id ?? ""} canWrite={canWrite} onChange={onChange} />}
           {page.section === "history" && <HistoryPage theme={theme} revision={revision} />}
         </ErrorBoundary>
       </main>

@@ -1188,7 +1188,7 @@ class QueryMixin:
         if path == "/api/v1/history/latency":
             return self._handle_archived_latency(query, store)
         if path == "/api/v1/history/benchmark-latency":
-            return self._handle_benchmark_latency(query)
+            return self._handle_benchmark_latency(query, store)
         if path == "/api/v1/history":
             return self._handle_v1_history(query, store)
         if path == "/api/v1/audit":
@@ -1403,14 +1403,14 @@ class QueryMixin:
             payload = replay(db, source, RANGES[span], int(end) // 1000 if end else None, heatmap=view == "heatmap")
         return self._send_json({"ok": True, **payload})
 
-    def _handle_benchmark_latency(self, query):
+    def _handle_benchmark_latency(self, query, store=None):
         from .benchmark_latency import RUN_KEY, benchmark_latency
 
         key = urllib.parse.parse_qs(query).get("run", [""])[0]
         if key and not RUN_KEY.fullmatch(key):
             return self._problem(400, "bad_benchmark_run", "Choose a valid benchmark run.")
         try:
-            payload = benchmark_latency(getattr(self, "BENCHMARK_HISTORY_DIR", None), key)
+            payload = benchmark_latency(getattr(self, "BENCHMARK_HISTORY_DIR", None), key, store=store)
         except (OSError, ValueError, KeyError, TypeError):
             return self._problem(404, "benchmark_latency_unavailable", "Benchmark latency is unavailable.")
         return self._send_json({"ok": True, **payload})

@@ -11,10 +11,11 @@ import {
 } from "./api";
 import {
   WINDOW_SECONDS, computeClassDeltaRates,
-  type Dashboard, type DashboardView, type Point, type Threat,
+  type Dashboard, type DashboardView, type DirectionRates, type Point, type Threat,
 } from "./dashboard";
 import { ErrorBoundary } from "./error_boundary";
-import { MultiModeTrafficPanel, type ClassHistoryPoint } from "./traffic_chart";
+import { LatencyPanel } from "./latency_panel";
+import { MultiModeTrafficPanel, type ClassHistoryPoint, type DirectionalHistoryPoint } from "./traffic_chart";
 import { Badge, EmptyState, PageHeader, Panel, Tabs } from "./ui";
 import type { ThreatRow } from "./threat_data";
 
@@ -59,8 +60,7 @@ type ExtendedDashboardView = DashboardView & {
   blockedCount?: number | null;
 };
 
-type DirectionalSamplePoint = {
-  t: number;
+type DirectionalSamplePoint = DirectionalHistoryPoint & {
   tx: number | null;
   redirect: number | null;
 };
@@ -230,18 +230,22 @@ function getServiceSuccessRate(svc: LatencyServiceProbe): number | null {
   return raw != null && Number.isFinite(raw) ? raw : null;
 }
 
-function useDirectionalHistory(scope: string, t: number | null, tx: number | null, redirect: number | null) {
+function useDirectionalHistory(
+  scope: string, t: number | null, outside?: DirectionRates, inside?: DirectionRates,
+) {
   const [state, setState] = useState<{ scope: string; samples: DirectionalSamplePoint[] }>({ scope, samples: [] });
   useEffect(() => {
     if (t === null) return;
     setState(current => {
       const base = current.scope === scope ? current.samples : [];
-      if (base.at(-1)?.t === t) return current;
+      const last = base.at(-1);
+      if (last?.t === t && last.outside === outside && last.inside === inside) return current;
       const cutoff = t - WINDOW_SECONDS * 1000;
       const kept = base.filter(s => s.t >= cutoff && s.t < t);
-      return { scope, samples: [...kept.slice(-240), { t, tx, redirect }] };
+      const sample = { t, outside, inside, tx: outside?.tx ?? null, redirect: outside?.redirect ?? null };
+      return { scope, samples: [...kept.slice(-240), sample] };
     });
-  }, [scope, t, tx, redirect]);
+  }, [scope, t, outside, inside]);
   return state.scope === scope ? state.samples : [];
 }
 
@@ -263,44 +267,42 @@ function ProtectedServiceAlertBanner({ latency }: { latency: LatencyApiResponse 
   if (impacted.length === 0) return null;
 
   const hasDown = impacted.some(item => item.isDown);
-  const borderClass = hasDown
-    ? "border-[var(--red)] bg-[var(--red-bg,rgba(248,81,73,0.12))]"
-    : "border-[var(--amber)] bg-[var(--amber-bg,rgba(210,153,34,0.12))]";
-  const accentTextClass = hasDown ? "text-[var(--red)]" : "text-[var(--amber)]";
+  const title = hasDown ? tr("Protected Service Outage") : tr("Protected Service Degraded");
 
   return (
     <section
       role="alert"
-      aria-label={tr("Protected service outage alert")}
-      class={`flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 rounded border ${borderClass}`}
+      aria-label={title}
+      class="cc-service-alert"
+      data-severity={hasDown ? "down" : "degraded"}
     >
-      <div class="flex flex-wrap items-center gap-2 min-w-0">
-        <ShieldAlert size={16} aria-hidden="true" class={`shrink-0 ${accentTextClass}`} />
-        <strong class={`text-[12px] font-semibold whitespace-nowrap ${accentTextClass}`}>
-          {hasDown ? tr("Protected Service Outage") : tr("Protected Service Degraded")}
-        </strong>
-        <div class="flex flex-wrap items-center gap-1.5">
+      <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <div class="sticky-commit-meta">
+          <span class="diff-dot" aria-hidden="true" />
+          <span>{title}</span>
+        </div>
+        <div class="flex min-w-0 flex-wrap gap-x-3 gap-y-1 mono text-[11px] text-[var(--text-secondary)]">
           {impacted.map(({ svc, isDown, sr }) => (
-            <span
-              key={svc.svc}
-              class={`inline-flex items-center gap-1 px-2 py-0.5 rounded-sm mono text-[11px] font-semibold ${
-                isDown
-                  ? "bg-[var(--red)] text-white"
-                  : "bg-[var(--amber)] text-black"
-              }`}
-            >
+            <span key={svc.svc}>
               {svc.svc} {isDown ? "DOWN" : `SR ${sr!.toFixed(1)}%`}
             </span>
           ))}
         </div>
       </div>
 
-      <div class="flex items-center gap-3 text-[11px] font-semibold shrink-0">
-        <a class="header-link" href="#latency">
-          {tr("Latency Heatmap")} →
+      <div class="inline-actions">
+        <a
+          class="button ghost sm"
+          href="#cc-latency-heatmap"
+          onClick={e => {
+            e.preventDefault();
+            document.getElementById("cc-latency-heatmap")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }}
+        >
+          {tr("Latency Heatmap")}
         </a>
-        <a class="header-link" href="#network/probes">
-          {tr("Probes")} →
+        <a class="button primary sm" href="#network/probes">
+          {tr("Probes")}
         </a>
       </div>
     </section>
@@ -440,7 +442,7 @@ function KpiStrip({
   );
 }
 
-function StatusQuadrant({ data, active, observe, xdpModeLabel, confirmRemainingSec }: {
+function OperationalStatus({ data, active, observe, xdpModeLabel, confirmRemainingSec }: {
   data: DashboardView;
   active: boolean;
   observe: boolean;
@@ -509,9 +511,9 @@ function StatusQuadrant({ data, active, observe, xdpModeLabel, confirmRemainingS
 
   return (
     <Panel title="Operational status" compact>
-      <div class="status-quadrant" aria-label={tr("Operational status quadrant")}>
+      <div class="operational-status-grid">
         {tiles.map(({ label, detail, tone, href, icon: Icon }) => (
-          <a key={label} class="quadrant-tile" href={href} data-tone={tone}>
+          <a key={label} class="operational-status-link" href={href} data-tone={tone}>
             <Icon size={16} aria-hidden="true" />
             <div>
               <strong>{tr(label)}</strong>
@@ -1024,14 +1026,22 @@ function SystemAndDataPlanePanel({
             </span>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-1.5">
-            <span class={downServices.length > 0 ? "mono tabular-nums font-semibold text-[var(--red)]" : "mono tabular-nums text-[var(--text-secondary)]"}>
+            <span class={downServices.length > 0 ? "mono tabular-nums font-semibold cc-probe-down-count" : "mono tabular-nums text-[var(--text-secondary)]"}>
               {probeServices.length > 0
                 ? `${formatInt(upServices.length)}/${formatInt(probeServices.length)} UP`
                 : activeEnabled
                   ? tr("0 services")
                   : tr("Probe inactive")}
             </span>
-            <a class="header-link" href="#latency" title={tr("Open full Latency Heatmap")}>
+            <a
+              class="header-link"
+              href="#cc-latency-heatmap"
+              title={tr("Jump to Latency Heatmap")}
+              onClick={e => {
+                e.preventDefault();
+                document.getElementById("cc-latency-heatmap")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+              }}
+            >
               {tr("Latency Heatmap")} →
             </a>
           </div>
@@ -1040,7 +1050,7 @@ function SystemAndDataPlanePanel({
               {downServices.map(svc => (
                 <span
                   key={svc.svc}
-                  class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--red-bg,rgba(248,81,73,0.14))] text-[var(--red)] mono text-[10px] font-semibold"
+                  class="cc-probe-down-pill mono"
                 >
                   DOWN: {svc.svc}
                 </span>
@@ -1303,13 +1313,12 @@ export function CommandCenter({ data, theme, confirmRemainingSec }: CommandCente
     if (selectedId && !selected) setSelectedId(null);
   }, [selectedId, selected]);
 
-  const sideOutside = active ? data.directions.outside : undefined;
   const dirScope = active ? `${data.sample?.instance_id ?? ""}:${data.sample?.attachment ?? ""}` : "detached";
   const dirHistory = useDirectionalHistory(
     dirScope,
     data.lastSample ? data.lastSample * 1000 : null,
-    sideOutside?.tx ?? null,
-    sideOutside?.redirect ?? null,
+    active ? data.directions.outside : undefined,
+    active ? data.directions.inside : undefined,
   );
 
   const bitsPerPacket = useMemo(() => {
@@ -1449,6 +1458,7 @@ export function CommandCenter({ data, theme, confirmRemainingSec }: CommandCente
                   points={rawChartPoints}
                   classHistory={classHistory}
                   classTotals={classTotals}
+                  directionalHistory={dirHistory}
                   outIfName={outIfName}
                   inIfName={inIfName}
                   trafficHistorySamples={trafficHistorySamples}
@@ -1483,20 +1493,15 @@ export function CommandCenter({ data, theme, confirmRemainingSec }: CommandCente
           </div>
         </Panel>
 
-        <ErrorBoundary label="Protocol matrix">
-          <VectorDetectionAndTopology
-            data={data}
-            active={active}
-            observe={observe}
-            classTotals={classTotals}
-            latestClassRates={latestClassRates}
-            hasClassData={hasClassData}
-          />
-        </ErrorBoundary>
+        <div id="cc-latency-heatmap" style={{ minWidth: 0 }}>
+          <ErrorBoundary label="Latency Heatmap">
+            <LatencyPanel compact heatmapOnly />
+          </ErrorBoundary>
+        </div>
         </div>
 
         <aside class="cc-rail" aria-label={tr("Operational rail")}>
-          <StatusQuadrant
+          <OperationalStatus
             data={data}
             active={active}
             observe={observe}
@@ -1527,6 +1532,16 @@ export function CommandCenter({ data, theme, confirmRemainingSec }: CommandCente
               active={active}
               kernel={kernelQuery.data}
               latency={latency}
+            />
+          </ErrorBoundary>
+          <ErrorBoundary label="Protocol matrix">
+            <VectorDetectionAndTopology
+              data={data}
+              active={active}
+              observe={observe}
+              classTotals={classTotals}
+              latestClassRates={latestClassRates}
+              hasClassData={hasClassData}
             />
           </ErrorBoundary>
         </aside>

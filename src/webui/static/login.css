@@ -88,7 +88,7 @@
 .brand-panel {
   position: relative;
   isolation: isolate;
-  overflow: visible;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -182,6 +182,7 @@
 }
 
 .login-panel {
+  --login-card-width: clamp(420px, 25vw, 480px);
   display: grid;
   grid-template-rows: auto 1fr auto;
   justify-items: center;
@@ -191,7 +192,7 @@
 }
 
 .login-topbar {
-  width: min(100%, 392px);
+  width: min(100%, calc(var(--login-card-width) - 28px));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -255,7 +256,7 @@
 
 .login-box {
   align-self: center;
-  width: min(100%, 420px);
+  width: min(100%, var(--login-card-width));
   padding: 32px 30px;
   border-radius: 14px;
   border: 1px solid var(--login-border);

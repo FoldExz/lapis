@@ -2546,7 +2546,14 @@ def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
     occupancy_samples = []
     oob_samples = []
     oob_timeouts = 0
-    latency_replay = {"run_id": run["run_id"], "engine": run["engine"], "intervals": []}
+    latency_replay = {
+        "run_id": run["run_id"],
+        "engine": run["engine"],
+        "scenario": run.get("scenario"),
+        "group": run.get("group"),
+        "variant": run.get("variant"),
+        "intervals": [],
+    }
     latency_artifact = work_dir / "benchmark_latency.json"
     shared_latency = None
     if handle.log_path and handle.log_path.parent != work_dir:

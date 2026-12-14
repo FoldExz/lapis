@@ -874,6 +874,16 @@ class OperationsStore:
                 "selected": selected, "series": series, "events": events, "event_count": total,
                 **scope, **self._progress}
 
+    def verdict_series_range(self, start_ms, end_ms):
+        """Return verdict packet rates within a wall-clock window [start_ms, end_ms]."""
+        with self.connect(read_only=True) as db:
+            verdicts = db.execute(
+                "SELECT * FROM events WHERE wall_ms IS NOT NULL AND kind='verdict' "
+                "AND wall_ms BETWEEN ? AND ? ORDER BY wall_ms ASC, id ASC LIMIT 2400",
+                (start_ms, end_ms),
+            ).fetchall()
+        return _series(verdicts, "wall_ms")
+
 
 def _series(rows, column, side=None):
     points = []

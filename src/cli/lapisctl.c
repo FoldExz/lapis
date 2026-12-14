@@ -4111,18 +4111,14 @@ static void print_repl_banner(const struct cli_opts *opts, const struct repl_ban
 	int color = repl_color_enabled(opts);
 
 	char info[5][320];
-	snprintf(info[0], sizeof(info[0]), "LAPIS Control Plane \xc2\xb7 ABI %u", (unsigned)LAPIS_ABI);
+	snprintf(info[0], sizeof(info[0]), "LAPIS eBPF/XDP DDoS Mitigation");
 
 	if (st->dry_run) {
-		snprintf(info[1], sizeof(info[1]), "%s (dry-run)", opts->sock_path);
+		snprintf(info[1], sizeof(info[1]), "Daemon: dry-run");
 		snprintf(info[2], sizeof(info[2]), "Dataplane: dry-run (socket probe skipped)");
 		snprintf(info[3], sizeof(info[3]), "Revision: n/a \xc2\xb7 Candidate: n/a");
 	} else if (st->connected) {
-		uid_t uid = geteuid();
-		if (uid == 0)
-			snprintf(info[1], sizeof(info[1]), "%s (connected \xc2\xb7 ADMIN/uid=0)", opts->sock_path);
-		else
-			snprintf(info[1], sizeof(info[1]), "%s (connected \xc2\xb7 uid=%u)", opts->sock_path, (unsigned)uid);
+		snprintf(info[1], sizeof(info[1]), "Daemon: connected");
 
 		char topo_if[160];
 		if (st->attached && st->out_if[0] && strcmp(st->out_if, "none") != 0) {
@@ -4138,7 +4134,7 @@ static void print_repl_banner(const struct cli_opts *opts, const struct repl_ban
 		snprintf(info[3], sizeof(info[3]), "Revision: %s \xc2\xb7 Candidate: %s",
 		         st->rev_str, st->cand_state);
 	} else {
-		snprintf(info[1], sizeof(info[1]), "%s (offline)", opts->sock_path);
+		snprintf(info[1], sizeof(info[1]), "Daemon: offline");
 		snprintf(info[2], sizeof(info[2]), "Dataplane: offline");
 		snprintf(info[3], sizeof(info[3]), "Revision: n/a \xc2\xb7 Candidate: n/a");
 	}
@@ -4193,8 +4189,6 @@ static void print_repl_banner(const struct cli_opts *opts, const struct repl_ban
 			if (color) {
 				if (row == 0)
 					fprintf(stdout, "\033[1;38;2;248;250;252m%s\033[0m", info[row]);
-				else if (row == 1 && st->connected)
-					fprintf(stdout, "\033[38;2;56;189;248m%s\033[0m", info[row]);
 				else if (row == 3 && st->pending_confirm)
 					fprintf(stdout, "\033[1;33m%s\033[0m", info[row]);
 				else if (row == 4)
@@ -4215,7 +4209,7 @@ static void print_repl_banner(const struct cli_opts *opts, const struct repl_ban
 			fputs(" \xe2\x94\x83 Pending confirm active \xe2\x80\x94 run 'tx confirm' or 'tx rollback'.\n", stdout);
 	} else {
 		if (color)
-			fputs(" \033[38;2;56;189;248m\xe2\x94\x83\033[0m \033[90mTip: 'ddos' & 'acl' changes are staged \xe2\x80\x94 run 'tx validate' then 'tx commit'.\033[0m\n", stdout);
+			fputs(" \033[38;2;249;115;22m\xe2\x94\x83\033[0m \033[90mTip: 'ddos' & 'acl' changes are staged \xe2\x80\x94 run 'tx validate' then 'tx commit'.\033[0m\n", stdout);
 		else
 			fputs(" \xe2\x94\x83 Tip: 'ddos' & 'acl' changes are staged \xe2\x80\x94 run 'tx validate' then 'tx commit'.\n", stdout);
 	}

@@ -517,7 +517,7 @@ button:disabled {
 .shell.shell-collapsed > .sidebar .nav-group-btn,
 .shell.shell-collapsed > .sidebar .sidebar-link span,
 .shell.shell-collapsed > .sidebar .navigation a span,
-.shell.shell-collapsed > .sidebar .brand > span:last-child,
+.shell.shell-collapsed > .sidebar .brand > .brand-label,
 .shell.shell-collapsed > .sidebar .sidebar-footer span,
 .shell.shell-collapsed > .sidebar .sidebar-footer-status > :not(.sse-dot),
 .app-shell[data-collapsed="true"] > .sidebar .sidebar-group-label,
@@ -525,7 +525,7 @@ button:disabled {
 .app-shell[data-collapsed="true"] > .sidebar .nav-group-btn,
 .app-shell[data-collapsed="true"] > .sidebar .sidebar-link span,
 .app-shell[data-collapsed="true"] > .sidebar .navigation a span,
-.app-shell[data-collapsed="true"] > .sidebar .brand > span:last-child,
+.app-shell[data-collapsed="true"] > .sidebar .brand > .brand-label,
 .app-shell[data-collapsed="true"] > .sidebar .sidebar-footer span,
 .app-shell[data-collapsed="true"] > .sidebar .sidebar-footer-status > :not(.sse-dot) {
   display: none;
@@ -2405,62 +2405,61 @@ table tbody tr[data-draft="true"] {
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+  container: operational-rail / inline-size;
 }
 
-/* Status Icon Quadrant (2x2) */
-.status-quadrant {
+.operational-status-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  padding: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.quadrant-tile {
+.operational-status-link {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 8px;
-  border: 1px solid var(--border-default);
-  border-left: 3px solid var(--tone, var(--border-strong));
-  border-radius: var(--radius-xs);
-  background: var(--bg-subtle);
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 8px;
   color: var(--text-primary);
   text-decoration: none;
-  min-width: 0;
 }
 
-.quadrant-tile:hover {
+.operational-status-link + .operational-status-link {
+  border-inline-start: 1px solid var(--border-default);
+}
+
+@container operational-rail (max-width: 460px) {
+  .operational-status-link {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding-inline: 5px;
+  }
+}
+
+.operational-status-link:hover,
+.operational-status-link:focus-visible {
   background: var(--bg-hover);
-  border-color: var(--border-strong);
 }
 
-.quadrant-tile svg {
+.operational-status-link svg {
   flex: none;
-  color: var(--tone, var(--text-secondary));
 }
 
-.quadrant-tile > div {
+.operational-status-link div {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.quadrant-tile strong {
+.operational-status-link strong,
+.operational-status-link small {
   display: block;
   font-size: 11px;
-  font-weight: 600;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.25;
 }
 
-.quadrant-tile small {
-  display: block;
-  font-size: 11px;
-  color: var(--tone, var(--text-muted));
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.operational-status-link svg,
+.operational-status-link small {
+  color: var(--tone, var(--text-secondary));
 }
 
 /* Active Attacks & Live Timeline Feed */
@@ -4808,51 +4807,6 @@ table tbody tr[data-draft="true"] {
   color: var(--text-primary);
 }
 
-/* 4. Calm Sophos-style Operational Status 2x2 Quadrant (no thick colored left bars or nested boxes) */
-.status-quadrant {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0;
-  padding: 0;
-  border-top: 1px solid var(--border-default);
-}
-
-.quadrant-tile,
-.quadrant-tile[data-tone="green"],
-.quadrant-tile[data-tone="amber"],
-.quadrant-tile[data-tone="red"],
-.quadrant-tile[data-tone="gray"],
-.quadrant-tile[data-tone="blue"] {
-  border: 0;
-  border-right: 1px solid var(--border-default);
-  border-bottom: 1px solid var(--border-default);
-  border-radius: 0;
-  background: transparent;
-  padding: 10px 12px;
-}
-
-.quadrant-tile:nth-child(2n) {
-  border-right: 0;
-}
-
-.quadrant-tile:nth-last-child(-n+2) {
-  border-bottom: 0;
-}
-
-.quadrant-tile strong {
-  font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.quadrant-tile span {
-  font-family: var(--sans);
-  font-variant-numeric: tabular-nums;
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
 /* 5. Calm Inline Packet Path (no 4 bordered boxes in a row) */
 .cc-packet-path,
 .packet-path-bar {
@@ -7155,10 +7109,8 @@ table tbody tr[data-draft="true"] {
     display: flex;
   }
 
-  .app-shell[data-drawer-open="true"] > .sidebar .brand > :not(.brand-icon),
-  .app-shell[data-drawer-open="true"] > .sidebar .brand > span:last-child {
-    display: flex;
-    flex-direction: column;
+  .app-shell[data-drawer-open="true"] > .sidebar .brand > .brand-label {
+    display: block;
   }
 
   .app-shell[data-drawer-open="true"] > .sidebar .nav-group-btn {
@@ -7239,30 +7191,6 @@ table tbody tr[data-draft="true"] {
   .cc-split {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-
-/* Quadrant tile: compact, crisp left status accent, zero truncation */
-.status-quadrant {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.quadrant-tile {
-  padding: 8px 10px;
-  gap: 7px;
-  border-left: 3px solid var(--border-strong);
-}
-
-.quadrant-tile[data-tone="green"] { border-left-color: var(--status-pass, #1F7A3E); }
-.quadrant-tile[data-tone="amber"] { border-left-color: var(--status-warn, #D97706); }
-.quadrant-tile[data-tone="red"]   { border-left-color: var(--status-drop, #DC2626); }
-.quadrant-tile[data-tone="blue"]  { border-left-color: var(--accent-primary, #0066B2); }
-
-.quadrant-tile strong {
-  font-size: 11.5px;
-  line-height: 1.25;
-  white-space: nowrap;
 }
 
 /* Protocol matrix: clean full-width alignment */
@@ -8539,21 +8467,25 @@ table thead th {
   flex-shrink: 0;
 }
 
-.sticky-commit-bar {
-  position: sticky;
-  bottom: 10px;
-  z-index: 15;
+.sticky-commit-bar,
+.cc-service-alert {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 14px;
   padding: 8px 12px;
-  margin-top: 8px;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-left: 3px solid var(--status-warn, #F59E0B);
   border-radius: var(--radius-xs);
+}
+
+.sticky-commit-bar {
+  position: sticky;
+  bottom: 10px;
+  z-index: 15;
+  margin-top: 8px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
@@ -8814,26 +8746,6 @@ table thead th {
 .hero-kpi-cell:last-child,
 .kpi-strip .kpi-cell:last-child {
   border-right: 0;
-}
-
-/* Flatten Operational Status 4-tile box into 4 clean hairline rows */
-.status-quadrant {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-.quadrant-tile {
-  border: 0;
-  border-bottom: 1px solid var(--border-default);
-  border-radius: 0;
-  background: transparent;
-  padding: 8px 4px;
-}
-.quadrant-tile:last-child {
-  border-bottom: 0;
-}
-.quadrant-tile:hover {
-  background: var(--bg-hover);
 }
 
 /* Flatten nested storage cards inside Daemon -> Storage & Persistence */
@@ -11569,12 +11481,65 @@ button.primary:disabled,
    Wave 18 a19 — Exhaustive All-Page Layout & Input Consistency Polish
    ========================================================================== */
 
-/* Overview left column: stack Telemetry + Protocol Matrix tightly (zero void beside rail) */
+/* Overview left column: stack Telemetry + Latency Heatmap tightly (zero void beside rail) */
 .cc-primary {
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+}
+
+.cc-rail .table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.cc-rail .cc-vector-table {
+  font-size: 11px;
+}
+
+.cc-rail .cc-vector-table th,
+.cc-rail .cc-vector-table td {
+  padding: 5px 5px;
+}
+
+.cc-rail .cc-vector-table .min-w-\[64px\] {
+  min-width: 48px;
+}
+
+.cc-service-alert[data-severity="down"] {
+  border-left-color: var(--red);
+}
+
+.cc-service-alert[data-severity="down"] .diff-dot {
+  background: var(--red);
+}
+
+.cc-probe-down-count {
+  color: #b43c3c;
+}
+
+.cc-probe-down-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid rgba(180, 60, 60, 0.28);
+  background: rgba(180, 60, 60, 0.10);
+  color: #9e2f2f;
+}
+
+:root[data-theme="dark"] .cc-probe-down-count {
+  color: #d98282;
+}
+
+:root[data-theme="dark"] .cc-probe-down-pill {
+  border-color: rgba(217, 130, 130, 0.28);
+  background: rgba(217, 130, 130, 0.12);
+  color: #e2a3a3;
 }
 
 /* Search inputs: concrete 280px width on desktop (prevents placeholder truncation

@@ -64,6 +64,26 @@ def write_replay(path, replay, *, shared=False):
             temp.unlink(missing_ok=True)
 
 
+def _traffic_summary(manifest):
+    metrics = manifest.get("metrics") or {}
+    pkt = (metrics.get("packet") or {}).get("pps") or {}
+    sec = metrics.get("security") or {}
+    cpu = ((metrics.get("cpu") or {}).get("node2") or {}).get("cpu") or {}
+    bsr = sec.get("pure_benign_bsr_pct")
+    if bsr is None:
+        bsr = sec.get("cgnat_benign_bsr_pct")
+    summary = {
+        "offered_pps": pkt.get("offered"),
+        "rx_pps": pkt.get("rx"),
+        "forwarded_pps": pkt.get("forwarded"),
+        "dropped_pps": pkt.get("dut_dropped"),
+        "bsr_pct": bsr,
+        "adr_pct": sec.get("adr_pct"),
+        "cpu_pct": cpu.get("total"),
+    }
+    return summary if any(v is not None for v in summary.values()) else None
+
+
 def read_run(run_dir):
     manifest = json.loads((run_dir / "run_manifest.json").read_text())
     run = manifest["run"]
@@ -80,6 +100,17 @@ def read_run(run_dir):
                 intervals.append(interval)
         replay = {"run_id": run["run_id"], "engine": run["engine"],
                   "intervals": sorted(intervals, key=lambda item: item["time_ms"])}
+    replay["scenario"] = run.get("scenario")
+    replay["group"] = run.get("group")
+    replay["variant"] = run.get("variant")
+    replay["status"] = manifest.get("status")
+    sched = run.get("schedule") or {}
+    dur_s = sum(int(sched.get(k) or 0) for k in ("baseline_s", "sustain_s", "recovery_s"))
+    if dur_s > 0:
+        replay["duration_ms"] = dur_s * 1000
+    summary = _traffic_summary(manifest)
+    if summary is not None:
+        replay["traffic_summary"] = summary
     replay["oob_summary"] = manifest.get("metrics", {}).get("oob")
     return replay
 
