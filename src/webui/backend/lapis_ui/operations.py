@@ -426,7 +426,9 @@ class OperationsStore:
             os.close(fd)
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
-            db.executescript(_SCHEMA)
+            from .latency_archive import SCHEMA as LATENCY_SCHEMA
+
+            db.executescript(_SCHEMA + LATENCY_SCHEMA)
             db.execute("BEGIN IMMEDIATE")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(sources)")}
             if columns - set(_SOURCE_COLUMNS.split(", ")):
@@ -452,12 +454,19 @@ class OperationsStore:
             db.execute("UPDATE operations SET state='accepted' WHERE action='confirm' AND state='rejected' "
                        "AND stage IN ('confirm:persist-failed','confirm:saved')")
 
-            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            schema_version = db.execute("PRAGMA user_version").fetchone()[0]
+            if schema_version == 0:
                 # Read audit frames again when a pre-clock package already indexed a pending rollback.
                 if db.execute("SELECT 1 FROM operations WHERE stage='rollback:restoring' LIMIT 1").fetchone():
                     db.execute("DELETE FROM sources WHERE kind='audit'")
                     db.execute("DELETE FROM source_progress WHERE kind='audit'")
-                db.execute("PRAGMA user_version=1")
+            if schema_version < 2:
+                # Recount skips from old telemetry checkpoints. Replaying the
+                # same inode and offsets preserves the indexed event IDs.
+                db.execute("DELETE FROM sources WHERE kind='event' AND EXISTS ("
+                           "SELECT 1 FROM source_progress AS p WHERE p.kind=sources.kind "
+                           "AND p.dev=sources.dev AND p.inode=sources.inode AND p.skipped_records > 0)")
+                db.execute("PRAGMA user_version=2")
 
             # Backfill pending rollback provenance from audit evidence already indexed
             # by the previous package. The operations table remains downgrade-compatible.
@@ -656,6 +665,8 @@ class OperationsStore:
                     if not complete:
                         break
                     end = stream.tell()
+                    if not raw.strip():
+                        continue
                     try:
                         record = json.loads(raw)
                     except (ValueError, RecursionError):
@@ -703,7 +714,7 @@ class OperationsStore:
                            (*key, prefix, end, discarding, skipped, relative_session))
                 return end < info.st_size and end - offset >= BATCH_BYTES, skipped, relative_session
 
-    def ingest(self, telemetry_path, audit_path=""):
+    def ingest(self, telemetry_path, audit_path="", benchmark_dir=None):
         if not self._ingest_lock.acquire(blocking=False):
             return
         try:
@@ -711,7 +722,10 @@ class OperationsStore:
             pending = False
             preferred = None
             completed = errors = skipped = 0
-            for active, audit in ((telemetry, False), (Path(audit_path) if audit_path else None, True)):
+            sources = [(telemetry, False), (Path(audit_path) if audit_path else None, True)]
+            if benchmark_dir:
+                sources.extend((path, False) for path in sorted(Path(benchmark_dir).glob("*.jsonl")))
+            for active, audit in sources:
                 if active is None:
                     continue
                 # Index the active stream first so new evidence is visible during backfill.

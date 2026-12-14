@@ -1,6 +1,7 @@
 import copy
 import io
 import json
+import os
 import stat
 import subprocess
 import tempfile
@@ -335,6 +336,25 @@ class ArtifactTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-linear ACL evidence"):
             scenarios_v2.evaluate_measurements(protocol, run, evidence)
 
+    def test_http_probe_preserves_body_validation_and_tracks_timeout(self):
+        def simulate(argv, **kwargs):
+            url = argv[-1]
+            if url.startswith("http://"):
+                return subprocess.CompletedProcess(argv, 0, b"A" * 1024 + b"\nLAPIS_TIMING 0.012 0.019\n", b"")
+            if url.startswith("https://"):
+                raise subprocess.CalledProcessError(28, argv, stderr=b"operation timed out")
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+        with patch.object(traffic_v2.subprocess, "run", side_effect=simulate):
+            with patch.object(traffic_v2, "udp_echo", return_value=True):
+                rows = {row["service"]: row for row in traffic_v2.probe_once("ipv4", 1, "lab", Path("key"))}
+        self.assertEqual(rows["http"]["ttfb_ms"], 12)
+        self.assertEqual(rows["http"]["transfer_ms"], 19)
+        self.assertEqual(rows["http"]["completed"], 1)
+        self.assertEqual(rows["https"]["completed"], 0)
+        self.assertTrue(rows["https"]["timed_out"])
+        self.assertIsNone(rows["https"]["latency_ms"])
+
     def test_probe_commands(self):
         cmds = probe_commands("ipv6", ssh_user="lab", ssh_key=Path("key"))
         self.assertIn(f"https://[{VIP['ipv6']}]:8443/16k.bin", cmds["https"])
@@ -447,7 +467,7 @@ class _MockLiveRunner(live_exec.Runner):
 
     def _probe_payload(self):
         return {
-            "attempted": 12, "completed": 12, "bsr_pct": 100.0,
+            "attempted": 12, "completed": 12, "bsr_pct": 100.0, "start_wall_s": 1800000000.0,
             "per_service": {svc: {"attempted": 2, "completed": 2, "bsr_pct": 100.0} for svc in traffic_v2.SERVICES},
             "service_latency": {"http": [1.2, 1.5], "https": [3.1], "dns": [0.8], "ssh": [4.2], "udp_echo": [0.5], "iperf3": [10.0]},
             "iperf_report": {"end": {"sum_received": {"bits_per_second": 5e7},
@@ -708,6 +728,7 @@ class _MockLiveRunner(live_exec.Runner):
 
 class LiveExecutionTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, {"LAPIS_BENCHMARK_HISTORY_DIR": ""}))
         self.protocol = manifest.load_protocol()
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -1037,6 +1058,10 @@ class LiveExecutionTests(unittest.TestCase):
             soak_options={"tx_interval_s": 4.0, "wave_interval_s": 4.0, "sample_interval_s": 3.0},
         )
         analyzed11 = orchestrator.analyze_run(self.protocol, run11, ev11)
+        latency = json.loads((self.root / "s11" / "benchmark_latency.json").read_text())
+        self.assertGreaterEqual(len(latency["intervals"]), 2)
+        self.assertEqual(latency["intervals"][0]["services"]["https"]["attempted"], 2)
+        self.assertEqual(latency["intervals"][0]["oob"]["samples"], 2)
         self.assertEqual(analyzed11["status"], "valid", analyzed11)
         self.assertGreaterEqual(ev11["observations"]["tx_cycles"], 1)
         self.assertGreaterEqual(ev11["observations"]["attack_waves"], 1)

@@ -102,7 +102,7 @@ def _build_mtls_context(tls_cert, tls_key, tls_client_ca, tls_crl=None):
     return tls_context
 
 
-def make_handler(state):
+def make_handler(state, latency_metrics_file=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         timeout = 15
 
@@ -125,11 +125,16 @@ def make_handler(state):
         def do_GET(self):
             req_path = urllib.parse.urlsplit(self.path).path
             if req_path == "/metrics":
-                self._send_bytes(
-                    200,
-                    "text/plain; version=0.0.4; charset=utf-8",
-                    state.render_prometheus().encode("utf-8"),
-                )
+                body = state.render_prometheus().encode("utf-8")
+                if latency_metrics_file:
+                    try:
+                        if time.time() - os.stat(latency_metrics_file).st_mtime <= 60:
+                            latency = _read_regular_file_bounded(latency_metrics_file, 16 * 1024)
+                            if latency:
+                                body = body.rstrip(b"\n") + b"\n" + latency
+                    except OSError:
+                        pass
+                self._send_bytes(200, "text/plain; version=0.0.4; charset=utf-8", body)
             elif req_path == "/healthz":
                 with state.lock:
                     model_name = state.model_name or (
@@ -331,6 +336,7 @@ def build_parser():
         help="Write consolidated multi-step evaluation JSON to PATH and exit",
     )
     p.add_argument("--jsonl", default=None, help="Explicit live lapis-events.jsonl path to tail")
+    p.add_argument("--latency-metrics-file", help="Read-only aggregate bucket file from LAPIS WebUI")
     p.add_argument("--state-file", help="Checkpoint the live JSONL offset across exporter restarts")
     p.add_argument("--replay", default=None, help="Recorded lapis-events.jsonl to replay epoch-by-epoch")
     p.add_argument("--speed", type=float, default=1.0, help="Replay speed multiplier (default: 1.0)")
@@ -399,7 +405,7 @@ def main(argv=None):
     state = LapisMetricsState(ifaces=args.ifaces, watch_dir=watch_dir, eval_dir=args.eval_dir)
     server = ReusableThreadingHTTPServer(
         (args.host, args.port),
-        make_handler(state),
+        make_handler(state, args.latency_metrics_file),
         tls_context=tls_context,
         allowed_clients=allowed_clients,
     )

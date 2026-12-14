@@ -2,6 +2,8 @@ import { ChartNoAxesCombined, Clock3, Download, ExternalLink, FileClock, ShieldA
 import { useMemo } from "preact/hooks";
 import { currentSearch, format, useQuery, vectors } from "./api";
 import type { Point } from "./dashboard";
+import { BenchmarkLatency } from "./benchmark_latency";
+import { ArchivedLatency } from "./archived_latency";
 import { DataTable, type DataTableColumn } from "./data_table";
 import { ErrorBoundary } from "./error_boundary";
 import { tr } from "./language";
@@ -536,6 +538,9 @@ export function HistoryPage({ theme, revision }: { theme: string; revision: numb
               </span>
             </div>
           </section>
+
+          <BenchmarkLatency theme={theme} revision={revision} />
+          {!data?.relative && <ArchivedLatency theme={theme} range={range} end={search.get("end") ?? ""} revision={revision} />}
 
           {/* Main Panel — Full-width historical TrafficChart with drag-zoom & event cursor */}
           <Panel

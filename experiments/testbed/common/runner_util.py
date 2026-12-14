@@ -132,7 +132,7 @@ def recover_between_passes(cfg: dict, runner: Runner, cooldown_s=None) -> None:
         if node1_ssh and node1_if:
             n1_if_q = str(node1_if)
             n1_reset_cmd = (
-                "for p in burst_sender.py paced_gen.py multi_attack_gen.py ablation_gen.py; do "
+                "for p in '[b]urst_sender.py' '[p]aced_gen.py' '[m]ulti_attack_gen.py' '[a]blation_gen.py'; do "
                 'sudo -n pkill -TERM -f "$p" 2>/dev/null || true; done; '
                 f"for i in $(seq 100 115); do sudo -n ip -4 addr del 100.64.24.${{i}}/32 dev {n1_if_q} 2>/dev/null || true; done; "
                 f"for nud in failed incomplete stale; do sudo -n ip neigh flush dev {n1_if_q} nud \"$nud\" 2>/dev/null || true; done; "

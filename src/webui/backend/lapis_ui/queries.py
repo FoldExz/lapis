@@ -525,6 +525,16 @@ def _build_openapi_spec() -> dict:
                     },
                 },
             },
+            "/api/v1/history/latency": {
+                "get": {"summary": "Persistent passive or active latency history",
+                        "responses": {"200": {"description": "Archived latency percentiles"},
+                                      "400": err_resp, "401": err_resp, "503": err_resp}}
+            },
+            "/api/v1/history/benchmark-latency": {
+                "get": {"summary": "Recorded benchmark latency by run",
+                        "responses": {"200": {"description": "Run list or latency replay"},
+                                      "400": err_resp, "401": err_resp, "404": err_resp}}
+            },
             "/api/v1/history": {"get": {"summary": "Indexed telemetry and audit replay", "responses": {"200": {"description": "History replay"}, "400": err_resp, "401": err_resp, "503": err_resp}}},
             "/api/v1/v5": {"get": {"summary": "v5 two-tier ML status and TCP observer", "responses": {"200": {"description": "v5 status"}, "401": err_resp, "503": err_resp}}},
             "/api/v1/v5/config": {
@@ -1175,6 +1185,10 @@ class QueryMixin:
             operation = store.operation(op, show_actor=role in ("operator", "admin")) if store and OP_ID.fullmatch(op) else None
             return self._send_json({"ok": True, "operation": operation}) if operation else self._problem(
                 404, "operation_not_found", "This operation is outside the available journal.")
+        if path == "/api/v1/history/latency":
+            return self._handle_archived_latency(query, store)
+        if path == "/api/v1/history/benchmark-latency":
+            return self._handle_benchmark_latency(query)
         if path == "/api/v1/history":
             return self._handle_v1_history(query, store)
         if path == "/api/v1/audit":
@@ -1371,6 +1385,35 @@ class QueryMixin:
             self.send_header(key, value)
         self.end_headers()
         self._safe_write(body)
+
+    def _handle_archived_latency(self, query, store):
+        from .latency_archive import SOURCES, replay
+
+        params = urllib.parse.parse_qs(query, max_num_fields=4)
+        source = params.get("source", ["passive"])[0]
+        span = params.get("range", ["15m"])[0]
+        end = params.get("end", [""])[0]
+        view = params.get("view", [""])[0]
+        if (source not in SOURCES or span not in RANGES or view not in ("", "heatmap")
+                or (end and not re.fullmatch(r"[0-9]{1,15}", end))):
+            return self._problem(400, "bad_latency_query", "Choose a valid latency source and time range.")
+        if store is None:
+            return self._problem(503, "latency_archive_unavailable", "Latency history is unavailable.")
+        with store.connect(read_only=True) as db:
+            payload = replay(db, source, RANGES[span], int(end) // 1000 if end else None, heatmap=view == "heatmap")
+        return self._send_json({"ok": True, **payload})
+
+    def _handle_benchmark_latency(self, query):
+        from .benchmark_latency import RUN_KEY, benchmark_latency
+
+        key = urllib.parse.parse_qs(query).get("run", [""])[0]
+        if key and not RUN_KEY.fullmatch(key):
+            return self._problem(400, "bad_benchmark_run", "Choose a valid benchmark run.")
+        try:
+            payload = benchmark_latency(getattr(self, "BENCHMARK_HISTORY_DIR", None), key)
+        except (OSError, ValueError, KeyError, TypeError):
+            return self._problem(404, "benchmark_latency_unavailable", "Benchmark latency is unavailable.")
+        return self._send_json({"ok": True, **payload})
 
     def _handle_v1_history(self, query, store):
         qs = urllib.parse.parse_qs(query, max_num_fields=8)
@@ -2297,6 +2340,7 @@ class QueryMixin:
         return self._send_json({
             "ok": True,
             "source": hdr.get("source") or src_norm or "combined",
+            "bucket_mode": "interval",
             "count": len(slices),
             "slices": slices,
         })

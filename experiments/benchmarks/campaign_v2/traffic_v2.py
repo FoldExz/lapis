@@ -49,6 +49,7 @@ def probe_commands(family, *, ssh_user, ssh_key, src_ip=None, known_hosts=DEFAUL
     curl = [
         "curl", ip_flag, "--interface", src, "--noproxy", "*",
         "--fail", "--silent", "--show-error", "--max-time", "3",
+        "--write-out", "\nLAPIS_TIMING %{time_starttransfer} %{time_total}\n",
     ]
     return {
         "http": [*curl, f"http://{host}:8080/1k.bin"],
@@ -91,10 +92,12 @@ def probe_once(family, seed, ssh_user, ssh_key, *, src_ip=None, known_hosts=DEFA
             else:
                 proc = subprocess.run(commands[service], capture_output=True, check=True, timeout=5)
                 output = proc.stdout
-                if service == "http":
-                    ok = output == b"A" * 1024
-                elif service == "https":
-                    ok = output == b"B" * 16384
+                if service in ("http", "https"):
+                    body, timing = output.rsplit(b"\nLAPIS_TIMING ", 1)
+                    ttfb_s, total_s = map(float, timing.split())
+                    ok = body == (b"A" * 1024 if service == "http" else b"B" * 16384)
+                    if ok:
+                        result.update(ttfb_ms=ttfb_s * 1000, transfer_ms=total_s * 1000)
                 elif service == "dns":
                     ok = bool(output.strip())
                 elif service == "ssh":
@@ -105,7 +108,10 @@ def probe_once(family, seed, ssh_user, ssh_key, *, src_ip=None, known_hosts=DEFA
                     result["report"] = report
             result["completed"] = int(ok)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-            result.update(completed=0, error=type(exc).__name__)
+            is_timeout = isinstance(exc, (TimeoutError, subprocess.TimeoutExpired))
+            if service in ("http", "https") and isinstance(exc, subprocess.CalledProcessError):
+                is_timeout = exc.returncode == 28
+            result.update(completed=0, error=type(exc).__name__, timed_out=is_timeout)
             if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
                 err_txt = exc.stderr.decode("utf-8", errors="replace").strip()
                 if err_txt:
@@ -134,6 +140,8 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
     deadline = start + duration_s
     buckets = []
     service_latency = {svc: [] for svc in SERVICES}
+    http_timings = {svc: {"ttfb": [], "transfer": []} for svc in ("http", "https")}
+    service_timeouts = dict.fromkeys(SERVICES, 0)
     service_counts = {svc: [0, 0] for svc in SERVICES}
     attempted_total = 0
     completed_total = 0
@@ -163,6 +171,11 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
             if svc in service_counts:
                 service_counts[svc][0] += int(row.get("attempted", 1))
                 service_counts[svc][1] += int(row.get("completed", 0))
+                service_timeouts[svc] += int(row.get("timed_out", False))
+            timings = http_timings.get(svc)
+            if timings is not None and row.get("ttfb_ms") is not None and row.get("transfer_ms") is not None:
+                timings["ttfb"].append(row["ttfb_ms"])
+                timings["transfer"].append(row["transfer_ms"])
             if svc in service_latency and lat is not None:
                 service_latency[svc].append(float(lat))
             if svc == "iperf3" and isinstance(row.get("report"), dict):
@@ -186,6 +199,7 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
         svc: {
             "attempted": att,
             "completed": comp,
+            "timeouts": service_timeouts[svc],
             "bsr_pct": round(100.0 * comp / att, 3) if att else 0.0,
         }
         for svc, (att, comp) in service_counts.items()
@@ -199,6 +213,7 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
         "bsr_pct": (100.0 * completed_total / attempted_total) if attempted_total else 0.0,
         "per_service": per_service,
         "service_latency": {k: v for k, v in service_latency.items() if v},
+        "http_timings": http_timings,
         "iperf_report": latest_iperf,
         "buckets": buckets,
     }

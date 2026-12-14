@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import sys
 import threading
+import time
 import urllib.parse
 from collections import OrderedDict
 from pathlib import Path
@@ -895,6 +896,11 @@ def main():
     parser.add_argument("--history-days", type=int, choices=range(1, 31), metavar="1..30", default=7)
     parser.add_argument("--telemetry-log", default=os.environ.get("LAPIS_TELEMETRY_LOG", ""),
                         help="LAPIS JSONL telemetry log for built-in History (auto-detected if omitted)")
+    parser.add_argument("--latency-metrics-file", default=os.environ.get("LAPIS_LATENCY_METRICS_FILE"),
+                        help="Optional Prometheus bucket export file for the local exporter")
+    parser.add_argument("--benchmark-history-dir", type=Path,
+                        default=os.environ.get("LAPIS_BENCHMARK_HISTORY_DIR"),
+                        help="Optional directory of benchmark telemetry JSONL files for History")
     parser.add_argument("--probe-report", default=os.environ.get("LAPIS_PROBE_REPORT", ""),
                         help="Optional application service probe JSON for Overview service success rate")
     args = parser.parse_args()
@@ -954,6 +960,7 @@ def main():
     LapisHandler.GRAFANA_URL = grafana_url
     LapisHandler.GRAFANA_ORIGIN = grafana_origin
     LapisHandler.TELEMETRY_LOG = args.telemetry_log
+    LapisHandler.BENCHMARK_HISTORY_DIR = args.benchmark_history_dir
     LapisHandler.PROBE_REPORT = args.probe_report
     LapisHandler.ENABLE_LIFECYCLE_API = bool(args.enable_lifecycle_api)
     _daemon_manager.ENABLE_LIFECYCLE_API = bool(args.enable_lifecycle_api)
@@ -987,14 +994,24 @@ def main():
     open_journal()
 
     def index_history():
+        from .latency_archive import capture
+
+        next_latency_sample = 0.0
         while not stop_index.is_set():
             if LapisHandler.OPERATIONS is None:
                 open_journal()
             if LapisHandler.OPERATIONS is not None:
                 try:
-                    LapisHandler.OPERATIONS.ingest(args.telemetry_log, args.audit_log)
+                    LapisHandler.OPERATIONS.ingest(args.telemetry_log, args.audit_log, args.benchmark_history_dir)
                 except (OSError, sqlite3.Error) as error:
                     print(f"LAPIS history indexing failed: {error}", file=sys.stderr)
+                stamp = time.monotonic()
+                if stamp >= next_latency_sample:
+                    next_latency_sample = stamp + 15
+                    try:
+                        capture(LapisHandler.OPERATIONS, LapisSocket(LapisHandler.SOCK_PATH), args.latency_metrics_file)
+                    except (OSError, sqlite3.Error) as error:
+                        print(f"LAPIS latency archive unavailable: {error}", file=sys.stderr)
             stop_index.wait(3)
 
     indexer = threading.Thread(target=index_history, daemon=True, name="lapis-history")

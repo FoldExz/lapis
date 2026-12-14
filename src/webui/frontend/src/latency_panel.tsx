@@ -1,11 +1,21 @@
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { request } from "./api";
+import { request, useQuery } from "./api";
 import { tr } from "./language";
 import { EmptyState, Modal, PageHeader } from "./ui";
 
 export type LatencySource = "combined" | "passive" | "active";
 export type LatencyHeatmapMode = "delta" | "cumulative";
+
+const archiveRanges = { "15m": 900000, "1h": 3600000, "6h": 21600000, "24h": 86400000, "7d": 604800000 };
+type ArchiveRange = keyof typeof archiveRanges;
+const archiveDayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+
+function localDateTime(timestamp: number | null) {
+  if (timestamp == null) return "";
+  const offset = new Date(timestamp).getTimezoneOffset() * 60000;
+  return new Date(timestamp - offset).toISOString().slice(0, 16);
+}
 
 interface LatencyServiceRow {
   svc: string;
@@ -40,6 +50,7 @@ interface LatencySummaryPayload {
 interface LatencyHistorySlice {
   t: string | number;
   buckets: Array<string | number>;
+  observed?: boolean;
 }
 
 interface LatencyHistoryPayload {
@@ -47,11 +58,14 @@ interface LatencyHistoryPayload {
   source?: string;
   count?: number;
   slices?: LatencyHistorySlice[];
+  step_s?: number;
+  bucket_mode?: "interval";
 }
 
 interface ParsedSlice {
   tsMs: number;
   buckets: number[];
+  observed: boolean;
 }
 
 interface HoverCell {
@@ -256,6 +270,7 @@ function parseSlices(rawSlices: LatencyHistorySlice[] | undefined): ParsedSlice[
     return {
       tsMs: parseTimestampMs(sl.t),
       buckets,
+      observed: sl.observed !== false,
     };
   });
 }
@@ -333,6 +348,8 @@ export function LatencyPanel({
   const isDark = theme === "dark";
 
   const [source, setSource] = useState<LatencySource>("combined");
+  const [range, setRange] = useState<"live" | ArchiveRange>("live");
+  const [archiveEnd, setArchiveEnd] = useState<number | null>(null);
   const [mode, setMode] = useState<LatencyHeatmapMode>("delta");
   const [pollIntervalMs, setPollIntervalMs] = useState<number>(DEFAULT_POLL_INTERVAL_MS);
   const [paused, setPaused] = useState<boolean>(false);
@@ -348,6 +365,18 @@ export function LatencyPanel({
   const [probeTimeoutDraft, setProbeTimeoutDraft] = useState<string>("1000");
   const [probeSaving, setProbeSaving] = useState<boolean>(false);
   const [probeFeedback, setProbeFeedback] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+
+  const archived = range !== "live";
+  const archivedSource = source === "combined" ? "passive" : source;
+  const archiveQuery = new URLSearchParams({ view: "heatmap", source: archivedSource,
+    range: archived ? range : "15m", end: archiveEnd == null ? "" : String(archiveEnd) });
+  const archive = useQuery<LatencyHistoryPayload>(`history/latency?${archiveQuery}`, {
+    enabled: archived, revision: refreshKey, interval: archiveEnd == null && !paused ? 30000 : 0,
+  });
+  const heatmapHistory = archived ? archive.data : history;
+  const heatmapError = archived ? archive.error : error;
+  const heatmapLoading = archived ? !archive.data && !archive.error : loading;
+  const displayedSource = archived ? archivedSource : source;
 
   const mountedRef = useRef(true);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -504,13 +533,14 @@ export function LatencyPanel({
 
   useEffect(() => {
     setHover(null);
-  }, [history]);
+  }, [heatmapHistory, range, archiveEnd]);
 
   const parsedSlices = useMemo(() => {
-    const all = parseSlices(history?.slices);
+    const all = parseSlices(heatmapHistory?.slices);
+    if (archived) return all;
     const maxCols = compact ? 48 : 90;
     return all.length > maxCols ? all.slice(all.length - maxCols) : all;
-  }, [history?.slices, compact]);
+  }, [heatmapHistory?.slices, archived, compact]);
 
   const { matrix, maxVal, isCumulativeInput } = useMemo(() => {
     const cols = parsedSlices.length;
@@ -518,7 +548,7 @@ export function LatencyPanel({
       return { matrix: [] as number[][], maxVal: 0, isCumulativeInput: false };
     }
 
-    const monotonic = isMonotonicCumulativeSeries(parsedSlices);
+    const monotonic = !archived && heatmapHistory?.bucket_mode !== "interval" && isMonotonicCumulativeSeries(parsedSlices);
 
     // First derive per-slice delta counts
     const deltaCols: number[][] = parsedSlices.map((sl, idx) => {
@@ -556,7 +586,7 @@ export function LatencyPanel({
     });
 
     return { matrix: grid, maxVal: peak, isCumulativeInput: monotonic };
-  }, [parsedSlices, mode]);
+  }, [parsedSlices, mode, archived, heatmapHistory?.bucket_mode]);
 
   const services = summary?.services ?? [];
   const visibleServices = compact ? services.slice(0, 4) : services;
@@ -592,8 +622,8 @@ export function LatencyPanel({
     }
     return rawTicks
       .filter(t => t.tsMs > 0)
-      .map(t => ({ col: t.col, label: formatTime24(t.tsMs) }));
-  }, [parsedSlices, colCount, compact, plotW]);
+      .map(t => ({ col: t.col, label: range === "7d" ? archiveDayFormat.format(t.tsMs) : formatTime24(t.tsMs) }));
+  }, [parsedSlices, colCount, compact, plotW, range]);
 
   const cardStyle: JSX.CSSProperties = {
     background: "var(--bg-surface)",
@@ -782,12 +812,44 @@ export function LatencyPanel({
                 whiteSpace: "nowrap",
               }}
             >
+              {archived && heatmapHistory?.step_s ? `${heatmapHistory.step_s}s intervals · ` : ""}
               {colCount > 0 ? `${colCount} slices · ${mode === "delta" ? (isCumulativeInput ? "Δ/slice" : "per-bucket") : "cumulative"}` : "10 log buckets"}
             </span>
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
-            <button
+            <label>
+              {tr("Time range")}{" "}
+              <select aria-label="Heatmap time range" value={range} onChange={event => {
+                setRange(event.currentTarget.value as "live" | ArchiveRange);
+                setArchiveEnd(null);
+              }}>
+                <option value="live">{tr("Live")}</option>
+                {(Object.keys(archiveRanges) as ArchiveRange[]).map(option => <option key={option}>{option}</option>)}
+              </select>
+            </label>
+            {archived && (
+              <div role="group" aria-label="Heatmap history navigation" style={segGroupStyle}>
+                <input type="datetime-local" aria-label="Heatmap end time"
+                  value={localDateTime(archiveEnd)} max={localDateTime(Date.now())}
+                  onChange={event => {
+                    const selected = Date.parse(event.currentTarget.value);
+                    setArchiveEnd(Number.isFinite(selected) ? Math.min(selected, Date.now()) : null);
+                  }} />
+                <button type="button" style={segBtnStyle(false)}
+                  onClick={() => setArchiveEnd((archiveEnd ?? Date.now()) - archiveRanges[range])}>{tr("Earlier")}</button>
+                <button type="button" style={segBtnStyle(false)} disabled={archiveEnd == null}
+                  onClick={() => {
+                    if (archiveEnd != null) {
+                      const next = archiveEnd + archiveRanges[range];
+                      setArchiveEnd(next >= Date.now() ? null : next);
+                    }
+                  }}>{tr("Later")}</button>
+                <button type="button" style={segBtnStyle(false)} disabled={archiveEnd == null}
+                  onClick={() => setArchiveEnd(null)}>{tr("Latest")}</button>
+              </div>
+            )}
+            {!archived && <button
               type="button"
               aria-pressed={paused}
               aria-keyshortcuts="p"
@@ -820,15 +882,15 @@ export function LatencyPanel({
                 }}
               />
               <span>{error ? tr("Stale") : paused ? tr("Paused") : tr("Live")}</span>
-            </button>
+            </button>}
 
             <div role="group" aria-label="Latency source" style={segGroupStyle}>
-              {(["combined", "passive", "active"] as const).map(src => (
+              {(["combined", "passive", "active"] as const).filter(src => !archived || src !== "combined").map(src => (
                 <button
                   key={src}
                   type="button"
-                  aria-pressed={source === src}
-                  style={segBtnStyle(source === src)}
+                  aria-pressed={displayedSource === src}
+                  style={segBtnStyle(displayedSource === src)}
                   onClick={() => {
                     setHover(null);
                     setSource(src);
@@ -874,14 +936,14 @@ export function LatencyPanel({
           </div>
         </div>
 
-        {error && colCount > 0 && (
+        {heatmapError && colCount > 0 && (
           <p class="notice" data-tone="amber" role="alert" style={{ marginBottom: "8px" }}>
-            {tr("Live latency refresh failed — showing last cached samples.")} ({error})
+            {archived ? tr("Latency telemetry unavailable") : tr("Live latency refresh failed — showing last cached samples.")} ({heatmapError})
           </p>
         )}
         {/* Heatmap SVG + Floating Tooltip */}
         <div ref={containerRef} style={{ position: "relative", width: "100%", overflow: "hidden" }}>
-          {loading && colCount === 0 ? (
+          {heatmapLoading && colCount === 0 ? (
             <div
               style={{
                 height: `${svgH}px`,
@@ -896,7 +958,7 @@ export function LatencyPanel({
             >
               {tr("Loading latency histogram…")}
             </div>
-          ) : error && colCount === 0 ? (
+          ) : heatmapError && colCount === 0 ? (
             <div
               style={{
                 height: `${svgH}px`,
@@ -909,7 +971,7 @@ export function LatencyPanel({
                 borderRadius: "var(--radius-xs, 2px)",
               }}
             >
-              {tr("Latency telemetry unavailable")} ({error})
+              {tr("Latency telemetry unavailable")} ({heatmapError})
             </div>
           ) : colCount === 0 ? (
             <div
@@ -927,8 +989,8 @@ export function LatencyPanel({
               <EmptyState
                 illustration="latency-pulse"
                 compact
-                title="Waiting for latency histogram samples"
-                description="Passive eBPF RTT and active service probe buckets populate automatically once traffic or probes are active."
+                title={archived ? "No archived latency histogram in this range" : "Waiting for latency histogram samples"}
+                description={archived ? "Choose a different time range or source." : "Passive eBPF RTT and active service probe buckets populate automatically once traffic or probes are active."}
               />
             </div>
           ) : (
@@ -938,7 +1000,7 @@ export function LatencyPanel({
               height={svgH}
               preserveAspectRatio="none"
               role="img"
-              aria-label={`Latency heatmap (${source}, ${mode})`}
+              aria-label={`Latency heatmap (${displayedSource}, ${mode})`}
               style={{ display: "block", userSelect: "none" }}
               onMouseLeave={() => setHover(null)}
             >
@@ -988,6 +1050,7 @@ export function LatencyPanel({
 
               {/* Heatmap cells */}
               {matrix.map((colBuckets, colIdx) => {
+                if (!parsedSlices[colIdx].observed) return null;
                 const x = padLeft + colIdx * colW;
                 const gapX = colW > 5 ? 1 : 0.4;
                 const cellW = Math.max(1, colW - gapX);
@@ -1077,7 +1140,7 @@ export function LatencyPanel({
               }}
             >
               <div class="mono" style={{ fontWeight: 600, marginBottom: "3px", color: "var(--text-primary)" }}>
-                {hover.tsMs > 0 ? formatTime24(hover.tsMs) : "—"}
+                {hover.tsMs > 0 ? archived ? new Date(hover.tsMs).toLocaleString() : formatTime24(hover.tsMs) : "—"}
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", color: "var(--text-secondary)" }}>
                 <span>Bucket</span>

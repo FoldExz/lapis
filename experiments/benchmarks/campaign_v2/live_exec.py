@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from experiments.benchmarks import baselines, engine_names
-from experiments.benchmarks.campaign_v2 import manifest, metrics_v2, scenarios_v2, traffic_v2
+from experiments.benchmarks.campaign_v2 import latency_history, manifest, metrics_v2, scenarios_v2, traffic_v2
 
 _COMMON_DIR = str(manifest.ROOT / "experiments" / "testbed" / "common")
 if _COMMON_DIR not in sys.path:
@@ -31,6 +31,7 @@ from runner_util import Runner, recover_between_passes, wait_for  # noqa: E402
 DEFAULT_CONFIG_PATH = manifest.ROOT / "experiments" / "testbed" / "config.env"
 SETUP_SCRIPT = manifest.ROOT / "experiments" / "testbed" / "setup_testbed_v2.sh"
 DEFAULT_PIN_DIR = "/sys/fs/bpf/lapis"
+DEFAULT_BENCHMARK_HISTORY = Path("/var/lib/lapis-benchmark-history")
 DEFAULT_CGROUP_PATH = "/sys/fs/cgroup"
 DEFAULT_WEBUI_HEALTH = "http://127.0.0.1:8080/api/v1/health"
 DEFAULT_ATTACKER_IPS = tuple(f"198.19.1.{i}" for i in range(1, 33))
@@ -200,6 +201,12 @@ def _commit_and_confirm(runner: Runner, cfg: dict, persist_id: str, *, timeout_s
     if not ready:
         raise LapisCtlError(f"lapisctl commit {persist_id!r} stuck in commit_preparing")
     run_lapisctl(runner, cfg, "tx", "confirm", "--persist-id", persist_id, check=True)
+    wait_for(
+        lambda: "persistence=saving" not in (run_lapisctl(runner, cfg, "inspect", "running", check=False).stdout or ""),
+        timeout=5.0,
+        runner=runner,
+        step=0.05,
+    )
     return True
 
 
@@ -477,8 +484,18 @@ def activate_engine(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
         return
 
     if is_lapis_engine(engine):
+        artifact_log = work_dir / "lapis_telemetry.jsonl"
+        history_setting = os.environ.get("LAPIS_BENCHMARK_HISTORY_DIR", str(DEFAULT_BENCHMARK_HISTORY))
+        history_dir = Path(history_setting)
+        publish_history = bool(history_setting) and os.access(history_dir, os.W_OK | os.X_OK)
+        log_path = artifact_log
+        if publish_history:
+            # A fresh pathname keeps previous attempts and their index cursors intact.
+            with tempfile.NamedTemporaryFile(prefix=f"{run['run_id']}-", suffix=".jsonl",
+                                             dir=history_dir, delete=False) as stream:
+                log_path = Path(stream.name)
+            log_path.chmod(0o640)
         lapisd_was_active = stop_system_lapisd(runner)
-        log_path = work_dir / "lapis_telemetry.jsonl"
         cfg_file = work_dir / "lapis_cfg.bin"
         audit_path = work_dir / "lapis_audit.jsonl"
         cmd = build_lapis_command(
@@ -490,6 +507,11 @@ def activate_engine(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
             audit_path=audit_path,
             allow_supervised_engines=bool(run.get("allow_supervised_engines")),
         )
+        if publish_history:
+            cmd[2:2] = ["-u", "root", "-g", "lapis-audit"]
+            cmd[cmd.index("--replace-log")] = "--append-log"
+            cmd.append("--console-logs")
+            print(f"Benchmark History telemetry: {log_path}", flush=True)
         stderr_path = work_dir / "lapis_run_stderr.log"
         proc = None
         handle = EngineHandle(
@@ -525,6 +547,20 @@ def activate_engine(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
             _cleanup_orphan_lapis_run(runner, cfg)
             reset_bpf_pin_dir(runner, cfg)
             restore_system_lapisd(runner, lapisd_was_active)
+            if publish_history:
+                # Preserve the normal artifact path and retain the published
+                # inode for the WebUI indexer. Copy rotations with original names.
+                for suffix in ("", *(f".lapis-{i}" for i in range(1, 5))):
+                    source = log_path.with_name(log_path.name + suffix)
+                    if source.is_file():
+                        target = artifact_log.with_name(artifact_log.name + suffix)
+                        with tempfile.NamedTemporaryFile(dir=work_dir, delete=False) as output:
+                            staged = Path(output.name)
+                            try:
+                                subprocess.run(["sudo", "-n", "cat", str(source)], stdout=output, check=True)
+                                staged.replace(target)
+                            finally:
+                                staged.unlink(missing_ok=True)
         return
 
     caps = dict(baselines.BASELINE_CAPABILITIES[engine])
@@ -1796,12 +1832,11 @@ def _exec_s6(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                 seq = 10 + (idx % ACL_MAX_RULES_PER_LIST) * 10
                 if acl_id not in used_acls:
                     used_acls.append(acl_id)
-                octet3 = 1 + (idx // 250)
-                octet4 = 1 + (idx % 250)
+                vlan_id = 100 + (idx % ACL_MAX_RULES_PER_LIST)
                 run_lapisctl(
                     runner, cfg, "acl", "rule", "add",
                     f"seq={seq}", f"acl={acl_id}", "dir=ingress", "stage=pre", "if=outside",
-                    "act=drop", f"src=198.19.{octet3}.{octet4}/32", "proto=udp", "dport=9001",
+                    "act=drop", f"src=198.19.{acl_id}.0/24", "proto=udp", "dport=9001", f"vlan={vlan_id}",
                     check=True,
                 )
                 loaded_rules += 1
@@ -2511,6 +2546,13 @@ def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
     occupancy_samples = []
     oob_samples = []
     oob_timeouts = 0
+    latency_replay = {"run_id": run["run_id"], "engine": run["engine"], "intervals": []}
+    latency_artifact = work_dir / "benchmark_latency.json"
+    shared_latency = None
+    if handle.log_path and handle.log_path.parent != work_dir:
+        candidate = handle.log_path.parent / "latency" / f"{handle.log_path.stem}.json"
+        if candidate.parent.is_dir():
+            shared_latency = candidate
     benign_att = 0
     benign_ok = 0
     atk_drop_total = 0
@@ -2577,6 +2619,21 @@ def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
         oob = probe_oob_management(runner, cfg, is_lapis=handle.is_lapis, samples=2, monotonic=monotonic)
         oob_samples.extend(oob["samples_ms"])
         oob_timeouts += oob["timeouts"]
+        phase = "wave_overlap" if do_wave else "between_waves" if wave_count else "before_first_wave"
+        interval = latency_history.probe_interval(probe, phase=phase)
+        if interval is not None:
+            interval["oob_time_ms"] = round(time.time() * 1000)
+            interval["oob"] = latency_history.summarize(
+                oob["samples_ms"], len(oob["samples_ms"]) + oob["timeouts"], len(oob["samples_ms"]),
+            )
+            latency_replay["intervals"].append(interval)
+            latency_replay["oob_summary"] = metrics_v2.oob_latency(oob_samples, timeouts=oob_timeouts)
+            latency_history.write_replay(latency_artifact, latency_replay)
+            if shared_latency:
+                try:
+                    latency_history.write_replay(shared_latency, latency_replay, shared=True)
+                except OSError as error:
+                    print(f"Benchmark latency publish failed: {error}", file=sys.stderr)
 
         if handle.is_lapis and monotonic() >= next_tx:
             tx_count += 1
@@ -2658,18 +2715,6 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                     "measurements": {},
                 }
 
-        preflight = run_preflight_check(runner, cfg, topology)
-        ethtool_k = capture_ethtool_k(runner, cfg, topology) if preflight["ok"] else {}
-        if not preflight["ok"]:
-            return {
-                "run_id": run["run_id"], "seed": run["seed"], "engine": run["engine"],
-                "git_head": git_sha, "hardware_profile": hardware_profile,
-                "preflight": preflight, "ethtool_k": ethtool_k,
-                "calibration": {"target_saturated_first": False, "unexpected_crash": False,
-                                "generator": {"tx_dropped": 0, "qdisc_dropped": 0, "tx_attempted": 1}},
-                "observations": {}, "measurements": {},
-            }
-
         if topology != "offline":
             _cleanup_orphan_lapis_run(runner, cfg)
             detach_stale_xdp(runner, cfg, topology=topology)
@@ -2687,6 +2732,18 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                 },
                 runner,
             )
+
+        preflight = run_preflight_check(runner, cfg, topology)
+        ethtool_k = capture_ethtool_k(runner, cfg, topology) if preflight["ok"] else {}
+        if not preflight["ok"]:
+            return {
+                "run_id": run["run_id"], "seed": run["seed"], "engine": run["engine"],
+                "git_head": git_sha, "hardware_profile": hardware_profile,
+                "preflight": preflight, "ethtool_k": ethtool_k,
+                "calibration": {"target_saturated_first": False, "unexpected_crash": False,
+                                "generator": {"tx_dropped": 0, "qdisc_dropped": 0, "tx_attempted": 1}},
+                "observations": {}, "measurements": {},
+            }
 
         t_start = monotonic()
         n1_b: dict = {}
@@ -2886,6 +2943,16 @@ def run_live_campaign(protocol: dict, plans: list[dict], *, out_dir: Path, resum
                 result = {"status": "invalid", "invalid_reasons": ["live_execution_error"],
                           "evidence_error": str(exc), "metrics": {}}
             manifest.write_json(target, {**provenance, **result})
+            if run["topology"] != "offline" and run["scenario"] != "S11":
+                shared_root = os.environ.get("LAPIS_BENCHMARK_HISTORY_DIR", str(DEFAULT_BENCHMARK_HISTORY))
+                try:
+                    replay = latency_history.read_run(target.parent)
+                    if replay["intervals"]:
+                        latency_history.write_replay(target.parent / "work" / "benchmark_latency.json", replay)
+                        if shared_root and (published := Path(shared_root) / "latency").is_dir():
+                            latency_history.write_replay(published / f"{run['run_id']}.json", replay, shared=True)
+                except (OSError, ValueError, KeyError, TypeError) as error:
+                    print(f"Benchmark latency replay unavailable for {run['run_id']}: {error}", file=sys.stderr)
             rows.append({**run, **result})
             invalid += result["status"] == "invalid"
             completed += result["status"] == "valid"

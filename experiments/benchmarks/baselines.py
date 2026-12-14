@@ -767,7 +767,16 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
             if not dry_run and not tools["xdp-filter"]["installed"]:
                 raise RuntimeError("xdp-filter is not installed or built in third_party/xdp_tools")
             bin_path = tools["xdp-filter"]["path"] or "xdp-filter"
-            cmd_load = ["sudo", "-n", bin_path, "load", outside_if, "-m", "native",
+            obj_dir = None
+            for cand in (
+                Path("/usr/lib/x86_64-linux-gnu/bpf"),
+                Path(__file__).resolve().parents[2] / "third_party" / "xdp_tools" / "xdp-filter",
+            ):
+                if (cand / "xdpfilt_alw_ip.o").is_file():
+                    obj_dir = str(cand)
+                    break
+            env_prefix = ["env", f"LIBXDP_OBJECT_PATH={obj_dir}"] if obj_dir else []
+            cmd_load = ["sudo", "-n", *env_prefix, bin_path, "load", outside_if, "-m", "native",
                         "-p", "allow", "-f", "ipv4,ipv6"]
             res = runner.run(cmd_load, timeout=15)
             if not dry_run and res.returncode != 0:
@@ -806,7 +815,9 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                 raise RuntimeError("xdpfw is not built in third_party/xdp_firewall")
             bin_path = tools["xdpfw"]["path"] or "xdpfw"
             cfg_abs = str(files.get("config", d / "xdpfw.conf").resolve())
-            cmd = ["sudo", "-n", bin_path, "-c", cfg_abs, "-i", outside_if]
+            libxdp_obj_dir = Path(__file__).resolve().parents[2] / "third_party" / "xdp_tools" / "lib" / "libxdp"
+            xdpfw_env = ["env", f"LIBXDP_OBJECT_PATH={libxdp_obj_dir}"] if (libxdp_obj_dir / "xdp-dispatcher.o").is_file() else []
+            cmd = ["sudo", "-n", *xdpfw_env, bin_path, "-c", cfg_abs, "-i", outside_if]
             stderr_path = d / "xdpfw_stderr.txt"
             proc = runner.popen(cmd, cwd=str(d), stderr_path=stderr_path)
             time.sleep(1.0)

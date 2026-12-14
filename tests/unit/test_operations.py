@@ -29,6 +29,55 @@ class OperationsStoreTests(unittest.TestCase):
             for row in rows:
                 file.write(json.dumps(row) + "\n")
 
+    def test_latency_archive_deduplicates_and_preserves_missing_intervals(self):
+        from lapis_ui.latency_archive import capture, replay
+        stamp = now_ms() // 1000 - 120
+
+        class Client:
+            def send(self, command):
+                if command.endswith("active"):
+                    return "ERR unavailable"
+                return ("OK source=passive\n"
+                        f"t={stamp} b=3,0,0,0,0,0,0,0,0,0\n"
+                        f"t={stamp + 90} b=0,0,0,0,0,0,0,0,0,2\n"
+                        "t=bad b=5,0\n")
+
+        metrics = self.root / "latency.prom"
+        capture(self.store, Client(), metrics)
+        capture(self.store, Client(), metrics)
+        regenerated = OperationsStore(self.path)
+        with regenerated.connect(read_only=True) as db:
+            rows = replay(db, "passive", 180, stamp + 90)["series"]
+            self.assertEqual(replay(db, "active", 180)["series"], [])
+            cells = replay(db, "passive", 180, stamp + 90, heatmap=True)["slices"]
+            self.assertEqual(len(cells), 7)
+            self.assertEqual([cell["observed"] for cell in cells], [False, False, False, True, False, False, True])
+            self.assertEqual(cells[3]["buckets"][0], 3)
+            self.assertEqual(cells[-1]["buckets"][-1], 2)
+            self.assertLessEqual(len(replay(db, "passive", 604800, heatmap=True)["slices"]), 90)
+            self.assertEqual(json.loads(db.execute(
+                "SELECT buckets FROM latency_totals WHERE source='passive'"
+            ).fetchone()[0]), [3, 0, 0, 0, 0, 0, 0, 0, 0, 2])
+        self.assertEqual([row["samples"] for row in rows], [3, 0, 0, 2])
+        self.assertIsNotNone(rows[0]["p95_ms"])
+        self.assertIsNone(rows[-1]["p95_ms"])
+
+    def test_benchmark_ingest_and_blank_separators(self):
+        benchmark_dir = self.root / "benchmark"
+        benchmark_dir.mkdir()
+        source = benchmark_dir / "run.jsonl"
+        stamp = now_ms()
+        source.write_text("\n", encoding="utf-8")
+        self.append(source, {"t": 3, "wall_ms": stamp, "ev": "start", "instance_id": INSTANCE})
+        self.store.ingest(self.events, benchmark_dir=benchmark_dir)
+        self.assertEqual(self.store.replay("15m")["skipped_records"], 0)
+        with source.open("a") as stream:
+            stream.write("broken-json\n")
+        self.store.ingest(self.events, benchmark_dir=benchmark_dir)
+        history = self.store.replay("15m")
+        self.assertEqual(history["skipped_records"], 1)
+        self.assertEqual(history["sources_read"], 1)
+
     def test_dedup_and_conflict_across_concurrent_requests_and_reopen(self):
         def reserve(_):
             return self.store.reserve(OP, "operator", "stage", INSTANCE, {"generation": "9"})[0]

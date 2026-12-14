@@ -553,6 +553,120 @@
           }
         }
       ]
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
+      "title": "Passive TCP latency",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 43
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(lapis_daemon_latency_seconds_bucket{job=\"$source\",instance=\"$instance\",source=\"passive\"}[1m])))",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(lapis_daemon_latency_seconds_bucket{job=\"$source\",instance=\"$instance\",source=\"passive\"}[1m])))",
+          "legendFormat": "p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(lapis_daemon_latency_seconds_bucket{job=\"$source\",instance=\"$instance\",source=\"passive\"}[1m])))",
+          "legendFormat": "p99",
+          "refId": "C"
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "lineWidth": 1.5,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Estimated percentiles of successful observations by daemon source. The open-ended bucket has no finite upper bound."
+    },
+    {
+      "id": 42,
+      "type": "timeseries",
+      "title": "Active daemon probe latency",
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 43
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(lapis_daemon_latency_seconds_bucket{job=\"$source\",instance=\"$instance\",source=\"active\"}[1m])))",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(lapis_daemon_latency_seconds_bucket{job=\"$source\",instance=\"$instance\",source=\"active\"}[1m])))",
+          "legendFormat": "p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(lapis_daemon_latency_seconds_bucket{job=\"$source\",instance=\"$instance\",source=\"active\"}[1m])))",
+          "legendFormat": "p99",
+          "refId": "C"
+        }
+      ],
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 8,
+            "gradientMode": "none",
+            "lineWidth": 1.5,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "description": "Estimated percentiles of successful observations by daemon source. The open-ended bucket has no finite upper bound."
     }
   ],
   "refresh": "2s",

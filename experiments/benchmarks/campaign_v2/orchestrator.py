@@ -142,6 +142,28 @@ def run_evidence(protocol, plans, *, evidence_dir, out_dir, resume):
     return int(bool(invalid))
 
 
+def _parse_repeat_indices(spec: str, max_repeat: int) -> set[int]:
+    selected: set[int] = set()
+    for part in (spec or "").split(","):
+        tok = part.strip()
+        if not tok:
+            continue
+        if "-" in tok:
+            lo_s, hi_s = tok.split("-", 1)
+            lo, hi = int(lo_s), int(hi_s)
+            if lo < 1 or hi < lo or hi > max_repeat:
+                raise ValueError(f"repeat index range {tok!r} out of 1..{max_repeat}")
+            selected.update(range(lo, hi + 1))
+        else:
+            idx = int(tok)
+            if idx < 1 or idx > max_repeat:
+                raise ValueError(f"repeat index {idx} out of 1..{max_repeat}")
+            selected.add(idx)
+    if not selected:
+        raise ValueError("empty --repeat-indices selection")
+    return selected
+
+
 def parser():
     cli = argparse.ArgumentParser(
         description=__doc__,
@@ -153,7 +175,10 @@ def parser():
     )
     cli.add_argument("--profile", choices=("smoke", "core", "extended", "soak"), default="smoke")
     cli.add_argument("--groups", help="comma-separated scenario groups")
+    cli.add_argument("--scenarios", help="comma-separated scenario IDs (e.g. S1.1,S1.3)")
     cli.add_argument("--repeats", type=int)
+    cli.add_argument("--repeat-indices",
+                     help="slice 1-based repeat indices from the full plan without changing run_id/seed (e.g. 1 or 2-5)")
     cli.add_argument("--seed", type=int, default=2026)
     cli.add_argument("--allow-supervised-engines", action="store_true")
     cli.add_argument("--finalist-wire-max", help="comma-separated finalists for the 600-second case")
@@ -201,11 +226,28 @@ def main(argv=None):
             finalist_engines=args.finalist_wire_max.split(",") if args.finalist_wire_max else (),
             soak_seconds=args.soak_seconds, in_domain_retrain=args.in_domain_retrain,
         )
+        if args.scenarios:
+            wanted_scenarios = {s.strip() for s in args.scenarios.split(",") if s.strip()}
+            unknown = sorted(wanted_scenarios - set(protocol["scenarios"]))
+            if unknown:
+                raise ValueError(f"unknown scenarios: {unknown}")
+            runs = [r for r in runs if r["scenario"] in wanted_scenarios]
+        if args.repeat_indices:
+            max_rep = max((r["repeat"] for r in runs), default=repeats)
+            wanted_reps = _parse_repeat_indices(args.repeat_indices, max(max_rep, repeats))
+            runs = [r for r in runs if r["repeat"] in wanted_reps]
         budget = scenarios_v2.plan_budget(protocol, args.profile, runs, repeats)
         plan = {"profile": args.profile, "seed": args.seed, "repeats": repeats, **budget,
                 "binaries": {binary: str(resolve_binary(binary)) for binary in ("lapis_run", "lapisctl")},
                 "runs": runs}
         if args.run:
+            if args.live:
+                import signal
+
+                def _sigterm_to_exit(_signum, _frame):
+                    raise SystemExit(143)
+
+                signal.signal(signal.SIGTERM, _sigterm_to_exit)
             with manifest.testbed_lock():
                 manifest.write_json(args.out_dir / "plan.json", plan)
                 if args.live:
