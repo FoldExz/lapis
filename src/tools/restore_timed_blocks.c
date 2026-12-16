@@ -84,9 +84,9 @@ static int open_pin_at(int maps_fd, const char *root, const char *directory, con
 	return bpf_obj_get(path);
 }
 
-static int read_meta(int maps_fd, const char *root, struct lapis_abi_meta *meta)
+static int read_meta(int maps_fd, const char *root, struct lapis_runtime_meta *meta)
 {
-	int fd = open_pin_at(maps_fd, root, "maps", "abi_meta");
+	int fd = open_pin_at(maps_fd, root, "maps", "runtime_meta");
 	if (fd < 0) return -1;
 	struct bpf_map_info info = {};
 	__u32 size = sizeof(info), key = 0;
@@ -94,7 +94,7 @@ static int read_meta(int maps_fd, const char *root, struct lapis_abi_meta *meta)
 	         info.type != BPF_MAP_TYPE_ARRAY || info.key_size != sizeof(key) ||
 	         info.value_size != sizeof(*meta) || info.max_entries != 1 ||
 	         bpf_map_lookup_elem(fd, &key, meta) ||
-	         meta->abi_version != LAPIS_ABI || meta->schema_hash != LAPIS_SCHEMA_HASH;
+	         meta->version != LAPIS_SCHEMA_VERSION || meta->schema_hash != LAPIS_SCHEMA_HASH;
 	close(fd);
 	return rc ? -1 : 0;
 }
@@ -277,10 +277,10 @@ static int transfer_ops_ctrl(int from, int to, __u64 now, unsigned *mask, __u64 
 
 int main(int argc, char **argv)
 {
-	struct lapis_abi_meta old = {}, new = {};
+	struct lapis_runtime_meta old = {}, new = {};
 	struct timespec clock;
 	if (argc != 3 || clock_gettime(CLOCK_BOOTTIME, &clock)) {
-		fprintf(stderr, "Timed-block restore requires two different compatible ABI %u bpffs namespaces.\n", (unsigned)LAPIS_ABI);
+		fprintf(stderr, "Timed-block restore requires two different compatible LAPIS %s bpffs namespaces.\n", LAPIS_VERSION_STR);
 		return 1;
 	}
 	int src_root = open_bpffs_dir(argv[1]);
@@ -290,7 +290,7 @@ int main(int argc, char **argv)
 	if (src_root < 0 || dst_root < 0 || src_maps < 0 || dst_maps < 0 ||
 	    read_meta(src_maps, argv[1], &old) || read_meta(dst_maps, argv[2], &new) ||
 	    !memcmp(old.instance_uuid, new.instance_uuid, sizeof(old.instance_uuid))) {
-		fprintf(stderr, "Timed-block restore requires two different compatible ABI %u bpffs namespaces.\n", (unsigned)LAPIS_ABI);
+		fprintf(stderr, "Timed-block restore requires two different compatible LAPIS %s bpffs namespaces.\n", LAPIS_VERSION_STR);
 		if (src_maps >= 0) close(src_maps);
 		if (dst_maps >= 0) close(dst_maps);
 		if (src_root >= 0) close(src_root);

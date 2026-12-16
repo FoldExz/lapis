@@ -55,7 +55,7 @@ export type CliCommandSpec = {
 export type CliCatalogResponse = {
   ok: boolean;
   schema_version?: string;
-  abi?: number;
+  version?: string;
   groups: string[];
   commands: CliCommandSpec[];
 };
@@ -238,7 +238,7 @@ export type KernelInfo = Record<string, unknown> & {
   source?: string;
   running?: boolean;
   attached?: boolean;
-  abi?: string | number;
+  version?: string;
   instance_id?: string;
   topology?: string;
   out_if?: string;
@@ -302,7 +302,7 @@ export function parseTcpCpsRules(config: Config | undefined): TcpCpsRule[] {
 
 const metadata = new Set([
   "ok", "generation", "revision", "parent_revision", "tree_id", "flags", "flags_parsed",
-  "classes", "blocks", "tcp_cps_rules", "abi", "build_profile",
+  "classes", "blocks", "tcp_cps_rules", "version", "build_profile",
 ]);
 function policyFields(config: Config, services: Service[]) {
   const fields = new Map<string, { label: string; value: string; group: string }>();

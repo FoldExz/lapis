@@ -8,7 +8,7 @@ export DESTDIR="${test_dir}/installed"
 export BACKUP_BASE="${DESTDIR}/var/lib/lapis/backups"
 source "${root}/deploy/lapis_deploy.sh"
 
-LIVE_CONFIG="${DESTDIR}/var/lib/lapis/config-abi15"
+LIVE_CONFIG="${DESTDIR}/var/lib/lapis/config"
 LIVE_SOCKET="${DESTDIR}/run/lapis/lapisd.sock"
 LIVE_BPF_FS="${DESTDIR}/bpffs"
 LIVE_PINS="${LIVE_BPF_FS}/lapis"
@@ -20,9 +20,7 @@ install -d -m 0755 "${LIVE_PINS}" "${DESTDIR}/run/lapis" "${DESTDIR}/var/log/lap
 	"${DESTDIR}/etc/sysusers.d" "${DESTDIR}/etc/logrotate.d" \
 	"${DESTDIR}${PREFIX}/sbin" "${DESTDIR}${PREFIX}/lib/lapis" "${DESTDIR}${PREFIX}/share/lapis/lapis_ui"
 chmod 0750 "${DESTDIR}/var/log/lapis"
-sed -e 's|/sys/fs/bpf/lapis/abi15|/sys/fs/bpf/lapis|' \
-    -e 's|/var/lib/lapis/config|/var/lib/lapis/config-abi15|' \
-    "${root}/deploy/systemd/lapisd.service" > "${LIVE_DAEMON_UNIT}"
+cp "${root}/deploy/systemd/lapisd.service" "${LIVE_DAEMON_UNIT}"
 chmod 0644 "${LIVE_DAEMON_UNIT}"
 install -m 0640 "${root}/deploy/systemd/lapisd.env.example" "${LIVE_ENV}"
 install -m 0640 "${LIVE_ENV}" "${LIVE_ENV}.example"
@@ -40,13 +38,13 @@ install -m 0644 /dev/null "${DESTDIR}${PREFIX}/share/lapis/lapis_ui/startup_topo
 printf '%s\n' fixture > "${DESTDIR}${PREFIX}/share/lapis/lapis_ui/startup_topology.py"
 install -m 0644 /dev/null "${DESTDIR}${PREFIX}/lib/lapis/lapis.bpf.o"
 printf 'fixture\n' > "${DESTDIR}${PREFIX}/lib/lapis/lapis.bpf.o"
-printf 'version=15\nmode=observe\nrevision=7\ntree_id=tree7\nwindow_ms=1000\nv5_mode=two-tier\nblind_egress=0\nmacro_eval_mask=16\nmacro_active_eng=4\n' > "${LIVE_CONFIG}"
+printf 'version=1\nmode=observe\nrevision=7\ntree_id=tree7\nwindow_ms=1000\nv5_mode=two-tier\nblind_egress=0\nmacro_eval_mask=16\nmacro_active_eng=4\n' > "${LIVE_CONFIG}"
 chmod 0600 "${LIVE_CONFIG}"
 printf 'saved generation\n' > "${LIVE_CONFIG}.staging-7.conf"
 packet_path='inline ens18 ens20 native generic'
 snapshot_current "" "${packet_path}"
 snap="${snapshot_path}"
-printf 'version=15\nmode=observe\nrevision=8\ntree_id=tree8\n' > "${LIVE_CONFIG}"
+printf 'version=1\nmode=observe\nrevision=8\ntree_id=tree8\n' > "${LIVE_CONFIG}"
 printf 'newer generation\n' > "${LIVE_CONFIG}.staging-8.conf"
 touch "${LIVE_PINS}/cfg_bundles"
 
@@ -109,7 +107,7 @@ grep -Fxq 'stop lapis-webui.service' "${test_dir}/systemctl.log"
 grep -Fxq 'stop lapisd.service' "${test_dir}/systemctl.log"
 [ ! -e "${LIVE_PINS}" ]
 [ -f "${LIVE_PINS}-${snapshot_path##*/}/cfg_bundles" ]
-grep -Fxq 'revision=8' "${snapshot_path}/var_lib/config-abi15"
+grep -Fxq 'revision=8' "${snapshot_path}/var_lib/config"
 [ "$(realpath "${BACKUP_BASE}/latest")" = "${snap}" ]
 
 # DESTDIR restores files, clears later staging records, and keeps the staged root isolated.
@@ -284,17 +282,17 @@ grep -q 'Could not publish the complete snapshot' "${test_dir}/rejected.log"
 	[ ! -e "${recovery_path}" ] || exit 1
 	if (interrupt_at=reload; do_rollback) > "${test_dir}/interrupted.log" 2>&1; then exit 1; else [ "$?" = 38 ]; fi
 	[ -f "${test_dir}/unit-dirty" ] && [ ! -d "${LIVE_SOCKET%/*}" ] || exit 1
-	grep -Fxq 'config before recovery' "${recovery_path}/var_lib/config-abi15"
+	grep -Fxq 'config before recovery' "${recovery_path}/var_lib/config"
 	grep -Fxq 'revision=7' "${LIVE_CONFIG}"
 	attach_succeeds=1 do_rollback
 	[ ! -f "${LIVE_CONFIG}.rollback-recovery" ] && [ -f "${test_dir}/webui-started" ] && [ -f "${test_dir}/exporter-started" ] || exit 1
 	[ -f "${LIVE_PINS}/maps/block-a" ] && [ -f "${LIVE_PINS}/maps/block-b" ] || exit 1
-	grep -Fxq 'config before recovery' "${recovery_path}/var_lib/config-abi15"
+	grep -Fxq 'config before recovery' "${recovery_path}/var_lib/config"
 )
 
 # Reboot invalidates the pin identity, while the interrupted deployment remains pending.
 start_daemon=1 start_webui=1 expected_path="${packet_path}" \
-	save_rollback_recovery "${snap}" "abi15-pre-rollback-20261204T120000Z" 1:2 pre-rollback-20261204T120000Z "${packet_path}"
+	save_rollback_recovery "${snap}" "lapis-pre-rollback-20261204T120000Z" 1:2 pre-rollback-20261204T120000Z "${packet_path}"
 sed -i '1s/.*/00000000-0000-0000-0000-000000000000/' "${LIVE_CONFIG}.rollback-recovery"
 read_rollback_recovery
 [ "${recovery_boot_changed}" = 1 ] && [ -z "${recovery[5]}${recovery[6]}" ] && [ "${recovery[1]}" = "${snap}" ]

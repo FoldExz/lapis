@@ -1,11 +1,13 @@
-# LAPIS (`LAPIS_ABI 15`) forensic evaluation report
+# LAPIS (`LAPIS_SCHEMA_VERSION 15`) forensic evaluation report
+
+> **Archival provenance:** This document is an archived empirical evaluation report from the prior v1/v4 testbed study, preserved verbatim for historical traceability. Active multi-VM evaluation in LAPIS 0.x uses `experiments.benchmarks.campaign_v2.orchestrator` and `experiments/testbed/config.env.example`; raw `experiments/results/` directories are gitignored and absent in clean checkouts.
 
 **Audit Scope:** Complete pre-remediation and post-remediation live 3-VM evaluation across **261 total runs**:
 - **Pre-Remediation Baseline (`experiments/results/final_eval/`, `189` runs — preserved intact):** Phase 3 Live Ablation (`27/27`), Campaign 4A Matched-Load Multi-Attack (`27/27`, 9 engines), and Campaign 4B Breaking-Point Sweep (`135/135`, 9 engines).
 - **Post-Remediation Verification (`experiments/results/final_eval_r1/`, `72` runs — R1/R2/R3 verified):** Phase 3 Live Ablation (`18/18`), Campaign 4A Matched-Load Multi-Attack (`9/9`), and Campaign 4B Breaking-Point Sweep (`45/45`).
 
 **Evaluation Standards:** RFC 9411 (Benchmarking Methodology for Network Security Device Performance), RFC 4732, RFC 4987, RFC 6890, RFC 9293, RFC 5452, RFC 826, Sommer & Paxson (2010), and Arp et al. (2022).  
-**Companion architecture specification:** [LAPIS v5 architecture specification](../../docs/architecture/architecture_spec.md).
+**Companion architecture specification:** [LAPIS 0.x architecture specification](../../docs/architecture/architecture_spec.md).
 
 ## 1. Testbed topology, methodology, and baseline integrity (`experiments/results/final_eval/`)
 
@@ -205,7 +207,7 @@ Following RFC 9411 Section 4 (separating generator/NIC bottlenecks from DUT proc
 
 ## 5. Post-remediation verification (`experiments/results/final_eval_r1/`, `72` runs)
 
-Following the baseline root-cause audit (§3.3), LAPIS (`LAPIS_ABI 15`, unchanged `LAPIS_SCHEMA_HASH`) implemented three targeted fixes without altering any shared ABI contract or disturbing prior archived runs (`experiments/results/macro_eval/`, `experiments/results/final_eval/`):
+Following the baseline root-cause audit (§3.3), LAPIS (`LAPIS_SCHEMA_VERSION 15`, unchanged `LAPIS_SCHEMA_HASH`) implemented three targeted fixes without altering any shared ABI contract or disturbing prior archived runs (`experiments/results/macro_eval/`, `experiments/results/final_eval/`):
 
 - **R1 (`PROOF_STRONG_MASK`, `src/bpf/policy/stage_policy.h`, `src/bpf/policy/admission.h`, `src/bpf/policy/reverse_path.h`):** Gated `pk_s2()` cross-class `x->host_ver = 1` strictly on `PROOF_STRONG_MASK = (1U << PROOF_TCP)` and removed weak `PROOF_UDP` (`pk_reverse()`), `PROOF_DNS`, and `PROOF_ECHO` (`pk_admit()`) writes to `verified_host`, preserving per-5-tuple `udp_server`, `dns_q`, and `icmp_echo` verification.
 - **R2 (`X_HS_FAIL` Cohort Floor & Deterministic `ml_ready == 1` Gate):** Raised `C_TCP` `X_HS_FAIL` minimum cohort from `T >= 4 && N >= 4` to **`T >= 16 && N >= 16`** (`include/lapis/ml/macro_detector.h`, synced across C, Kernel BPF, `ml/pipelines/macro/verify_parity.py`, and `ml/pipelines/micro/micro_loda_falsify.py`), and added fail-closed `GET v5-status` readiness polling (`ml_ready == 1 && pop_ready_obs >= 128`, bounded `5s` benign extension slices up to `--max-warmup-s`) to `experiments/benchmarks/multi_attack_bench.py` and `experiments/benchmarks/breaking_point.py`.

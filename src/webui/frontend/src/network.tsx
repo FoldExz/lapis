@@ -785,7 +785,7 @@ function monoNsTitle(raw?: unknown): string | undefined {
 }
 
 function humanizeFieldLabel(key: string): string {
-  const acronyms = new Set(["abi", "bpf", "xdp", "id", "ns", "ms", "ip", "ipv4", "ipv6", "mac", "mtu", "nic", "cpu", "rx", "tx", "ops", "tcp", "syn", "ack", "rst", "rtt"]);
+  const acronyms = new Set(["bpf", "xdp", "id", "ns", "ms", "ip", "ipv4", "ipv6", "mac", "mtu", "nic", "cpu", "rx", "tx", "ops", "tcp", "syn", "ack", "rst", "rtt"]);
   return key
     .split("_")
     .filter(Boolean)
@@ -899,24 +899,22 @@ function IdentityCard({ revision, running, status, dragHandle }: { revision: num
       (info.ok === false && !info.instance_id && !info.boot_id) ||
       (String(info.instance_id ?? "").trim().toLowerCase() === "unknown" && !info.boot_id)
     ));
-  const statusExt = status as (Status & { mode?: string; abi_version?: string | number }) | undefined;
+  const statusExt = status as (Status & { mode?: string; version?: string }) | undefined;
   const fallbackInstanceId = statusExt?.instance_id ? String(statusExt.instance_id) : "";
   const fallbackMode = statusExt?.mode || statusExt?.running_mode || statusExt?.v5_mode || "";
-  const fallbackAbi = statusExt?.abi_version != null && String(statusExt.abi_version).trim() !== ""
-    ? String(statusExt.abi_version)
-    : statusExt?.abi
-      ? String(statusExt.abi)
-      : "";
-  const hasStatusFallback = Boolean(fallbackInstanceId || fallbackMode || fallbackAbi);
+  const fallbackVersion = statusExt?.version != null && String(statusExt.version).trim() !== ""
+    ? String(statusExt.version)
+    : "";
+  const hasStatusFallback = Boolean(fallbackInstanceId || fallbackMode || fallbackVersion);
   const identityUnavailable = Boolean((identity.error && !info) || isUnknownPayload);
-  const known = new Set(["ok", "error", "abi", "abi_version", "instance_id", "boot_id", "direction_counters"]);
+  const known = new Set(["ok", "error", "version", "instance_id", "boot_id", "direction_counters"]);
   const extra = info ? Object.entries(info).filter(([k, v]) => !known.has(k) && v !== undefined && v !== null) : [];
   return <Panel title={tr("Daemon identity")} icon={<Fingerprint size={16} aria-hidden="true" />} dragHandle={dragHandle}>
     {identityUnavailable && hasStatusFallback ? (
       <dl class="review-facts panel-form">
         <div><dt>{tr("Instance ID")}</dt><dd class="mono break-word">{fallbackInstanceId || "—"}</dd></div>
         <div><dt>{tr("Mode")}</dt><dd class="mono">{fallbackMode || "—"}</dd></div>
-        <div><dt>{tr("ABI version")}</dt><dd class="mono">{fallbackAbi || "—"}</dd></div>
+        <div><dt>{tr("Version")}</dt><dd class="mono">{fallbackVersion || "—"}</dd></div>
       </dl>
     ) : identity.error && !info ? (
       <Empty>{isUnknownError ? unavailableMessage : identity.error}</Empty>
@@ -965,7 +963,7 @@ export function KernelPanel({ revision, running, status, tabsBar, panelProps }: 
     );
   } else {
   const knownKeys = new Set([
-    "ok", "source", "running", "attached", "abi", "abi_version", "schema_hash", "instance_id", "topology",
+    "ok", "source", "running", "attached", "version", "schema_hash", "instance_id", "topology",
     "active_topology", "out_if", "in_if", "xdp_mode", "xdp_out", "xdp_in", "xdp_policy", "health", "health_reason",
     "bpf_link_id", "prog_tag", "bpf_map_memory_bytes", "bpf_map_memory_limit_bytes", "hook_capabilities",
     "map_full_errors", "ringbuf_drops", "counter_epoch", "counter_reset_mono_ns", "last_switch_mono_ns",

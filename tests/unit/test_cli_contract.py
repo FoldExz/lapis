@@ -108,7 +108,7 @@ class CliContractE2ETests(unittest.TestCase):
         doc = json.loads(hres.stdout.decode())
         registry_keys = {(c["group"], c["verb"]) for c in doc["commands"]}
         self.assertEqual(len(doc["commands"]), 80)
-        multi_err = None if self.multi_map_id else ("unavailable in ABI 15 (multi_blocks map disabled)",)
+        multi_err = None if self.multi_map_id else ("unavailable in this build (multi_blocks map disabled)",)
 
         # Map every (group, verb) -> list of (args, allow_semantic_err_substr_or_None)
         # None means daemon MUST return rc==0 ("OK ...").
@@ -517,7 +517,7 @@ with socket.socket(socket.AF_UNIX) as peer:
             with self.subTest(wire_rejected=args):
                 r = self.run_cli("--socket", str(self.sock), *args)
                 self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
-                self.assertIn("unsupported in ABI 15 dataplane", r.stdout.decode() + r.stderr.decode())
+                self.assertIn("unsupported in dataplane", r.stdout.decode() + r.stderr.decode())
 
 
     def test_phase25_kernel_memfd_bulk_and_canonical_e2e(self):

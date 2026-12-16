@@ -97,7 +97,7 @@ int main(int argc, char **argv)
  event_loss_tests();result("all event reservation failures counted",1,baseline);
  if (!baseline) {
   v5_config_tests();
-  result("ABI 15 v5 config invariants and defaults verified", 1, 0);
+  result("LAPIS 0.1.0 config invariants and defaults verified", 1, 0);
  }
  if (baseline) printf("baseline: %u/%u defects reproduced; no fixes applied (helper emulation only)\n",reproduced,groups);
  else printf("protocol_state_host: %u groups, %u failed assertions (helper emulation only)\n",groups,failures);

@@ -121,7 +121,7 @@ class TestWebUICliParity(WebUITestMixin, unittest.TestCase):
 
     def test_cli_banner_online_and_offline_states(self):
         required_keys = (
-            "abi",
+            "version",
             "sock_path",
             "connected",
             "role",
@@ -135,7 +135,7 @@ class TestWebUICliParity(WebUITestMixin, unittest.TestCase):
             online = json.loads(b)
             for key in required_keys:
                 self.assertIn(key, online, f"Missing banner field {key}: {online}")
-            self.assertEqual(online["abi"], 15)
+            self.assertEqual(online["version"], "0.1.0")
             self.assertEqual(online["sock_path"], self.sock_path)
             self.assertTrue(online["connected"])
             self.assertEqual(online["role"], "observer")
@@ -147,7 +147,7 @@ class TestWebUICliParity(WebUITestMixin, unittest.TestCase):
             offline = json.loads(b_off)
             for key in required_keys:
                 self.assertIn(key, offline, f"Missing offline banner field {key}: {offline}")
-            self.assertEqual(offline["abi"], 15)
+            self.assertEqual(offline["version"], "0.1.0")
             self.assertEqual(offline["sock_path"], self.missing_sock)
             self.assertFalse(offline["connected"])
             self.assertEqual(offline["role"], "admin")

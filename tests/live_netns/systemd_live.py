@@ -83,7 +83,7 @@ def main():
     run_dir = Path("/run/lapis-sdtest")
     state_dir = Path("/var/lib/lapis-sdtest")
     log_dir = Path("/var/log/lapis-sdtest")
-    pin_dir = Path("/sys/fs/bpf/lapis/abi15-sdtest")
+    pin_dir = Path("/sys/fs/bpf/lapis/sdtest")
 
     for d in (bin_dir, run_dir, state_dir, log_dir, Path("/etc/lapis")):
         d.mkdir(parents=True, exist_ok=True)
@@ -116,12 +116,12 @@ def main():
         "EnvironmentFile=-/etc/lapis/lapisd-topology.env": "# topology env isolated for test",
         "/run/lapis/lapisd.sock": str(run_dir / "lapisd.sock"),
         "/run/lapis/tc_lease.json": str(run_dir / "tc_lease.json"),
-        "--config /var/lib/lapis/config-abi15 ": f"--config {state_dir / 'config-abi15'} ",
+        "--config /var/lib/lapis/config ": f"--config {state_dir / 'config'} ",
         "--config /var/lib/lapis/config ": f"--config {state_dir / 'config'} ",
         "/var/log/lapis/lapis.jsonl": str(log_dir / "lapis.jsonl"),
         "/var/log/lapis/lapisd.audit": str(log_dir / "lapisd.audit"),
         "--pin-dir /sys/fs/bpf/lapis ": f"--pin-dir {pin_dir} ",
-        "--pin-dir /sys/fs/bpf/lapis/abi15 ": f"--pin-dir {pin_dir} ",
+        "--pin-dir /sys/fs/bpf/lapis ": f"--pin-dir {pin_dir} ",
         "RuntimeDirectory=lapis": "RuntimeDirectory=lapis-sdtest",
         "StateDirectory=lapis": "StateDirectory=lapis-sdtest",
         "LogsDirectory=lapis": "LogsDirectory=lapis-sdtest",

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause */
-/* LAPIS v5 ABI 15 -- clean-slate contract shared between BPF, loader, and tests.
+/* LAPIS 0.1.0 -- contract shared between BPF, loader, and tests.
  * Layered Admission and Protection In-kernel System (Two-Tier: LAPIS-R+ + v5-PerSrc-LODA).
  *
  * Conventions
@@ -12,16 +12,11 @@
 #define LAPIS_H
 #include "lapis/compat.h"
 
-#ifndef LAPIS_ABI
-#define LAPIS_ABI      15
-#endif
-#if LAPIS_ABI != 15
-#error Clean-slate LAPIS v5 requires LAPIS_ABI == 15
-#endif
+#define LAPIS_VERSION_STR       "0.1.0"
+#define LAPIS_SCHEMA_VERSION    1U
 
 #define LAPIS_PIN_BASE          "/sys/fs/bpf/lapis"
 #define LAPIS_PIN_DIR           LAPIS_PIN_BASE
-#define LAPIS_CONFIG_ABI_SUFFIX "-abi15"
 #define LAPIS_BUILD_PROFILE     "v5"
 #define LAPIS_MAXCPU            128
 #define L_NS                    1000000000ULL
@@ -151,7 +146,7 @@ struct acl_rule {
 struct service_rule { __u64 key; __u32 role, pad; };
 
 struct lapis_cfg {
-	__u32 abi, flags;
+	__u32 version, flags;
 	__u64 window_ns, settle_ns;
 	__u64 recip_sub;                    /* (16<<32)/window_ns                */
 	__u32 ncpu;                         /* CPUs summed by the timer          */
@@ -239,8 +234,8 @@ struct lapis_tx_ctrl {
 	/* One aligned publication for lockless readers on the x86 data plane. */
 	__u64 route;
 };
-struct lapis_abi_meta {
-	__u32 abi_version, map_flags_mask;
+struct lapis_runtime_meta {
+	__u32 version, map_flags_mask;
 	__u64 schema_hash;
 	__u8 instance_uuid[16];
 	__u64 active_gen_id;
@@ -571,11 +566,11 @@ enum { EV_WINDOW = 1, EV_MODE = 2, EV_BLOCK = 3, EV_SUMMARY = 4, EV_V5_SRC = 5, 
 enum { BLK_REASON_HH = 0, BLK_REASON_V5_MICRO = 1 };
 
 /* Common 8-byte ringbuf header shared by struct lapis_event (296B) and struct lapis_acl_log_event (96B). */
-struct lapis_ev_hdr { __u32 abi, type; };
-_Static_assert(sizeof(struct lapis_ev_hdr) == 8, "ABI 15 lapis_ev_hdr");
+struct lapis_ev_hdr { __u32 version, type; };
+_Static_assert(sizeof(struct lapis_ev_hdr) == 8, "lapis_ev_hdr");
 
 struct lapis_event {
-	__u32 abi, type, cls, valid;
+	__u32 version, type, cls, valid;
 	__u32 mode, prev_mode, enforce;
 	__u8  macro_engine;           /* Tier 2A active engine id */
 	__u8  v5_mode;                /* enum v5_mode */
@@ -650,38 +645,38 @@ enum lapis_verdict_side { VERDICT_OUTSIDE, VERDICT_INSIDE, VERDICT_UNKNOWN, VERD
 #define LAPIS_VERDICT_STRIDE        8U
 #define LAPIS_VERDICT_TOTAL_ENTRIES ((1U + VERDICT_SIDE_COUNT) * LAPIS_VERDICT_STRIDE)
 
-/* A18-7: Exact ABI 15 struct size assertions (complementing macro_detector.h assertions). */
-_Static_assert(sizeof(struct lapis_cfg) == 7712, "ABI 15 lapis_cfg");
-_Static_assert(sizeof(struct lapis_gen_bundle) == 7728, "ABI 15 lapis_gen_bundle");
-_Static_assert(sizeof(struct lapis_tx_ctrl) == 64, "ABI 15 lapis_tx_ctrl");
-_Static_assert(sizeof(struct lapis_abi_meta) == 40, "ABI 15 lapis_abi_meta");
-_Static_assert(sizeof(struct pc_bank) == 904, "ABI 15 pc_bank");
-_Static_assert(sizeof(struct ss_bank) == 2048, "ABI 15 ss_bank");
-_Static_assert(sizeof(struct lapis_event) == 296, "ABI 15 lapis_event");
-_Static_assert(sizeof(struct cagg) == 1360, "ABI 15 cagg");
-_Static_assert(sizeof(struct tstate) == 7704, "ABI 15 tstate");
-_Static_assert(sizeof(struct blocked_ent) == 32, "ABI 15 blocked_ent");
-_Static_assert(sizeof(struct verified_ent) == 24, "ABI 15 verified_ent");
-_Static_assert(sizeof(struct v5_src_policy_ent) == 24, "ABI 15 v5_src_policy_ent");
-_Static_assert(sizeof(struct v6_evidence_key) == 44, "ABI 15 v6_evidence_key");
-_Static_assert(sizeof(struct epoch_s) == 16, "ABI 15 epoch_s");
-_Static_assert(sizeof(struct win_cpu_s) == 32, "ABI 15 win_cpu_s");
-_Static_assert(sizeof(struct mode_s) == 32, "ABI 15 mode_s");
+/* Exact shared struct size assertions (complementing macro_detector.h assertions). */
+_Static_assert(sizeof(struct lapis_cfg) == 7712, "lapis_cfg");
+_Static_assert(sizeof(struct lapis_gen_bundle) == 7728, "lapis_gen_bundle");
+_Static_assert(sizeof(struct lapis_tx_ctrl) == 64, "lapis_tx_ctrl");
+_Static_assert(sizeof(struct lapis_runtime_meta) == 40, "lapis_runtime_meta");
+_Static_assert(sizeof(struct pc_bank) == 904, "pc_bank");
+_Static_assert(sizeof(struct ss_bank) == 2048, "ss_bank");
+_Static_assert(sizeof(struct lapis_event) == 296, "lapis_event");
+_Static_assert(sizeof(struct cagg) == 1360, "cagg");
+_Static_assert(sizeof(struct tstate) == 7704, "tstate");
+_Static_assert(sizeof(struct blocked_ent) == 32, "blocked_ent");
+_Static_assert(sizeof(struct verified_ent) == 24, "verified_ent");
+_Static_assert(sizeof(struct v5_src_policy_ent) == 24, "v5_src_policy_ent");
+_Static_assert(sizeof(struct v6_evidence_key) == 44, "v6_evidence_key");
+_Static_assert(sizeof(struct epoch_s) == 16, "epoch_s");
+_Static_assert(sizeof(struct win_cpu_s) == 32, "win_cpu_s");
+_Static_assert(sizeof(struct mode_s) == 32, "mode_s");
 
-/* A18-7: Non-commutative FNV-1a-style compile-time schema hash over ABI 15 contract. */
+/* Non-commutative FNV-1a-style compile-time schema hash over shared dataplane structs. */
 #define LAPIS_SH_STEP(h, v) ((((__u64)(h)) ^ ((__u64)(v))) * 0x100000001b3ULL)
 #define LAPIS_SCHEMA_HASH \
 	LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP( \
 	LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP( \
 	LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP( \
-	LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP(0x76355f6162693135ULL, \
+	LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP(0x6c61706973303130ULL, \
 	sizeof(struct lapis_gen_bundle)), sizeof(struct lapis_cfg)), \
 	sizeof(struct lapis_tx_ctrl)), sizeof(struct tstate)), \
 	sizeof(struct blocked_ent)), sizeof(struct epoch_s)), \
 	sizeof(struct slice)), sizeof(struct lapis_event)), \
 	sizeof(struct v5_src_policy_ent)), sizeof(struct lapis_ops_block_key)), \
 	sizeof(struct lapis_ops_block_ctrl)), METER_POOL_TOTAL), \
-	LAPIS_VERDICT_TOTAL_ENTRIES), 0x61636c34ULL), LAPIS_ABI)
+	LAPIS_VERDICT_TOTAL_ENTRIES), 0x61636c34ULL), LAPIS_SCHEMA_VERSION)
 
 /* test plumbing (only used by the test object) */
 struct lapis_test_ctx {
@@ -689,7 +684,7 @@ struct lapis_test_ctx {
 	__u32 ingress_ifindex;
 	__u32 pad0;
 };
-_Static_assert(sizeof(struct lapis_test_ctx) == 16, "ABI 15 lapis_test_ctx");
+_Static_assert(sizeof(struct lapis_test_ctx) == 16, "lapis_test_ctx");
 
 struct test_io {
 	__s32 code;

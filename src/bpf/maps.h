@@ -4,7 +4,7 @@
  *                       verified_host, udp_pending, v5_src_obs_{0,1}, v5_src_cand
  *   timer writes:       epoch, mode_map, slices, blocked, cand, tstate,
  *                       v5_macro_state, v5_pop_state, v5_src_state, v5_src_policy
- *   loader writes:      2-slot flat cfg_bundles, tx_ctrl, abi_meta, local_scope_map
+ *   loader writes:      2-slot flat cfg_bundles, tx_ctrl, runtime_meta, local_scope_map
  *
  * Clean-slate ABI 15:
  *   - Flat 2-slot cfg_bundles + flat blocked LRU (no ARRAY_OF_MAPS blocked copy; closes W4-04)
@@ -43,7 +43,7 @@ _Static_assert(sizeof(struct v5_src_live_obs) == 112 && sizeof(struct v5_src_liv
 /* 2-slot flat atomic configuration array & transaction control (closes W4-04). */
 MAP(cfg_bundles, BPF_MAP_TYPE_ARRAY, __u32, struct lapis_gen_bundle, LAPIS_BUNDLE_SLOTS);
 MAP(tx_ctrl,     BPF_MAP_TYPE_ARRAY, __u32, struct lapis_tx_ctrl, 1);
-MAP(abi_meta,    BPF_MAP_TYPE_ARRAY, __u32, struct lapis_abi_meta, 1);
+MAP(runtime_meta, BPF_MAP_TYPE_ARRAY, __u32, struct lapis_runtime_meta, 1);
 
 struct scope_inner_map {
 	__uint(type, BPF_MAP_TYPE_HASH);

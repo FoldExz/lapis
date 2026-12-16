@@ -254,7 +254,7 @@ int ensure_pin_dir(const char *dir)
  * Per-instance runtime/scratch maps (timer_ctl, events, per-CPU scratch, per-window observers,
  * test hooks) start fresh on each daemon launch; persistent ABI 15 policy & ML maps
  * (cfg_bundles, blocked, verified_host, udp_pending, v5_src_policy, v5_pop_state, v5_src_state,
- * v5_macro_state, etc.) are pinned under /sys/fs/bpf/lapis/abi15. */
+ * v5_macro_state, etc.) are pinned under /sys/fs/bpf/lapis. */
 static int is_pinnable_map(const struct bpf_map *map)
 {
 	if (bpf_map__is_internal(map)) return 0;
@@ -316,10 +316,10 @@ static int legacy_timer_lru(const struct bpf_map *map, const struct bpf_map_info
 	return info->max_entries == (count + ncpu - 1U) / ncpu * ncpu;
 }
 
-int pinned_meta_matches(const struct lapis_abi_meta *meta)
+int pinned_meta_matches(const struct lapis_runtime_meta *meta)
 {
 	static const __u8 zero[16];
-	return meta->abi_version == LAPIS_ABI && meta->schema_hash == LAPIS_SCHEMA_HASH &&
+	return meta->version == LAPIS_SCHEMA_VERSION && meta->schema_hash == LAPIS_SCHEMA_HASH &&
 	       meta->map_flags_mask == 0 && meta->active_gen_id &&
 	       meta->active_gen_id <= LAPIS_GEN_MAX && memcmp(meta->instance_uuid, zero, sizeof(zero));
 }
@@ -331,20 +331,20 @@ int reuse_pinned_maps(struct bpf_object *obj)
 	replace_timer_lru = 0;
 	if (!pin_dir[0]) return 0;
 	char path[PATH_MAX];
-	if (snprintf(path, sizeof(path), "%s/maps/abi_meta", pin_dir) >= (int)sizeof(path)) return -1;
+	if (snprintf(path, sizeof(path), "%s/maps/runtime_meta", pin_dir) >= (int)sizeof(path)) return -1;
 	int meta_fd = bpf_obj_get(path);
 	if (meta_fd < 0 && errno != ENOENT) return -1;
 	int has_meta = meta_fd >= 0;
 	if (has_meta) {
-		struct lapis_abi_meta meta;
+		struct lapis_runtime_meta meta;
 		struct bpf_map_info info = {};
 		__u32 len = sizeof(info), zero = 0;
-		struct bpf_map *map = bpf_object__find_map_by_name(obj, "abi_meta");
+		struct bpf_map *map = bpf_object__find_map_by_name(obj, "runtime_meta");
 		int rc = !map || bpf_obj_get_info_by_fd(meta_fd, &info, &len) ||
 		         !pinned_map_matches(map, &info) || bpf_map_lookup_elem(meta_fd, &zero, &meta) ||
 		         !pinned_meta_matches(&meta);
 		close(meta_fd);
-		if (rc) { fprintf(stderr, "pinned ABI metadata does not match this build\n"); return -1; }
+		if (rc) { fprintf(stderr, "pinned runtime metadata does not match this build\n"); return -1; }
 	}
 	struct bpf_map *map;
 	bpf_object__for_each_map(map, obj) {
@@ -433,7 +433,7 @@ static int pin_maps(struct bpf_object *obj, int pin_fd)
 	if (discard_unpublished_maps(obj, pin_fd, "maps_staging")) return -1;
 	int maps_fd = openat(pin_fd, "maps", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 	if (maps_fd >= 0) {
-		int exists = faccessat(maps_fd, "abi_meta", F_OK, AT_SYMLINK_NOFOLLOW);
+		int exists = faccessat(maps_fd, "runtime_meta", F_OK, AT_SYMLINK_NOFOLLOW);
 		int saved = errno;
 		close(maps_fd);
 		if (exists == 0) return publish_timer_lru_maps(obj, pin_fd);

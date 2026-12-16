@@ -10,12 +10,12 @@ For detection of empty, truncated, or corrupted configuration files on these pat
 
 ## BPF pin namespaces and design foundations
 
-The service and local launcher use separate `bpffs` pin directories.
+Production service instances and non-service local runs should use separate `bpffs` pin directories so local testing never collides with service pins.
 
 - **Production default**: `/sys/fs/bpf/lapis` (`LAPIS_PIN_BASE` and `LAPIS_PIN_DIR` in `include/lapis/types.h`).
-- The checkout-local launcher `scripts/ops/start_local_background.sh` defaults to `/sys/fs/bpf/lapis/local-abi15`. Set `LAPIS_LOCAL_PIN_DIR` to use another local pin directory.
+- **Local non-service runs**: Pass a dedicated `--pin-dir` (for example, `/sys/fs/bpf/lapis/local`) separate from `/sys/fs/bpf/lapis`.
 
-When `--pin-dir` is configured, `claim_pin_dir()` verifies that the directory resides on `bpffs` (`BPF_FS_MAGIC`), opens it with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`, and acquires a non-blocking exclusive `flock(2)`. Before reusing pinned maps under `<PIN_DIR>/maps/`, `reuse_pinned_maps()` validates `abi_meta` (the active `abi_version`, `LAPIS_SCHEMA_HASH`, nonzero `instance_uuid`, and valid `active_gen_id`) and checks every pinnable map's type, key size, value size, `max_entries`, and flags. Per-instance runtime and scratch maps (`timer_ctl`, `events`, per-CPU scratch, per-window observers, and test hooks) always start fresh.
+When `--pin-dir` is configured, `claim_pin_dir()` verifies that the directory resides on `bpffs` (`BPF_FS_MAGIC`), opens it with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`, and acquires a non-blocking exclusive `flock(2)`. Before reusing pinned maps under `<PIN_DIR>/maps/`, `reuse_pinned_maps()` validates `runtime_meta` (the active `version`, `LAPIS_SCHEMA_HASH`, nonzero `instance_uuid`, and valid `active_gen_id`) and checks every pinnable map's type, key size, value size, `max_entries`, and flags. Per-instance runtime and scratch maps (`timer_ctl`, `events`, per-CPU scratch, per-window observers, and test hooks) always start fresh.
 
 Design foundations:
 

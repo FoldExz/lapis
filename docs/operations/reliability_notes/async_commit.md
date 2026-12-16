@@ -1,15 +1,15 @@
 # Asynchronous commit preparation
 
 **Document Type:** Explanation
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
 ## Purpose and scope
 
-In LAPIS v5, `COMMIT` offloads journal persistence, running-revision history snapshots, and excluded-slot BPF staging to a single background worker thread (`commit_writer`). Moving blocking `fsync(2)` calls and ACL policy compilation off the main control-plane poll loop keeps `STATUS`, packet counters, `BLOCK`, and `UNBLOCK` responsive while disk I/O is in flight. The active running policy continues protecting traffic until the main loop verifies the finished preparation job and executes `ADMIN_ARM_TX`.
+In LAPIS 0.x, `COMMIT` offloads journal persistence, running-revision history snapshots, and excluded-slot BPF staging to a single background worker thread (`commit_writer`). Moving blocking `fsync(2)` calls and ACL policy compilation off the main control-plane poll loop keeps `STATUS`, packet counters, `BLOCK`, and `UNBLOCK` responsive while disk I/O is in flight. The active running policy continues protecting traffic until the main loop verifies the finished preparation job and executes `ADMIN_ARM_TX`.
 
 Asynchronous preparation applies to post-startup `COMMIT` operations, including follow-up confirmed commits and `COMMIT MODE` switches. Startup I/O, revision history listing, revision number allocation, pre-flight validation, and `ATTACH` remain synchronous. System-wide filesystem stalls remain outside the responsiveness guarantee.
 
-ABI 15 stores kernel configurations in a 2-slot flat atomic array (`cfg_bundles`, `LAPIS_BUNDLE_SLOTS = 2`) and persists only `.conf` files and companion `.acl.json` files. No external model journal files are written or read during commit preparation.
+LAPIS 0.x stores kernel configurations in a 2-slot flat atomic array (`cfg_bundles`, `LAPIS_BUNDLE_SLOTS = 2`) and persists only `.conf` files and companion `.acl.json` files. No external model journal files are written or read during commit preparation.
 
 ## Design foundations
 
@@ -36,7 +36,7 @@ A post-startup `COMMIT` follows this sequence across the main control loop (`src
 8. The main loop reconciles `svc_policy`, checks XDP attachments (`attachment_ready`), expires the current trial if this is a follow-up confirmed commit, and executes `ADMIN_ARM_TX` with a fresh deadline (`boot_ns() + seconds * 1e9`). For non-direct attached commits, it starts the TCP confirmation probe listener and updates the confirm-probe ACL guard; if probe startup fails, it expires the armed transaction and restores running services.
 9. After activation succeeds, the main loop updates running metadata, sets `confirm_pending=1`, and writes the completion audit record under the original caller's captured UID, PID, authorization tier, actor, and operation ID. For authorized out-of-band `COMMIT MODE` switches, the main loop immediately executes `ADMIN_CONFIRM_TX` and hands off persistence to the confirmation worker.
 
-Configuration confirmation uses a separate worker described in [Asynchronous confirmation persistence](async_confirmation.md), and event/audit logging uses dedicated threads described in [Asynchronous event and audit logging](async_logging.md). Commit preparation and confirmation persistence never run concurrently because mutating commands are blocked while either worker is pending. For the complete transaction state machine and command syntax, see the [LAPIS v5 control plane specification](../../architecture/control_plane.md).
+Configuration confirmation uses a separate worker described in [Asynchronous confirmation persistence](async_confirmation.md), and event/audit logging uses dedicated threads described in [Asynchronous event and audit logging](async_logging.md). Commit preparation and confirmation persistence never run concurrently because mutating commands are blocked while either worker is pending. During `commit_preparing=1`, `SET acl ep-session` is also rejected (`src/daemon/ctl/ctl_set.c`). For the complete transaction state machine and command syntax, see the [LAPIS 0.x control plane specification](../../architecture/control_plane.md).
 
 ## Status contract and cancellation
 

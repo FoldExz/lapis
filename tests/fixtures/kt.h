@@ -1,4 +1,4 @@
-/* Kernel-test support for LAPIS v5 (ABI 15): frame builders, environment, counters. */
+/* Kernel-test support for LAPIS 0.1.0: frame builders, environment, counters. */
 #ifndef KT_H
 #define KT_H
 #define _GNU_SOURCE

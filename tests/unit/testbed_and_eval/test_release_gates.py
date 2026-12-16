@@ -15,7 +15,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.plan = {
             "profile": "D", "gen_id": 22, "development_sessions": ["training"],
-            "deployment": {"abi": 15, "kernel": "6.8.0", "hardware": "virtual lab", "hook": "tcx",
+            "deployment": {"version": "0.1.0", "kernel": "6.8.0", "hardware": "virtual lab", "hook": "tcx",
                            "topology": "host", "feature_set": "fixture", "object_sha256": "0" * 64,
                            "config_sha256": "1" * 64},
             "slo": {"services": {name: {"min_requests": 200, "max_p99_ms": 10} for name in ("http", "dns")},
@@ -218,7 +218,7 @@ class ShadowProfileTests(unittest.TestCase):
                                  for name in shadow_profile.CLASSES}}
         self.health = {"ev": "health", "sample_ns": 1, "state": "OK", "confirmed_gen_id": 35,
                        "event_drops": 5, "state_update_failures": 0}
-        self.events = [self.health, *({"ev": "window", "abi": 15, "window_gen_id": 35, "valid": 1,
+        self.events = [self.health, *({"ev": "window", "version": 1, "window_gen_id": 35, "valid": 1,
                                        "event_drops": 5, "epoch": t, "cls": k, "start_ns": t * ns,
                                        "end_ns": (t + 1) * ns, "off_pkts": 20, "off_ver": k * 3, "pass_ver": 0}
                                       for t in (1, 2) for k in range(5)), {**self.health, "sample_ns": 4 * ns}]

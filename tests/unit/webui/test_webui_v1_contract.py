@@ -692,7 +692,7 @@ class TestWebUIV1Contract(WebUITestMixin, unittest.TestCase):
     def test_phase25_kernel_endpoint_daemon_passthrough_and_fallback(self):
         auth = {"X-Lapis-Token": self.token}
         kernel_payload = {
-            "abi": 15,
+            "version": "0.1.0",
             "running": True,
             "attached": True,
             "xdp_mode": "native",

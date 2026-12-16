@@ -628,7 +628,7 @@ void change_acl(char *args, int add, int permanent)
 		return;
 	}
 	int fd = multi_blocks_fd;
-	if (fd < 0) { ctl_reply("ERR block multi-add/multi-del is unavailable in ABI 15 (multi_blocks map disabled); use acl rule add or block v4-add\n"); return; }
+	if (fd < 0) { ctl_reply("ERR block multi-add/multi-del is unavailable in this build (multi_blocks map disabled); use acl rule add or block v4-add\n"); return; }
 	if (!add) {
 		if (bpf_map_delete_elem(fd, &rule) && errno != ENOENT) {
 			ctl_reply("ERR block removal failed\n"); return;

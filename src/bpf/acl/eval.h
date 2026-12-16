@@ -558,7 +558,7 @@ L_GLOBAL int acl_apply_meter_and_log(struct pctx *x, __u32 packed, __u8 enforced
 			struct lapis_acl_log_event *ev = bpf_ringbuf_reserve(&events, sizeof(*ev), 0);
 			if (ev) {
 				__builtin_memset(ev, 0, sizeof(*ev));
-				ev->abi = LAPIS_ABI;
+				ev->version = LAPIS_SCHEMA_VERSION;
 				ev->type = EV_ACL_LOG;
 				ev->ts_ns = now;
 				ev->acl_id = x->acl_res.acl_id;

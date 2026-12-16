@@ -10,7 +10,7 @@ SOCKET="${1:-$DEFAULT_SOCKET}"
 # Pass the daemon's --config path as the second argument for custom launches.
 CONFIG="${2:-}"
 if [[ -z "$CONFIG" && "$SOCKET" == "$DEFAULT_SOCKET" ]]; then
-	CONFIG=/run/lapis/lapisd-abi15.conf
+	CONFIG=/run/lapis/lapisd.conf
 fi
 # Each lapisctl invocation uses a new session.
 PERSIST_ID="control-plane-test-$$"

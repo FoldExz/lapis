@@ -91,7 +91,7 @@ static inline int lapis_bundle_read(int bundles_fd, __u32 slot, struct lapis_gen
 {
 	if (slot >= LAPIS_BUNDLE_SLOTS) return -EINVAL;
 	int rc = bpf_map_lookup_elem(bundles_fd, &slot, bundle);
-	if (!rc && (bundle->schema_hash != LAPIS_SCHEMA_HASH || bundle->cfg.abi != LAPIS_ABI ||
+	if (!rc && (bundle->schema_hash != LAPIS_SCHEMA_HASH || bundle->cfg.version != LAPIS_SCHEMA_VERSION ||
 	            !bundle->gen_id || bundle->gen_id > LAPIS_GEN_MAX))
 		rc = -EPROTO;
 	return rc;

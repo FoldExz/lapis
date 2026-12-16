@@ -643,7 +643,7 @@ class TestWebUIApi(WebUITestMixin, unittest.TestCase):
             self.assertEqual(status, 400, bad)
 
     def test_config_advertises_production_model_limit(self):
-        reply = MOCK_RESPONSES["GET config\n"].replace("abi=8", "abi=10 build_profile=production model_max=3")
+        reply = MOCK_RESPONSES["GET config\n"].replace("version=0.1.0", "version=0.1.0 build_profile=production model_max=3")
         reply = reply.replace("class=2 model=6", "class=2 model=3")
         with mock.patch.dict(MOCK_RESPONSES, {"GET config\n": reply}):
             status, _, raw = self._req("GET", "/api/v1/config", headers={"X-Lapis-Token": self.token})
@@ -1254,7 +1254,7 @@ class TestWebUIApi(WebUITestMixin, unittest.TestCase):
             log.write_text("".join(json.dumps(row) + "\n" for row in rows))
             rates = {"ens18": {"state": "UP", "rx_bps": 8000, "tx_bps": 1600, "avg_rx_bytes": 500}}
             traffic = "OK attachment=120 sample_ns=123000000000 rx=143 pass=130 drop=12\n"
-            status = "OK running=yes attached=yes out=ens18 in=ens20 health=ready abi=15 build_profile=v5\n"
+            status = "OK running=yes attached=yes out=ens18 in=ens20 health=ready version=0.1.0 build_profile=v5\n"
             with (mock.patch.object(self.handler_cls, "TELEMETRY_LOG", str(log)),
                   mock.patch.object(telemetry_hub.INTERFACE_RATES, "sample", return_value=rates),
                   mock.patch.dict(MOCK_RESPONSES, {"GET traffic\n": traffic, "STATUS\n": status}),
@@ -1270,7 +1270,7 @@ class TestWebUIApi(WebUITestMixin, unittest.TestCase):
                     window = payload["recent_events"][-1]
                     self.assertEqual((window["enforce"], window["duration_s"], window["generation"]), (0, 1, "99"))
                 self.assertEqual(dash["host"]["hostname"], "lab-firewall")
-                self.assertEqual((dash["status"]["abi"], dash["status"]["build_profile"]), ("15", "v5"))
+                self.assertEqual((dash["status"]["version"], dash["status"]["build_profile"]), ("0.1.0", "v5"))
                 services = json.loads(self._req("GET", "/api/v1/services", headers=auth)[2])
                 self.assertEqual(dash["services"], services)
                 self.assertEqual(len(services["services"]), 1)

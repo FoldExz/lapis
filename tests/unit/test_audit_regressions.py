@@ -231,14 +231,14 @@ class AuditRegressionTests(unittest.TestCase):
         # A16-8: pulsing_rt3 OFF window labeled 0
         self.assertIn("y = 0  # OFF window has no attack traffic (A16-8)",
                       (ROOT / "ml/pipelines/macro/workload_corpus.py").read_text())
-        # A16-10: ABI 15 in release_gates & shadow_profile
-        self.assertIn('deployment["abi"] == 15',
+        # A16-10: version checks in release_gates & shadow_profile
+        self.assertIn('deployment.get("version") == "0.1.0"',
                       (ROOT / "experiments/benchmarks/release_gates.py").read_text())
-        self.assertIn('row.get("abi") != 15',
+        self.assertIn('row.get("version") != 1',
                       (ROOT / "experiments/benchmarks/shadow_profile.py").read_text())
         # A18-1 & A18-2: BUILD_TYPE in PROFILE_ID & noexecstack hardening
         mk = (ROOT / "Makefile").read_text()
-        self.assertIn("PROFILE_ID = v5-abi$(ABI)-$(BUILD_TYPE)", mk)
+        self.assertIn("PROFILE_ID = v5-$(BUILD_TYPE)", mk)
         self.assertIn("-z,noexecstack", mk)
         self.assertIn("-fstack-clash-protection", mk)
 

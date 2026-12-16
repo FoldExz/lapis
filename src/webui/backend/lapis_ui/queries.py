@@ -1490,7 +1490,7 @@ class QueryMixin:
             "source": "fallback",
             "running": bool(status.get("running")),
             "attached": bool(status.get("attached")),
-            "abi": status.get("abi"),
+            "version": status.get("version"),
             "instance_id": instance_id,
             "directional_verdicts": directional,
             "topology": status.get("topology"),

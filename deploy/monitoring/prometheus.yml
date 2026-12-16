@@ -1,5 +1,6 @@
-# Single-appliance example. For remote exporters, use their management address.
-# Add one target per appliance. Prometheus assigns each its own instance label.
+# Scrape the local exporter over HTTP. For remote exporters, use the HTTPS
+# and mutual TLS example in docs/operations/deployment_production.md.
+# Add one target per appliance. Prometheus uses the target address as its default instance label.
 
 global:
   scrape_interval: 2s

@@ -585,7 +585,7 @@ static void bundle_integrity_tests(void)
 		f_udp(&frame, SRC, PROT, 40000, 9999, 20, MAC_N1);
 		CHECK(packet(&frame, OUT_IF, T0) == XDP_DROP);
 		if (fault == 0) bundle->schema_hash ^= 1;
-		else if (fault == 1) bundle->cfg.abi++;
+		else if (fault == 1) bundle->cfg.version++;
 		else if (fault == 2) bundle->gen_id++;
 		else tx->route = 0;
 		CHECK(packet(&frame, OUT_IF, T0 + 1) == XDP_DROP);
@@ -965,7 +965,7 @@ static void v5_config_tests(void)
 	struct lapis_cfg defaults;
 	char why[80];
 	cfg_defaults(&defaults, OUT_IF, IN_IF, 1);
-	CHECK(defaults.abi == LAPIS_ABI && defaults.v5_mode == V5_MODE_TWOTIER &&
+	CHECK(defaults.version == LAPIS_SCHEMA_VERSION && defaults.v5_mode == V5_MODE_TWOTIER &&
 	      defaults.macro_eval_mask == (1U << V4_ENG_R_PLUS) &&
 	      defaults.macro_active_eng == V4_ENG_R_PLUS &&
 	      defaults.ipv4_frag.T_ns > 0 && defaults.probation_rl.T_ns > 0);

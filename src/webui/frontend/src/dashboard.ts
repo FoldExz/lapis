@@ -232,7 +232,7 @@ export type Status = DaemonState & {
   sample_age_ms?: number;
   session_expires_in_s?: number;
   revision: string;
-  abi?: string;
+  version?: string;
   build_profile?: string;
   logging?: string;
   v5_mode?: string;

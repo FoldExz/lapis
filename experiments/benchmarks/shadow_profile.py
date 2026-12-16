@@ -98,7 +98,7 @@ def recommend(events, plan):
             return {**result, "reason": "incomplete class set"}
         for cls, name in enumerate(CLASSES):
             row = window[cls]
-            if (row.get("abi") != 15 or row.get("window_gen_id") != gen or row.get("valid") != 1 or
+            if (row.get("version") != 1 or row.get("window_gen_id") != gen or row.get("valid") != 1 or
                     row.get("event_drops") != loss):
                 return {**result, "reason": "window generation, validity or event loss mismatch"}
             if (row.get("sketch_factor", 1) != 1 or row.get("sampled_cpus", 0) != 0 or

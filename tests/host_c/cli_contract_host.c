@@ -75,7 +75,7 @@ int __wrap_bpf_program__fd(const struct bpf_program *prog)
 
 static struct lapis_gen_bundle stub_bundles[LAPIS_BUNDLE_SLOTS];
 static struct lapis_tx_ctrl stub_tx;
-static struct lapis_abi_meta stub_meta;
+static struct lapis_runtime_meta stub_meta;
 static struct mode_s stub_modes[LAPIS_BUNDLE_SLOTS * C_N];
 static struct tstate stub_ts;
 static struct lapis_ops_block_ctrl stub_ops_ctrl[LAPIS_OPS_CTRL_SLOTS];

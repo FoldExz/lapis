@@ -7,7 +7,6 @@
 
 This document is the unified Single Source of Truth (SSOT) for verifying, hardening, and benchmarking **LAPIS** across its eBPF/XDP dataplane, control-plane daemon, inline machine learning engines, CLI, WebUI, deployment units, and live multi-node anti-DDoS deployments. It combines the high-level architecture, dual-stack network/service inventory, all **19 engine configurations**, attacker source regimes, complete **11-group scenario catalog (`S1`–`S11`)**, **metrics catalog with formulas**, and exact time-budgeted execution profiles in one canonical reference to eliminate cross-document drift.
 
----
 
 ## 1. Normative Standards and References
 
@@ -23,7 +22,6 @@ Every verification pillar, scenario, metric, and pass/fail threshold is anchored
 | **Web Security & Accessibility** | OWASP ASVS 4.0.3, OWASP WSTG 4.2, W3C WAI / WCAG 2.1 AA (smoke) | Active browser/API security verification mapped to ASVS/WSTG controls (auth/session V2–V3, access control V4, input/API V5/V13, headers V14) plus automated a11y smoke checks (full WCAG conformance requires manual review). |
 | **ML Security & Reproducibility** | Arp et al. (USENIX Security '22), ACM Artifact Evaluation v1.1 | Leakage prevention (pre-action invariance), base-rate realism, temporal/source splits, and out-of-distribution evaluation (thresholds are LAPIS engineering targets); ACM Functional/Available/Reproduced evidence (manifest, clean-room recipe, raw results). |
 
----
 
 ## 2. Hardware Profiles, Scope Boundaries, and NIC Offload Policy
 
@@ -43,7 +41,6 @@ Benchmark claims MUST explicitly declare the execution profile so virtualized si
   followed by verifying effective state (`gro`, `gso`, `tso`, `lro`, `rx-vlan-offload`: `off`) via `ethtool -k "$IFACE"` across data-plane interfaces of `node1`, `node2`, and `node3`, matching LAPIS offload preflight in `src/daemon/net/netif_xdp.c`.
 - **Multi-Buffer / `xdp.frags` Profile (Dedicated ACL Track — `S4.4`):** Explicitly enables `gro on`, verifies **observed non-linear / multi-buffer XDP frame delivery**, and validates `bpf_dynptr_from_xdp()` and `bpf_dynptr_slice()` in **`src/bpf/acl/*`** *(noting transparently that the DDoS S0 parser operates on linear `ctx->data..ctx->data_end` bounds)*.
 
----
 
 ## 3. Clean-Slate Network Topology, IP Inventory, and Routing Contract
 
@@ -143,7 +140,6 @@ flowchart LR
 - **Mode 1 — Network-Based Inline Protection (3-VM):** `node1 → node2 (XDP ens18 + ens20, forwarding enabled, gateway_ip = 192.168.10.2) → node3 (VIP 198.18.20.10 / 2001:2:0:20::10)`. Validates inline forwarding, symmetric reverse-evidence observation across `ens20`, and multi-service protection. *(Note: when IPv6 `local_scope` is empty in inline mode, document the exact scope of IPv6 guards so results are not misread as VIP-exclusive filtering.)*
 - **Mode 2 — Host-Based Local Shield (2-VM):** `node2:ens20` administratively DOWN; **VIPs `198.18.20.10/32` and `2001:2:0:20::10/128` MUST be bound directly on `node2:ens18` (NOT `lo`)** so netlink `local_scope` (`ifa_index`) discovers them (using `nodad` or waiting for IPv6 DAD completion and `local_scope` readiness), and **`gateway_ip` MUST be set to upstream router `192.168.10.100` (`node1:ens21`)** to align with `scope->gateway_mac` for RFC 5227 ARP anti-spoof (`src/bpf/proto/arp.h`, `src/bpf/policy/stage_policy.h`). Target services (`nginx`, `coredns`, dedicated benchmark `sshd`, C UDP Echo, `iperf3`) bind strictly to the VIPs on `node2:ens18` (never wildcard `0.0.0.0`/`::` to avoid colliding with `lapis-webui` on `8080`, Tailscale `8443`, `systemd-resolved` `127.0.0.53:53`, or management `sshd:22`). LAPIS attaches XDP ingress + `tcx/egress` on `ens18` and cgroup `sock_ops` (noting `sock_ops` reverse evidence covers IPv4 and IPv4-mapped flows). Validates single-host self-protection and RFC 6192 management survivability on `ens19`.
 
----
 
 ## 4. Target Service Stack, Traffic Generation, and Attacker Source Regimes
 
@@ -185,7 +181,6 @@ To satisfy **RFC 9411 §5** (neither target services nor traffic generators may 
 5. **Header Jitter:** Randomized TTL/Hop-Limit (`32–255`, except RFC-mandated `255` on valid ND), IP ID, TCP initial sequence/window size, and mixed TCP flag combinations.
 6. **Vector Morphing Cadence:** Random attack-vector transitions every `5s–10s`.
 
----
 
 ## 5. Engine Configuration Matrix (19 Configurations)
 
@@ -194,8 +189,8 @@ To satisfy **RFC 9411 §5** (neither target services nor traffic generators may 
 In LAPIS, the kernel dataplane (`include/lapis/ml/macro_detector.h` and `src/bpf/timer.h`) implements all **six** macro engines (**`R`**, `DT`, `RF`, `MLP`, `HST`, `LODA`) plus per-source micro `LODA` under the same active struct layouts.
 
 To preserve production hardening while enabling complete empirical live comparison:
-- **Production Default (Strict):** `lapis_run` and `lapisctl ddos macro-engine` / `SET macro-engine` MUST accept only the three label-free production engines (`--macro-engine rule` for **`R`**, `hst`, `loda`) and MUST reject static supervised models (`dt`, `rf`, `mlp`). *(Implementation note: `lapis_run` already accepts `rule`; add the `rule` alias to `src/cli/lapisctl.c` alongside existing wire compatibility.)*
-- **Benchmark Opt-In (`--allow-supervised-engines`):** Planned CLI opt-in flag on `lapis_run` (`src/daemon/main.c` + `src/daemon/telemetry/daemon_state.c`) that unlocks `--macro-engine dt|rf|mlp` in both `macro-only` and `two-tier` detection modes for live 3-VM and 2-VM experiments. This flag MUST NOT be enabled in production systemd units (`deploy/systemd/lapisd.service`), MUST be recorded in every run manifest, and MUST leave default rejection intact when omitted.
+- **Production Default (Strict):** `lapis_run` and `lapisctl ddos macro-engine` / `SET macro-engine` MUST accept only the three label-free production engines (`--macro-engine rule` for **`R`**, `hst`, `loda`) and MUST reject static supervised models (`dt`, `rf`, `mlp`). *(Both `lapis_run` and `lapisctl ddos macro-engine` accept `rule` alongside `r-plus`.)*
+- **Benchmark Opt-In (`--allow-supervised-engines`):** CLI opt-in flag on `lapis_run` (`src/daemon/main.c` + `src/daemon/telemetry/daemon_state.c`) that unlocks `--macro-engine dt|rf|mlp` in both `macro-only` and `two-tier` detection modes for live 3-VM and 2-VM experiments. This flag MUST NOT be enabled in production systemd units (`deploy/systemd/lapisd.service`), MUST be recorded in every run manifest, and MUST leave default rejection intact when omitted.
 
 Per **RFC 9411 §3**, all evaluation tables MUST separate LAPIS results into three explicit tracks:
 
@@ -222,14 +217,13 @@ Every report MUST declare per-engine capability (`supported` vs `unsupported`) a
 | # | Comparator | Actual Hook / Layer (`baselines.py`) | Inline 3-VM | Host 2-VM | IPv4 VIP | IPv6 VIP | Required Alignment Before Campaign |
 | :-: | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
 | 13 | **`none`** | Linux routing / stack | Yes | Yes | Yes | Yes | Unprotected baseline |
-| 14 | **`nftables`** | `table inet lapis_bench`, **`hook prerouting priority raw` + `notrack`** | Yes | Yes | Yes | Yes* | *Current renderer is IPv4-only; extend with equivalent `ip6` sets/rules for VIP `2001:2:0:20::10` |
-| 15 | **`xdpfw`** | XDP driver/generic | Yes | Yes | Yes | Yes* | *Upstream supports IPv6; extend `baselines.py` renderer to emit both IPv4 & IPv6 VIP matchers |
+| 14 | **`nftables`** | `table inet lapis_bench`, **`hook prerouting priority raw` + `notrack`** | Yes | Yes | Yes | Yes | Dual-stack `ip`/`ip6` sets and rules for VIP `198.18.20.10` / `2001:2:0:20::10` implemented in `baselines.py` |
+| 15 | **`xdpfw`** | XDP driver/generic | Yes | Yes | Yes | Yes | Dual-stack `dst_ip` / `dst_ip6` VIP matchers implemented in `baselines.py` |
 | 16 | **`xdp-filter`** | XDP (`-p allow`, exact-IP source blacklist) | Yes | Yes | Yes | Yes* | *Supports **exact source IPs only** (no CIDR prefixes; NEVER add destination VIP to `-p allow` blacklist or all benign+attack traffic is dropped); populate attacker source IPs from active pool |
 | 17 | **`ebpf-firewall`** | XDP | Yes | Yes | Yes | **Unsupported** | Parser is IPv4-only; explicitly mark `unsupported` in IPv6 tables |
-| 18 | **`suricata`** | NFQUEUE (`forward`/`input`, `fail_open=false`) | Yes | Yes | Yes | Yes* | *Current renderer is IPv4-only; add equivalent IPv6 IPS rules for routed VIP (not L2 AF_PACKET copy-mode) |
-| 19 | **`snort3`** | NFQUEUE (`forward`/`input`, `fail_open=false`) | Yes | Yes | Yes | Yes* | *Same dual-stack IPS rule alignment as Suricata |
+| 18 | **`suricata`** | NFQUEUE (`forward`/`input`, `fail_open=false`) | Yes | Yes | Yes | Yes | Dual-stack IPv4/IPv6 IPS rules and `home_net` implemented in `baselines.py` (not L2 AF_PACKET copy-mode) |
+| 19 | **`snort3`** | NFQUEUE (`forward`/`input`, `fail_open=false`) | Yes | Yes | Yes | Yes | Dual-stack IPv4/IPv6 IPS rules implemented in `baselines.py` |
 
----
 
 ## 6. Seven-Pillar Verification Architecture & Complete Scenario Catalog (`S1`–`S11`)
 
@@ -249,8 +243,8 @@ Every report MUST declare per-engine capability (`supported` vs `unsupported`) a
   - Registry completeness (`80/80` entries in `src/cli/cli_registry.h`), wire parity (`--dry-run` including explicit fixture generation for `tx stage`/`tx batch`/`tx delete-revision`), local commands (`help`, `shell`, global `--completion bash|zsh`), 4-tier `SO_PEERCRED` RBAC verification (`CTL_TIER_NONE`, `CTL_TIER_RO`, `CTL_TIER_OPS`, `CTL_TIER_ADMIN` with simulated-credential resolver tests on host gates and real OS UIDs on privileged gates), production-faithful `multi_blocks_fd = -1` rejection parity (plus real BPF map verification in privileged mode), PTY/linenoise under color and `NO_COLOR=1`, and adversarial `fuzz_ctl_host`.
   - *Pass Criteria:* `80/80` registry commands covered; `100%` unauthorized/insufficient-tier commands rejected; `0` ASan/UBSan parser crashes.
 - **Pillar 5 — WebUI, OpenAPI 3.1, OWASP Security, and Accessibility:**
-  - Frontend `vitest` unit/component suite under `src/webui/frontend/tests/` (isolated from `tsc --noEmit` and production `vite build`), OpenAPI 3.1 contract fuzzing via `schemathesis` across all `55` active paths on isolated temp server/socket/DB, sequential single-worker Playwright Chromium E2E across all 5 suites (`cli_webui_sync`, `commit_preparation`, `confirmation`, `exhaustion`, `probe_freshness`) at `1280px` and `320px` viewports, OWASP ASVS 4.0.3 / WSTG 4.2 active regression suite (CSP3, XSS, CSRF, login/mutation `429`, untrusted proxy header rejection, opaque `session_id` + atomic admin revocation, CSV formula sanitization on `/api/v1/audit?format=csv`, SSE concurrency limit `> 8`), and `axe-core` WCAG 2.1 AA smoke checks.
-  - *Pass Criteria:* `0` High/Critical OWASP findings, `0` schema violations in `schemathesis`, `100%` Playwright (`5×2`) & `vitest` pass, `0` critical a11y smoke violations.
+  - Frontend `vitest` unit/component suite under `src/webui/frontend/tests/` (isolated from `tsc --noEmit` and production `vite build`), OpenAPI 3.1 contract fuzzing via `schemathesis` across all `57` active paths (`60` operations) on isolated temp server/socket/DB, sequential single-worker Playwright Chromium E2E across all 6 suites (`cli_webui_sync`, `commit_preparation`, `confirmation`, `exhaustion`, `probe_freshness`, `webui_accessibility`) at `1280px` and `320px` viewports, OWASP ASVS 4.0.3 / WSTG 4.2 active regression suite (CSP3, XSS, CSRF, login/mutation `429`, untrusted proxy header rejection, opaque `session_id` + atomic admin revocation, CSV formula sanitization on `/api/v1/audit?format=csv`, SSE concurrency limit `> 8`), and `axe-core` WCAG 2.1 AA smoke checks.
+  - *Pass Criteria:* `0` High/Critical OWASP findings, `0` schema violations in `schemathesis`, `100%` Playwright (`6×2`) & `vitest` pass, `0` critical a11y smoke violations.
 
 ### 6.2 Pillars 6–7 — Complete Live Anti-DDoS & Soak Scenario Catalog (`S1`–`S11`)
 
@@ -344,11 +338,10 @@ To keep confirmatory runs scientifically rigorous **and** achievable on a single
 | **S6 ACL Matrix & Scale** | 2 engines: `two-tier-rule`, `nft` (reference) | `0→100→512→1,024`, `n = 3` | `1.5 hr` | — |
 | **S7 CGNAT & Low-and-Slow** | 9 engines: `none`, `macro-only-{rule,hst,loda}`, `two-tier-{rule,hst,loda}`, `nft`, `xdpfw` | 2 scenarios, `7.5 min/run`, `n = 6` (`10`) | `13.5 hr` / `22.5 hr` | `dt/rf/mlp` macro vs two-tier |
 | **S8 Domain Shift & Concept Drift** | **All 12 LAPIS engines (`macro-only` + `two-tier` × `R/HST/LODA/DT/RF/MLP`)** in `S8.1` + `S8.3` live, plus `S8.2` offline `--kernel` | 2 live scenarios, `7.5 min/run`, `n = 6` (`10`) | `18.0 hr` / `30.0 hr` | `S8.1b` in-domain retrained `DT/RF/MLP` *(note: running `two-tier` × 6 only halves `S8` to `9.0`/`15.0 hr`)* |
-| **S9.2 Host-Based Shield (2-VM)** | 6 engines: `none`, `macro-only-rule`, `two-tier-{rule,hst,loda}`, `nft` (`H1` + `H2/H3`) | `7.5 min/run`, `n = 6` (`10`) + `H1` | `6.0 hr` / `9.0 hr` | `two-tier-{dt,rf,mlp}` host mode |
+| **S9.2 Host-Based Shield (2-VM)** | 9 engines: `none`, `macro-only-rule`, `two-tier-{rule,hst,loda}`, `nft`, `xdpfw`, `suricata`, `snort3` (`H1` + `H2/H3`) | `7.5 min/run`, `n = 6` (`10`) + `H1` | `~7.9 hr` / `12.4 hr` | `two-tier-{dt,rf,mlp}` host mode |
 | **S10 Chaos Under Attack** | 2 engines: `two-tier-rule`, `two-tier-loda` | `5 min/run`, `n = 3` | `0.5 hr` | — |
-| **Total Core Confirmatory (excl. Soak)** | Modular execution: **1 stage per overnight session (`6–23 hr`/session)** | `n = 6` min / `n = 10` rec | **`~101.0 hr`** (`n=6`) / **`~148.0 hr`** (`n=10`) | Full all-pairs Extended Matrix: **`~230–365 hr`** |
+| **Total Core Confirmatory (excl. Soak)** | Modular execution: **1 stage per overnight session (`6–23 hr`/session)** | `n = 6` min / `n = 10` rec | **`~102.9 hr`** (`n=6`) / **`155.5 hr`** (`n=10`) | Full all-pairs Extended Matrix: **`~230–365 hr`** |
 
----
 
 ## 7. Complete Metrics Catalog, Formulas, and Statistical Validation
 
@@ -407,7 +400,6 @@ Evaluated at two explicit granularities: **(a) Macro Epoch Level** (per-window b
 - **Reported Statistics:** Median, IQR, **Bootstrap 95% CI** (`10,000` resamples), **Wilcoxon signed-rank (two-sided)**, **Holm-Bonferroni adjusted $p$-value** (`p_adj < 0.05` within explicitly declared family), and **Cliff's Delta** effect size.
 - **Automatic Run Invalidation:** Any run MUST be marked `invalid` (never silently averaged) if: (1) generator TX drop `> 0.1%`, (2) target server saturates before DUT during baseline calibration, (3) `setup_testbed_v2.sh --mode check` fails preflight, (4) exclusive testbed lock (`/tmp/lapis_testbed.lock`) is contested, or (5) unexpected daemon/service crash occurs outside `S10`.
 
----
 
 ## 8. Execution Cadence, Time Budgets, Script Disposition, and Current Scope Alignment
 
@@ -417,13 +409,13 @@ Evaluated at two explicit granularities: **(a) Macro Epoch Level** (per-window b
 | :--- | :--- | :--- | :---: | :--- |
 | **Tier 1 — Fast CI Gate** | Every push / PR | Single Linux host (unprivileged) | `< 3 min` | `check-tools`, `codegen-check`, `debug`/`asan`/`release` builds, `NO_COLOR=1 make test-host`, `verify-contracts` (80/80 + RBAC), `protocol-host`, `stress-host`, `fuzz-ctl`, `TSan` (`async_log_test`, `control_plane_host`, `window_stress`), `epoch_bank_switch_model`, `vitest`, `schemathesis`, `tsc` + `vite build`, `check_anonymity.py`, `dist-blind`. |
 | **Tier 2 — Kernel & ML Parity Gate** | Pre-merge / PR on BPF runner | `node2` (`sudo -n`, Linux `>= 6.4`) | `< 2 min` | `loader --load-only`, optimized full `kern_test`, `verify_parity.py --kernel` (Python == Host C == eBPF, `stress > 0`, `pcap > 0`), micro `micro_detector_test.bpf.c` parity. |
-| **Tier 3 — Single-Host Live & Browser Gate** | Nightly / Pre-release | `node2` (`sudo -n` + `.venv` Playwright) | `5–10 min` | `make test-live-netns` (white/grey-box, ACL, fault injectors, crash recovery, challenge evasion, systemd) + 5 Playwright browser suites (`1280px` & `320px`) + OWASP active + `axe-core` a11y. |
+| **Tier 3 — Single-Host Live & Browser Gate** | Nightly / Pre-release | `node2` (`sudo -n` + `.venv` Playwright) | `5–10 min` | `make test-live-netns` (white/grey-box, ACL, fault injectors, crash recovery, challenge evasion, systemd) + 6 Playwright browser suites (`1280px` & `320px`) + OWASP active + `axe-core` a11y. |
 | **Tier 4 — 3-VM RFC & Soak Campaign** | Milestone / Paper Artifact | 3-VM (`node1`, `node2`, `node3`) or CloudLab | Per profile below | Preflight + `S1`–`S11` (see exact profile budgets below). |
 
 | Tier-4 Profile | Schedule per Run | Repeats (`n`) | Scope | Exact Wall-Clock Budget |
 | :--- | :--- | :---: | :--- | :---: |
-| **Profile A — Smoke & Plumbing** | `30s` baseline → `60s` sustain → `30s` recovery (`~2.5 min/run`; `S1.3` Wire-Max `120s` sustain = `~3.5 min`) | `1` | **18 representative runs** spanning `S1`–`S10`: `S1.1` (3: `none`, `two-tier-rule`, `nft`), `S1.3` Wire-Max (1: `two-tier-rule`, `120s` sustain), `S2.3`/`S2.5` (2: `two-tier-{rule,loda}`), `S3.1`/`S3.2` (5: `none`, `two-tier-{rule,loda,rf}`, `nft`), `S4.2`/`S4.4` (1), `S5` (1), `S6.1` (1), `S7.1` (1: `two-tier-loda`), `S8.1` (1: `two-tier-rf`), `S9.2` (1: `two-tier-rule`), `S10` (1: `two-tier-rule`) | **`~46.0 min`** (`40–50 min`) |
-| **Profile B — Core Confirmatory** | `60s` baseline → `300s` sustain → `60s` recovery (`~7.5 min/run`, incl. Extended Wire-Max; functional `S2/S4/S5/S6/S10` `3–5 min/run`) | `6` min (`10` rec); functional `3` | Core Confirmatory column of §6.3, run modularly **1 group per overnight batch (`6–23 hr`/batch)** | **`~101.0 hr`** (`n=6`) / **`~148.0 hr`** (`n=10`) |
+| **Profile A — Smoke & Plumbing** | `30s` baseline → `60s` sustain → `30s` recovery (`~2.5 min/run`; `S1.3` Wire-Max `120s` sustain = `~3.5 min`) | `1` | **18 representative runs** spanning `S1`–`S10`: `S1.1` (3: `none`, `two-tier-rule`, `nft`), `S1.3` Wire-Max (1: `two-tier-rule`, `120s` sustain), `S2.3`/`S2.5` (2: `two-tier-{rule,loda}`), `S3.1`/`S3.2` (5: `none`, `two-tier-{rule,loda,rf}`, `nft`), `S4.4` (1), `S5.1` (1), `S6.1` (1), `S7.1` (1: `two-tier-loda`), `S8.1` (1: `two-tier-rf`), `S9.2` (1: `two-tier-rule`), `S10` (1: `two-tier-rule`) | **`~46.0 min`** (`40–50 min`) |
+| **Profile B — Core Confirmatory** | `60s` baseline → `300s` sustain → `60s` recovery (`~7.5 min/run`, incl. Extended Wire-Max; functional `S2/S4/S5/S6/S10` `3–5 min/run`) | `6` min (`10` rec); functional `3` | Core Confirmatory column of §6.3, run modularly **1 group per overnight batch (`6–23 hr`/batch)** | **`~102.9 hr`** (`n=6`) / **`155.5 hr`** (`n=10`) |
 | **Profile B-Ext — Full All-Pairs Matrix** | Same confirmatory schedule | `6–10` | All 19 engines across all sub-scenarios in §6.3 | **`~230–365 hr`** *(optional selective batches)* |
 | **Profile C — Soak Durability** | Continuous multi-service + periodic attack waves (`S11`) | `1` | `two-tier-rule` & `two-tier-loda` | **`30 min`** *(nightly)* / **`4–24 hr`** *(pre-release)* |
 
@@ -431,9 +423,9 @@ Evaluated at two explicit granularities: **(a) Macro Epoch Level** (per-window b
 
 | Disposition | Files / Components | Action Plan |
 | :--- | :--- | :--- |
-| **`KEEP`** | `tests/unit/*.py` (12 files), `tests/unit/webui/*` (10 files), `tests/host_c/*` (except `cli_contract_host.c`), `tests/kernel_bpf/{e2e.c,xdp_pass.bpf.c,micro_detector_test.bpf.c}`, `experiments/benchmarks/{eval_protocol.py,eval_stats.py,baselines.py,engine_names.py,micro/xdp_bench.c}`, `ml/pipelines/macro/{verify_parity.py,eval_layer1.py,train_supervised.py,workload_corpus.py,pcap_parser.py}`. | Retain as foundational regression suites; keep green in CI. |
-| **`REFACTOR`** | `tests/kernel_bpf/kern_test.c`, `tests/fixtures/{kt.h,kernel_datapath_tests.h}`, & `tests/kernel_bpf/suites/*.h` (shared BPF object across 72 `env_new()` calls `< 35s`), `tests/formal_models/epoch_bank_switch_model.py` (assertions + `Makefile`), `tests/host_c/cli_contract_host.c` & `tests/unit/test_cli_contract.py` (`--dry-run` parity + multi-UID RBAC + real `multi_blocks_fd`), `tests/browser/*.py` (`.venv` Playwright single-worker), `tests/live_netns/*.py` (`make test-live-netns`), `ml/pipelines/micro/micro_loda_falsify.py` (aligned macro baseline + automated micro BPF parity), `experiments/testbed/config.env` (`set -u` safe + dual-stack RFC prefixes). | Upgrade in place with strict regression coverage. |
-| **`RETIRE / ARCHIVE`** | `experiments/testbed/node2/{lapis_campaign.py,lapis_controller.py,node2_recorder.py}`, `experiments/benchmarks/{compare_baselines.py,sweep_runner.py,summarize_enforce.py,paced_eval.py,runners/run_lapis_campaign.sh,micro/target_bench_live.py}`, `experiments/testbed/node1/{node1_gen.py,attack_profiles.py}`, `experiments/testbed/node3/node3_service.py`, plus obsolete legacy unit test modules in `tests/unit/testbed_and_eval/` that directly import retired scripts. | Retire obsolete runners and legacy unit tests cleanly as new declarative runners land; do not preserve dead legacy imports. |
+| **`KEEP`** | `tests/unit/*.py` (12 files), `tests/unit/webui/*` (13 files, 10 `test_*.py` modules), `tests/host_c/*` (except `cli_contract_host.c`), `tests/kernel_bpf/{e2e.c,xdp_pass.bpf.c,micro_detector_test.bpf.c}`, `experiments/benchmarks/{eval_protocol.py,eval_stats.py,baselines.py,engine_names.py,micro/xdp_bench.c}`, `ml/pipelines/macro/{verify_parity.py,eval_layer1.py,train_supervised.py,workload_corpus.py,pcap_parser.py}`. | Retain as foundational regression suites; keep green in CI. |
+| **`REFACTOR`** | `tests/kernel_bpf/kern_test.c`, `tests/fixtures/{kt.h,kernel_datapath_tests.h}`, & `tests/kernel_bpf/suites/*.h` (shared BPF object across 72 `env_new()` calls `< 35s`), `tests/formal_models/epoch_bank_switch_model.py` (assertions + `Makefile`), `tests/host_c/cli_contract_host.c` & `tests/unit/test_cli_contract.py` (`--dry-run` parity + multi-UID RBAC + real `multi_blocks_fd`), `tests/browser/*.py` (`.venv` Playwright single-worker), `tests/live_netns/*.py` (`make test-live-netns`), `ml/pipelines/micro/micro_loda_falsify.py` (aligned macro baseline + automated micro BPF parity), `experiments/testbed/config.env.example` (`set -u` safe + dual-stack RFC prefixes). | Upgrade in place with strict regression coverage. |
+| **`RETIRE / ARCHIVE`** | Legacy v1 campaign runners and single-process Python benchmark servers (already removed from the repository; superseded by `experiments/benchmarks/campaign_v2/` and `experiments/testbed/setup_testbed_v2.sh`). | Retired; do not reintroduce dead legacy imports. |
 | **`NEW`** | Unified 3-VM declarative provisioner & preflight (`setup_testbed_v2.sh`), C UDP Echo dual-stack daemon (`udp_echo_srv.c`), `iperf3` TCP Bulk VIP service, `vitest` frontend suite, `schemathesis` OpenAPI contract suite, WebUI OWASP/a11y suite, CLI non-root RBAC matrix, declarative `S1`–`S11` RFC 2544/8219/9411 benchmark runner, and unified Full-System Soak orchestrator. | Build clean from first principles per Sections 3–7. |
 
 ### 8.3 Current vs Future System Scope Alignment

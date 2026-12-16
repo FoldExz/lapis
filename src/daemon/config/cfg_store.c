@@ -505,7 +505,7 @@ int save_config_to_with_acl(const char *path, const struct lapis_cfg *c,
 	}
 	fputs(CONFIG_RECORD_HEADER, f);
 	fprintf(f, "version=%u\nmode=%s\nwindow_ms=%llu\n",
-	        c->abi, (c->flags & F_ENFORCE) ? "enforce" : "observe",
+	        c->version, (c->flags & F_ENFORCE) ? "enforce" : "observe",
 	        (unsigned long long)(c->window_ns / 1000000ULL));
 	fprintf(f, "revision=%llu\n", (unsigned long long)rev);
 	fprintf(f, "topology=%s\n", c->topology == TOPOLOGY_HOST ? "host" : "inline");
@@ -889,7 +889,7 @@ static int config_field(struct lapis_cfg *c, struct ctl_svc *services, __u64 *re
 		c->acl_count++;
 	} else if (!strcmp(key, "version")) {
 		__u32 version;
-		if (parse_u32_decimal(value, 0, UINT32_MAX, &version) || version != LAPIS_ABI) return -EINVAL;
+		if (parse_u32_decimal(value, 0, UINT32_MAX, &version) || version != LAPIS_SCHEMA_VERSION) return -EINVAL;
 	} else if (!strcmp(key, "revision")) {
 		return parse_u64_decimal(value, 0, UINT64_MAX, rev);
 	} else if (!strcmp(key, "bundle_gen_id")) {

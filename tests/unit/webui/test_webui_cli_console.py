@@ -159,7 +159,7 @@ class TestWebUICliConsole(WebUITestMixin, unittest.TestCase):
             cat_obs = json.loads(b)
             self.assertTrue(cat_obs["ok"])
             self.assertEqual(cat_obs["schema_version"], "lapis.v5.1")
-            self.assertEqual(cat_obs["abi"], 15)
+            self.assertEqual(cat_obs["version"], "0.1.0")
             self.assertEqual(cat_obs["groups"], ["inspect", "ddos", "acl", "net", "block", "tx", "help"])
             by_id_obs = {c["id"]: c for c in cat_obs["commands"]}
             self.assertTrue(by_id_obs["inspect.status"]["allowed_for_role"])

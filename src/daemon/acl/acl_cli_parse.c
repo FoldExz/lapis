@@ -864,8 +864,8 @@ int acl_policy_add_rule_cli(struct lapis_acl_policy *p, char *args,
 			r.ext.mpls_ttl_min = (__u8)lo;
 			r.ext.mpls_ttl_max = (__u8)hi;
 		} else if (!strcmp(tok, "log-rate") || !strcmp(tok, "log-sample")) {
-			/* F-01: per-rule log rate/sample are not wired into the ABI 15 dataplane. */
-			if (err && err_sz) snprintf(err, err_sz, "%s: unsupported in ABI 15 dataplane", tok);
+			/* F-01: per-rule log rate/sample are not wired into the dataplane. */
+			if (err && err_sz) snprintf(err, err_sz, "%s: unsupported in dataplane", tok);
 			return -ENOTSUP;
 		} else {
 			if (err && err_sz) snprintf(err, err_sz, "unknown ACL rule key '%s'", tok);
@@ -1077,8 +1077,8 @@ static int parse_header_action_cli(struct lapis_acl_policy *p, char *args,
                                    char *err, size_t err_sz)
 {
 	if (is_parse_err) {
-		/* F-01: the ABI 15 dataplane has no parse-error action slot; fail closed. */
-		if (err && err_sz) snprintf(err, err_sz, "parse-err-action: unsupported in ABI 15 dataplane");
+		/* F-01: the dataplane has no parse-error action slot; fail closed. */
+		if (err && err_sz) snprintf(err, err_sz, "parse-err-action: unsupported in dataplane");
 		return -ENOTSUP;
 	}
 	char d_s[16], st_s[16], if_s[32], act_s[32], extra;

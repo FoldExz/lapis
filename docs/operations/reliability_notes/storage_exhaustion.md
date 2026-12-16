@@ -1,7 +1,7 @@
 # Storage exhaustion, inode limits, and persistence diagnostics
 
 **Document Type:** Explanation
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
 Filesystem capacity checks alone cannot explain every configuration persistence failure. A disk quota limit (`EDQUOT`), a permission restriction (`EACCES`), or a delayed allocation failure during `fsync(2)` can cause a policy save to fail even when `fstatvfs(2)` reports abundant free bytes and inodes. LAPIS captures the exact `errno` from configuration write workers and surfaces it through the control API so you can distinguish quota, space, permission, and I/O failures immediately.
 
@@ -82,7 +82,7 @@ Note that on small volumes (such as constrained dedicated partitions), `config.s
 
 - [Asynchronous commit](async_commit.md) for the commit worker lifecycle and non-blocking staging guarantees.
 - [Asynchronous confirmation](async_confirmation.md) for confirmation retry state transitions and shutdown handoff.
-- [Configuration storage integrity and ABI 15 enforcement](storage_integrity.md) for CRC32 framing and atomic two-file replacement.
+- [Configuration storage integrity and LAPIS 0.x enforcement](storage_integrity.md) for CRC32 framing and atomic two-file replacement.
 - [Control plane architecture](../../architecture/control_plane.md) for overall datastore and transaction coordination.
 
 ## Technical references

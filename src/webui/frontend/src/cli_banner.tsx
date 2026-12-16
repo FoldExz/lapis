@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 
 export type CliBannerState = {
   ok: boolean;
-  abi: number;
+  version: string;
   sock_path: string;
   connected: boolean;
   role: string;

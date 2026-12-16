@@ -114,7 +114,7 @@ int main(int argc, char **argv)
 	if (sched_getaffinity(0, sizeof(initial_affinity), &initial_affinity)) { perror("sched_getaffinity"); return 2; }
 	cpu_set_t one; CPU_ZERO(&one); CPU_SET(0, &one);
 	if (sched_setaffinity(0, sizeof(one), &one)) { perror("sched_setaffinity"); return 2; }
-	puts("Running LAPIS v5 (ABI 15) kernel checks");
+	puts("Running LAPIS 0.1.0 kernel checks");
 	fflush(stdout);
 	if (argc == 4 && !strcmp(argv[2], "--v4-parity")) {
 		t_v4_parity(argv[3]);

@@ -1120,7 +1120,7 @@ int on_event(void *ctx, void *data, size_t len)
 	(void)ctx;
 	if (len < sizeof(struct lapis_ev_hdr)) return 0;
 	const struct lapis_ev_hdr *hdr = data;
-	if (hdr->abi != LAPIS_ABI) return 0;
+	if (hdr->version != LAPIS_SCHEMA_VERSION) return 0;
 	if (hdr->type == EV_ACL_LOG) {
 		if (len < sizeof(struct lapis_acl_log_event)) return 0;
 		const struct lapis_acl_log_event *ae = data;
@@ -1136,14 +1136,14 @@ int on_event(void *ctx, void *data, size_t len)
 			(void)inet_ntop(AF_INET6, ae->dst, dst_s, sizeof(dst_s));
 		}
 		fprintf(log_file,
-		        "{\"abi\":%u,\"t\":%.3f,\"ev\":\"acl_log\",\"ts_ns\":%llu,"
+		        "{\"version\":%u,\"t\":%.3f,\"ev\":\"acl_log\",\"ts_ns\":%llu,"
 		        "\"acl_id\":%u,\"rule_idx\":%u,\"seq\":%u,\"log_id\":%u,"
 		        "\"ifindex\":%u,\"pkt_len\":%u,\"src\":\"%s\",\"dst\":\"%s\","
 		        "\"sport\":%u,\"dport\":%u,\"ethertype\":%u,\"vlan\":%u,"
 		        "\"l3_proto\":%u,\"l4_proto\":%u,\"action\":%u,\"dir\":\"%s\","
 		        "\"stage\":\"%s\",\"enforced\":%u,\"frag_bits\":%u,\"tcp_flags\":%u,"
 		        "\"icmp_type\":%u,\"icmp_code\":%u,\"rl_exceeded\":%u",
-		        ae->abi, mono(), (unsigned long long)ae->ts_ns,
+		        ae->version, mono(), (unsigned long long)ae->ts_ns,
 		        ae->acl_id, ae->rule_idx, ae->seq, ae->log_id,
 		        ae->ifindex, ae->pkt_len, src_s, dst_s,
 		        (unsigned)ae->sport, (unsigned)ae->dport,
@@ -1161,7 +1161,7 @@ int on_event(void *ctx, void *data, size_t len)
 		return 0;
 	}
 	const struct lapis_event *e = data;
-	if (len < sizeof(*e) || e->abi != LAPIS_ABI) return 0;
+	if (len < sizeof(*e) || e->version != LAPIS_SCHEMA_VERSION) return 0;
 	if (e->type == EV_WINDOW && e->cls == 0) emit_verdict(e->epoch);   /* once per window, ahead of the per-class records */
 	if (e->type == EV_WINDOW) {
 		n_window_events++;
@@ -1179,11 +1179,11 @@ int on_event(void *ctx, void *data, size_t len)
 		struct in_addr a = { .s_addr = (__u32)e->ip };
 		char ip[INET_ADDRSTRLEN] = "0.0.0.0";
 		(void)inet_ntop(AF_INET, &a, ip, sizeof(ip));
-		fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"%s\",\"cls\":%u,\"valid\":%u,\"enforce\":%u,"
+		fprintf(log_file, "{\"version\":%u,\"t\":%.3f,\"ev\":\"%s\",\"cls\":%u,\"valid\":%u,\"enforce\":%u,"
 		        "\"v5_mode\":\"%s\",\"ml_ready\":%u,\"epoch\":%llu,\"end_ns\":%llu,"
 		        "\"src_ip\":\"%s\",\"src_action\":\"%s\",\"prev_src_action\":\"%s\","
 		        "\"loda_score\":%u,\"src_cusum\":%u,\"src_pkts\":%llu",
-		        e->abi, mono(), EVNAME[t], e->cls, e->valid, e->enforce,
+		        e->version, mono(), EVNAME[t], e->cls, e->valid, e->enforce,
 		        v5_mode_name(e->v5_mode), (unsigned)e->ml_ready,
 		        (unsigned long long)e->epoch, (unsigned long long)e->end_ns,
 		        ip, v5_src_action_name(e->src_action), v5_src_action_name(e->prev_src_action),
@@ -1193,9 +1193,9 @@ int on_event(void *ctx, void *data, size_t len)
 		telemetry_flush(log_file);
 		return 0;
 	}
-	fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"%s\",\"cls\":%u,\"valid\":%u,\"mode\":%u,\"prev_mode\":%u,\"enforce\":%u,"
+	fprintf(log_file, "{\"version\":%u,\"t\":%.3f,\"ev\":\"%s\",\"cls\":%u,\"valid\":%u,\"mode\":%u,\"prev_mode\":%u,\"enforce\":%u,"
 	              "\"epoch\":%llu,\"start_ns\":%llu,\"end_ns\":%llu,\"off_pkts\":%llu,\"would_drop\":%llu",
-	        e->abi, mono(), EVNAME[t], e->cls, e->valid, e->mode, e->prev_mode, e->enforce,
+	        e->version, mono(), EVNAME[t], e->cls, e->valid, e->mode, e->prev_mode, e->enforce,
 	        (unsigned long long)e->epoch, (unsigned long long)e->start_ns, (unsigned long long)e->end_ns,
 	        (unsigned long long)e->off_pkts, (unsigned long long)e->drops);
 	if (e->type == EV_MODE) {

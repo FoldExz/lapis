@@ -1,6 +1,6 @@
 # LAPIS Macro external benchmark: 10-minute randomized multi-vector evaluation (3× repeats, RFC 9411)
 
-> **Archival provenance:** This document is an archived LAPIS v4 empirical report preserved with verbatim numeric results from the 10-minute external benchmark campaign. In LAPIS v5 (ABI 15), the advertised `--macro-engine` CLI in `src/daemon/main.c` exposes only `r-plus|hst|loda`; the supervised engines (`dt`, `rf`, `mlp`) are archived research baselines and are not exposed on the ABI 15 CLI.
+> **Archival provenance:** This document is an archived LAPIS v4 empirical report preserved with verbatim numeric results from the 10-minute external benchmark campaign. In LAPIS 0.x, the production `--macro-engine` CLI in `src/daemon/main.c` advertises only engine R (`rule`/`r-plus`), `hst`, and `loda`; the supervised reference engines (`dt`, `rf`, `mlp`) require the explicit benchmark opt-in flag `--allow-supervised-engines`.
 
 **Status:** Complete and verified (**39/39 valid runs**, `0` invalid, `0` `softnet_drop`, `rx_gap` `-0.203%` to `+0.292%`, paired seeds `5001–5003`)
 **Raw artifacts:** `experiments/results/macro_eval/multi_attack_10m_v4/` (`experiments/results/macro_eval/multi_attack_10m_v4/multi5_summary.json`, `experiments/results/macro_eval/multi_attack_10m_v4/audit_agg_full.json`)

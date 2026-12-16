@@ -1,7 +1,7 @@
 # Shared storage recovery and log loss accounting
 
 **Document Type:** Explanation
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
 When you place the LAPIS running configuration, generation staging records, revision history, event log, and audit log on the same filesystem, a single storage exhaustion event affects both telemetry writers and policy persistence. LAPIS isolates data-plane packet processing from disk failures while tracking consumer-side log loss accurately through process shutdown.
 

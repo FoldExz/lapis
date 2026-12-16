@@ -1,9 +1,9 @@
 # LAPIS CLI and HTTP API reference
 
 **Document Type:** Reference
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
-This reference documents the complete `lapisctl` hierarchical command-line interface, the underlying Unix-domain socket wire protocol, and the canonical `/api/v1` HTTP API for LAPIS v5 (ABI 15). For architectural internals of the transactional control plane, see [Control plane architecture](../architecture/control_plane.md). For browser workflows and deployment procedures, see [WebUI operations guide](../operations/webui_guide.md).
+This reference documents the complete `lapisctl` hierarchical command-line interface, the underlying Unix-domain socket wire protocol, and the canonical `/api/v1` HTTP API for LAPIS 0.x. For architectural internals of the transactional control plane, see [Control plane architecture](../architecture/control_plane.md). For browser workflows and deployment procedures, see [WebUI operations guide](../operations/webui_guide.md).
 
 ## Control-plane model and authorization
 
@@ -18,8 +18,8 @@ Every Unix-socket command is authenticated by kernel `SO_PEERCRED` credentials a
 | Tier | Typical local principal | Scope of access |
 | :--- | :--- | :--- |
 | `RO` | `lapis-ro` group or read-only user | Read-only inspection, validation, and telemetry queries. |
-| `OPS` | `lapis-ops` group (including non-root `lapis-ui`) | Staged edits, `tx` commit lifecycle, live operational blocks, and interface attachment. |
-| `ADMIN` | `uid == 0` (`root`) or `lapis-admin` group | Destructive or privileged actions: `net detach`, `acl clear`, `acl import-json`, `ddos management`, `ddos mode observe`, `ddos ip protected|gateway`, `tx discard` (when dirty), `tx unlock --discard-dirty`, `tx restore`, and `tx delete-revision`. |
+| `OPS` | `lapis-ops` group (including non-root `lapis-webui`) | Staged edits, `tx` commit lifecycle, live operational blocks, and interface attachment. |
+| `ADMIN` | `uid == 0` (`root`) or `lapis-admin` group | Destructive or privileged actions: `net detach`, `acl clear`, `acl import-json`, `ddos management`, `ddos mode observe`, `ddos ip protected|gateway`, `tx discard` (unconditionally `ADMIN`), `tx unlock --discard-dirty`, `tx restore`, and `tx delete-revision`. |
 
 ## `lapisctl` CLI reference
 
@@ -46,6 +46,7 @@ Pass global flags before `<GROUP>` or append supported output flags (`--json`, `
 | `--dry-run` | None | Disabled | Translates the command locally and prints the wire command without contacting `lapisd`. |
 | `--trace-wire` | None | Disabled | Prints the translated wire command to `stderr` before sending it. |
 | `--redact` | None | Disabled | Replaces sensitive management fields (`mgmt_src`, `mgmt_dst`, `mgmt_port`, `mgmt_gcra`) with `[REDACTED]`. |
+| `--actor` | `<USER>` | Unset | Sets the operator identity sent via `@actor=<USER>` for daemon audit logging. |
 | `--help`, `-h` | None | Disabled | Prints usage help for the CLI or the specified `<GROUP>`/`<VERB>`. |
 | `--help-json` | None | Disabled | Emits the declarative command registry metadata from `src/cli/cli_registry.h` as JSON. |
 
@@ -65,7 +66,7 @@ All JSON and wire formatting uses the `C` locale for deterministic parsing acros
 | :--- | :--- | :--- |
 | `0` | `LAPIS_EXIT_OK` | Command succeeded. |
 | `1` | `LAPIS_EXIT_DAEMON_ERR` | Daemon returned a runtime error or an unexpected response format. |
-| `2` | `LAPIS_EXIT_SYNTAX_ERR` | Local syntax, argument validation, unsupported ABI 15 command, or wire-length error. |
+| `2` | `LAPIS_EXIT_SYNTAX_ERR` | Local syntax, argument validation, unsupported LAPIS 0.x command, or wire-length error. |
 | `3` | `LAPIS_EXIT_TX_CONFLICT` | Transaction lock conflict, generation mismatch, or `VALIDATE` failure. |
 | `4` | `LAPIS_EXIT_CONNECT_TIMEOUT` | Control socket missing, connection refused, or timeout expired. |
 | `5` | `LAPIS_EXIT_PERM_DENIED` | Insufficient `SO_PEERCRED` privilege tier or socket permission denied. |
@@ -115,7 +116,7 @@ All `inspect` subcommands are `read-only` and require `RO` privileges, except `i
 | `status` | `inspect status` | `STATUS` | Returns daemon attachment, mode, generation, and traffic summary. |
 | `kernel` | `inspect kernel` | `GET kernel json` | Returns BPF link IDs, program tags, parser depth limits, and offload/CPU state. |
 | `config` | `inspect config [running\|candidate] [--redact]` | `GET running-config` / `GET config` | Defaults to `running`. Marked sensitive; supports `--redact`. |
-| `diff` | `inspect diff [--source running] [--target candidate]` | `GET diff json` | Restricted in ABI 15 to comparing `--source running --target candidate`; other combinations exit with code `2`. |
+| `diff` | `inspect diff [--source running] [--target candidate]` | `GET diff json` | Restricted in LAPIS 0.x to comparing `--source running --target candidate`; other combinations exit with code `2`. |
 | `services` | `inspect services [running\|candidate]` | `GET services` / `GET candidate-services` | Defaults to `running`. |
 | `interfaces` | `inspect interfaces` | `GET interfaces json` | Lists host network interfaces and attachment eligibility. |
 | `traffic` | `inspect traffic [directional\|detail [--interval <MS>] [--once]]` | `GET traffic` / `GET directional-traffic` / `GET class-traffic` | Supports live polling with `detail`. |
@@ -141,7 +142,7 @@ All `ddos` subcommands modify the `candidate` datastore (`staged` lifecycle). Ev
 | :--- | :--- | :--- |
 | `mode` | `ddos mode <observe\|enforce>` | `SET mode <MODE>` |
 | `detection-mode` | `ddos detection-mode <macro-only\|two-tier\|shadow>` | `SET detection-mode <MODE>` |
-| `macro-engine` | `ddos macro-engine <r-plus\|hst\|loda>` | `SET macro-engine <ENGINE>` |
+| `macro-engine` | `ddos macro-engine <rule\|r-plus\|hst\|loda>` | `SET macro-engine <ENGINE>` |
 | `rebaseline` | `ddos rebaseline` | `SET rebaseline` |
 | `window-ms` | `ddos window-ms <100..60000>` | `SET window-ms <MS>` |
 | `flag` | `ddos flag <challenge\|udp-defdrop\|drop-unsup\|strict-sockets\|host-dnat\|ipv6-guard\|ipv6-multicast\|blind-egress> <0\|1>` | `SET flag <NAME> <0\|1>` |
@@ -151,7 +152,7 @@ All `ddos` subcommands modify the `candidate` datastore (`staged` lifecycle). Ev
 | `ttl` | `ddos ttl <verified\|block-min\|block-max\|probation\|micro-probation\|micro-block\|micro-ver-host> <SECONDS>` | `SET ttl <KEY> <SECONDS>` |
 | `flow-idle` | `ddos flow-idle <SECONDS>` | `SET flow-idle <SECONDS>` |
 | `settle-ms` | `ddos settle-ms <MS>` | `SET settle-ms <MS>` |
-| `hh` | `ddos hh <CLASS> min <PKTS> \| mult <VALUE>` | `SET hh <CLASS> ...` |
+| `hh` | `ddos hh <CLASS> min <PKTS>` or `ddos hh mult <VALUE>` | `SET hh <CLASS> min <PKTS>` / `SET hh mult <VALUE>` |
 | `escalate` | `ddos escalate <WINDOWS>` | `SET escalate <WINDOWS>` |
 | `l3-scale` | `ddos l3-scale <normal\|suspect\|attack> <PERMILLE>` | `SET l3-scale <STATE> <PERMILLE>` |
 | `overload` | `ddos overload <PPS> <FACTOR> \| off` | `SET overload ...` |
@@ -180,16 +181,16 @@ Programmable ACL commands manage staged policy in `candidate` or live operationa
 | `ep4` | `acl ep4 <add\|del> <CIDR> [ugrp=<MASK>] [dgrp=<MASK>] [ttl=<S>]` | `staged` | `OPS` | `SET acl ep4 <add\|del> ...` |
 | `ep6` | `acl ep6 <add\|del> <CIDR> [ugrp=<MASK>] [dgrp=<MASK>] [ttl=<S>]` | `staged` | `OPS` | `SET acl ep6 <add\|del> ...` |
 | `ep-session` | `acl ep-session <add\|del\|revoke> <IPV4>[/<PLEN>] [ugrp=<MASK>] [dgrp=<MASK>] [ttl=<S>]` | `live-runtime` | `OPS` | `SET acl ep-session ...` |
-| `schedule` | `acl schedule <set\|del> <0..63> [days=<MASK>] [start=<HH:MM>] [end=<HH:MM>] [tz=<IANA>] [overnight=next-day] [name=<STR>]` | `staged` | `OPS` | `SET acl schedule <set\|del> ...` |
+| `schedule` | `acl schedule <set\|del> <0..63> [days=<MASK>] [start=<HH:MM>] [end=<HH:MM>] [tz=UTC] [overnight=next-day] [name=<STR>]` | `staged` | `OPS` | `SET acl schedule <set\|del> ...` |
 | `sched-mask` | `acl sched-mask <U64_MASK>` | `live-runtime` | `OPS` | `SET acl sched-mask <U64_MASK>` |
 | `import-json` | `acl import-json <PATH>` | `staged` | `ADMIN` | `SET acl policy-json memfd` or `SET acl policy-json <PATH>` |
 | `clear` | `acl clear` | `staged` | `ADMIN` | `SET acl clear` |
 
-Important ABI 15 constraints for `acl`:
+Important LAPIS 0.x constraints for `acl`:
 
-- `acl parse-err-action` is **unsupported in ABI 15**. The ABI 15 dataplane does not provide a configurable parse-error action slot. Both `lapisctl acl parse-err-action` (`src/cli/lapisctl.c:2617`) and the daemon wire parser (`SET acl parse-err-action`, `src/daemon/acl/acl_cli_parse.c:1058`) fail closed with `parse-err-action: unsupported in ABI 15 dataplane` (exit code `2` in `lapisctl`).
-- `acl static-block add|del` is the active interface for permanent staged block entries (`SET block add/delete` in `src/daemon/acl/acl_blocks.c:549-563`), mutating `candidate_cfg->acl[]`. These entries take effect only after `tx validate` and `tx commit`.
-- `acl import-json <PATH>` transfers the JSON file over a sealed `memfd` via `SCM_RIGHTS` whenever the caller is non-root or the payload exceeds the inline bulk threshold (up to `4 MiB`).
+- `acl parse-err-action` is **unsupported in LAPIS 0.x**. The dataplane does not provide a configurable parse-error action slot. Both `lapisctl acl parse-err-action` (`src/cli/lapisctl.c`) and the daemon wire parser (`SET acl parse-err-action` in `src/daemon/acl/acl_cli_parse.c`) fail closed with `parse-err-action: unsupported in dataplane` (exit code `2` in `lapisctl`).
+- `acl static-block add|del` is the active interface for permanent staged block entries (`SET block add/delete` via `change_acl()` in `src/daemon/acl/acl_blocks.c`), mutating `candidate_cfg->acl[]`. These entries take effect only after `tx validate` and `tx commit`.
+- `acl import-json <PATH>` transfers the JSON file over a sealed `memfd` via `SCM_RIGHTS` whenever the caller is non-root or the payload exceeds the inline bulk threshold (wire transport cap `LAPIS_CTL_MAX_BULK_BYTES = 4 MiB`; ACL JSON payload cap `LAPIS_ACL_JSON_MAX_BYTES = 2 MiB`).
 
 ### Command group 4: `net`
 
@@ -199,12 +200,13 @@ Important ABI 15 constraints for `acl`:
 | `detach` | `net detach` | `live-runtime` | `ADMIN` | `DETACH` |
 | `service` | `net service <add\|del> <PARAMS...>` | `staged` | `OPS` | `SET service <add\|delete> ...` |
 | `probe` | `net probe <enable\|disable\|status> [--interval <MS>] [--timeout <MS>]` | `live-runtime` | `OPS` | `PROBE <ACTION> ...` |
+| `topology` | `net topology [show \| set <host\|inline> <OUT_IF> [<IN_IF>] [--xdp-mode auto\|native\|generic] [--restart]]` | `live-runtime` | `ADMIN` | Local topology helper (`lapis-topology@.service`) |
 
 ### Command group 5: `block`
 
 All `block` subcommands operate directly on the `operational` datastore (`live-runtime` lifecycle, `OPS` tier) with bounded TTLs (`1` to `86400` seconds). The `--permanent` flag is rejected on `block add` and `block multi-add|multi-del` with exit code `2`; use `lapisctl acl static-block add|del` for staged permanent blocks.
 
-| Subcommand | Syntax | Wire command | ABI 15 status |
+| Subcommand | Syntax | Wire command | Status |
 | :--- | :--- | :--- | :--- |
 | `add` | `block add <IP> <icmp\|tcp\|udp\|dns\|all> [<TTL_S> \| --ttl <S>]` | `BLOCK <IP> <CLASS> [<TTL_S>]` | Active |
 | `del` | `block del <IP> <icmp\|tcp\|udp\|dns\|all>` | `UNBLOCK <IP> <CLASS>` | Active |
@@ -212,13 +214,13 @@ All `block` subcommands operate directly on the `operational` datastore (`live-r
 | `v4-del` | `block v4-del <SRC\|any> <tcp\|udp\|tcp-udp\|icmp-echo> <DST> <PORT\|any>` | `UNBLOCK-IPV4 <SRC> <PROTO> <DST> <PORT>` | Active |
 | `v6-add` | `block v6-add <IPV6[/64\|/128]> [<TTL_S> \| --ttl <S>]` | `BLOCK-IPV6 <IPV6> [<TTL_S>]` | Active |
 | `v6-del` | `block v6-del <IPV6[/64\|/128]>` | `UNBLOCK-IPV6 <IPV6>` | Active |
-| `multi-add` | `block multi-add <SRC> <PROTO> <DST> <PORTS\|any> <TTL_S \| --ttl <S>>` | `BLOCK-MULTI <SRC> <PROTO> <DST> <PORTS> <TTL_S>` | **Disabled in ABI 15** |
-| `multi-del` | `block multi-del <SRC> <PROTO> <DST> <PORTS\|any>` | `UNBLOCK-MULTI <SRC> <PROTO> <DST> <PORTS>` | **Disabled in ABI 15** |
+| `multi-add` | `block multi-add <SRC> <PROTO> <DST> <PORTS\|any> <TTL_S \| --ttl <S>>` | `BLOCK-MULTI <SRC> <PROTO> <DST> <PORTS> <TTL_S>` | **Disabled in LAPIS 0.x** |
+| `multi-del` | `block multi-del <SRC> <PROTO> <DST> <PORTS\|any>` | `UNBLOCK-MULTI <SRC> <PROTO> <DST> <PORTS>` | **Disabled in LAPIS 0.x** |
 
 Distinction between disabled runtime `BLOCK-MULTI` and active permanent `SET block add/delete`:
 
-- **Disabled runtime `BLOCK-MULTI` / `UNBLOCK-MULTI` (`src/daemon/acl/acl_blocks.c:564-565`)**: Calls `change_acl(..., permanent=0)`. Because the `multi_blocks` BPF map is disabled in ABI 15 (`multi_blocks_fd < 0`), the daemon immediately returns `ERR block multi-add/multi-del is unavailable in ABI 15 (multi_blocks map disabled); use acl rule add or block v4-add`.
-- **Active permanent `SET block add/delete` (`src/daemon/acl/acl_blocks.c:549-563`)**: Exposed in the CLI as `lapisctl acl static-block add|del`, this path calls `change_acl(..., permanent=1)` and updates `candidate_cfg->acl[]`. It remains fully active in ABI 15 and commits atomically with the rest of the candidate configuration.
+- **Disabled runtime `BLOCK-MULTI` / `UNBLOCK-MULTI` (`src/daemon/acl/acl_blocks.c`)**: Calls `change_acl(..., permanent=0)`. Because the `multi_blocks` BPF map is disabled in LAPIS 0.x (`multi_blocks_fd < 0`), the daemon immediately returns `ERR block multi-add/multi-del is unavailable in LAPIS 0.x (multi_blocks map disabled); use acl rule add or block v4-add`.
+- **Active permanent `SET block add/delete` (`src/daemon/acl/acl_blocks.c`)**: Exposed in the CLI as `lapisctl acl static-block add|del`, this path calls `change_acl(..., permanent=1)` and updates `candidate_cfg->acl[]`. It remains fully active in LAPIS 0.x and commits atomically with the rest of the candidate configuration.
 
 ### Command group 6: `tx`
 
@@ -233,7 +235,7 @@ The `tx` group implements RFC 6241-style candidate-to-running transactions with 
 | `commit` | `tx commit [--timeout <S>] [--label <TEXT>] [--persist [<ID>] \| --persist-id <ID>] [IF <GEN>]` | `live-runtime` | `OPS` | `COMMIT [<1..3600>] [IF <GEN>] [PERSIST [<ID>]] [LABEL <TEXT>]` |
 | `confirm` | `tx confirm [--persist-id <ID> \| <ID>] [IF <GEN>]` | `live-runtime` | `OPS` | `CONFIRM [PERSIST <ID>] [IF <GEN>]` |
 | `rollback` | `tx rollback [--persist-id <ID>] [IF <GEN>]` | `live-runtime` | `OPS` | `ROLLBACK [PERSIST <ID>] [IF <GEN>]` |
-| `discard` | `tx discard [IF <GEN>]` | `staged` | `ADMIN` (when dirty) | `DISCARD [IF <GEN>]` |
+| `discard` | `tx discard [IF <GEN>]` | `staged` | `ADMIN` | `DISCARD [IF <GEN>]` |
 | `restore` | `tx restore <REV>` | `staged` | `ADMIN` | `SET restore <REV>` |
 | `cancel` | `tx cancel [--persist-id <ID>] [IF <GEN>]` | `live-runtime` | `OPS` | `CANCEL-COMMIT [PERSIST <ID>] [IF <GEN>]` |
 | `delete-revision` | `tx delete-revision <REV> <GEN>` | `staged` | `ADMIN` | `DELETE-REVISION <REV> IF <GEN>` |
@@ -246,7 +248,7 @@ The `tx` group implements RFC 6241-style candidate-to-running transactions with 
 
 ## Legacy flat Unix-socket wire protocol
 
-`lapisd` listens on `/run/lapis/lapisd.sock` (or `/run/lapis/<NAME>.sock`) and speaks a line-delimited ASCII protocol with a maximum line size of `CONTROL_LINE_BYTES = 2048` bytes and a maximum bulk `SCM_RIGHTS` `memfd` payload of `MAX_BULK_BYTES = 4 MiB` (`4194304` bytes). Both `lapisd` and `lapisctl` ignore `SIGPIPE` and use `MSG_NOSIGNAL`. Embedded `\r`, `\n`, and `\0` bytes inside a line are rejected.
+`lapisd` listens on `/run/lapis/lapisd.sock` (or `/run/lapis/<NAME>.sock`) and speaks a line-delimited ASCII protocol with a maximum line size of `LAPIS_CTL_MAX_LINE = 2048` bytes (`src/daemon/control.h`) and a maximum bulk `SCM_RIGHTS` `memfd` transport payload of `LAPIS_CTL_MAX_BULK_BYTES = 4 MiB` (`4194304` bytes; ACL JSON policy imports are further capped at `LAPIS_ACL_JSON_MAX_BYTES = 2 MiB` in `src/daemon/acl/acl_policy_json.h`). Both `lapisd` and `lapisctl` ignore `SIGPIPE` and use `MSG_NOSIGNAL`. Embedded `\r`, `\n`, and `\0` bytes inside a line are rejected.
 
 For bulk `SCM_RIGHTS` transfers (`SET acl policy-json memfd`), `lapisd` verifies that the received descriptor is a regular file with `F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE` seals and size `<= 4 MiB`, reads into a private buffer, and closes all ancillary descriptors immediately.
 
@@ -256,16 +258,16 @@ Clients such as the WebUI backend can prepend correlation and actor headers befo
 
 - `@actor=<USER> <CMD>`: Records the authenticated operator identity in the daemon audit log.
 - `WITH <INSTANCE_ID> <OP_ID> <CMD>`: Attaches a daemon instance check and idempotency operation ID.
-- `ACTOR`: Queries the resolved peer credential identity.
+- `ACTOR <NAME>`: Sets the session operator identity for daemon audit logging (`RO`+ tier; replies `OK actor set`).
 
 ### Flat wire command catalog
 
 | Handler module | Wire commands |
 | :--- | :--- |
 | `ctl_query.c` | `STATUS`, `GET status`, `GET kernel [json]`, `GET storage json`, `GET ddos-status` (`GET v5-status`), `GET ddos-sources` (`GET v5-sources`), `GET config`, `GET running-config`, `GET running`, `GET services`, `GET candidate-services`, `GET mode`, `GET tcp-observer`, `GET confirm-probe`, `GET identity`, `GET directional-traffic`, `GET traffic-history`, `GET latency`, `GET latency-history [<SOURCE>]`, `GET class-traffic`, `GET traffic`, `GET blocked-count`, `GET blocked`, `GET interfaces [json]`, `GET acl-stats [offset=<N> limit=<M>]`, `GET acl-policy json\|file=<PATH>\|effective json`, `GET candidate-acl-policy json\|file=<PATH>`, `GET acl-analyze [candidate\|running]`, `GET acl-logs [after_seq=<N>] [limit=<M>]`, `GET diff [json]`, `REVISIONS`, `GET revisions json`, `GET revision <REV>`, `GET revision-services <REV>` |
-| `ctl_set.c` | `SET label`, `SET restore <REV>`, `SET block add\|delete ...` (active permanent staged block), `SET acl clear`, `SET acl rule add\|delete ...`, `SET acl def-action ...`, `SET acl frag-miss-action ...`, `SET acl parse-err-action ...` (unsupported in ABI 15; returns `ERR`), `SET acl set ...`, `SET acl aux ...`, `SET acl fqdn ...`, `SET acl schedule ...`, `SET acl attach ...`, `SET acl ep4\|ep6 ...`, `SET acl sched-mask <U64>`, `SET acl policy-json memfd\|<PATH>`, `SET acl ep-session ...`, `SET detection-mode\|v5-mode`, `SET macro-engine`, `SET rebaseline\|v5-rebaseline`, `SET mode`, `SET window-ms`, `SET flag`, `SET floor`, `SET overload`, `SET management`, `SET tcp-cps`, `SET gcra`, `SET reserve`, `SET ttl`, `SET flow-idle`, `SET settle-ms`, `SET hh`, `SET escalate`, `SET l3-scale`, `SET ip`, `SET allow`, `SET refl-port`, `SET service add\|delete ...` |
+| `ctl_set.c` | `SET label`, `SET restore <REV>`, `SET block add\|delete ...` (active permanent staged block), `SET acl clear`, `SET acl rule add\|delete ...`, `SET acl def-action ...`, `SET acl frag-miss-action ...`, `SET acl parse-err-action ...` (unsupported in LAPIS 0.x; returns `ERR`), `SET acl set ...`, `SET acl aux ...`, `SET acl fqdn ...`, `SET acl schedule ...`, `SET acl attach ...`, `SET acl ep4\|ep6 ...`, `SET acl sched-mask <U64>`, `SET acl policy-json memfd\|<PATH>`, `SET acl ep-session ...`, `SET detection-mode\|v5-mode`, `SET macro-engine`, `SET rebaseline\|v5-rebaseline`, `SET mode`, `SET window-ms`, `SET flag`, `SET floor`, `SET overload`, `SET management`, `SET tcp-cps`, `SET gcra`, `SET reserve`, `SET ttl`, `SET flow-idle`, `SET settle-ms`, `SET hh`, `SET escalate`, `SET l3-scale`, `SET ip`, `SET allow`, `SET refl-port`, `SET service add\|delete ...` |
 | `ctl_tx.c` | `LOCK [ttl=<1..3600>]`, `UNLOCK [--discard-dirty]`, `STAGE <GEN> <SET_CMD1\|...>`, `VALIDATE [IF <GEN>]`, `COMMIT [<S>] [IF <GEN>] [PERSIST [<ID>]] [persist-id=<ID>] [LABEL <TEXT>]`, `COMMIT MODE <observe\|enforce> [IF <GEN>]`, `CONFIRM [PERSIST <ID>\|persist-id=<ID>] [IF <GEN>]`, `ROLLBACK [PERSIST <ID>\|persist-id=<ID>] [IF <GEN>]`, `CANCEL-COMMIT [PERSIST <ID>\|persist-id=<ID>] [IF <GEN>]`, `DISCARD [IF <GEN>]`, `DELETE-REVISION <REV> [IF] <GEN>`, `ATTACH <OUT_IF> [<IN_IF>] [<MODE>] [strict-offload]`, `DETACH`, `PROBE <enable\|disable\|status> ...` |
-| `ctl_blocks.c` | `BLOCK <IP> <CLASS> [<TTL_S>]`, `UNBLOCK <IP> <CLASS>`, `BLOCK-IPV4 ...`, `UNBLOCK-IPV4 ...`, `BLOCK-IPV6 <IPV6> [<TTL_S>]`, `UNBLOCK-IPV6 <IPV6>`, `BLOCK-MULTI ...` (disabled in ABI 15), `UNBLOCK-MULTI ...` (disabled in ABI 15) |
+| `ctl_blocks.c` | `BLOCK <IP> <CLASS> [<TTL_S>]`, `UNBLOCK <IP> <CLASS>`, `BLOCK-IPV4 ...`, `UNBLOCK-IPV4 ...`, `BLOCK-IPV6 <IPV6> [<TTL_S>]`, `UNBLOCK-IPV6 <IPV6>`, `BLOCK-MULTI ...` (disabled in LAPIS 0.x), `UNBLOCK-MULTI ...` (disabled in LAPIS 0.x) |
 
 ## HTTP API reference (`/api/v1`)
 
@@ -287,7 +289,7 @@ The API supports two primary authentication mechanisms plus two compatibility/pr
 | Mechanism | Header or cookie | Roles and scopes | CSRF protection |
 | :--- | :--- | :--- | :--- |
 | Bearer token (RFC 6750) | `Authorization: Bearer <TOKEN>` | Configured via `--bearer-tokens-file` or `bearer_tokens` in `--auth-file` (stored as SHA-256 digests). Roles: `observer`, `operator`, `admin`. Scopes: `read`, `write`, `metrics`, `admin` (`admin` implies all scopes). | Stateless; exempt from cookie CSRF checks when no session cookie is sent. |
-| Session cookie | `Cookie: lapis_session=<ID>` | Issued by `POST /api/v1/auth/login` (scrypt password verification, `n=32768, r=8, p=3`; `10` attempts per `60` s per peer; `3` concurrent scrypt workers). Cookie flags: `HttpOnly; SameSite=Strict; Path=/` (plus `Secure` with `--secure-cookie`). TTL: `28800` s (`8` h), max `64` sessions per role and `8` per user. | Enforced on mutating requests via `Sec-Fetch-Site` (`same-origin` or `none`), same-origin `Origin`, or `X-Requested-With: lapis-webui`. |
+| Session cookie | `Cookie: lapis_session=<ID>` | Issued by `POST /api/v1/auth/login` (scrypt password verification, `n=32768, r=8, p=3`; `10` attempts per `60` s per peer; `3` concurrent scrypt workers). Cookie flags: `HttpOnly; SameSite=Strict; Path=/` (plus `Secure` with `--secure-cookie`). Absolute TTL: `28800` s (`8` h), idle timeout: `3600` s (`1` h, `SESSION_IDLE_SECONDS`), max `64` sessions per role and `8` per user. | Enforced on mutating requests via `Sec-Fetch-Site` (`same-origin` or `none`), same-origin `Origin`, or `X-Requested-With: lapis-webui`. |
 | Legacy token header | `X-Lapis-Token: <TOKEN>` | Same role/scope resolution as Bearer tokens for backward compatibility. | Exempt when no session cookie is present. |
 | Tailscale Serve headers | `Tailscale-User-Login`, `Tailscale-User-Role` | Enabled only with `--trust-tailscale-serve` (requires loopback bind and `--secure-cookie`). | Enforced when paired with browser sessions. |
 
@@ -325,7 +327,7 @@ The API supports two primary authentication mechanisms plus two compatibility/pr
 | `GET` | `/api/v1/health` | Public | Lightweight liveness probe for the HTTP server. |
 | `GET` | `/`, `/index.html`, `/admin`, `/favicon.ico` | Public | Serves static WebUI assets. |
 | `POST` | `/api/v1/auth/login` | Public | Authenticates username/password and sets the `lapis_session` cookie. |
-| `POST` | `/api/v1/auth/logout` | Public | Revokes the active `lapis_session` cookie. |
+| `POST` | `/api/v1/auth/logout` | Authenticated | Revokes the active `lapis_session` cookie (requires an authenticated session or Bearer token). |
 
 ### Authenticated read routes (`GET`)
 
@@ -333,7 +335,7 @@ The API supports two primary authentication mechanisms plus two compatibility/pr
 | :--- | :--- | :--- | :--- |
 | `GET` | `/metrics` | `metrics` or `read` | OpenMetrics 1.0.0 text exposition format for Prometheus scraping. |
 | `GET` | `/api/v1/ready` | `read` | Readiness probe verifying `lapisd` socket reachability. |
-| `GET` | `/api/v1/openapi.json` | `read` | OpenAPI 3.1.0 JSON specification for all `/api/v1` endpoints. |
+| `GET` | `/api/v1/openapi.json` | `read` | OpenAPI 3.1.0 JSON specification for all 57 documented API paths (`/api/v1/*` and `/metrics`, 60 operations). |
 | `GET` | `/api/v1/status` | `read` | Current daemon status, attachment state, and generations. |
 | `GET` | `/api/v1/kernel` | `read` | BPF link IDs, program tags, parser limits, and offload status. |
 | `GET` | `/api/v1/live` | `read` | Live traffic, latency, and active mitigation snapshot. |
@@ -365,6 +367,22 @@ The API supports two primary authentication mechanisms plus two compatibility/pr
 | `GET` | `/api/v1/acl/analyze` | `read` | `?view=candidate\|running` (default `candidate`). |
 | `GET` | `/api/v1/operations` | `read` | Lists recent journaled operations. |
 | `GET` | `/api/v1/operations/{id}` | `read` | Retrieves a single journaled operation by its 32-char hex ID. |
+| `GET` | `/api/v1/auth/sessions` | `admin` + `admin` scope | Lists active browser cookie sessions (opaque SHA-256 digests). |
+| `GET` | `/api/v1/audit` | `admin` + `admin` scope | Paginated/filtered daemon audit log (`limit`, `cursor`, `action`, `result`, `operation_id`, `since_ms`, `until_ms`, `format=json\|csv`). |
+| `GET` | `/api/v1/history/latency` | `read` | Historical latency time-series from the telemetry/operations store. |
+| `GET` | `/api/v1/history/benchmark-latency` | `read` | Historical benchmark latency series (when `--benchmark-history-dir` is configured). |
+| `GET` | `/api/v1/daemon/startup-config` | `read` | Inspects daemon startup and topology configuration (`writable: true` only for `admin`). |
+| `GET` | `/api/v1/latency` | `read` | Live XDP/passive latency histogram summary. |
+| `GET` | `/api/v1/latency/history` | `read` | Short-term rolling latency history. |
+| `GET` | `/api/v1/traffic/history` | `read` | Short-term rolling traffic rate history. |
+| `GET` | `/api/v1/traffic/classes` | `read` | Per-protocol-class traffic breakdown (`arp`, `icmp`, `tcp`, `udp`, `dns`). |
+| `GET` | `/api/v1/probe` | `read` | Application reachability probe report (when `--probe-report` is configured). |
+| `GET` | `/api/v1/identity` | `read` | Daemon `instance_id` and `boot_id`. |
+| `GET` | `/api/v1/browser-ssh` | `read` | Browser SSH terminal availability metadata (when `--browser-ssh-url` is configured). |
+| `GET` | `/api/v1/cli/catalog` | `read` | Machine-readable Web CLI allowlisted command catalog. |
+| `GET` | `/api/v1/cli/banner` | `read` | Startup status banner for the integrated Web CLI console. |
+| `GET` | `/api/v1/cli/stream` | `read` | Dedicated SSE stream for live Web CLI TUI monitors (`inspect traffic detail`, `inspect latency detail`). |
+| `GET` | `/terminal/ssh` | `admin` | Live non-OpenAPI route: browser SSH terminal proxy/redirect when `--browser-ssh-url` is configured. |
 
 ### Authenticated mutation and dry-run routes (`PATCH` and `POST`)
 
@@ -375,16 +393,21 @@ The API supports two primary authentication mechanisms plus two compatibility/pr
 | `POST` | `/api/v1/blocks/preview` | `read` | `application/json` | Read-only dry-run normalization for IPv4 ingress block selectors (`ip`, `dst`, `protocol`, `dport`, `ports`, `ttl`). |
 | `POST` | `/api/v1/operations` | `write` (`operator` / `admin`) | `application/json`; supports `Idempotency-Key` | Executes a journaled, idempotent control-plane operation. Returns `200 OK` for synchronous actions or `202 Accepted` with `Location: /api/v1/operations/{id}` for asynchronous actions (`commit`, `acl/commit`, uncertain delivery). |
 | `POST` | `/api/v1/daemon/lifecycle` | `admin` + `admin` scope | `application/json` | Opt-in systemd lifecycle control (`start`, `stop`, `restart`). Disabled by default (`403 lifecycle_api_disabled`). |
+| `POST` | `/api/v1/auth/sessions/revoke` | `admin` + `admin` scope | `application/json` | Revokes an active browser cookie session by opaque `id`. |
+| `POST` | `/api/v1/daemon/startup-config` | `admin` + `admin` scope | `application/json` | Updates daemon startup and topology configuration via the topology helper. |
+| `POST` | `/api/v1/cli/execute` | `read` / `write` / `admin` (per command) | `application/json` | Executes an allowlisted Web CLI command (or `--dry-run` preview) with `shell=False`. |
+| `POST` | `/api/v1/lock` | `write` (`operator` / `admin`) | `application/json` | Live non-OpenAPI route: acquires candidate datastore lock (prefer `POST /api/v1/operations` with `action: "lock"`). |
 
 ### Journaled `POST /api/v1/operations` actions
 
-Every `POST /api/v1/operations` request takes a JSON body with `action`, `args`, and (except for lifecycle actions) `instance` (daemon `instance_id`):
+Every `POST /api/v1/operations` request takes a JSON body with `action`, an operation `id` (32-character lowercase hex string, or an equivalent `Idempotency-Key` header), `arguments`, and (except for lifecycle actions) `instance` (the daemon's 32-character lowercase hex `instance_id` from `GET /api/v1/identity`):
 
 ```json
 {
+  "id": "fedcba9876543210fedcba9876543210",
   "action": "commit",
-  "instance": "lapisd-example-01",
-  "args": {
+  "instance": "0123456789abcdef0123456789abcdef",
+  "arguments": {
     "generation": "42",
     "seconds": 60,
     "label": "enable-acl-update"
@@ -394,12 +417,12 @@ Every `POST /api/v1/operations` request takes a JSON body with `action`, `args`,
 
 Supported `action` values and minimum roles:
 
-- **Transaction lifecycle (`operator`)**: `stage`, `validate`, `commit`, `confirm`, `rollback`, `cancel-commit`, `lock`, `unlock` (`admin` when `discard_dirty: true`), `discard`.
-- **Admin transaction actions (`admin`)**: `restore`, `revision-delete`.
+- **Transaction lifecycle (`operator`)**: `stage`, `validate`, `commit`, `confirm`, `rollback`, `cancel-commit`, `lock`, `unlock` (`admin` when `discard_dirty: true`).
+- **Admin transaction actions (`admin`)**: `discard`, `restore`, `revision-delete`.
 - **ACL operations (`operator`)**: `acl/stage` (rejects live `ep-session` and `sched-mask` commands), `acl/validate`, `acl/commit`, `acl/confirm`, `acl/rollback`, `acl/ep-session`, `acl/sched-mask`.
 - **Admin ACL import (`admin`)**: `acl/import-json` (accepts inline `policy` object or `json` string sent via sealed `memfd`; `path` is rejected when the WebUI process is non-root).
-- **Network and mode (`operator`, except `detach` is `admin`)**: `attach`, `detach`, `mode`.
-- **Live blocks (`operator`, `admin` when `permanent: true`)**: `block`, `unblock`. Note that multi-port runtime selectors (`ports` field) dispatch `BLOCK-MULTI` / `UNBLOCK-MULTI`, which the ABI 15 daemon rejects as disabled.
+- **Network and mode (`operator`, except `detach` and `mode: "observe"` are `admin`)**: `attach`, `detach`, `mode`, `net/probe`.
+- **Live blocks (`operator`, `admin` when `permanent: true`)**: `block`, `unblock`. Note that multi-port runtime selectors (`ports` field) dispatch `BLOCK-MULTI` / `UNBLOCK-MULTI`, which the daemon rejects as disabled.
 - **Daemon lifecycle (`admin`, requires `--enable-lifecycle-api`)**: `daemon/start`, `daemon/stop`, `daemon/restart`.
 - **Removed actions**: `promote-scaler` returns `501 Not Implemented` with `Deprecation: true` and `Sunset` headers.
 

@@ -35,7 +35,7 @@ type CatalogEntry = {
 type CatalogResponse = {
   ok: boolean;
   schema_version?: string;
-  abi?: number;
+  version?: string;
   groups?: string[];
   commands?: CatalogEntry[];
 };

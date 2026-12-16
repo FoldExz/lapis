@@ -468,7 +468,7 @@ struct lapis_acl_meters {
 } __attribute__((aligned(64)));
 
 struct lapis_acl_log_event {
-	__u32 abi;              /* LAPIS_ABI (matches struct lapis_ev_hdr) */
+	__u32 version;          /* LAPIS_SCHEMA_VERSION (matches struct lapis_ev_hdr) */
 	__u32 type;             /* EV_ACL_LOG */
 	__u64 ts_ns;            /* monotonic L_NOW() */
 	__u32 acl_id;

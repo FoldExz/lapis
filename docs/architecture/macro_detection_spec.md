@@ -1,19 +1,19 @@
 # Macro detection specification
 
 **Document Type:** Reference
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
 > The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown here.
 
-This specification defines the Tier 2A Macro Class Guard in LAPIS v5 (ABI 15). Tier 2A evaluates per-protocol traffic classes (`C_ARP`, `C_ICMP`, `C_TCP`, `C_UDP`, `C_DNS`) once per epoch inside the Linux eBPF periodic timer to drive class-level protection modes (`M_NORMAL`, `M_SUSPECT`, `M_ATTACK`).
+This specification defines the Tier 2A Macro Class Guard in LAPIS 0.x. Tier 2A evaluates per-protocol traffic classes (`C_ARP`, `C_ICMP`, `C_TCP`, `C_UDP`, `C_DNS`) once per epoch inside the Linux eBPF periodic timer to drive class-level protection modes (`M_NORMAL`, `M_SUSPECT`, `M_ATTACK`).
 
 ## 1. Scope and design rationale
 
 The Tier 2A macro detection subsystem satisfies three architectural requirements:
 
 1. **100% in-kernel fixed-point execution:** Feature extraction, online normalization, inference, model updates, and mode control MUST execute inside the Linux eBPF kernel dataplane using pure integer Q14 and Q10 arithmetic, zero floating-point instructions, bounded loops, and per-subprogram stack frames under 512 B.
-2. **Apples-to-apples evaluation:** All six in-kernel engines (`R+`, `DT`, `RF`, `MLP`, `HST`, `LODA`) operate on the exact same 10-feature pre-action Q14 input vector, `OnlineRobustNormalizer`, Page's CUSUM accumulator, asymmetric hysteresis controller, floor-rate guard, universal capacity saturation override, and poison-safe update gate.
-3. **Zero-dataset deployment:** The advertised production engines (`r-plus`, `hst`, `loda`) require no client PCAP captures, labeled attack datasets, or offline retraining. Each class calibrates automatically in-kernel across traffic scales from 100 pps to 10 Mpps.
+2. **Apples-to-apples evaluation:** All six in-kernel engines (R, DT, RF, MLP, HST, and LODA) operate on the exact same 10-feature pre-action Q14 input vector, `OnlineRobustNormalizer`, Page's CUSUM accumulator, asymmetric hysteresis controller, floor-rate guard, universal capacity saturation override, and poison-safe update gate.
+3. **Zero-dataset deployment:** The advertised production engines (`r-plus` / `rule`, `hst`, and `loda`) require no client PCAP captures, labeled attack datasets, or offline retraining. Each class calibrates automatically in-kernel across traffic scales from 100 pps to 10 Mpps.
 
 | Prototype stage | Design | Architectural outcome |
 | :--- | :--- | :--- |
@@ -21,7 +21,7 @@ The Tier 2A macro detection subsystem satisfies three architectural requirements
 | Compact-13 (`E13` format 5) | 13 slots with 6 masked to `0` (7 active features) | Supervised binary classifier running shadow-only; live decisions fell back to static rules. |
 | Frozen baseline (`Mono-GBDT`) | 14 excess features over an offline frozen baseline | Required per-deployment labeled PCAPs, violating zero-dataset deployment. |
 | Zero-shot supervised (Gate 0) | Online normalizer paired with universal supervised classifiers | Passed synthetic holdout (`0.00%` FPR) but failed on real testbed PCAPs due to the closed-world gap. |
-| ABI 15 Tier 2A (`r-plus`, `hst`, `loda`) | Shared 10-feature Q14 contract, `OnlineRobustNormalizer`, 4-D shape streaming ML, Page's CUSUM, universal hard override | Zero client datasets, 100% integer in-kernel execution, zero false `ATTACK` triggers on real benign PCAPs. `r-plus` is the active default; `hst` and `loda` are opt-in. |
+| LAPIS 0.x Tier 2A (`r-plus`, `hst`, `loda`) | Shared 10-feature Q14 contract, `OnlineRobustNormalizer`, 4-D shape ML with additive `r_score` fusion, Page's CUSUM, universal hard override | Zero client datasets, 100% integer in-kernel execution, zero false `ATTACK` triggers on real benign PCAPs. Engine R (`r-plus` / `rule`) is the active default; `hst` and `loda` are opt-in. |
 
 ## 2. Two-path dataplane architecture
 
@@ -41,7 +41,7 @@ flowchart TB
         direction LR
         B1["PH_ROTATE + PH_SUM + PH_HH\n(v5_on_rotate & per-CPU merge)"] --> B2["Quality & abstain gate\n(override check before abstain)"]
         B2 --> B3["Shared 10-feature extraction\n+ OnlineRobustNormalizer"]
-        B3 --> B4["Active engine(s) in macro_eval_mask\n(default: r-plus; optional: hst, loda)"]
+        B3 --> B4["Active engine(s) in macro_eval_mask\n(default: R / r-plus; optional: hst, loda)"]
         B4 --> B5["Universal controller\n(cap -> CUSUM -> hysteresis -> hard override)"]
         B5 --> B6["PH_BLOCK + PH_REBAL\n(updates mode_map, glob_bud, blocked)"]
         B5 --> B7["Poison-safe gated update\n(updates norm + HST/LODA when clean)"]
@@ -56,23 +56,23 @@ flowchart TB
 1. **Fast-path isolation:** Path 1 MUST NOT execute ML inference, online normalization, or global locking for Tier 2A. Per-packet overhead is bounded to lockless per-CPU counter updates (`v5_observe_fwd_inner()` in [src/bpf/ml/observe.h](../../src/bpf/ml/observe.h)) and a 16-set, 4-way Space-Saving sketch update (`v5_ss_update()`, 64 entries per `(bank, class)`).
 2. **Pre-action invariance:** `v5_observe_fwd()` MUST execute before stages S1 and S2. Post-action telemetry (`F_DROP`, `drops`, `l4hit`, post-admission `ok_`, challenge outcomes, and GCRA token state) MUST NOT enter the 10-feature vector or online normalizer.
 3. **Dekker-pinned reverse observation:** `v5_observe_rev()` in [src/bpf/ml/observe.h](../../src/bpf/ml/observe.h) uses a bounded 32-retry seqlock loop against `epoch` and pins `win_cpu->active[bank]` before writing `v5_rev_bank` (`rev_synack_tx` and `rev_udp_promoted`), with a store-release barrier (`L_BARRIER`) before publishing `r->epoch`. If pinning fails or the CPU index exceeds `ncpu`, the observer increments `v5_loss` via `v5_note_loss()`.
-4. **Epoch rotation and merge:** `v5_on_rotate()` in [src/bpf/ml/macro_phase.h](../../src/bpf/ml/macro_phase.h) snapshots `v5_loss` to set `sc->window_complete` only when `sc->started && sc->tracked_epoch == cur_ep && sc->start_loss == count`. `v5_macro_decide()` merges per-CPU `v5_rev_bank`, `v5_obs_bank`, and `v5_ss_bank` (scaling sketch counts by `pcb->sketch_factor` or `ts->sketch_factor` when CPU overload sampling is active) into `v5_scratch`, then evaluates only engines enabled in `macro_eval_mask`.
+4. **Epoch rotation and merge:** `v5_on_rotate()` in [src/bpf/ml/macro_phase.h](../../src/bpf/ml/macro_phase.h) snapshots `v5_loss` to set `sc->window_complete` only when `sc->started && sc->tracked_epoch == cur_ep && sc->start_loss == count`. `v5_macro_decide()` merges per-CPU `v5_rev_bank`, `v5_obs_bank`, and `v5_ss_bank` (scaling sketch counts by `pcb->sketch_factor` when CPU overload sampling is active) into `v5_scratch`, then evaluates only engines enabled in `macro_eval_mask`.
 5. **Rebaselining:** Incrementing `cfg->rebaseline_seq` (via `SET rebaseline` or `SET v5-rebaseline`) triggers `v5_step_eng_cb()` to zero all 30 `v5_macro_state` entries uniformly across all six engines, including inactive engines.
 
-### 2.2 Engine registry and ABI 15 CLI surface
+### 2.2 Engine registry and LAPIS 0.x CLI surface
 
-The kernel engine registry in [include/lapis/ml/macro_detector.h](../../include/lapis/ml/macro_detector.h) (`enum v4_engine`) defines six engines (`V4_ENG_N = 6`). Only the three zero-dataset engines (`r-plus`, `hst`, and `loda`) are advertised on the ABI 15 CLI (`--macro-engine`, `lapisctl ddos macro-engine`), control socket (`SET macro-engine`), and Web UI policy selector. The three supervised engines (`dt`, `rf`, and `mlp`) remain in the kernel engine registry, the compiled model header ([src/models/macro_models.h](../../src/models/macro_models.h)), the model corpus ([src/models/macro_models.json](../../src/models/macro_models.json)), and the daemon engine parser (`parse_v5_macro_engine()` in [src/daemon/telemetry/daemon_state.c](../../src/daemon/telemetry/daemon_state.c)) for apples-to-apples benchmarking, parity verification, and `macro_eval_mask` evaluation.
+The kernel engine registry in [include/lapis/ml/macro_detector.h](../../include/lapis/ml/macro_detector.h) (`enum v4_engine`) defines six engines (`V4_ENG_N = 6`). Only the three zero-dataset engines—R (`r-plus` / `rule`), `hst`, and `loda`—are accepted by `parse_v5_macro_engine()` (which passes `allow_supervised = 0` in [src/daemon/telemetry/daemon_state.c](../../src/daemon/telemetry/daemon_state.c)) and advertised on the LAPIS 0.x CLI (`--macro-engine`, `lapisctl ddos macro-engine`), control socket (`SET macro-engine`), and Web UI policy selector. The three supervised reference engines (`dt`, `rf`, and `mlp`) remain in the kernel engine registry, the compiled model header ([src/models/macro_models.h](../../src/models/macro_models.h)), the model corpus ([src/models/macro_models.json](../../src/models/macro_models.json)), and `parse_v5_macro_engine_ex(..., allow_supervised = 1)` (accepting only the exact tokens `dt`, `rf`, and `mlp`) for apples-to-apples benchmarking, parity verification, and `macro_eval_mask` evaluation.
 
-| Enum ID | Engine | Canonical name | Paradigm | Input subspace | Advertised on ABI 15 CLI | Operational role |
+| Enum ID | Engine | Wire / CLI token | Paradigm | Input subspace | Advertised on LAPIS 0.x CLI | Operational role |
 | :---: | :--- | :--- | :--- | :--- | :--- | :--- |
-| `0` | `V4_ENG_R_PLUS` | `r-plus` (`rule`) | Rule-based protocol risk | `z10[0..9]` and `pool_tot` | Yes (default) | Active production default (`macro_active_eng = 0`). |
-| `1` | `V4_ENG_DT` | `dt` | Supervised decision tree (`depth <= 6`, max 63 nodes) | `z10[0..9]` (per class) | Registry and corpus only | Benchmark and parity baseline. |
-| `2` | `V4_ENG_RF` | `rf` | Supervised random forest (`7` trees, `depth <= 6`) | `z10[0..9]` (per class) | Registry and corpus only | Benchmark and parity baseline. |
-| `3` | `V4_ENG_MLP` | `mlp` | Supervised integer MLP (`10 -> 16 ReLU -> 1`) | `z10[0..9]` (per class) | Registry and corpus only | Benchmark and parity baseline. |
-| `4` | `V4_ENG_HST` | `hst` | Unsupervised 4-D streaming HS-Trees (`8` trees, depth `4`) | `z10[6..9]` (4-D shape) | Yes (opt-in) | Shadow or opt-in early-warning engine. |
-| `5` | `V4_ENG_LODA` | `loda` | Unsupervised 4-D streaming LODA (`16` projections, `8` bins) | `z10[6..9]` (4-D shape) | Yes (opt-in) | Shadow or opt-in projection-based engine. |
+| `0` | `V4_ENG_R_PLUS` (R) | `r-plus` (`rule`) | Rule-based protocol risk | `z10[0..9]` and `pool_tot` | Yes (default) | Active production default (`macro_active_eng = 0`). |
+| `1` | `V4_ENG_DT` | `dt` | Supervised decision tree (`V4_DT_MAX_DEPTH = 5`, max 63 nodes) | `z10[6..9]` (4-D shape, fused with `r_score`) | Registry and benchmark only | Benchmark and parity baseline. |
+| `2` | `V4_ENG_RF` | `rf` | Supervised random forest (`7` trees, `V4_DT_MAX_DEPTH = 5`) | `z10[6..9]` (4-D shape, fused with `r_score`) | Registry and benchmark only | Benchmark and parity baseline. |
+| `3` | `V4_ENG_MLP` | `mlp` | Supervised integer MLP (`4 -> 16 ReLU -> 1`, `V4_MLP_IN = 4`) | `z10[6..9]` (4-D shape, fused with `r_score`) | Registry and benchmark only | Benchmark and parity baseline. |
+| `4` | `V4_ENG_HST` | `hst` | Unsupervised 4-D streaming HS-Trees (`8` trees, depth `4`) | `z10[6..9]` (4-D shape, fused with `r_score`) | Yes (opt-in) | Shadow or opt-in early-warning engine. |
+| `5` | `V4_ENG_LODA` | `loda` | Unsupervised 4-D streaming LODA (`16` projections, `8` bins) | `z10[6..9]` (4-D shape, fused with `r_score`) | Yes (opt-in) | Shadow or opt-in projection-based engine. |
 
-When `cfg->macro_eval_mask` is `0`, `v5_macro_decide()` defaults the mask to `1U << active_eng` and always forces `active_eng`'s bit on (`eval_mask |= (1U << active_eng)`). Setting `SET macro-engine <r-plus|hst|loda>` sets `macro_active_eng = eng` and `macro_eval_mask = (1U << eng)` so idle engines consume zero timer CPU cycles.
+When `cfg->macro_eval_mask` is `0`, `v5_macro_decide()` defaults the mask to `1U << active_eng` and always forces `active_eng`'s bit on (`eval_mask |= (1U << active_eng)`). Setting `SET macro-engine <rule|r-plus|hst|loda>` sets `macro_active_eng = eng` and `macro_eval_mask = (1U << eng)` so idle engines consume zero timer CPU cycles.
 
 ## 3. Shared 10-feature pre-action contract
 
@@ -111,7 +111,7 @@ Every enabled engine receives an identical 10-element integer vector `z10[0..9]`
 `v4_mode_step()` enforces two distinct abstain paths before running feature extraction or inference:
 
 1. **Incomplete or invalid window (`!obs->valid || obs->x_missing > 0`):**
-   - `v4_mode_step()` MUST evaluate the **Universal Hard Capacity Saturation Override** before abstaining. If `obs->l3_rate > 0 && obs->off_pkts > 0`, it computes `r_pps` and `z3 = v4_q_sat(r_unv, obs->l3_rate)`. When `r_pps >= obs->floor_pps && z3 >= 13107`, it immediately sets `st->mode = M_ATTACK`, resets `st->calm = 0`, raises `st->cusum` to at least `850` (`if (st->cusum < 850U) st->cusum = 850U`), and sets `st->diag.override_triggered = 1`.
+   - `v4_mode_step()` MUST evaluate the **Universal Hard Capacity Saturation Override** before abstaining. If `obs->l3_rate > 0 && obs->off_pkts > 0 && obs->dt_ns >= 50000000`, it computes `r_pps` and `z3 = v4_q_sat(r_unv, obs->l3_rate)`. When `r_pps >= obs->floor_pps && z3 >= 13107`, it immediately sets `st->mode = M_ATTACK`, resets `st->calm = 0`, raises `st->cusum` to at least `850` (`if (st->cusum < 850U) st->cusum = 850U`), and sets `st->diag.override_triggered = 1`.
    - After this check, the engine sets `abstained = 1`, preserves `st->mode` and `st->cusum`, skips normalizer/ML updates, and returns `st->mode`.
 2. **Valid, complete idle window (`obs->off_pkts < V4_MIN_PKTS`, where `V4_MIN_PKTS = 4`):**
    - The engine sets `abstained = 1` and skips normalizer/ML updates so tiny packet counts do not distort ratios.
@@ -158,11 +158,11 @@ On the first clean window (`!n->initialized`), `mu` copies `raw10[5, 6, 7, 9]`, 
 | Warmup | `ready_wins <= 5` | `2` | `512` | `512` | `[256, 4096]` |
 | Steady state | `ready_wins > 5` | `5` | `16` | `8` | `[256, 4096]` |
 
-Rate-limiting post-warmup upward steps (`max_step_up = 8` vs. `max_step_down = 16`) resists slow boiling-frog drift while allowing smooth diurnal adaptation. Each `sz_hist[i]` updates by `v4_sar_sym(sz_q14[i] - sz_hist[i], shift)`, clamped to `[0, 16384]`.
+Rate-limiting post-warmup upward steps (`max_step_up = 8` vs. `max_step_down = 16`) resists slow boiling-frog drift while allowing smooth diurnal adaptation. Each `sz_hist[i]` computes `step = v4_sar_sym(sz_q14[i] - sz_hist[i], shift)`, clamps `step` to `[-max_step_down, +max_step_up]` (`[-512, +512]` during warmup, `[-16, +8]` in steady state), and clamps the updated `sz_hist[i]` to `[0, 16384]`.
 
 ### 4.3 Engine scoring and fusion
 
-**1. Protocol risk baseline (`v4_protocol_risk_score()`, used directly by `V4_ENG_R_PLUS` and as the fusion base for `HST`/`LODA`):**
+**1. Protocol risk baseline (`v4_protocol_risk_score()`, used directly by `V4_ENG_R_PLUS` and as the additive fusion base for all five ML engines `DT`, `RF`, `MLP`, `HST`, and `LODA`):**
 
 - `proto_viol = max(z10[0], z10[1], z10[2], z10[4])`
 - `shape_anom = max(z10[6], z10[7], z10[8], z10[9])`
@@ -182,13 +182,13 @@ Rate-limiting post-warmup upward steps (`max_step_up = 8` vs. `max_step_down = 1
 
 **2. ML readiness gate (`st->norm.ready_wins >= 3`):**
 
-`fused` initializes to `r_score`. ML engine scoring MUST NOT run until `st->norm.ready_wins >= 3`. Once ready:
+`fused` initializes to `r_score`. ML engine scoring MUST NOT run until `st->norm.ready_wins >= 3`. Once ready, all five ML engines score strictly over the 4-D shape subspace `z10[6..9]` (`Z_OPEN`, `Z_CONC`, `Z_SZ_TVD`, `Z_BURST`)—excluding `Z_RATE` so legitimate flash crowds cannot drive ML anomaly scores—and fuse additively with `r_score` via `fused = min(1000, r_score + (a_score * 45) / 100)`:
 
-- **`V4_ENG_R_PLUS` (`0`):** `a_score = 0`, `fused = r_score`.
-- **`V4_ENG_DT` (`1`):** Traverses `V4_DT_MODELS[cls]` (bounded to 7 iterations, max depth 6, up to 63 nodes) over `z10[0..9]`; `fused = a_score`.
-- **`V4_ENG_RF` (`2`):** Evaluates `V4_RF_TREES = 7` trees in `V4_RF_MODELS[cls][0..6]` over `z10[0..9]` and averages `sum / 7`; `fused = a_score`.
-- **`V4_ENG_MLP` (`3`):** Evaluates `V4_MLP_MODELS[cls]` (`10 -> 16 ReLU -> 1`) in Q24/Q14 fixed-point, shifts right by 14 (`v4_sar64_floor`), and maps to `[0, 1000]` via `v4_sigmoid_0_1000()`; `fused = a_score`.
-- **`V4_ENG_HST` (`4`):** Evaluates 8 Half-Space Trees of depth 4 (`V4_HST_DEFAULT_SPLITS[8][15]` in `.rodata`, 128/128 reachable leaves) on the 4-D shape subspace `z10[6..9]` (`Z_OPEN`, `Z_CONC`, `Z_SZ_TVD`, `Z_BURST`). Volume (`Z_RATE`) is excluded so flash crowds remain in high-mass leaves. When `hst.total_ref >= 3`, `a_score = 1000 - min(1000, (mass_sum * 100000) / (8 * total_ref * 45))`, and `fused = min(1000, r_score + (a_score * 45) / 100)`. Reference and current mass histograms rotate every `V4_HST_WIN_SIZE = 32` clean windows.
+- **`V4_ENG_R_PLUS` (`0`, engine R):** `a_score = 0`, `fused = r_score`.
+- **`V4_ENG_DT` (`1`):** Traverses `V4_DT_MODELS[cls]` (bounded to 6 iterations `0..V4_DT_MAX_DEPTH`, `V4_DT_MAX_DEPTH = 5`, up to 63 nodes) over `z10[6..9]`; fuses `fused = min(1000, r_score + (a_score * 45) / 100)`.
+- **`V4_ENG_RF` (`2`):** Evaluates `V4_RF_TREES = 7` trees in `V4_RF_MODELS[cls][0..6]` (`V4_DT_MAX_DEPTH = 5`) over `z10[6..9]`, averages `sum / 7`, and fuses `fused = min(1000, r_score + (a_score * 45) / 100)`.
+- **`V4_ENG_MLP` (`3`):** Evaluates `V4_MLP_MODELS[cls]` (`4 -> 16 ReLU -> 1`, `V4_MLP_IN = 4`) over `z10[6..9]` in Q24/Q14 fixed-point, shifts right by 14 (`v4_sar64_floor`), maps to `[0, 1000]` via `v4_sigmoid_0_1000()`, and fuses `fused = min(1000, r_score + (a_score * 45) / 100)`.
+- **`V4_ENG_HST` (`4`):** Evaluates 8 Half-Space Trees of depth 4 (`V4_HST_DEFAULT_SPLITS[8][15]` in `.rodata`, 128/128 reachable leaves) on `z10[6..9]`. When `hst.total_ref >= 3`, `a_score = 1000 - min(1000, (mass_sum * 100000) / (8 * total_ref * 45))`, and `fused = min(1000, r_score + (a_score * 45) / 100)`. Reference and current mass histograms rotate every `V4_HST_WIN_SIZE = 32` clean windows.
 - **`V4_ENG_LODA` (`5`):** Evaluates 16 sparse 4-D projections (`V4_LODA_PROJS_CFG[16]` in `.rodata`) into 8-bin histograms (`V4_LODA_BINS = 8`) over `z10[6..9]`. When `loda.total_ref >= 3`, computes average negative log-likelihood in Q10 via `v4_log2_q10()` relative to a 45% reference floor (`ref_45 = (total_ref * 45) / 100`), scales `a_score` to `[0, 1000]`, and fuses `fused = min(1000, r_score + (a_score * 45) / 100)`. Histograms rotate every `V4_LODA_WIN_SIZE = 32` clean windows.
 
 **3. Post-fusion bounds:**
@@ -304,32 +304,36 @@ Moving `V4_HST_DEFAULT_SPLITS` (480 B) into `.rodata` and overlaying `v4_hst_sta
 | `v5_loss` | `BPF_MAP_TYPE_ARRAY` | `__u32` (`0`) | `__u64` (8 B) | `1` | 8 B |
 | `v5_scratch` | `BPF_MAP_TYPE_ARRAY` | `__u32` (`0`) | `struct v4_scratch_buf` (8,544 B) | `1` | 8,544 B |
 
-Static read-only model parameters reside in `.rodata`: `V4_HST_DEFAULT_SPLITS[8][15]` (480 B), `V4_LOG2_Q15_TAB[257]` (514 B), `V4_SIGMOID_TAB[65]` (130 B), `V4_LODA_PROJS_CFG[16]` (256 B), `V4_DT_MODELS[5]`, `V4_RF_MODELS[5][7]`, and `V4_MLP_MODELS[5]`. All supervised model weights in [src/models/macro_models.h](../../src/models/macro_models.h) match [src/models/macro_models.json](../../src/models/macro_models.json) (SHA-256 `95f6dd15cb22cc8a`, trained strictly on `train` `seed_base=1001` and `calibration` `seed_base=2002` with zero access to holdout, stress audit, or real testbed PCAPs).
+Static read-only model parameters reside in `.rodata`: `V4_HST_DEFAULT_SPLITS[8][15]` (480 B), `V4_LOG2_Q15_TAB[257]` (514 B), `V4_SIGMOID_TAB[65]` (130 B), `V4_LODA_PROJS_CFG[16]` (256 B), `V4_DT_MODELS[5]`, `V4_RF_MODELS[5][7]`, and `V4_MLP_MODELS[5]`. All supervised model weights in [src/models/macro_models.h](../../src/models/macro_models.h) match [src/models/macro_models.json](../../src/models/macro_models.json) with bundle payload hash `LAPIS_MACRO_MODELS_SHA256 = "096f545248cfd2644fa30a19fa5b87b63c07974507a9298cf6a2b6868b7d9b15"` (computed by `bundle_hash()` in [ml/pipelines/macro/train_supervised.py](../../ml/pipelines/macro/train_supervised.py) over the canonical JSON payload prior to inserting `"sha256"`; the raw on-disk `sha256sum src/models/macro_models.json` is `315b6d20afa6f130f21173b8f828475d4433fbce744ea93611317f2b1456a98e`). Supervised weights are trained strictly on `train` (`seed_base=1001`) and `calibration` (`seed_base=2002`) with zero access to holdout, stress audit, or real testbed PCAPs.
 
 ## 6. Empirical verification summary
 
-Full empirical tables and confidence intervals are published in [benchmark_6engines.md](../../paper/reports/benchmark_6engines.md) and [external_benchmark_10m.md](../../paper/reports/external_benchmark_10m.md).
+Full empirical tables and confidence intervals from the archived v1/v4 campaign are preserved in [benchmark_6engines.md](../../paper/reports/benchmark_6engines.md) and [external_benchmark_10m.md](../../paper/reports/external_benchmark_10m.md).
 
 ### 6.1 Parity and multi-scale holdout results
 
-The recorded parity report in [ml/results/macro_parity_report.json](../../ml/results/macro_parity_report.json) verifies **371,412** Track A steps (`372` edge steps and `371,040` holdout steps) with **0** Python-vs-host-C mismatches (`19,600` benign windows and `12,240` attack windows per engine):
+The recorded parity report in [ml/results/macro_parity_report.json](../../ml/results/macro_parity_report.json) verifies **384,222** Track A steps (`372` edge + `4,500` stress + `8,310` PCAP + `371,040` holdout) with **0** Python-vs-host-C mismatches and **0** kernel `BPF_PROG_TEST_RUN` (`t_v4_step`) mismatches. Mean in-kernel BPF execution latency across all six engines is **803 ns/step** (`r-plus`: `606 ns`, `dt`: `618 ns`, `rf`: `722 ns`, `mlp`: `849 ns`, `hst`: `863 ns`, `loda`: `1,160 ns`).
 
-| Engine | Benign FP (`n=19,600`) | Holdout FPR | Flash crowd FPR | Attack TP (`n=12,240`) | Holdout recall | `low_and_slow` recall | `subtle_10g` recall |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `LAPIS-R+` (`r-plus`) | `4` | `0.020%` | `0.095%` | `10,358` | `84.62%` | `68.29%` | `86.78%` |
-| `v4-DT` (`dt`) | `0` | `0.000%` | `0.000%` | `10,935` | `89.34%` | `91.55%` | `86.78%` |
-| `v4-RF` (`rf`) | `0` | `0.000%` | `0.000%` | `11,090` | `90.60%` | `91.55%` | `88.44%` |
-| `v4-MLP` (`mlp`) | `0` | `0.000%` | `0.000%` | `11,076` | `90.49%` | `91.55%` | `88.00%` |
-| `v4A-HST` (`hst`) | `7` | `0.036%` | `0.167%` | `10,891` | `88.98%` | `84.25%` | `88.11%` |
-| `v4A-LODA` (`loda`) | `14` | `0.071%` | `0.333%` | `11,076` | `90.49%` | `89.84%` | `91.22%` |
+Holdout metrics below reflect `ben_w = 20,860` benign windows and `atk_w = 10,980` attack windows per engine as tallied by `verify_parity.py`:
+
+| Engine | JSON / CLI token | Benign FP (`n=20,860`) | Raw holdout FPR | Flash crowd FPR | Attack TP (`n=10,980`) | Holdout recall | `low_and_slow` recall | `subtle_10g` recall |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Engine R | `"LAPIS-R+"` (`r-plus`) | `1,030` | `4.938%` | `0.095%` | `9,331` | `84.98%` | `68.25%` | `86.78%` |
+| `v4-DT` | `dt` | `975` | `4.674%` | `0.000%` | `9,960` | `90.71%` | `91.55%` | `86.78%` |
+| `v4-RF` | `rf` | `1,045` | `5.010%` | `0.000%` | `10,045` | `91.48%` | `91.55%` | `88.44%` |
+| `v4-MLP` | `mlp` | `1,040` | `4.986%` | `0.000%` | `10,036` | `91.40%` | `91.55%` | `88.00%` |
+| `v4A-HST` | `hst` | `1,050` | `5.034%` | `0.095%` | `9,808` | `89.33%` | `82.90%` | `88.33%` |
+| `v4A-LODA` | `loda` | `1,064` | `5.101%` | `0.333%` | `10,024` | `91.29%` | `89.72%` | `91.33%` |
+
+*(Methodology note: `verify_parity.py` tallies raw `mode == M_ATTACK` across all `20,860` benign-labeled windows without filtering the `1,260` `pulsing_rt3` OFF-pulse `is_hysteresis_holdoff` windows generated by [ml/pipelines/macro/workload_corpus.py](../../ml/pipelines/macro/workload_corpus.py), where intentional 3-epoch de-escalation hysteresis keeps `M_ATTACK` active across short attacker off-pulses.)*
 
 ### 6.2 Live testbed results and operational trade-offs
 
-In the live 3-VM RFC 9411 evaluation (`60 s` warmup, `300 s` sustain, `60 s` recovery, `repeats = 3`, `--pps 500 --peak-pps 1500 --l3-rate 1000`, `108/108` valid paired-shadow rows and `108/108` valid active-enforcement rows summarized in [benchmark_6engines.md](../../paper/reports/benchmark_6engines.md)):
+In the archived live 3-VM RFC 9411 evaluation (`60 s` warmup, `300 s` sustain, `60 s` recovery, `repeats = 3`, `--pps 500 --peak-pps 1500 --l3-rate 1000`, `108/108` valid paired-shadow rows and `108/108` valid active-enforcement rows summarized in [benchmark_6engines.md](../../paper/reports/benchmark_6engines.md)):
 
 - All six engines achieved `0.00%` maximum per-class `ATTACK` FPR across `flash_crowd`, `legitimate_diurnal_drift`, and `legitimate_cron_size_shift` with zero `rx_gap`, `softnet_drop`, `xdp_aborted`, or `v5_loss`.
-- `hst` detected `verified_udp_slow_ramp` `13 s` earlier (`first_suspect_s = 81.7 s` vs. `94.7 s` for `r-plus`), while exhibiting a documented `SUSPECT`-only trade-off (`0.00%` `ATTACK`, `99.33%` `SUSPECT`) during abrupt permanent packet-size regime shifts (`legitimate_cron_size_shift`) until an operator bumps `rebaseline_seq`.
-- `r-plus` remains the RECOMMENDED active production default (`--macro-engine r-plus`) because it avoids `SUSPECT`-lock on abrupt benign packet-size migrations while retaining full protocol-invariant and capacity-saturation protection. `hst` and `loda` remain opt-in engines.
+- `hst` detected `verified_udp_slow_ramp` `13 s` earlier (`first_suspect_s = 81.7 s` vs. `94.7 s` for engine R), while exhibiting a documented `SUSPECT`-only trade-off (`0.00%` `ATTACK`, `99.33%` `SUSPECT`) during abrupt permanent packet-size regime shifts (`legitimate_cron_size_shift`) until an operator bumps `rebaseline_seq`.
+- Engine R (`--macro-engine rule` / `--macro-engine r-plus`) remains the RECOMMENDED active production default because it avoids `SUSPECT`-lock on abrupt benign packet-size migrations while retaining full protocol-invariant and capacity-saturation protection. `hst` and `loda` remain opt-in engines.
 
 ## 7. Verification plan and promotion gates
 
@@ -337,19 +341,19 @@ In the live 3-VM RFC 9411 evaluation (`60 s` warmup, `300 s` sustain, `60 s` rec
 
 Before promoting any modification to [include/lapis/ml/macro_detector.h](../../include/lapis/ml/macro_detector.h), [src/bpf/ml/observe.h](../../src/bpf/ml/observe.h), or [src/bpf/ml/macro_phase.h](../../src/bpf/ml/macro_phase.h), you MUST verify:
 
-1. **Bit-exact parity:** Run [verify_parity.py](../../ml/pipelines/macro/verify_parity.py) to confirm `0` mismatches between the Python reference, host C build, and `BPF_PROG_TEST_RUN` (`test_v4_io`) across edge cases, holdout, stress audit, and real PCAPs.
+1. **Bit-exact parity:** Run [verify_parity.py](../../ml/pipelines/macro/verify_parity.py) (with `--allow-no-pcap` in clean checkouts without local PCAP fixtures) to confirm `0` mismatches between the Python reference, host C build, and `BPF_PROG_TEST_RUN` (`t_v4_step`) across edge cases, holdout, stress audit, and real PCAPs.
 2. **Verifier and stack compliance:** Compile both production and test eBPF objects with `clang` and confirm the Linux kernel verifier accepts all programs with zero floating-point instructions and per-subprogram stack frames under 512 B.
 
 ### 7.2 Promotion criteria
 
-See the [testing architecture](testing_architecture.md) for the live benchmark methodology and [the Layer 1 evaluator](../../ml/pipelines/macro/eval_layer1.py) for offline macro ML evaluation. For promotion, run the live warmup, sustain, and recovery phases across at least three repeats and all five protocol classes. To promote an opt-in macro ML engine (`hst` or `loda`) to default active enforcement over `r-plus`, a campaign MUST pass all five criteria:
+See the [testing architecture](testing_architecture.md) for the live benchmark methodology and [the Layer 1 evaluator](../../ml/pipelines/macro/eval_layer1.py) for offline macro ML evaluation. For promotion, run the live warmup, sustain, and recovery phases across at least three repeats and all five protocol classes. To promote an opt-in macro ML engine (`hst` or `loda`) to default active enforcement over engine R (`r-plus`), a campaign MUST pass all five criteria:
 
 1. **Zero invalid runs:** Every scheduled run across all regimes and repeats MUST report `valid == true` (zero dataplane `rx_gap`, `softnet_drop`, `xdp_aborted`, or `v5_loss`, and generator pacing within tolerance).
 2. **Benign `ATTACK` FPR gate (`<= 0.1%`):** The maximum `ATTACK` false positive rate across all benign strata, all five protocol classes (`0..4`), and all repeats MUST NOT exceed `0.1%`. This covers warmup, sustain, and recovery for benign regimes, plus warmup (all classes), sustain (non-target classes), and post-cooldown recovery for attack regimes.
-3. **Zero benign service-success-rate (SR) regression and latency SLO parity:** Across every `(regime, repeat)` pair against `r-plus`, the candidate engine MUST have zero `min_sr_pct` regression (`candidate_sr >= r_plus_sr`) and MUST stay within the p95 and p99 latency bounds:
+3. **Zero benign service-success-rate (SR) regression and latency SLO parity:** Across every `(regime, repeat)` pair against engine R, the candidate engine MUST have zero `min_sr_pct` regression (`candidate_sr >= r_plus_sr`) and MUST stay within the p95 and p99 latency bounds:
    - `max_p95_ms <= max(r_plus_p95 * 1.25 + 1.0, r_plus_p95 + 2.0)`
    - `max_p99_ms <= max(r_plus_p99 * 1.25 + 2.0, r_plus_p99 + 5.0)`
-4. **Ramp no-regression and strict aggregate advantage:** Across both ramp regimes (`low_and_slow_ramp` and `verified_udp_slow_ramp`), the candidate engine MUST have zero per-repeat regressions on `ge_suspect_recall_pct`, `attack_recall_pct`, or `first_suspect_s` compared to `r-plus`, and MUST demonstrate a strict aggregate advantage (earlier mean `first_suspect_s` or higher mean `ge_suspect_recall_pct`) on at least one ramp regime.
+4. **Ramp no-regression and strict aggregate advantage:** Across both ramp regimes (`low_and_slow_ramp` and `verified_udp_slow_ramp`), the candidate engine MUST have zero per-repeat regressions on `ge_suspect_recall_pct`, `attack_recall_pct`, or `first_suspect_s` compared to engine R, and MUST demonstrate a strict aggregate advantage (earlier mean `first_suspect_s` or higher mean `ge_suspect_recall_pct`) on at least one ramp regime.
 5. **Explicit benign size-shift audit:** On `legitimate_cron_size_shift`, `sustain_attack_pct` MUST be `0.0%`, and any elevated `sustain_suspect_pct` trade-off MUST be explicitly audited and documented alongside benign p95/p99 latencies.
 
 ## Normative references

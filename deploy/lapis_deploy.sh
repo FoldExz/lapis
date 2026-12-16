@@ -7,8 +7,8 @@ PROFILE="${PROFILE:-production}"
 PREFIX="${PREFIX:-/usr/local}"
 DESTDIR="${DESTDIR:-}"
 BACKUP_BASE="${BACKUP_BASE:-${DESTDIR}/var/lib/lapis/backups}"
-CONFIG_NAMES=(config-abi15 config-production-abi15 config config-production)
-LIVE_CONFIG=/var/lib/lapis/config-abi15
+CONFIG_NAMES=(config config-production)
+LIVE_CONFIG=/var/lib/lapis/config
 LIVE_PINS=/sys/fs/bpf/lapis
 LIVE_SOCKET=/run/lapis/lapisd.sock
 LIVE_BPF_FS=/sys/fs/bpf
@@ -315,9 +315,7 @@ acquire_deploy_lock() {
 rollback_unit_supported() {
 	local unit="$1" expected_exec actual_exec envfiles
 	[ -f "${unit}" ] && [ ! -L "${unit}" ] || return 1
-	expected_exec="$(sed -n '/^ExecStart=/p' "${REPO_ROOT}/deploy/systemd/lapisd.service" |
-		sed -e 's|/sys/fs/bpf/lapis/abi15|/sys/fs/bpf/lapis|' \
-		    -e 's|/var/lib/lapis/config|/var/lib/lapis/config-abi15|')"
+	expected_exec="$(sed -n '/^ExecStart=/p' "${REPO_ROOT}/deploy/systemd/lapisd.service")"
 	actual_exec="$(sed -n '/^[[:space:]]*ExecStart[[:space:]]*=/p' "${unit}")"
 	envfiles="$(sed -n '/^[[:space:]]*EnvironmentFile[[:space:]]*=/p' "${unit}")"
 	[ "${actual_exec}" = "${expected_exec}" ] &&
@@ -456,7 +454,7 @@ read_rollback_recovery() {
 	   "${recovery[3]}" =~ ^[01]$ && "${recovery[4]}" =~ ^[01]$ ]] &&
 		{ [[ "${recovery[2]}" = attached ]] || valid_packet_path "${recovery[2]}"; } &&
 		{ [[ -z "${recovery[5]}${recovery[6]}" ]] ||
-		  [[ "${recovery[5]}" =~ ^(lapis|abi15)-pre-rollback-[0-9]{8}T[0-9]{6}Z(-[0-9]+)?$ &&
+		  [[ "${recovery[5]}" =~ ^lapis-pre-rollback-[0-9]{8}T[0-9]{6}Z(-[0-9]+)?$ &&
 		     "${recovery[6]}" =~ ^[0-9]+:[0-9]+$ ]]; } ||
 		rollback_error "Invalid rollback recovery record at ${record}."
 	if [ "${#recovery[@]}" -ge 9 ]; then
@@ -539,8 +537,8 @@ prepare_live_rollback() {
 		[ -s "${snap}/${artifact}" ] && [ ! -L "${snap}/${artifact}" ] ||
 			rollback_error "Incomplete live rollback snapshot: ${artifact}"
 	done
-	[ -f "${config}" ] && [ ! -L "${config}" ] && grep -Fxq 'version=15' "${config}" ||
-		rollback_error "An ABI 15 configuration is required in the live rollback snapshot."
+	[ -f "${config}" ] && [ ! -L "${config}" ] && grep -Fxq 'version=1' "${config}" ||
+		rollback_error "A valid LAPIS configuration (version=1) is required in the live rollback snapshot."
 	load_expected_policy "${config}"
 	local -a recovery
 	local recovery_boot_changed
@@ -556,7 +554,7 @@ prepare_live_rollback() {
 		rollback_unit_supported "${snap}/systemd/lapisd.service" &&
 		rollback_env_supported "${snap}/etc_lapis/lapisd.env" &&
 		rollback_env_supported "${snap}/etc_lapis/${TOPOLOGY_ENV##*/}" ||
-		rollback_error "Live rollback requires the installed ABI 15 paths and no lapisd unit drop-ins."
+		rollback_error "Live rollback requires the installed LAPIS paths and no lapisd unit drop-ins."
 	# A retry may find the service stopped and the restored unit already written to disk.
 	if [[ "${#recovery[@]}" = 0 || "${pid}" != 0 ]] || systemctl is-active --quiet lapisd.service; then
 		grep -Fxq 'NeedDaemonReload=no' <<< "${installed_state}" &&

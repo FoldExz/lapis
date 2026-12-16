@@ -1,4 +1,4 @@
-/* LAPIS v5 (ABI 15) Real-Kernel Verification Tests (BPF_PROG_TEST_RUN on Linux 6.8).
+/* LAPIS 0.1.0 Real-Kernel Verification Tests (BPF_PROG_TEST_RUN on Linux 6.8).
  * Verifies:
  *   1. W2-02: Cross-class verified_host priority during M_ATTACK (ICMP/UDP/DNS) + per-host cap
  *   2. W2-05: Split udp_pending vs udp_server LRU prevents spoofed eviction of active UDP sessions
@@ -278,7 +278,7 @@ static int v5_cap_win_cb(void *ctx, void *data, size_t size)
 	const struct lapis_event *ev = data;
 	if (size != sizeof(*ev) || ev->type != EV_WINDOW) return 0;
 	if (ev->cls < C_N) cap->seen_mask |= (1U << ev->cls);
-	if (ev->macro_engine == V4_ENG_R_PLUS && ev->abi == LAPIS_ABI) cap->macro_eng_ok++;
+	if (ev->macro_engine == V4_ENG_R_PLUS && ev->version == LAPIS_SCHEMA_VERSION) cap->macro_eng_ok++;
 	if (ev->cls == C_UDP && ev->override_triggered) cap->override_udp = 1;
 	if (ev->ml_ready) cap->ml_ready_seen = 1;
 	return 0;

@@ -1,30 +1,30 @@
 # Reference specifications and RFC conformance mapping
 
 **Document Type:** Reference
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
-This directory contains vendored informational copies of the four IETF RFCs that govern the design and verification of LAPIS v5 (`LAPIS_ABI == 15`), along with the [LAPIS CLI and HTTP API reference](cli_and_api.md). The vendored RFC text files (`rfc*.txt`) are subject to IETF BCP 78; see the [repository license](../../LICENSE) for licensing terms.
+This directory contains vendored informational copies of the four IETF RFCs that govern the design and verification of LAPIS 0.x (`LAPIS_SCHEMA_VERSION == 1`), along with the [LAPIS CLI and HTTP API reference](cli_and_api.md). The vendored RFC text files (`rfc*.txt`) are subject to IETF BCP 78; see the [repository license](../../LICENSE) for licensing terms.
 
-For detailed pipeline diagrams, ABI 15 struct layouts, and eBPF map specifications, see the [LAPIS access control list architecture](../architecture/acl_architecture.md). For operator commands and HTTP endpoints that configure ACL policies, endpoint sessions, schedules, and timed blocks, see the [LAPIS CLI and HTTP API reference](cli_and_api.md).
+For detailed pipeline diagrams struct layouts, and eBPF map specifications, see the [LAPIS access control list architecture](../architecture/acl_architecture.md). For operator commands and HTTP endpoints that configure ACL policies, endpoint sessions, schedules, and timed blocks, see the [LAPIS CLI and HTTP API reference](cli_and_api.md).
 
 ## Vendored RFC conformance matrix
 
-The following matrix summarizes how LAPIS v5 (ABI 15) implements each vendored specification and defines explicit scope boundaries.
+The following matrix summarizes how LAPIS 0.x implements each vendored specification and defines explicit scope boundaries.
 
-| RFC | Publication date | Title | Implemented scope in ABI 15 | Primary modules | Out of scope |
+| RFC | Publication date | Title | Implemented scope in LAPIS 0.x | Primary modules | Out of scope |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [RFC 8519](rfc8519.txt) | 2019-03 | YANG Data Model for Network Access Control Lists (ACLs) | User-ordered rule evaluation (`ordered-by user`), L2/L3/L4 header matching, attachment points, permit/drop/reject/redirect actions, audit logging, per-rule counters, and YANG-JSON import/export. | `include/lapis/acl.h`, `src/bpf/acl/`, `src/daemon/acl/` | Full NETCONF or RESTCONF servers and arbitrary YANG datastore RPCs. |
-| [RFC 9669](rfc9669.txt) | 2024-10 | BPF Instruction Set Architecture (ISA) | Portable 64-bit eBPF ISA (`clang-18 -target bpf -mcpu=v3`), integer and fixed-point arithmetic only, bounded loops, explicit `bpf_dynptr` bounds checks, and zero-padding ABI structs. | `Makefile`, `include/lapis/acl.h`, `src/bpf/lapis.bpf.c`, `src/bpf/maps.h`, `src/bpf/acl/` | Kernel-specific `libbpf` attach/map helpers and verifier heuristics outside the pure ISA specification. |
-| [RFC 9899](rfc9899.txt) | 2025-12 | Extensions to the YANG Data Model for Access Control Lists (ACLs) | Defined sets (prefixes, ports, protocols, ICMP types, MACs), FQDN aliases, device-global attachments, IPv6 extension headers, TCP flags operators, fragment matching, payload matching, MPLS, VLAN/QinQ, I-SID, and accept-only GCRA rate limiting. | `include/lapis/acl.h`, `src/bpf/maps.h`, `src/bpf/acl/`, `src/daemon/acl/` | Live NETCONF or RESTCONF wire exposure of the YANG augmentation tree. |
-| [RFC 10065](rfc10065.txt) | 2026-10 | A YANG Data Model and RADIUS Extension for Policy-Based Network Access Control | Endpoint Groups (user, device, and application group bitmasks with TTLs), `ietf-schedule` UTC evaluation (`active_sched_mask`), and timed operational block lifecycles with same-boot persistence. | `include/lapis/acl.h`, `src/bpf/maps.h`, `src/bpf/acl/eval.h`, `src/daemon/acl/acl_dynamic.c`, `src/daemon/acl/acl_blocks.c`, `src/daemon/ctl/ctl_blocks.c`, `src/tools/restore_timed_blocks.c` | Live RADIUS wire-protocol and AAA transport (UDP RADIUS packet parsing and on-the-wire attribute exchange). |
+| [RFC 8519](https://www.rfc-editor.org/rfc/rfc8519.html) | 2019-03 | YANG Data Model for Network Access Control Lists (ACLs) | User-ordered rule evaluation (`ordered-by user`), L2/L3/L4 header matching, attachment points, permit/drop/reject/redirect actions, audit logging, per-rule counters, and YANG-JSON import/export. | `include/lapis/acl.h`, `src/bpf/acl/`, `src/daemon/acl/` | Full NETCONF or RESTCONF servers and arbitrary YANG datastore RPCs. |
+| [RFC 9669](https://www.rfc-editor.org/rfc/rfc9669.html) | 2024-10 | BPF Instruction Set Architecture (ISA) | Portable 64-bit eBPF ISA (`clang-18 -target bpf -mcpu=v3`), integer and fixed-point arithmetic only, bounded loops, explicit `bpf_dynptr` bounds checks, and zero-padding ABI structs. | `Makefile`, `include/lapis/acl.h`, `src/bpf/lapis.bpf.c`, `src/bpf/maps.h`, `src/bpf/acl/` | Kernel-specific `libbpf` attach/map helpers and verifier heuristics outside the pure ISA specification. |
+| [RFC 9899](https://www.rfc-editor.org/rfc/rfc9899.html) | 2025-12 | Extensions to the YANG Data Model for Access Control Lists (ACLs) | Defined sets (prefixes, ports, protocols, ICMP types, MACs), FQDN aliases, device-global attachments, IPv6 extension headers, TCP flags operators, fragment matching, payload matching, MPLS, VLAN/QinQ, I-SID, and accept-only GCRA rate limiting. | `include/lapis/acl.h`, `src/bpf/maps.h`, `src/bpf/acl/`, `src/daemon/acl/` | Live NETCONF or RESTCONF wire exposure of the YANG augmentation tree. |
+| [RFC 10065](https://www.rfc-editor.org/rfc/rfc10065.html) | 2026-10 | A YANG Data Model and RADIUS Extension for Policy-Based Network Access Control | Endpoint Groups (user, device, and application group bitmasks with TTLs), `ietf-schedule` UTC evaluation (`active_sched_mask`), and timed operational block lifecycles with same-boot persistence. | `include/lapis/acl.h`, `src/bpf/maps.h`, `src/bpf/acl/eval.h`, `src/daemon/acl/acl_dynamic.c`, `src/daemon/acl/acl_blocks.c`, `src/daemon/ctl/ctl_blocks.c`, `src/tools/restore_timed_blocks.c` | Live RADIUS wire-protocol and AAA transport (UDP RADIUS packet parsing and on-the-wire attribute exchange). |
 
 ## Detailed RFC-to-module conformance mapping
 
-Each section below maps specific RFC mechanisms to their verified ABI 15 data structures, BPF maps, and source files.
+Each section below maps specific RFC mechanisms to their verified Shared data structures, BPF maps, and source files.
 
 ### RFC 8519: YANG Data Model for Network Access Control Lists
 
-LAPIS implements the base ACL semantics defined in [RFC 8519](rfc8519.txt) across the control-plane compiler and the eBPF dataplane:
+LAPIS implements the base ACL semantics defined in [RFC 8519](https://www.rfc-editor.org/rfc/rfc8519.html) across the control-plane compiler and the eBPF dataplane:
 
 - **Ordered-by-user evaluation:** Rules compile into Tuple Space Search (TSS) hash entries (`acl_tss_slots`) and fallback complex rules (`acl_complex_rules`). During evaluation, `src/bpf/acl/eval.h` selects the matching Access Control Entry (ACE) with the lowest `seq` value across both tables to preserve deterministic first-match semantics.
 - **L2, L3, and L4 header matching:** `src/bpf/acl/parse.h` extracts Ethernet, VLAN, IPv4, IPv6, TCP, UDP, and ICMP header fields into `struct lapis_pkt_meta` (232 bytes). `src/bpf/acl/eval.h` matches native predicates in `struct lapis_ace` (256 bytes) and extended predicates in `struct lapis_ace_ext` (168 bytes).
@@ -35,18 +35,18 @@ LAPIS implements the base ACL semantics defined in [RFC 8519](rfc8519.txt) acros
 
 ### RFC 9669: BPF Instruction Set Architecture
 
-All dataplane programs conform to the 64-bit eBPF ISA standardized in [RFC 9669](rfc9669.txt) and target Linux 6.8 verifier requirements:
+All dataplane programs conform to the 64-bit eBPF ISA standardized in [RFC 9669](https://www.rfc-editor.org/rfc/rfc9669.html) and target Linux 6.8 verifier requirements:
 
 - **Compiler target and ISA level:** `Makefile` compiles eBPF objects with `clang-18 -target bpf -mcpu=v3`.
 - **Integer and fixed-point execution:** Dataplane arithmetic uses integer and fixed-point math exclusively (including Q12 fixed-point `LAPIS_ACL_RL_BPS_SHIFT` for byte-rate GCRA meters in `include/lapis/acl.h` and fixed-point telemetry in the DDoS engines).
 - **Bounded loops and explicit memory safety:** `src/bpf/acl/parse.h`, `src/bpf/acl/eval.h`, and `src/bpf/acl/actions.h` use verifier-bounded `bpf_loop()` callbacks (such as `LAPIS_ACL_V6_EXT_MAX = 6` for IPv6 extension headers) and `bpf_dynptr_from_xdp()`, `bpf_dynptr_from_skb()`, `bpf_dynptr_slice()`, and `bpf_dynptr_slice_rdwr()` for linear and non-linear packet access.
-- **Zero-padding shared ABI:** Every shared struct in `include/lapis/acl.h` and `include/lapis/types.h` defines explicit padding fields and compile-time `_Static_assert` checks verified under `-Wpadded -Wall -Wextra -Werror`.
+- **Explicit-padding shared layout:** Every shared struct in `include/lapis/acl.h` and `include/lapis/types.h` defines explicit padding fields and compile-time `_Static_assert` checks compiled under `-Wall -Wextra -Werror` (`include/lapis/acl.h` structs are designed to be `-Wpadded`-clean while `include/lapis/types.h` is excluded via `#pragma`).
 - **Primary modules:** `Makefile`, `include/lapis/acl.h`, `include/lapis/types.h`, `src/bpf/lapis.bpf.c`, `src/bpf/maps.h`, `src/bpf/acl/parse.h`, `src/bpf/acl/eval.h`, and `src/bpf/acl/actions.h`.
 - **Scope boundary:** Linux kernel helper calls, `libbpf` map/program attachment routines, and verifier-specific heuristics fall outside the pure RFC 9669 ISA specification.
 
 ### RFC 9899: Extensions to the YANG Data Model for Access Control Lists
 
-LAPIS implements the extended ACL matching, grouping, attachment, and action semantics from [RFC 9899](rfc9899.txt):
+LAPIS implements the extended ACL matching, grouping, attachment, and action semantics from [RFC 9899](https://www.rfc-editor.org/rfc/rfc9899.html):
 
 - **Defined sets and FQDN aliases (Section 3.2):** `src/daemon/acl/acl_compiler.c` compiles up to 64 sets per category into 64-bit bitmasks. IPv4 and IPv6 prefix sets use LPM tries (`acl_lpm_v4_slots`, `acl_lpm_v6_slots`) with prefix-inclusion bitmap propagation. Port sets, protocol sets, and ICMPv4/ICMPv6 wildcard-code type sets live in the `BPF_F_MMAPABLE` bitmap pool (`acl_bmp_pool`). MAC sets and ICMP type/code pairs live in `acl_aux_hash`. `src/daemon/acl/acl_dynamic.c` asynchronously refreshes up to 32 TTL-driven FQDN aliases (`lapis_acl_fqdn_def`) into prefix sets with fail-stale protection on DNS errors.
 - **Device-global attachment points (Appendix A.3):** `src/bpf/acl/eval.h` falls back to `ifindex = 0` in `acl_bind_map` when no interface-specific attachment matches, supporting device-wide policy bindings.
@@ -58,15 +58,15 @@ LAPIS implements the extended ACL matching, grouping, attachment, and action sem
 
 ### RFC 10065: Policy-Based Network Access Control and Schedules
 
-LAPIS v5 (ABI 15) implements Endpoint Groups, `ietf-schedule` evaluation, and time-bounded operational blocks informed by [RFC 10065](rfc10065.txt):
+LAPIS 0.x implements Endpoint Groups, `ietf-schedule` evaluation, and time-bounded operational blocks informed by [RFC 10065](https://www.rfc-editor.org/rfc/rfc10065.html):
 
-- **Endpoint Groups (implemented in ABI 15):** User groups (`user_grp_mask`), device groups (`dev_grp_mask`), and application groups (`app_grp_mask`) are implemented as 64-bit bitmasks in `include/lapis/acl.h` and `src/bpf/maps.h`. IPv4 and IPv6 endpoint mappings reside in `acl_ep_v4_slots` (`LAPIS_ACL_MAX_EP_V4 = 16384`) and `acl_ep_v6_slots` (`LAPIS_ACL_MAX_EP_V6 = 8192`) with per-entry `CLOCK_BOOTTIME` expiration (`exp_ns`). Application group mappings reside in `acl_aux_hash` (`LAPIS_AUX_EP_APP`). Both TSS keys (`struct lapis_acl_tss_key`) and `acl_match_ace()` evaluate group bitmasks in O(1) time. `src/daemon/acl/acl_dynamic.c` and `src/daemon/acl/acl_map_writer.c` implement runtime endpoint session upsert, eviction, and revocation across active and staging slots.
-- **Schedule-aware enforcement via `ietf-schedule` (implemented in ABI 15):** Up to 64 UTC wall-clock schedules (`LAPIS_ACL_MAX_SCHEDULES = 64`, `struct lapis_acl_sched_def`) are defined in policy and evaluated every second by `acl_eval_schedules_utc()` in `src/daemon/acl/acl_dynamic.c`. `acl_writer_set_sched_mask()` writes the resulting 64-bit `active_sched_mask` atomically to offset `LAPIS_ACL_BMP_SCHED_OFF` (`66304`) in both banks of `acl_bmp_pool`. In the dataplane, `acl_match_ace()` in `src/bpf/acl/eval.h` checks `(active_sched & ace->sched_mask) != 0` whenever a rule specifies a non-zero `sched_mask`.
-- **Timed operational blocks (implemented in ABI 15):** Time-bounded manual, ingress, IPv6, and prefix blocks enforce expiration timestamps, periodic reaping, and management/probe anti-lockout guards across `src/daemon/acl/acl_blocks.c`, `src/daemon/acl/acl_blocks.h`, and `src/daemon/ctl/ctl_blocks.c`, using the consolidated `ops_blocks` hash map and double-buffered `ops_block_ctrl` array in `src/bpf/maps.h`. `src/tools/restore_timed_blocks.c` migrates active timed blocks across ABI 15 bpffs namespaces on the same boot while preserving the longest unexpired TTL.
+- **Endpoint Groups (implemented in LAPIS 0.x):** User groups (`user_grp_mask`), device groups (`dev_grp_mask`), and application groups (`app_grp_mask`) are implemented as 64-bit bitmasks in `include/lapis/acl.h` and `src/bpf/maps.h`. IPv4 and IPv6 endpoint mappings reside in `acl_ep_v4_slots` (`LAPIS_ACL_MAX_EP_V4 = 16384`) and `acl_ep_v6_slots` (`LAPIS_ACL_MAX_EP_V6 = 8192`) with per-entry `CLOCK_BOOTTIME` expiration (`exp_ns`). Application group mappings reside in `acl_aux_hash` (`LAPIS_AUX_EP_APP`). Both TSS keys (`struct lapis_acl_tss_key`) and `acl_match_ace()` evaluate group bitmasks in O(1) time. `src/daemon/acl/acl_dynamic.c` and `src/daemon/acl/acl_map_writer.c` implement runtime endpoint session upsert, eviction, and revocation across active and staging slots.
+- **Schedule-aware enforcement via `ietf-schedule` (implemented in LAPIS 0.x):** Up to 64 UTC wall-clock schedules (`LAPIS_ACL_MAX_SCHEDULES = 64`, `struct lapis_acl_sched_def`) are defined in policy and evaluated every second by `acl_eval_schedules_utc()` in `src/daemon/acl/acl_dynamic.c`. `acl_writer_set_sched_mask()` writes the resulting 64-bit `active_sched_mask` atomically to offset `LAPIS_ACL_BMP_SCHED_OFF` (`66304`) in both banks of `acl_bmp_pool`. In the dataplane, `acl_match_ace()` in `src/bpf/acl/eval.h` checks `(active_sched & ace->sched_mask) != 0` whenever a rule specifies a non-zero `sched_mask`.
+- **Timed operational blocks (implemented in LAPIS 0.x):** Time-bounded manual, ingress, IPv6, and prefix blocks enforce expiration timestamps, periodic reaping, and management/probe anti-lockout guards across `src/daemon/acl/acl_blocks.c`, `src/daemon/acl/acl_blocks.h`, and `src/daemon/ctl/ctl_blocks.c`, using the consolidated `ops_blocks` hash map and double-buffered `ops_block_ctrl` array in `src/bpf/maps.h`. `src/tools/restore_timed_blocks.c` migrates active timed blocks across bpffs namespaces on the same boot while preserving the longest unexpired TTL.
 - **Scope boundary:** Only live RADIUS wire-protocol and AAA transport (RADIUS packet parsing, UDP AAA listeners, and on-the-wire `User-Access-Group-ID` attribute exchange) are out of scope. External AAA or CoA orchestrators push and revoke dynamic endpoint group sessions through the local `lapisctl` CLI or `/api/v1` HTTP API.
 
 ## Related documentation
 
-- [LAPIS access control list architecture](../architecture/acl_architecture.md): ABI 15 struct layouts, eBPF map inventory, TSS compilation, and XDP/TC pipeline stages.
+- [LAPIS access control list architecture](../architecture/acl_architecture.md): LAPIS 0.x struct layouts, eBPF map inventory, TSS compilation, and XDP/TC pipeline stages.
 - [LAPIS CLI and HTTP API reference](cli_and_api.md): `lapisctl` commands and `/api/v1` endpoints for managing ACL rules, schedules, endpoint sessions, and timed blocks.
 - [Repository license](../../LICENSE): Project licensing and IETF BCP 78 notice for vendored RFC copies.

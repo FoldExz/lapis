@@ -25,8 +25,7 @@ TimeoutStopSec=10
 StandardOutput=journal
 StandardError=journal
 
-# Resource isolation (Linux cgroups v2): guarantee WebUI can never starve
-# lapis_run or XDP softirqs under attack or memory pressure.
+# Bound WebUI resource use and reduce contention with lapis_run and XDP.
 MemoryHigh=144M
 MemoryMax=192M
 CPUQuota=15%

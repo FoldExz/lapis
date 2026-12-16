@@ -111,7 +111,7 @@ class _SyncDaemonHarness:
         win = self.running_window_ms if running else self.candidate_window_ms
         gen = self.running_gen if running else self.candidate_gen
         return (
-            f"OK revision={self.running_rev} generation={gen} parent_revision=13 tree_id=13a abi=8 "
+            f"OK revision={self.running_rev} generation={gen} parent_revision=13 tree_id=13a version=0.1.0 "
             f"mode=observe window_ms={win} settle_ms=2 flags=56 ttl_ver=60 block0=10 blockmax=300 "
             "probation=30 flow_idle=3600 escalate=2 hh_mult=2 protected=192.168.20.3 gateway=192.168.10.2\n"
             "class=0 model=0 floor=200 hh_min=20 l3=20 l4=200 reserve=100 rule=4000,2000,-1,-1,900,600\n"

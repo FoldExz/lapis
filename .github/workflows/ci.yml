@@ -37,5 +37,7 @@ jobs:
           npm test
           npx tsc --noEmit
           npx vite build --outDir /tmp/lapis_vite_ci
+      - name: Check documentation
+        run: make check-docs
       - name: Check double-blind archive
         run: make dist-blind

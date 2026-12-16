@@ -6,7 +6,7 @@ In this tutorial, you build LAPIS `0.x`, run the smoke tests, and launch `lapis_
 
 ## Prerequisites
 
-You need Linux `>= 6.4`, root (`sudo`) access, `bpffs` mounted at `/sys/fs/bpf`, `clang-18`, `cc`, `bpftool`, `python3` (`>= 3.10`), and development headers for `libbpf`, `libelf`, `zlib`, and OpenSSL. For egress attachment, Linux `>= 6.6` is recommended for native `tcx/egress`. Pass `--tc-clsact` to `lapis_run` on Linux 6.4 and 6.5. Run all commands from the repository root.
+You need Linux `>= 6.4`, root (`sudo`) access, `bpffs` mounted at `/sys/fs/bpf`, `clang-18`, `cc`, `make`, `openssl`, `bpftool`, `python3` (`>= 3.10`), and development headers for `libbpf`, `libelf`, `zlib`, and OpenSSL. For egress attachment, Linux `>= 6.6` is recommended for native `tcx/egress`. Pass `--tc-clsact` to `lapis_run` on Linux 6.4 and 6.5. Run all commands from the repository root.
 
 ## Step 1: Build LAPIS and run the smoke tests
 
@@ -16,11 +16,7 @@ Run the `ae-smoke` target to verify your host environment (`scripts/check_env.sh
 make ae-smoke
 ```
 
-Expected final output from the environment check and build stages looks similar to this:
-
-```text
-Environment check passed.
-```
+The initial environment check stage prints `Environment check passed.`, followed by build output and passing host unit test summaries (exit code `0`).
 
 After `make ae-smoke` finishes cleanly, the compiled binaries `build/lapis_run`, `build/lapisctl`, and `build/lapis.bpf.o` are ready to use.
 
@@ -56,13 +52,13 @@ When piped or captured in a script, `lapisctl` prints a raw key-value line. Look
 
 Next, read the current candidate generation, stage a candidate edit (`SET window-ms 2000`), dry-run validate it, and discard it so the running configuration stays untouched.
 
-1. Read the current `candidate_generation` value:
+1. Read the current candidate generation value:
 
 ```bash
 sudo ./build/lapisctl inspect running
 ```
 
-Note the `candidate_generation` number printed in the output (for example, `1` on a fresh start), and substitute it for `<GEN>` below.
+Note the `candidate_gen=<N>` value printed on an interactive terminal (or `candidate_generation=<N>` when piped/scripted; it is initialized from monotonic nanoseconds since boot, not `1`), and substitute it for `<GEN>` below.
 
 2. Stage a candidate window duration change:
 
@@ -102,7 +98,7 @@ OK candidate discarded
 
 ## Step 5: Stop the daemon cleanly
 
-Return to the first terminal running `lapis_run` and press `Ctrl+C` (or send `SIGTERM` from the second terminal). The daemon drains its ring buffer, removes its control socket lock, and exits cleanly.
+Return to the first terminal running `lapis_run` and press `Ctrl+C` (or send `SIGTERM` from the second terminal). The daemon drains its ring buffer, removes its control socket (`/run/lapis/lapisd.sock`), releases its lock file, and exits cleanly.
 
 ## Next steps
 

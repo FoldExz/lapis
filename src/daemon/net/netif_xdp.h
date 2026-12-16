@@ -30,7 +30,7 @@ int iface_check_offloads(const char *ifname, int strict_offload, char *why, size
 int ensure_pin_dir(const char *dir);
 int claim_pin_dir(const char *dir);
 int pinned_map_matches(const struct bpf_map *map, const struct bpf_map_info *info);
-int pinned_meta_matches(const struct lapis_abi_meta *meta);
+int pinned_meta_matches(const struct lapis_runtime_meta *meta);
 int reuse_pinned_maps(struct bpf_object *obj);
 int pin_object(struct bpf_object *obj);
 int iface_check_ethernet(const char *ifname, char *why, size_t why_len);

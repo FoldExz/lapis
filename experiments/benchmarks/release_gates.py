@@ -1,4 +1,4 @@
-"""Evaluate ABI 15 release evidence for a single preregistered profile."""
+"""Evaluate LAPIS 0.1.0 release evidence for a single preregistered profile."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -121,7 +121,7 @@ def validate_plan(plan):
     require(profile in GATES, "unknown release profile")
     integer(plan["gen_id"], "gen_id", 1)
     deployment = plan["deployment"]
-    require(deployment["abi"] == 15, "profile requires ABI 15")
+    require(deployment.get("version") == "0.1.0", "profile requires LAPIS 0.1.0")
     for key in ("kernel", "hardware", "hook", "topology", "feature_set"):
         require(isinstance(deployment[key], str) and deployment[key].strip(), f"missing deployment {key}")
     for key in ("object_sha256", "config_sha256"):

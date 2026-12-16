@@ -3,6 +3,9 @@ description: Propose a new capability, operational improvement, or ABI change fo
 title: "[Feature]: "
 labels: ["enhancement", "triage"]
 body:
+  - type: markdown
+    attributes:
+      value: Keep security vulnerabilities out of public issues. See `SECURITY.md` for disclosure information.
   - type: dropdown
     id: component
     attributes:
@@ -35,7 +38,7 @@ body:
     id: abi_impact
     attributes:
       label: ABI 15 impact
-      description: Does this proposal change BPF map schemas, `/sys/fs/bpf/lapis` pin paths, or `lapisctl` protocol framing?
+      description: Does this proposal change BPF map schemas, shared struct layouts, the default pin path (`/sys/fs/bpf/lapis`), or the `lapisctl` wire protocol?
       options:
         - Backward-compatible with ABI 15
         - Requires a new ABI version

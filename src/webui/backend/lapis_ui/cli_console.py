@@ -22,7 +22,7 @@ from .daemon_client import (
 from .operations import OP_ID
 
 SCHEMA_VERSION = "lapis.v5.1"
-ABI_VERSION = 15
+LAPIS_VERSION = "0.1.0"
 MAX_COMMAND_BYTES = 1024
 MAX_TOKENS = 64
 
@@ -689,7 +689,7 @@ CLI_CATALOG: list[dict[str, Any]] = [
     _entry(
         "block", "multi-add",
         "block multi-add <src> <tcp|udp|tcp-udp|icmp-echo> <dst> <ports|any> <TTL_S | --ttl S>",
-        "Add live multi-port 5-tuple block (legacy; disabled in ABI 15)",
+        "Add live multi-port 5-tuple block (legacy; disabled)",
         "live", "OPS",
         mutating=True,
         arg_hints=["tcp", "udp", "tcp-udp", "icmp-echo", "any", "--ttl"],
@@ -697,7 +697,7 @@ CLI_CATALOG: list[dict[str, Any]] = [
     _entry(
         "block", "multi-del",
         "block multi-del <src> <tcp|udp|tcp-udp|icmp-echo> <dst> <ports|any>",
-        "Remove live multi-port 5-tuple block (legacy; disabled in ABI 15)",
+        "Remove live multi-port 5-tuple block (legacy; disabled)",
         "live", "OPS",
         mutating=True,
         arg_hints=["tcp", "udp", "tcp-udp", "icmp-echo", "any"],
@@ -977,7 +977,7 @@ def get_cli_catalog(role: str) -> dict[str, Any]:
     return {
         "ok": True,
         "schema_version": SCHEMA_VERSION,
-        "abi": ABI_VERSION,
+        "version": LAPIS_VERSION,
         "groups": list(CLI_GROUPS),
         "commands": commands,
     }
@@ -2073,7 +2073,7 @@ def _parse_acl(args: list[str]) -> dict[str, Any]:
                 raise CliError(400, "invalid_cli_syntax", f"Expected non-empty key=value near '{tok}'.")
             if is_add:
                 if key in ("log-rate", "log-sample"):
-                    raise CliError(400, "invalid_cli_syntax", f"'{key}' is unsupported in ABI 15 dataplane.")
+                    raise CliError(400, "invalid_cli_syntax", f"'{key}' is unsupported in dataplane.")
                 if key not in _ACL_RULE_KEYS:
                     raise CliError(400, "invalid_cli_syntax", f"Unknown ACL rule key '{key}'.")
                 if key == "seq":
@@ -3397,7 +3397,7 @@ def get_cli_banner_state(lapis: LapisSocket, sock_path: str, role: str) -> dict[
     """Safely probe STATUS, GET kernel json, and GET running for the CLI startup banner."""
     state: dict[str, Any] = {
         "ok": True,
-        "abi": ABI_VERSION,
+        "version": LAPIS_VERSION,
         "sock_path": str(sock_path or "/run/lapis/lapisd.sock"),
         "connected": False,
         "role": _normalize_role(role) or "observer",

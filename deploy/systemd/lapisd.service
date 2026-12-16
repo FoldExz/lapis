@@ -1,6 +1,5 @@
-# This source unit uses the default abi15 pin and configuration paths.
-# For production, install with make install. It generates build/lapisd.service
-# with abi15 and config-abi15.
+# make install installs the production unit with configuration path
+# /var/lib/lapis/config and pin directory /sys/fs/bpf/lapis.
 [Unit]
 Description=LAPIS eBPF/XDP anti-DDoS control plane
 Documentation=file:/usr/local/share/doc/lapis/control_plane.md
@@ -14,7 +13,8 @@ User=root
 # so control-plane clients do not implicitly inherit audit-log read access.
 Group=lapis-audit
 SupplementaryGroups=lapis-ctl
-# Default topology arguments can be overridden in /etc/lapis/lapisd.env:
+# Set startup defaults in /etc/lapis/lapisd.env. The topology helper's
+# /etc/lapis/lapisd-topology.env overrides topology and XDP mode if present.
 #   Standby (GUI-managed): LAPIS_TOPOLOGY_ARGS="--standby"
 #   Host (1-NIC):          LAPIS_TOPOLOGY_ARGS="--host ens18"
 #   Inline (2-NIC):        LAPIS_TOPOLOGY_ARGS="ens18 ens20" LAPIS_XDP_MODE_ARGS="--require-native"
@@ -41,7 +41,7 @@ StandardOutput=journal
 StandardError=journal
 
 # Linux 6.8 BPF capability set: CAP_SYS_ADMIN is required by Linux 6.8 for BPF_MAP_GET_FD_BY_ID
-# (ARRAY_OF_MAPS bundle_outer reuse & pinned-link recovery) and BPF_PROG_TEST_RUN (lapis_admin).
+# (pinned-map and pinned-link recovery) and BPF_PROG_TEST_RUN (lapis_admin).
 CapabilityBoundingSet=CAP_BPF CAP_NET_ADMIN CAP_PERFMON CAP_CHOWN CAP_SYS_ADMIN
 AmbientCapabilities=CAP_BPF CAP_NET_ADMIN CAP_PERFMON CAP_CHOWN CAP_SYS_ADMIN
 LimitMEMLOCK=infinity

@@ -77,13 +77,13 @@ int main(int argc, char **argv)
 	libbpf_set_strict_mode(LIBBPF_STRICT_ALL);
 	struct bpf_object *o = bpf_object__open_file(argv[1], NULL);
 	if (!o || libbpf_get_error(o)) { fprintf(stderr, "open failed\n"); return 2; }
-	struct bpf_map *m_meta = bpf_object__find_map_by_name(o, "abi_meta");
+	struct bpf_map *m_meta = bpf_object__find_map_by_name(o, "runtime_meta");
 	if (!lapis_object_profile_matches(o) || !m_meta ||
 	    bpf_map__key_size(m_meta) != sizeof(__u32) ||
-	    bpf_map__value_size(m_meta) != sizeof(struct lapis_abi_meta) ||
+	    bpf_map__value_size(m_meta) != sizeof(struct lapis_runtime_meta) ||
 	    bpf_map__max_entries(m_meta) != 1) {
-		fprintf(stderr, "incompatible BPF object; expected LAPIS profile %s (ABI %u, schema 0x%llx)\n",
-		        LAPIS_BUILD_PROFILE, (unsigned)LAPIS_ABI, (unsigned long long)LAPIS_SCHEMA_HASH);
+		fprintf(stderr, "incompatible BPF object; expected LAPIS %s (profile %s, schema 0x%llx)\n",
+		        LAPIS_VERSION_STR, LAPIS_BUILD_PROFILE, (unsigned long long)LAPIS_SCHEMA_HASH);
 		bpf_object__close(o);
 		return 2;
 	}

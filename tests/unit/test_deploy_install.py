@@ -38,7 +38,7 @@ class PermanentDeployTests(unittest.TestCase):
             # Verify production-specific paths and unbraced $VAR splitting in installed lapisd.service
             unit_text = (dest / "etc/systemd/system/lapisd.service").read_text(encoding="utf-8")
             self.assertIn("--pin-dir /sys/fs/bpf/lapis ", unit_text)
-            self.assertIn("/var/lib/lapis/config-abi15", unit_text)
+            self.assertIn("/var/lib/lapis/config", unit_text)
             self.assertIn("EnvironmentFile=-/etc/lapis/lapisd.env", unit_text)
             self.assertIn(" $LAPIS_TOPOLOGY_ARGS ", unit_text)
             self.assertNotIn("${LAPIS_TOPOLOGY_ARGS}", unit_text)

@@ -1,13 +1,13 @@
-# LAPIS v5 control plane specification
+# LAPIS 0.x control plane specification
 
 **Document Type:** Reference
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
 > The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown here.
 
-This document specifies the LAPIS v5 (`lapis_run`) userspace control plane, including daemon startup modes, Unix domain socket framing, `SO_PEERCRED` role-based access control (RBAC), sealed `memfd` policy transfers, atomic A/B bank switching, RFC 6241 confirmed commits, storage namespaces, `boot_id` reconciliation, and WebUI installation.
+This document specifies the LAPIS 0.x (`lapis_run`) userspace control plane, including daemon startup modes, Unix domain socket framing, `SO_PEERCRED` role-based access control (RBAC), sealed `memfd` policy transfers, atomic A/B bank switching, RFC 6241 confirmed commits, storage namespaces, `boot_id` reconciliation, and WebUI installation.
 
-For data-plane pipeline stages and host-mode protocol invariants, see the [LAPIS v5 architecture specification](architecture_spec.md). For full `lapisctl` command tables and WebUI HTTP API endpoints, see the [CLI and HTTP API reference](../reference/cli_and_api.md). For interactive WebUI workflows, see the [WebUI operations guide](../operations/webui_guide.md).
+For data-plane pipeline stages and host-mode protocol invariants, see the [LAPIS 0.x architecture specification](architecture_spec.md). For full `lapisctl` command tables and WebUI HTTP API endpoints, see the [CLI and HTTP API reference](../reference/cli_and_api.md). For interactive WebUI workflows, see the [WebUI operations guide](../operations/webui_guide.md).
 
 ## Daemon startup modes and CLI flags
 
@@ -46,12 +46,13 @@ On `SIGINT` or `SIGTERM`, the daemon performs a clean detach, drains the telemet
 | `--require-native`, `--generic` | Auto (native with generic fallback) | Pins XDP attachment to native driver mode (`XDP_FLAGS_DRV_MODE`) or generic SKB mode (`XDP_FLAGS_SKB_MODE`). |
 | `--seconds <N>` | Unlimited | Runs for `<N>` seconds and then exits cleanly. |
 | `--detection-mode <MODE>` | `two-tier` (`macro-only`, `two-tier`, `shadow`) | Sets the v5 detection tiering mode. Also accepts the legacy CLI alias `--v5-mode`. |
-| `--macro-engine <ENGINE>` | `r-plus` | Selects the active macro-tier detector. See [Macro engine identifiers](#macro-engine-identifiers) for the advertised set and full parser aliases. |
+| `--macro-engine <ENGINE>` | `r-plus` (engine R) | Selects the active macro-tier detector (`rule`/`r-plus`, `hst`, `loda`). See [Macro engine identifiers](#macro-engine-identifiers). |
+| `--allow-supervised-engines` | Off | Benchmark opt-in unlocking supervised reference engines (`dt`, `rf`, `mlp`) via `parse_v5_macro_engine_ex(..., allow_supervised=1)`. Must not be enabled in production systemd units. |
 | `--blind-egress` | Off | Disables egress-derived state tracking in Host mode. Automatically enabled if no egress BPF program is present or egress verification fails during link recovery. |
 | `--window-ms <MS>` | `1000` (`100` to `60000`) | Sets the telemetry and detection window duration in milliseconds. |
 | `--control-socket <PATH>` | `/run/lapis/lapisd.sock` | Path to the Unix domain control socket. |
 | `--control-user <USER>` | Unset (root-only) | Non-zero system user granted `OPS`-tier socket access. Sets socket ownership to `root:<USER_GID>` with mode `0660` (otherwise `0600`). |
-| `--config <PATH>` | `/run/lapis/lapisd-abi15.conf` | Base path for the persistent configuration namespace. Packaged systemd units use `/var/lib/lapis/config-abi15`. |
+| `--config <PATH>` | `/run/lapis/lapisd.conf` | Base path for the persistent configuration namespace. Packaged systemd units use `/var/lib/lapis/config`. |
 | `--audit <PATH>` | `/run/lapis/lapisd.audit` | Path to the JSONL audit log. |
 | `--console-logs` | Off | Grants group read permissions on telemetry and audit logs for the WebUI console. |
 | `--pin-dir <PATH>` | Unset | `bpffs` directory (verified against `BPF_FS_MAGIC`, `0xcafe4a11`) for pinned maps and BPF links. Packaged systemd units use `/sys/fs/bpf/lapis`. |
@@ -64,16 +65,16 @@ On `SIGINT` or `SIGTERM`, the daemon performs a clean detach, drains the telemet
 
 ### Macro engine identifiers
 
-`lapis_run` advertises `r-plus|hst|loda` in CLI help and validation errors. The daemon's `parse_v5_macro_engine()` parser also accepts research and compatibility aliases for all six v5 macro engines:
+`lapis_run` advertises `rule|r-plus|hst|loda` for production use. By default, `parse_v5_macro_engine()` (`src/daemon/telemetry/daemon_state.c`) passes `allow_supervised = 0` and accepts only the three zero-dataset engines. When `--allow-supervised-engines` is passed for benchmarking, `parse_v5_macro_engine_ex(..., allow_supervised = 1)` additionally accepts the exact tokens `dt`, `rf`, and `mlp`:
 
-| Canonical name | Advertised in CLI help | Accepted parser aliases |
+| Engine | Advertised on production CLI | Accepted parser tokens (`daemon_state.c`) |
 | :--- | :--- | :--- |
-| `r-plus` | Yes | `r-plus`, `rule`, `rule-based`, `lapis-r-plus` |
-| `hst` | Yes | `hst`, `v4a-hst` |
-| `loda` | Yes | `loda`, `v4a-loda` |
-| `dt` | No | `dt`, `v4-dt` |
-| `rf` | No | `rf`, `v4-rf` |
-| `mlp` | No | `mlp`, `v4-mlp` |
+| Engine R (`V4_ENG_R_PLUS`) | Yes (default) | `r-plus`, `rule`, `rule-based`, `lapis-r-plus` |
+| `HST` (`V4_ENG_HST`) | Yes | `hst`, `v4a-hst` |
+| `LODA` (`V4_ENG_LODA`) | Yes | `loda`, `v4a-loda` |
+| `DT` (`V4_ENG_DT`) | Benchmark opt-in (`--allow-supervised-engines`) | `dt` only |
+| `RF` (`V4_ENG_RF`) | Benchmark opt-in (`--allow-supervised-engines`) | `rf` only |
+| `MLP` (`V4_ENG_MLP`) | Benchmark opt-in (`--allow-supervised-engines`) | `mlp` only |
 
 The daemon sets `macro_eval_mask` to evaluate only the active macro engine (`1U << macro_active_eng`).
 
@@ -89,7 +90,7 @@ The daemon exposes a line-oriented `AF_UNIX` `SOCK_STREAM` control plane. To avo
 
 ### Wire framing, slot partitioning, and envelopes
 
-- **Line and response limits**: Commands MUST NOT exceed `LAPIS_CTL_MAX_LINE` (`2048` bytes). Responses MUST NOT exceed `LAPIS_CTL_MAX_RESPONSE` (`32768` bytes). The daemon enforces a `500 ms` send deadline per response.
+- **Line and response limits**: Commands MUST NOT exceed `LAPIS_CTL_MAX_LINE` (`2048` bytes). Responses MUST NOT exceed `LAPIS_CTL_MAX_RESPONSE` (`32768` bytes). Responses are written non-blockingly (`MSG_DONTWAIT | MSG_NOSIGNAL`); slow readers that return `EAGAIN` are disconnected immediately to protect the event loop.
 - **Peer slot partitioning**: The daemon supports up to `LAPIS_CONTROL_PEERS` (`8`) simultaneous connections, partitioned by RBAC tier to prevent lower-privilege clients from starving emergency recovery:
   - `RO` peers occupy slots `0` to `2` (maximum 3 concurrent peers, `2 s` idle timeout).
   - `OPS` peers occupy slots `0` to `5` (maximum 6 concurrent peers, `5 s` idle timeout).
@@ -103,9 +104,9 @@ On every accepted connection, `lapis_run` authenticates the peer kernel credenti
 
 | Tier | Qualification criteria | Permitted commands |
 | :--- | :--- | :--- |
-| `ADMIN` | `uid == 0` OR member of `lapis-admin` | All commands, including `DETACH`, `SET management ...`, `SET restore ...`, `SET acl clear`, `SET mode observe`, `COMMIT MODE observe`, `SET ip protected ...`, `SET ip gateway ...`, `DELETE-REVISION ...`, `DISCARD` (dirty candidate), `UNLOCK --discard-dirty`, `BLOCK* --permanent`, `GET [candidate-]acl-policy file=...`, and file-path `SET acl policy-json <PATH>`. |
+| `ADMIN` | `uid == 0` OR member of `lapis-admin` | All commands, including `DETACH`, `SET management ...`, `SET restore ...`, `SET acl clear`, `SET mode observe`, bare `COMMIT MODE observe` (and `COMMIT MODE observe IF <GEN> PERSIST <ID>`), `SET ip protected ...`, `SET ip gateway ...`, `DELETE-REVISION ...`, `DISCARD` (unconditionally `ADMIN`), `UNLOCK --discard-dirty`, `BLOCK* --permanent`, `GET [candidate-]acl-policy file=...`, and file-path `SET acl policy-json <PATH>`. |
 | `OPS` | `--control-user` UID OR member of `lapis-ops` | Standard configuration mutations (`SET`, `STAGE`), transactional lifecycle (`LOCK`, `UNLOCK`, `COMMIT`, `CONFIRM`, `ROLLBACK`, `CANCEL-COMMIT`), `ATTACH`, timed `BLOCK`/`UNBLOCK`, `PROBE enable\|disable`, `GET confirm-probe`, and sealed `SET acl policy-json memfd`. |
-| `RO` | Member of `lapis-ro` | Read-only inspection: `STATUS`, `GET ...` (excluding `GET confirm-probe` and `GET [candidate-]acl-policy file=...`), `REVISIONS`, `ACTOR`, `VALIDATE`, and `PROBE status`. `GET running` redacts `persist_id` as `<redacted>` for `RO` peers. |
+| `RO` | Member of `lapis-ro` | Read-only inspection: `STATUS`, `GET ...` (excluding `GET confirm-probe` and `GET [candidate-]acl-policy file=...`), `REVISIONS`, `ACTOR <NAME>`, `VALIDATE`, and `PROBE status`. `GET running` redacts `persist_id` as `<redacted>` for `RO` peers. |
 | `NONE` | No matching UID or RBAC group | Connection rejected at `accept4()` and recorded in the audit log (`control-access`, `denied`). |
 
 ### Separation between RBAC groups and `sysusers` file groups
@@ -134,16 +135,16 @@ Because the daemon never opens a caller-supplied path, `SET acl policy-json memf
 
 ## Atomic A/B bank switching and kernel synchronization
 
-ABI 15 publishes configuration and programmable ACL updates locklessly across a two-slot A/B bank (`LAPIS_BUNDLE_SLOTS = 2`) so XDP ingress and TC egress packet processors never observe torn state.
+LAPIS 0.x publishes configuration and programmable ACL updates locklessly across a two-slot A/B bank (`LAPIS_BUNDLE_SLOTS = 2`) so XDP ingress and TC egress packet processors never observe torn state.
 
-### ABI 15 control-plane data structures
+### LAPIS 0.x control-plane data structures
 
 | Structure | Exact size (bytes) | Role |
 | :--- | :--- | :--- |
 | `struct lapis_cfg` | `7712` | Core daemon and data-plane configuration block. |
 | `struct lapis_gen_bundle` | `7728` | One generation slot in `cfg_bundles[2]` (`lapis_cfg` plus generation metadata). |
 | `struct lapis_tx_ctrl` | `64` | Atomic transaction router and trial deadline state. |
-| `struct lapis_abi_meta` | `40` | Pinned ABI version (`15`) and confirmed `active_gen_id` metadata. |
+| `struct lapis_runtime_meta` | `40` | Pinned ABI version (`15`) and confirmed `active_gen_id` metadata. |
 | `struct lapis_ops_block_ctrl` | `1040` | Operational prefix blocklist controller (`LAPIS_PREFIX_BLOCK_MAX = 32` entries). |
 | `struct lapis_ops_block_key` | `24` | Key for unified operational blocklist (`LAPIS_OPS_BLOCK_MAX = 69760`: `65536` IPv4 + `4096` IPv6 + `128` ports). |
 | `struct lapis_ops_block_val` | `32` | Value for operational blocklist entries (TTL, reason, `created_gen_id`). |
@@ -204,7 +205,7 @@ UNLOCK [--discard-dirty]
 - Locks bind to the caller's `SO_PEERCRED` UID, PID, control session ID, and `@actor` label (RFC 6241 Section 7.5).
 - Acquiring a lock requires a clean candidate datastore.
 - The lock is frozen during asynchronous commit preparation and automatically releases (discarding uncommitted candidate edits) on TTL expiry or peer disconnect.
-- `UNLOCK --discard-dirty` requires `ADMIN` tier when uncommitted edits exist.
+- `UNLOCK --discard-dirty` unconditionally requires `ADMIN` tier.
 
 ### Confirmed-commit lifecycle (RFC 6241 Section 8.4)
 
@@ -215,13 +216,13 @@ COMMIT [seconds] [IF <GEN>] [PERSIST [<ID>]] [persist-id=<ID>] [LABEL <TEXT>]
 ```
 
 - **Default and maximum trial window**: `LAPIS_CTL_DEFAULT_CONFIRM_S = 30` seconds; maximum `3600` seconds.
-- **Asynchronous preparation**: `COMMIT` spawns a `commit_writer` worker thread (with a `60`-second preparation timeout) and returns immediately with `OK preparing-commit [persist_id=<ID>]`. Clients MUST poll `GET running` until `pending_confirm=1` before running reachability probes or issuing `CONFIRM`.
+- **Asynchronous preparation**: `COMMIT` spawns a `commit_writer` worker thread (with a `60`-second preparation timeout) and returns immediately with `OK preparing-commit [persist_id=<ID>]`. Clients MUST poll `GET running` until `pending_confirm=1` before running reachability probes or issuing `CONFIRM`. While `commit_preparing=1`, mutating candidate commands and `SET acl ep-session` are rejected (`src/daemon/ctl/ctl_set.c`).
 - **Session-bound versus persistent commits (RFC 6241 Section 8.4.1)**:
   - Without `PERSIST`, the trial commit is bound to the originating control socket session and automatically rolls back if that session disconnects before confirmation.
   - With `PERSIST [<ID>]`, the trial decouples from the originating session. If `<ID>` is omitted, the daemon generates `p-<24-HEX>` via `getrandom()`. Explicit IDs MUST be 1 to 32 characters from `[0-9A-Za-z._-]`. Subsequent `CONFIRM`, `ROLLBACK`, and `CANCEL-COMMIT` commands MUST supply the matching `PERSIST <ID>` or `persist-id=<ID>` token (verified in constant time).
 - **Follow-up confirmed commits**: Issuing a new `COMMIT ... persist-id=<ID>` while a persistent trial is active extends or replaces the trial policy while preserving the original `rollback_cfg` and `fallback_slot`.
-- **Asynchronous confirmation persistence**: `CONFIRM` immediately arms `ADMIN_CONFIRM_TX` in the kernel and returns `OK confirmed persistence=pending` while `confirmation_writer` atomically writes the running `.conf`, `.acl.json`, and revision history snapshot to disk and updates `abi_meta.active_gen_id`. Clients waiting for durable storage completion MUST poll until `pending_confirm=0`.
-- **Out-of-band mode switch**: When `lapis_run` starts with both `--oob-mode-switch` and `--control-user`, a trusted caller with a `WITH <INSTANCE_HEX> <OP_HEX>` envelope and a clean candidate MAY issue `COMMIT MODE observe|enforce IF <GEN>` (`COMMIT MODE observe` still requires `ADMIN` tier).
+- **Asynchronous confirmation persistence**: `CONFIRM` immediately arms `ADMIN_CONFIRM_TX` in the kernel and returns `OK confirmed persistence=pending` while `confirmation_writer` atomically writes the running `.conf`, `.acl.json`, and revision history snapshot to disk and updates `runtime_meta.active_gen_id`. Clients waiting for durable storage completion MUST poll until `pending_confirm=0`.
+- **Out-of-band mode switch**: When `lapis_run` starts with both `--oob-mode-switch` and `--control-user`, a trusted caller with a `WITH <INSTANCE_HEX> <OP_HEX>` envelope and a clean candidate MAY issue `COMMIT MODE observe|enforce IF <GEN>` directly (`direct_mode`; bare `COMMIT MODE observe` and `PERSIST` still require `ADMIN` tier).
 
 ### TCP confirmation probe and anti-lockout guard
 
@@ -237,7 +238,7 @@ To prevent operators from locking themselves out during a trial or normal operat
 
 ## Storage namespace layout and boot reconciliation
 
-Packaged deployments store persistent state under `/var/lib/lapis/config-abi15` (generated at install time by `Makefile` from `deploy/systemd/lapisd.service` using `UNIT_CONFIG_SUFFIX = -abi15`). When you invoke `lapis_run` manually without `--config`, the daemon defaults to `/run/lapis/lapisd-abi15.conf` (or `/run/lapis/lapisd-production-abi15.conf` in builds without proposal extensions).
+Packaged deployments store persistent state under `/var/lib/lapis/config` (generated at install time by `Makefile` from `deploy/systemd/lapisd.service` using `UNIT_CONFIG_SUFFIX = -abi15`). When you invoke `lapis_run` manually without `--config`, the daemon defaults to `/run/lapis/lapisd.conf` (or `/run/lapis/lapisd-production.conf` in builds without proposal extensions).
 
 ### Namespace files and path isolation
 
@@ -275,18 +276,18 @@ At startup, `lapis_run` reads the 36-character lowercase kernel boot UUID from `
 - **Console correlation**: Telemetry logs, audit logs, `GET identity`, and `GET kernel json` expose both `boot_id` and `instance_id` so the WebUI and history indexer detect host reboots and daemon restarts unambiguously.
 - **Warm-start `tx_ctrl` reconciliation**: When starting with `--pin-dir`, `init_generation()` inspects the pinned `tx_ctrl` map:
   - If `tx_ctrl` is in `TX_PENDING`, the daemon expires the interrupted trial via `ADMIN_EXPIRE_TX`.
-  - If `tx_ctrl` is `TX_CONFIRMED` with an `active_gen_id` that differs from the running disk record (indicating a crash between kernel `ADMIN_CONFIRM_TX` and disk rename), the daemon recovers the confirmed generation from `<CONFIG>.staging-<GEN>.conf` and its companion `.acl.json`, reconciles the running files on disk, and updates `abi_meta.active_gen_id`.
+  - If `tx_ctrl` is `TX_CONFIRMED` with an `active_gen_id` that differs from the running disk record (indicating a crash between kernel `ADMIN_CONFIRM_TX` and disk rename), the daemon recovers the confirmed generation from `<CONFIG>.staging-<GEN>.conf` and its companion `.acl.json`, reconciles the running files on disk, and updates `runtime_meta.active_gen_id`.
 
 ## Systemd hardening and deployment units
 
-`make install` installs two primary systemd units whose `Documentation=` fields reference `file:/usr/local/share/doc/lapis/control_plane.md`:
+`make install` installs five systemd units (`lapisd.service`, `lapis-webui.service`, `lapis-exporter.service`, `lapis-topology.socket`, and `lapis-topology@.service`); both `lapisd.service` and `lapis-webui.service` reference `Documentation=file:/usr/local/share/doc/lapis/control_plane.md`:
 
 - **`lapisd.service`**: Runs as `User=root`, `Group=lapis-audit`, `SupplementaryGroups=lapis-ctl`, loading optional overrides from `/etc/lapis/lapisd.env`. Retains only `CAP_BPF`, `CAP_NET_ADMIN`, `CAP_PERFMON`, `CAP_CHOWN`, and `CAP_SYS_ADMIN` (required on Linux 6.8 for `BPF_PROG_TEST_RUN` on `lapis_admin` and `BPF_MAP_GET_FD_BY_ID`). Sets `ProtectKernelTunables=no` with explicit `ReadOnlyPaths=/proc/sys /sys/kernel /sys/module` and `ReadWritePaths=/sys/fs/bpf`, preserves `/run/lapis` across restarts (`RuntimeDirectoryPreserve=restart`), and bounds resources to `MemoryMax=512M` and `TasksMax=32`.
-- **`lapis-webui.service`**: Runs unprivileged as `User=lapis-webui`, `Group=lapis-webui` with an empty capability bounding set. Loads administrator credentials via `LoadCredential=admin:/etc/lapis/admin.json`, binds `127.0.0.1:8080`, connects to `/run/lapis/lapisd.sock`, enables `--secure-cookie`, stores its replay journal in `%S/lapis-webui/operations.sqlite3`, and applies cgroup v2 resource limits (`MemoryHigh=144M`, `MemoryMax=192M`, `CPUQuota=15%`, `Nice=15`, `OOMScoreAdjust=500`).
+- **`lapis-webui.service`**: Runs unprivileged as `User=lapis-webui`, `Group=lapis-webui`, `SupplementaryGroups=lapis-audit`, with optional `EnvironmentFile=-/etc/lapis/lapis-webui.env` (`$LAPIS_WEBUI_ARGS`), `TasksMax=48`, and an empty capability bounding set. Loads administrator credentials via `LoadCredential=admin:/etc/lapis/admin.json`, binds `127.0.0.1:8080`, connects to `/run/lapis/lapisd.sock`, enables `--secure-cookie`, stores its replay journal in `%S/lapis-webui/operations.sqlite3`, and applies cgroup v2 resource limits (`MemoryHigh=144M`, `MemoryMax=192M`, `CPUQuota=15%`, `Nice=15`, `OOMScoreAdjust=500`).
 
 ### Save a daemon startup topology
 
-An Admin can select Host or Inline under **Network & Services → Interfaces & Packet Path**. **Save & Restart Engine** activates the selection and checks the resulting packet path. **Save for Next Restart** only saves it. The browser displays saved settings and the active path separately. Use out-of-band access if restarting the engine could interrupt your management connection.
+An Admin can select Host or Inline under **Network (`#network`) → Interfaces & Packet Path**. **Save & Restart Engine** activates the selection and checks the resulting packet path. **Save for Next Restart** only saves it. The browser displays saved settings and the active path separately. Use out-of-band access if restarting the engine could interrupt your management connection.
 
 The host CLI reads and writes the same settings:
 

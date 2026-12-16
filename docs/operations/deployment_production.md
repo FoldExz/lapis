@@ -2,7 +2,7 @@
 
 **Document Type:** How-To Guide
 
-This guide explains how to install, harden, monitor, upgrade, and roll back LAPIS `0.x` (`lapisd.service`, `lapis-webui.service`, and `lapis-exporter.service`) on a Linux production host.
+This guide explains how to install, harden, monitor, upgrade, and roll back LAPIS `0.x` (`lapisd.service`, `lapis-webui.service`, `lapis-exporter.service`, `lapis-topology.socket`, and `lapis-topology@.service`) on a Linux production host.
 
 For control-plane architecture and transactional datastore internals, see the [LAPIS control plane specification](../architecture/control_plane.md). For `lapisctl` commands and HTTP API routes, see the [LAPIS CLI and HTTP API reference](../reference/cli_and_api.md). For browser console configuration and workflows, see the [WebUI operations guide](webui_guide.md). For threat-model boundaries, see the [LAPIS security policy](../../SECURITY.md).
 
@@ -43,11 +43,11 @@ The installation target (`make install` or `deploy/lapis_deploy.sh install`) pla
 | WebUI and exporter files | `/usr/local/share/lapis/` | `root:root` | `0755` | `lapis_webui.py`, `lapis_ui/`, `lapis_exporter.py`, `lapis_exporter_lib/`, `static/`, and `grafana_lapis_dashboard.json`. |
 | Environment configuration | `/etc/lapis/lapisd.env` | `root:root` | `0640` | Topology, XDP mode, confirmation probe, and extra daemon flags. |
 | WebUI credentials | `/etc/lapis/admin.json` | `root:root` | `0600` | Administrator password hashes loaded by systemd via `LoadCredential`. |
-| Persistent state | `/var/lib/lapis/` | `root:root` | `0750` | `config-abi15`, `config-abi15.acl.json`, `config-abi15.history/`, and `backups/`. |
-| BPF pin namespace | `/sys/fs/bpf/lapis` | `root:root` | `0700` | Pinned XDP/TCX links and maps (`cfg_bundles`, `tx_ctrl`, `abi_meta`, `ops_blocks`, `ops_block_ctrl`). |
+| Persistent state | `/var/lib/lapis/` | `root:root` | `0750` | `config`, `config.acl.json`, `config.history/`, and `backups/`. |
+| BPF pin namespace | `/sys/fs/bpf/lapis` | `root:root` | `0700` | Pinned XDP/TCX links and maps (`cfg_bundles`, `tx_ctrl`, `runtime_meta`, `ops_blocks`, `ops_block_ctrl`). |
 | Event and audit logs | `/var/log/lapis/` | `root:root` | `0750` | `lapis.jsonl` (telemetry events) and `lapisd.audit` (control-plane audit log). |
 | Runtime directory | `/run/lapis/` | `root:root` | `0755` | Managed by `RuntimeDirectory=lapis`; holds `lapisd.sock` (`0660`) and `tc_lease.json`. |
-| Systemd units | `/etc/systemd/system/lapisd.service`, `lapis-webui.service`, `lapis-exporter.service` | `root:root` | `0644` | Hardened service units for daemon, WebUI, and Prometheus exporter. |
+| Systemd units | `/etc/systemd/system/lapisd.service`, `lapis-webui.service`, `lapis-exporter.service`, `lapis-topology.socket`, `lapis-topology@.service` | `root:root` | `0644` | Five hardened service units for daemon, WebUI, Prometheus exporter, and startup topology helper. |
 | Sysusers and logrotate | `/etc/sysusers.d/lapis.conf`, `/etc/logrotate.d/lapis` | `root:root` | `0644` | Service accounts and internal log rotation documentation. |
 
 ### Build profile and systemd unit generation
@@ -133,11 +133,11 @@ Follow these steps to build, install, configure, and start LAPIS in production.
 
 ## Systemd hardening and log rotation
 
-All three packaged systemd units apply strict sandboxing, capability reduction, and resource ceilings.
+All five packaged systemd units (`lapisd.service`, `lapis-webui.service`, `lapis-exporter.service`, `lapis-topology.socket`, and `lapis-topology@.service`) apply strict sandboxing, capability reduction, and resource ceilings.
 
-- **`lapisd.service`**: Runs as `User=root`, `Group=lapis-audit`, `SupplementaryGroups=lapis-ctl` with `Documentation=file:/usr/local/share/doc/lapis/control_plane.md`. Retains only `CAP_BPF`, `CAP_NET_ADMIN`, `CAP_PERFMON`, `CAP_CHOWN`, and `CAP_SYS_ADMIN` (Linux 6.8 requires `CAP_SYS_ADMIN` for `BPF_MAP_GET_FD_BY_ID` during `ARRAY_OF_MAPS` bundle reuse and pinned-link recovery, and for `BPF_PROG_TEST_RUN` on `lapis_admin`). Sets `ProtectKernelTunables=no` with explicit `ReadOnlyPaths=/proc/sys /sys/kernel /sys/module` and `ReadWritePaths=/sys/fs/bpf` so `systemd` 255 does not remount `/sys/fs/bpf` read-only. Enforces `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`, `PrivateTmp=yes`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6`, `MemoryMax=512M`, `TasksMax=32`, and `RuntimeDirectoryPreserve=restart`.
-- **`lapis-webui.service`**: Runs unprivileged as `User=lapis-webui`, `Group=lapis-webui` with empty `CapabilityBoundingSet=` and `AmbientCapabilities=`. Reads `/etc/lapis/admin.json` via `LoadCredential=admin:/etc/lapis/admin.json`, binds `127.0.0.1:8080`, and applies cgroup v2 isolation (`MemoryHigh=144M`, `MemoryMax=192M`, `CPUQuota=15%`, `Nice=15`, `CPUSchedulingPolicy=batch`, `IOSchedulingClass=idle`, `TasksMax=48`, `OOMScoreAdjust=500`) so WebUI load cannot starve `lapis_run` or XDP softirqs.
-- **`lapis-exporter.service`**: Runs unprivileged as `User=lapis-exporter`, `Group=lapis-exporter` with empty `CapabilityBoundingSet=` and `AmbientCapabilities=`, `UMask=0077`, `ProtectProc=invisible`, `MemoryDenyWriteExecute=yes`, `SystemCallFilter=@system-service`, `ReadOnlyPaths=/var/log/lapis`, `MemoryMax=128M`, and `TasksMax=24`. Explicitly blocks access to `/etc/lapis`, `/var/lib/lapis`, `/run/lapis`, `/sys/fs/bpf/lapis`, and `/var/log/lapis/lapisd.audit*` via `InaccessiblePaths`.
+- **`lapisd.service`**: Runs as `User=root`, `Group=lapis-audit`, `SupplementaryGroups=lapis-ctl` with `Documentation=file:/usr/local/share/doc/lapis/control_plane.md`. Retains only `CAP_BPF`, `CAP_NET_ADMIN`, `CAP_PERFMON`, `CAP_CHOWN`, and `CAP_SYS_ADMIN` (Linux 6.8 requires `CAP_SYS_ADMIN` for `BPF_MAP_GET_FD_BY_ID` during pinned-map and pinned-link recovery, and for `BPF_PROG_TEST_RUN` on `lapis_admin`). Sets `ProtectKernelTunables=no` with explicit `ReadOnlyPaths=/proc/sys /sys/kernel /sys/module` and `ReadWritePaths=/sys/fs/bpf` so `systemd` 255 does not remount `/sys/fs/bpf` read-only. Enforces `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`, `PrivateTmp=yes`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6`, `MemoryMax=512M`, `TasksMax=32`, and `RuntimeDirectoryPreserve=restart`.
+- **`lapis-webui.service`**: Runs unprivileged as `User=lapis-webui`, `Group=lapis-webui`, `SupplementaryGroups=lapis-audit`, with optional `EnvironmentFile=-/etc/lapis/lapis-webui.env` (`$LAPIS_WEBUI_ARGS`) and empty `CapabilityBoundingSet=` and `AmbientCapabilities=`. Reads `/etc/lapis/admin.json` via `LoadCredential=admin:/etc/lapis/admin.json`, binds `127.0.0.1:8080`, and applies cgroup v2 isolation (`MemoryHigh=144M`, `MemoryMax=192M`, `CPUQuota=15%`, `Nice=15`, `CPUSchedulingPolicy=batch`, `IOSchedulingClass=idle`, `TasksMax=48`, `OOMScoreAdjust=500`) so WebUI load cannot starve `lapis_run` or XDP softirqs.
+- **`lapis-exporter.service`**: Runs unprivileged as `User=lapis-exporter`, `Group=lapis-exporter`, `SupplementaryGroups=lapis-audit` with empty `CapabilityBoundingSet=` and `AmbientCapabilities=`, `UMask=0077`, `ProtectProc=invisible`, `MemoryDenyWriteExecute=yes`, `SystemCallFilter=@system-service`, `ReadOnlyPaths=/var/log/lapis`, `MemoryMax=128M`, and `TasksMax=24`. Explicitly blocks access to `/etc/lapis`, `/var/lib/lapis`, `/run/lapis`, `/sys/fs/bpf/lapis`, `/var/log/lapis/lapisd.audit`, and rotated backups `/var/log/lapis/lapisd.audit.lapis-1` through `.lapis-4` via `InaccessiblePaths`.
 
 LAPIS manages log rotation internally rather than through external `logrotate` truncation (documented in `/etc/logrotate.d/lapis`). The daemon rotates streams only at complete record boundaries:
 
@@ -196,7 +196,7 @@ After rotating TLS certificates, restart the exporter with `sudo systemctl resta
 
 ### Provision Prometheus and Grafana
 
-For a local or dedicated monitoring host, `deploy/setup_monitoring.sh` installs Prometheus and Grafana OSS (verifying the Grafana APT GPG signing key fingerprint), configures Prometheus scrape targets, provisions `/var/lib/grafana/dashboards/lapis/grafana-lapis-dashboard.json`, disables anonymous Grafana access, and disables iframe embedding:
+For a local or dedicated monitoring host, `deploy/setup_monitoring.sh` installs Prometheus and Grafana OSS (verifying the Grafana APT GPG signing key fingerprint), configures Prometheus scrape targets, provisions `/etc/grafana/lapis-dashboards/grafana-lapis-dashboard.json`, disables anonymous Grafana access, and disables iframe embedding:
 
 ```bash
 sudo LAPIS_EXPORTER_TARGETS="127.0.0.1:9108" bash deploy/setup_monitoring.sh
@@ -218,12 +218,12 @@ sudo bash deploy/lapis_deploy.sh upgrade
 
 The `upgrade` command performs the following steps:
 
-1. Verifies that no interrupted rollback record (`/var/lib/lapis/config-abi15.rollback-recovery`) is pending.
+1. Verifies that no interrupted rollback record (`/var/lib/lapis/config.rollback-recovery`) is pending.
 2. Captures the active packet path (`topology`, `out`, `in`, `xdp_out`, `xdp_in`) from `lapisctl STATUS` if `lapisd.service` is active.
 3. Creates an atomic snapshot under `/var/lib/lapis/backups/<UTC_TIMESTAMP>/` and updates `/var/lib/lapis/backups/latest`. Each snapshot archives:
    - Binaries (`lapis_run`, `lapisctl`, `restore-timed-blocks`), `lapis.bpf.o`, and `/usr/local/share/lapis/`.
    - Systemd units (`lapisd.service`, `lapis-webui.service`, `lapis-exporter.service`), `lapis.conf`, `lapis` logrotate note, and `/etc/lapis/lapisd.env`.
-   - Persistent state for the active contract: `config-abi15`, `config-abi15.acl.json`, `config-abi15.history/`, and any `.staging-*.conf`, `.staging-*.ml`, or `.staging-*.acl.json` files.
+   - Persistent state for the active contract: `config`, `config.acl.json`, `config.history/`, and any `.staging-*.conf`, `.staging-*.ml`, or `.staging-*.acl.json` files.
    - `packet-path` (captured active attachment path) and `SHA256SUMS` (mode `0600`, covering every file in the snapshot).
 4. Rebuilds and installs the new artifacts without overwriting `/etc/lapis/lapisd.env`.
 5. Reloads systemd, restarts active LAPIS services (`lapisd.service`, `lapis-webui.service`, `lapis-exporter.service`), verifies that `lapisd` restored the prior packet path, and runs `verify-perms`.
@@ -250,11 +250,11 @@ Before stopping any service, `deploy/lapis_deploy.sh rollback` validates:
 
 The rollback sequence then runs as follows:
 
-1. **Record recovery state**: Writes `/var/lib/lapis/config-abi15.rollback-recovery` (mode `0600`) with the current kernel `boot_id`, snapshot path, expected packet path, service start flags, preserved `bpffs` namespace identity (`dev:ino`), and pre-rollback snapshot ID. If a rollback is interrupted by a crash or signal, this file blocks new `install` or `upgrade` runs until you retry the same rollback snapshot.
+1. **Record recovery state**: Writes `/var/lib/lapis/config.rollback-recovery` (mode `0600`) with the current kernel `boot_id`, snapshot path, expected packet path, service start flags, preserved `bpffs` namespace identity (`dev:ino`), and pre-rollback snapshot ID. If a rollback is interrupted by a crash or signal, this file blocks new `install` or `upgrade` runs until you retry the same rollback snapshot.
 2. **Stop services and save pre-rollback snapshot**: Stops `lapis-exporter.service`, `lapis-webui.service`, and `lapisd.service`, acquires the configuration and pin directory locks, confirms no pinned XDP/TCX links remain, saves a `pre-rollback-<UTC_TIMESTAMP>` recovery snapshot, and moves `/sys/fs/bpf/lapis` to a sibling directory on `bpffs` (`/sys/fs/bpf/lapis-pre-rollback-<UTC_TIMESTAMP>`).
-3. **Restore files and verify ACL checksum**: Restores binaries, BPF objects, WebUI/exporter files, units, `/etc/lapis/lapisd.env`, `config-abi15`, `config-abi15.acl.json` (verifying its SHA-256 checksum against the snapshot), history, and staging files, removing post-snapshot leftovers.
+3. **Restore files and verify ACL checksum**: Restores binaries, BPF objects, WebUI/exporter files, units, `/etc/lapis/lapisd.env`, `config`, `config.acl.json` (verifying its SHA-256 checksum against the snapshot), history, and staging files, removing post-snapshot leftovers.
 4. **Restart daemon and migrate timed blocks**: Starts `lapisd.service`, verifies the restored `running_revision`, `running_tree_id`, `mode`, `window_ms`, `v5_mode`, `macro_engine`, `macro_eval_mask`, and `blind_egress`, and invokes `/usr/local/lib/lapis/restore-timed-blocks` to copy active timed entries (`ops_blocks` and double-buffered `ops_block_ctrl`) from the preserved `bpffs` namespace with their original `CLOCK_BOOTTIME` deadlines.
-5. **Restore packet path and clear recovery state**: Re-attaches interfaces if the daemon started in `--standby` and the snapshot recorded an active packet path, re-verifies the running policy, clears `/var/lib/lapis/config-abi15.rollback-recovery`, and restarts `lapis-webui.service` and `lapis-exporter.service`.
+5. **Restore packet path and clear recovery state**: Re-attaches interfaces if the daemon started in `--standby` and the snapshot recorded an active packet path, re-verifies the running policy, clears `/var/lib/lapis/config.rollback-recovery`, and restarts `lapis-webui.service` and `lapis-exporter.service`.
 
 If policy verification or timed-block restoration fails, the script stops `lapisd.service`, preserves the previous `bpffs` namespace, and prints the `pre-rollback-*` recovery snapshot path. For older snapshots without a `packet-path` record and no readable live path, rollback requires an active attachment after startup unless you explicitly pass `ROLLBACK_STANDBY=1`. For offline packaging or staging tests, set `DESTDIR=<STAGING_DIR>` to run file-only restore without touching live systemd services.
 

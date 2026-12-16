@@ -40,14 +40,14 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	struct bpf_map *m_bundles = bpf_object__find_map_by_name(object, "cfg_bundles");
-	struct bpf_map *m_meta = bpf_object__find_map_by_name(object, "abi_meta");
+	struct bpf_map *m_meta = bpf_object__find_map_by_name(object, "runtime_meta");
 	if (!m_bundles || bpf_map__value_size(m_bundles) != sizeof(struct lapis_gen_bundle) ||
 	    bpf_map__max_entries(m_bundles) != LAPIS_BUNDLE_SLOTS ||
 	    !m_meta || bpf_map__key_size(m_meta) != sizeof(__u32) ||
-	    bpf_map__value_size(m_meta) != sizeof(struct lapis_abi_meta) ||
+	    bpf_map__value_size(m_meta) != sizeof(struct lapis_runtime_meta) ||
 	    bpf_map__max_entries(m_meta) != 1) {
-		fprintf(stderr, "Incompatible LAPIS ABI %u object in %s (expected schema_hash=0x%llx)\n",
-		        (unsigned)LAPIS_ABI, path, (unsigned long long)LAPIS_SCHEMA_HASH);
+		fprintf(stderr, "Incompatible LAPIS %s object in %s (expected schema_hash=0x%llx)\n",
+		        LAPIS_VERSION_STR, path, (unsigned long long)LAPIS_SCHEMA_HASH);
 		bpf_object__close(object);
 		return 1;
 	}

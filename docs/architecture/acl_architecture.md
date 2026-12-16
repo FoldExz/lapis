@@ -1,13 +1,13 @@
 # LAPIS access control list architecture
 
 **Document Type:** Reference
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
-This document specifies the implemented Access Control List (ACL) subsystem in LAPIS v5 (`LAPIS_ABI == 15`). The subsystem delivers [RFC8519], [RFC9899], and [RFC10065] policy semantics across the eBPF dataplane and userspace control plane, using Tuple Space Search (TSS) with 64-bit bitmap intersection, dual-bank atomic A/B updates, and fail-closed fragment handling.
+This document specifies the implemented Access Control List (ACL) subsystem in LAPIS 0.x (`LAPIS_SCHEMA_VERSION == 1`). The subsystem delivers [RFC8519], [RFC9899], and [RFC10065] policy semantics across the eBPF dataplane and userspace control plane, using Tuple Space Search (TSS) with 64-bit bitmap intersection, dual-bank atomic A/B updates, and fail-closed fragment handling.
 
 > The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown here.
 
-For the broader packet pipeline, DDoS mitigation stages, and host topology model, see the [LAPIS v5 Architecture Specification](architecture_spec.md). For the daemon lifecycle, configuration transactions, and commit-confirm mechanics, see the [LAPIS Control Plane Architecture](control_plane.md). For operator commands and HTTP endpoints that manage ACL policies, see the [CLI and API Reference](../reference/cli_and_api.md) and the [Reference Index](../reference/README.md).
+For the broader packet pipeline, DDoS mitigation stages, and host topology model, see the [LAPIS 0.x Architecture Specification](architecture_spec.md). For the daemon lifecycle, configuration transactions, and commit-confirm mechanics, see the [LAPIS Control Plane Architecture](control_plane.md). For operator commands and HTTP endpoints that manage ACL policies, see the [CLI and API Reference](../reference/cli_and_api.md) and the [Reference Index](../reference/README.md).
 
 ## Architectural overview
 
@@ -34,16 +34,16 @@ eBPF dataplane (src/bpf/acl/ + src/bpf/policy/pipeline.h + src/bpf/lapis.bpf.c)
     -> Reverse-path conntrack observation
 ```
 
-### ABI 15 contract and clock domains
+### binary schema contract and clock domains
 
-All shared ACL structures live in `include/lapis/acl.h` and `include/lapis/types.h`. Every shared structure is verified at compile time with `_Static_assert` under `-Wpadded -Wall -Wextra -Werror` so BPF and userspace binaries agree on exact byte layouts and alignment.
+All shared ACL structures live in `include/lapis/acl.h` and `include/lapis/types.h`. Every shared structure uses explicit padding fields and compile-time `_Static_assert` checks compiled under `-Wall -Wextra -Werror` (`include/lapis/acl.h` structures are designed to be `-Wpadded`-clean while `include/lapis/types.h` is excluded via `#pragma`) so BPF and userspace binaries agree on exact byte layouts and alignment.
 
-- **ABI identifier:** `LAPIS_ABI == 15`, build profile `LAPIS_BUILD_PROFILE = "v5"`, pin base `LAPIS_PIN_BASE = "/sys/fs/bpf/lapis"`, and config suffix `LAPIS_CONFIG_ABI_SUFFIX = "-abi15"`.
-- **Schema hash:** `LAPIS_SCHEMA_HASH` computes a non-commutative FNV-1a-style compile-time hash over core and ACL struct sizes, `METER_POOL_TOTAL`, `LAPIS_VERDICT_TOTAL_ENTRIES`, the ACL marker `0x61636c34ULL`, and `LAPIS_ABI`. The daemon MUST refuse to attach to pinned maps whose `lapis_abi_meta` (40 B) reports a mismatched ABI or schema hash.
+- **ABI identifier:** `LAPIS_SCHEMA_VERSION == 1`, build profile `LAPIS_BUILD_PROFILE = "v5"`, pin base `LAPIS_PIN_BASE = "/sys/fs/bpf/lapis"`, and config suffix `LAPIS_VERSION_STR = "0.1.0"`.
+- **Schema hash:** `LAPIS_SCHEMA_HASH` computes a non-commutative FNV-1a-style compile-time hash over core and ACL struct sizes, `METER_POOL_TOTAL`, `LAPIS_VERDICT_TOTAL_ENTRIES`, the ACL marker `0x61636c34ULL`, and `LAPIS_SCHEMA_VERSION`. The daemon MUST refuse to attach to pinned maps whose `lapis_runtime_meta` (40 B) reports a mismatched ABI or schema hash.
 - **Clock domains:** All eBPF dataplane timestamps, fragment cache expirations, endpoint TTLs, and GCRA meter timestamps MUST use `CLOCK_BOOTTIME` (`L_NOW() = bpf_ktime_get_boot_ns()`). Userspace scheduler and resolver timers in `acl_compiler.c` and `acl_dynamic.c` use `CLOCK_MONOTONIC` (`clock_gettime(CLOCK_MONOTONIC, ...)`), while schedule wall-clock matching uses UTC calendar time.
 - **Observability integration:** ACL audit logs share the 8 B `lapis_ev_hdr` prefix with `lapis_event` (296 B) inside the `events` ring buffer using event type `EV_ACL_LOG = 6`. Enforced and observed ACL drops increment the global `W_DROP_ACL` verdict counter in `enum why`.
 
-## ABI 15 data structures
+## Shared data structures
 
 All structs in `include/lapis/acl.h` use explicit padding and fixed-width kernel integer types. Multi-byte network fields inside match keys and packet metadata preserve network byte order where indexed against packet headers or LPM tries, while counters, sequence numbers, and bitmasks use host byte order.
 
@@ -186,13 +186,13 @@ Rule matching runs a deterministic two-pass search where the **smallest `seq` wi
 
 Before compilation, `acl_validate_policy_rules()` enforces structural and semantic invariants:
 
-- Verifies attachment layer combinations (`l2`, `l3`, `l4`, `mixed`), rejects `permit-bypass` as `def_act` on `stage=0` (`PRE_DDOS`), validates schedule bounds (max 64 schedules), validates DSCP/port/VLAN/I-SID ranges, and checks cross-field dependencies (such as ICMPv4 vs. ICMPv6 address family consistency).
+- Verifies attachment `(dir, hook, stage)` combinations (`ingress` requires `XDP`, `egress` requires `TC` + `POST_DDOS`), rejects `permit-bypass` as `def_act` on `stage=0` (`PRE_DDOS`), validates schedule bounds (max 64 schedules), validates DSCP/port/VLAN/I-SID ranges, and checks cross-field dependencies (such as ICMPv4 vs. ICMPv6 address family consistency).
 - `acl_validate_antilockout()` MUST verify that the compiled policy does not block management traffic protecting `cfg->mgmt`, `gateway_ip`, ingress `protected_ip`, or active commit-confirm peers tracked by `g_confirm_guard`.
 - `acl_analyze_to_json()` provides static diagnostics for operators, flagging `missing_acl`, `intra_acl_shadowing`, `inter_acl_shadowing`, `ref_empty_set`, and `frag_dns_conflict`.
 
 ### Policy compiler (`acl_compiler.c`)
 
-`acl_compiler.c` transforms validated JSON policies and legacy rules into a self-contained `acl_compiled_plan`:
+`acl_compiler.c` transforms validated JSON policies and legacy rules into a self-contained `struct lapis_acl_compiled`:
 
 1. **Set and identity compilation:** Compiles defined prefix, port, protocol, MAC, ICMP, and endpoint sets, and reserves prefix-set bit positions for dynamic FQDN sets before rule lowering.
 2. **Attachment flattening:** Merges interface-bound ACLs and device-global attachments according to the configured merge order (`interface-first` by default, or `global-first`), assigning each rule a deterministic 64-bit `flat_seq`. The first non-zero attachment default action in that order wins. In interface-first mode, the interface default takes precedence over the device-global default. Legacy `cfg->acl[32]` entries are adapted with `seq = 900000 + i` so modern policies take precedence unless explicitly ordered after them.

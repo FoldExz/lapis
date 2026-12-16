@@ -22,13 +22,13 @@ void format_config_with_meta(char *out, size_t n, const struct lapis_cfg *cfg,
 	int truncated = 0;
 	out[0] = '\0';
 	(void)lapis_appendf(out, n, &used, &truncated,
-		"OK revision=%llu generation=%llu parent_revision=%llu tree_id=%.31s abi=%u mode=%s window_ms=%llu settle_ms=%llu flags=%u "
+		"OK revision=%llu generation=%llu parent_revision=%llu tree_id=%.31s version=%s mode=%s window_ms=%llu settle_ms=%llu flags=%u "
 		"ttl_ver=%u block0=%u blockmax=%u probation=%u flow_idle=%u escalate=%u hh_mult=%u "
 		"overload_pps=%u sketch_factor=%u mgmt_src=%s mgmt_dst=%s mgmt_port=%u mgmt_gcra=%llu,%llu "
 		"build_profile=%s v5_mode=%s macro_engine=%s blind_egress=%u rebaseline_seq=%u "
 		"v5_probation_ttl=%u v5_block_ttl=%u v5_ver_host_ttl=%u\n",
 		(unsigned long long)rev, (unsigned long long)candidate_generation,
-		(unsigned long long)parent_rev, tid, LAPIS_ABI,
+		(unsigned long long)parent_rev, tid, LAPIS_VERSION_STR,
 		(cfg->flags & F_ENFORCE)?"enforce":"observe",
 		(unsigned long long)(cfg->window_ns/1000000ULL),
 		(unsigned long long)(cfg->settle_ns/1000000ULL),
@@ -695,7 +695,7 @@ static void format_kernel_json(char *why, size_t why_sz)
 	struct { const char *name; int fd; int count_kind; } tracked[] = {
 		{ "cfg_bundles", bundle_fd, MAP_CNT_NONE },
 		{ "admin_tx", tx_fd, MAP_CNT_NONE },
-		{ "abi_meta", meta_fd, MAP_CNT_NONE },
+		{ "runtime_meta", meta_fd, MAP_CNT_NONE },
 		{ "tstate", ts_fd, MAP_CNT_NONE },
 		{ "services", svc_fd, MAP_CNT_NONE },
 		{ "ops_blocks", ops_blocks_fd, MAP_CNT_OPS },
@@ -760,7 +760,7 @@ static void format_kernel_json(char *why, size_t why_sz)
 	int trunc = 0;
 	why[0] = '\0';
 	(void)lapis_appendf(why, why_sz, &used, &trunc,
-		"OK {\"abi\":%u,\"running\":%s,\"attached\":%s,"
+		"OK {\"version\":\"%s\",\"running\":%s,\"attached\":%s,"
 		"\"instance_id\":\"%s\",\"boot_id\":\"%s\",\"topology\":\"%s\","
 		"\"xdp_mode\":\"%s\",\"xdp_policy\":\"%s\","
 		"\"xdp_out\":\"%s\",\"xdp_in\":\"%s\",\"strict_offload\":%s,"
@@ -774,7 +774,7 @@ static void format_kernel_json(char *why, size_t why_sz)
 		"\"ringbuf_drops\":\"%llu\",\"counter_epoch\":\"%llu\","
 		"\"counter_reset_mono_ns\":\"%llu\",\"last_switch_mono_ns\":\"%llu\","
 		"\"rcu_cooldown_ms\":20,\"pending_confirm\":%s,\"cpus\":%u}\n",
-		LAPIS_ABI, running_cfg ? "true" : "false", g_xdp_attached ? "true" : "false",
+		LAPIS_VERSION_STR, running_cfg ? "true" : "false", g_xdp_attached ? "true" : "false",
 		daemon_instance, daemon_boot_id,
 		(running_cfg && running_cfg->topology == TOPOLOGY_HOST) ? "host" : "inline",
 		xdp_mode, g_require_native ? "native" : g_force_generic ? "generic" : "auto",
@@ -1041,11 +1041,11 @@ int ctl_dispatch_query(char *line, char *why, size_t why_sz)
 		}
 		for (char *p = health_reason; *p; p++)
 			if (*p == ' ' || *p == '\t' || *p == '\n') *p = '_';
-		snprintf(why, why_sz, "OK running=%s attached=%s out=%s in=%s pending_confirm=%d health=%s abi=%u "
+		snprintf(why, why_sz, "OK running=%s attached=%s out=%s in=%s pending_confirm=%d health=%s version=%s "
 		         "xdp_policy=%s xdp_out=%s xdp_in=%s native_fallback=%u port_blocks=%d protected=%s ingress_blocks=%d prefix_blocks=%d block_policy=%d topology=%s health_reason=%s logging=%s v5_mode=%s macro_engine=%s build_profile=%s\n",
 		         running_cfg ? "yes" : "no", present ? "yes" : "no",
 		         present & 1 ? g_ifnames[0] : "none",
-		         present & 2 ? g_ifnames[1] : "none", confirm_pending, health_state, LAPIS_ABI,
+		         present & 2 ? g_ifnames[1] : "none", confirm_pending, health_state, LAPIS_VERSION_STR,
 		         g_require_native ? "native" : g_force_generic ? "generic" : "auto",
 		         !(present & 1) ? "none" : g_attached_flags[0] == XDP_FLAGS_DRV_MODE ? "native" : "generic",
 		         !(present & 2) ? "none" : g_attached_flags[1] == XDP_FLAGS_DRV_MODE ? "native" : "generic",

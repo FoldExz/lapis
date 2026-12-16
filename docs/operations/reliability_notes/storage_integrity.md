@@ -1,13 +1,13 @@
-# Configuration storage integrity and ABI 15 enforcement
+# Configuration storage integrity and LAPIS 0.x enforcement
 
 **Document Type:** Explanation
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
-LAPIS v5 (ABI 15) protects on-disk policy state against truncation, partial writes, symlink substitution, and ABI mismatches. Every persisted configuration record is framed with a version header and CRC32 trailer, verified in memory before parsing, and replaced atomically alongside its companion ACL policy document.
+LAPIS 0.x protects on-disk policy state against truncation, partial writes, symlink substitution, and ABI mismatches. Every persisted configuration record is framed with a version header and CRC32 trailer, verified in memory before parsing, and replaced atomically alongside its companion ACL policy document.
 
-## Persisted record formats in ABI 15
+## Persisted record formats in LAPIS 0.x
 
-ABI 15 persists policy state exclusively as text configuration records (`.conf`) and companion ACL policy files (`.acl.json`). No binary model files are written or loaded by the configuration store.
+LAPIS 0.x persists policy state exclusively as text configuration records (`.conf`) and companion ACL policy files (`.acl.json`). No binary model files are written or loaded by the configuration store.
 
 The following store locations share this format:
 
@@ -63,12 +63,12 @@ Both revision history enumeration (`load_history_entries()` in `src/daemon/confi
 
 After parsing, `validate_config()` in `src/daemon/config/cfg_validate.c` checks policy invariants, including non-zero disjoint protected and gateway addresses, contiguous subnet masks, monotonically tightening L3 scale factors (`normal >= suspect >= attack`), valid GCRA timing intervals, and allowlist containment checks.
 
-## Legacy record framing opt-in versus unconditional ABI 15 enforcement
+## Legacy record framing opt-in versus unconditional LAPIS 0.x enforcement
 
 LAPIS strictly separates record framing compatibility from ABI version enforcement:
 
 - **Unframed legacy record opt-in (`LAPIS_ALLOW_LEGACY_CONFIG=1`)**: By default, `cfg_open_config_record()` rejects any `.conf` file that lacks `storage_format=2` framing and a valid `record_crc32` trailer, preventing silent downgrade from checksummed records to unframed text. Setting `LAPIS_ALLOW_LEGACY_CONFIG=1` in the daemon environment (or calling `cfg_set_allow_legacy_config(1)`) opts in to reading unframed legacy text records only. Even with this opt-in active, stray `storage_format` or `record_crc32` lines without valid framing are rejected.
-- **Unconditional ABI 15 enforcement**: Regardless of whether `LAPIS_ALLOW_LEGACY_CONFIG=1` is set, `config_field()` (`src/daemon/config/cfg_store.c`, line 892) unconditionally requires `version == LAPIS_ABI` (`version == 15`). Any configuration file specifying a different `version` value is rejected with `-EINVAL`.
+- **Unconditional LAPIS 0.x enforcement**: Regardless of whether `LAPIS_ALLOW_LEGACY_CONFIG=1` is set, `config_field()` (`src/daemon/config/cfg_store.c`, line 892) unconditionally requires `version == LAPIS_SCHEMA_VERSION` (`version == 15`). Any configuration file specifying a different `version` value is rejected with `-EINVAL`.
 
 Unframed legacy records have no checksum protection, so trailing truncation or in-range field edits cannot be detected until the daemon writes a new framed record.
 

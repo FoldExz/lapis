@@ -6,13 +6,21 @@ components remain compatible with their respective ecosystems:
 
 1. User-space components
    (`src/daemon/`, `src/cli/`, `src/tools/`, `src/models/`, `src/webui/`,
-   `ml/`, `scripts/`, `tests/`, `experiments/`):
+   `ml/`, `scripts/`, `tests/`, `experiments/`, `deploy/`, `Makefile`,
+   and repository configuration files):
    SPDX-License-Identifier: BSD-2-Clause
 
    Copyright (c) LAPIS Contributors. All rights reserved.
 
    Licensed under the BSD 2-Clause "Simplified" License. See
    `LICENSES/BSD-2-Clause.txt` for the full license text.
+
+   Per-file exceptions:
+   - `src/daemon/telemetry/latency_probe.c` and
+     `src/daemon/telemetry/latency_probe.h` are dual-licensed under
+     `GPL-2.0-only OR BSD-2-Clause`.
+   - `tests/unit/webui/test_webui_cli_parity.py` is licensed under
+     `GPL-2.0-only`.
 
 2. Kernel eBPF dataplane and shared ABI headers
    (`src/bpf/`, `include/lapis/`):
@@ -26,14 +34,9 @@ components remain compatible with their respective ecosystems:
    compatibility and user-space header reuse. See `LICENSES/GPL-2.0-only.txt`
    and `LICENSES/BSD-2-Clause.txt` for the full license texts.
 
-3. Third-Party Notices (WebUI frontend dependencies)
-   - Bundled WebUI frontend dependencies are documented in
-     `src/webui/static/dist/assets/licenses.md` under their respective MIT,
-     ISC, and BSD licenses.
-
-4. IETF Reference Documents (IETF BCP 78)
-   - Files matching `docs/reference/rfc*.txt` are unmodified reference copies
-     of IETF RFCs (RFC 8519, RFC 9669, RFC 9899, RFC 10065) provided for
-     convenience and specification traceability. They are governed by IETF
-     BCP 78 (Rights in Contributions) and the IETF Trust Legal Provisions
-     Relating to IETF Documents.
+3. Third-Party Notices (WebUI frontend dependencies and fonts)
+   - Bundled WebUI frontend JavaScript dependencies are documented in
+     `src/webui/static/dist/assets/licenses.md` under their respective MIT
+     and ISC licenses.
+   - Bundled IBM Plex Sans web fonts under `src/webui/static/fonts/` are
+     licensed under the SIL Open Font License 1.1 (`OFL-1.1`).

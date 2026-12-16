@@ -33,7 +33,7 @@ class LocalLauncherTests(unittest.TestCase):
 
     def test_local_service_uses_own_recoverable_pin_namespace(self):
         args = self.launch()
-        self.assertEqual(args[args.index("--pin-dir") + 1], "/sys/fs/bpf/lapis/local-abi15")
+        self.assertEqual(args[args.index("--pin-dir") + 1], "/sys/fs/bpf/lapis/local")
         self.assertEqual(args.count("--pin-dir"), 1)
         self.assertEqual(args[args.index("--control-socket") + 1], "/run/lapis/lapisd.sock")
 

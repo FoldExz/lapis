@@ -88,7 +88,7 @@ static __always_inline const struct lapis_gen_bundle *bundle_select(__u64 now, s
 	__u64 expected = state == TX_EXPIRED ? fallback : route >> 5;
 	const struct lapis_gen_bundle *b = bundle_lookup(view->slot);
 	if (!b || b->gen_id != expected || b->schema_hash != LAPIS_SCHEMA_HASH ||
-	    b->cfg.abi != LAPIS_ABI) return 0;
+	    b->cfg.version != LAPIS_SCHEMA_VERSION) return 0;
 	return b;
 }
 
@@ -104,7 +104,7 @@ static __always_inline int admin_tx(__u32 cmd, const struct lapis_admin_tx *req,
 		if (!b || req->slot >= LAPIS_BUNDLE_SLOTS ||
 		    !req->tx_id || !req->gen_id || req->gen_id > LAPIS_GEN_MAX ||
 		    b->gen_id != req->gen_id || b->schema_hash != LAPIS_SCHEMA_HASH ||
-		    b->cfg.abi != LAPIS_ABI || req->first_attach > 1 ||
+		    b->cfg.version != LAPIS_SCHEMA_VERSION || req->first_attach > 1 ||
 		    req->deadline_boot_ns <= now) return -EINVAL;
 		if (req->first_attach) {
 			passive_slot = L_READ_ONCE(tx->fallback_slot);

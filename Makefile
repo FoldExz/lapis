@@ -1,12 +1,7 @@
 CLANG ?= clang-18
 CC ?= cc
 PROFILE ?= v5
-ABI ?= 15
-ifneq ($(ABI),15)
-$(error Clean-slate LAPIS v5 requires ABI=15)
-endif
-ABI_SUFFIX =
-PROFILE_ID = v5-abi$(ABI)-$(BUILD_TYPE)
+PROFILE_ID = v5-$(BUILD_TYPE)
 OUT ?= build
 SOURCE_DATE_EPOCH ?= 1767225600
 BUILD_TYPE ?= release
@@ -38,14 +33,14 @@ else
 BPF_ARCH ?= generic
 endif
 KERN_TEST_RUNNER ?=
-BPFFLAGS = -DLAPIS_ABI=$(ABI) -O2 -g -Wall -Wextra -Werror -Wno-misleading-indentation -Wno-unused-function \
+BPFFLAGS = -O2 -g -Wall -Wextra -Werror -Wno-misleading-indentation -Wno-unused-function \
            -ffile-prefix-map=$(CURDIR)=. -target bpf -mcpu=v3 -D__TARGET_ARCH_$(BPF_ARCH) -Iinclude -Isrc/bpf -Isrc/models -I$(ARCH_INC)
-HOSTFLAGS = -DLAPIS_ABI=$(ABI) -O2 -g -Wall -Wextra -Werror -Wno-unknown-pragmas -ffile-prefix-map=$(CURDIR)=. -Iinclude -Isrc/models -Isrc/daemon -Isrc/daemon/acl -Isrc/daemon/config -Isrc/daemon/ctl -Isrc/daemon/net -Isrc/daemon/telemetry -I$(OUT) -pthread $(HOST_HARDEN_CFLAGS)
+HOSTFLAGS = -O2 -g -Wall -Wextra -Werror -Wno-unknown-pragmas -ffile-prefix-map=$(CURDIR)=. -Iinclude -Isrc/models -Isrc/daemon -Isrc/daemon/acl -Isrc/daemon/config -Isrc/daemon/ctl -Isrc/daemon/net -Isrc/daemon/telemetry -I$(OUT) -pthread $(HOST_HARDEN_CFLAGS)
 PROFILE_STAMP = $(OUT)/.lapis-profile
 HDRS = $(wildcard include/lapis/*.h include/lapis/parse/*.h include/lapis/net/*.h include/lapis/ml/*.h include/lapis/userspace/*.h src/bpf/*.h src/bpf/l3/*.h src/bpf/proto/*.h src/bpf/acl/*.h src/bpf/policy/*.h src/bpf/ml/*.h) src/models/macro_models.h $(PROFILE_STAMP)
 PREFIX ?= /usr/local
 DESTDIR ?=
-.PHONY: all bpf host test test-host test-ml-invariants test-epoch-bank test-deploy-install test-live-netns test-live-netns-full protocol-host validate-generation-host stress-host test-testbed poc-host fuzz-ctl verify-contracts verify-contracts-privileged clean install check-tools webui webui-check ae-smoke dist-blind codegen-check FORCE
+.PHONY: check-docs all bpf host test test-host test-ml-invariants test-epoch-bank test-deploy-install test-live-netns test-live-netns-full protocol-host validate-generation-host stress-host test-testbed poc-host fuzz-ctl verify-contracts verify-contracts-privileged clean install check-tools webui webui-check ae-smoke dist-blind codegen-check FORCE
 all: bpf host $(OUT)/lapisd.service
 bpf: $(OUT)/lapis.bpf.o $(OUT)/lapis.test.bpf.o $(OUT)/xdp_pass.bpf.o
 $(OUT)/xdp_pass.bpf.o: tests/kernel_bpf/xdp_pass.bpf.c $(PROFILE_STAMP) | $(OUT)
@@ -56,7 +51,7 @@ $(OUT):
 $(PROFILE_STAMP): FORCE | $(OUT)
 	@if [ ! -f "$@" ]; then (set -C; printf '%s\n' '$(PROFILE_ID)' > "$@") || test -f "$@" || exit 1; fi
 	@if [ "$$(cat "$@")" != '$(PROFILE_ID)' ]; then \
-		echo "$(OUT) belongs to a different LAPIS profile or ABI; choose a separate OUT" >&2; exit 1; \
+		echo "$(OUT) belongs to a different LAPIS build profile; choose a separate OUT" >&2; exit 1; \
 	fi
 
 $(OUT)/lapis.bpf.o: src/bpf/lapis.bpf.c $(HDRS) | $(OUT)
@@ -279,6 +274,9 @@ codegen-check:
 	python3 scripts/codegen/gen_ln_tab.py --check
 	python3 ml/pipelines/macro/train_supervised.py --check
 
+check-docs:
+	python3 scripts/ops/check_docs.py
+
 ##
 ## Web UI targets
 ##
@@ -292,10 +290,8 @@ webui-check: $(OUT)/lapisctl
 webui:
 	@echo "See docs/architecture/control_plane.md for WebUI installation and token setup."
 
-UNIT_CONFIG_SUFFIX = -abi$(ABI)
 $(OUT)/lapisd.service: deploy/systemd/lapisd.service $(PROFILE_STAMP) Makefile | $(OUT)
-	sed -e 's|/sys/fs/bpf/lapis/abi15|/sys/fs/bpf/lapis|g' \
-	    -e 's|/var/lib/lapis/config|/var/lib/lapis/config$(UNIT_CONFIG_SUFFIX)|g' $< > $@.tmp
+	cp $< $@.tmp
 	mv $@.tmp $@
 
 install: $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/restore-timed-blocks $(OUT)/lapis.bpf.o $(OUT)/lapisd.service

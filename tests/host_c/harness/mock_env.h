@@ -290,7 +290,7 @@ static void initmaps(void)
 {
 	REG(cfg_bundles, LAPIS_BUNDLE_SLOTS, 1, 0);
 	REG(blocked, 128, 0, 0);
-	REG(tx_ctrl,1,1,0);REG(abi_meta,1,1,0);REG(epoch,1,1,0);REG(win_cpu,1,1,1);REG(btag,1,1,1);REG(pcb,2,1,1);REG(pctx_scratch,1,1,1);
+	REG(tx_ctrl,1,1,0);REG(runtime_meta,1,1,0);REG(epoch,1,1,0);REG(win_cpu,1,1,1);REG(btag,1,1,1);REG(pcb,2,1,1);REG(pctx_scratch,1,1,1);
 	REG(v5_obs_bank,2*C_N,1,1);REG(v5_ss_bank,2*C_N,1,1);REG(v5_rev_bank,2,1,1);REG(v5_loss,1,1,0);
 	REG(v5_macro_state,V4_ENG_N*C_N,1,0);REG(v5_scratch,1,1,0);
 	REG(v5_src_policy,128,0,0);REG(v5_src_obs_0,128,0,0);REG(v5_src_obs_1,128,0,0);

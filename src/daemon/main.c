@@ -427,7 +427,7 @@ int main(int argc, char **argv)
 	if (host && !has_egress_prog) blind_egress = 1; /* W2-10: host without egress hook */
 	struct bpf_map *m_bundle = bpf_object__find_map_by_name(o, "cfg_bundles");
 	struct bpf_map *m_tx = bpf_object__find_map_by_name(o, "tx_ctrl");
-	struct bpf_map *m_meta = bpf_object__find_map_by_name(o, "abi_meta");
+	struct bpf_map *m_meta = bpf_object__find_map_by_name(o, "runtime_meta");
 	struct bpf_map *m_glob = bpf_object__find_map_by_name(o, "glob_bud");
 	struct bpf_map *m_scope = bpf_object__find_map_by_name(o, "local_scope_map");
 	struct bpf_map *m_ts = bpf_object__find_map_by_name(o, "tstate");
@@ -637,16 +637,16 @@ int main(int argc, char **argv)
 			char qout[IFNAMSIZ * 6 + 1], qin[IFNAMSIZ * 6 + 1];
 			json_escape_field(qout, sizeof(qout), g_ifnames[0]);
 			json_escape_field(qin, sizeof(qin), g_ifnames[1]);
-			fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"out\":\"%s\",\"in\":\"%s\",\"enforce\":%d,\"cpus\":%d,"
+			fprintf(log_file, "{\"version\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"out\":\"%s\",\"in\":\"%s\",\"enforce\":%d,\"cpus\":%d,"
 			              "\"counter_scope\":\"attachment_all_ingress\",\"xdp\":[\"%s\",\"%s\"],"
 			              "\"v5_mode\":\"%s\",\"macro_engine\":\"%s\",\"blind_egress\":%u}\n",
-			        LAPIS_ABI, mono(), daemon_boot_id, qout, qin, !!(running_cfg->flags & F_ENFORCE), ncpu,
+			        LAPIS_SCHEMA_VERSION, mono(), daemon_boot_id, qout, qin, !!(running_cfg->flags & F_ENFORCE), ncpu,
 			        g_attached_flags[0] == XDP_FLAGS_DRV_MODE ? "native" : "generic", !g_ifs[1] ? "none" : (g_attached_flags[1] == XDP_FLAGS_DRV_MODE ? "native" : "generic"),
 			        v5_mode_name(running_cfg->v5_mode), v5_macro_engine_name(running_cfg->macro_active_eng), (unsigned)running_cfg->blind_egress);
 		} else {
-			fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"standby\":true,\"enforce\":%d,\"cpus\":%d,"
+			fprintf(log_file, "{\"version\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"standby\":true,\"enforce\":%d,\"cpus\":%d,"
 			              "\"v5_mode\":\"%s\",\"macro_engine\":\"%s\",\"blind_egress\":%u}\n",
-			        LAPIS_ABI, mono(), daemon_boot_id, !!(running_cfg->flags & F_ENFORCE), ncpu,
+			        LAPIS_SCHEMA_VERSION, mono(), daemon_boot_id, !!(running_cfg->flags & F_ENFORCE), ncpu,
 			        v5_mode_name(running_cfg->v5_mode), v5_macro_engine_name(running_cfg->macro_active_eng), (unsigned)running_cfg->blind_egress);
 		}
 		telemetry_flush(log_file);

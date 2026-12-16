@@ -69,7 +69,7 @@ static __noinline void v5_emit_src_event(struct v5_micro_ctx *ctx, const struct 
 		return;
 	}
 	L_ZERO_OBJ(ev);
-	ev->abi = LAPIS_ABI;
+	ev->version = LAPIS_SCHEMA_VERSION;
 	ev->type = EV_V5_SRC;
 	ev->cls = cls < C_N ? cls : C_UDP;
 	ev->valid = ctx->ts ? ctx->ts->valid : 1U;

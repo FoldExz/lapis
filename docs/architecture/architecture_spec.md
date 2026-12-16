@@ -1,17 +1,17 @@
-# LAPIS v5 core architecture and dataplane specification
+# LAPIS 0.x core architecture and dataplane specification
 
 **Document Type:** Reference
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
 > The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown here.
 
-This specification defines the clean-slate ABI 15 dataplane architecture for LAPIS v5 (Layered Admission and Protection In-kernel System). It covers the BPF program and map inventory, the S0 through S6 packet-processing pipeline, operational blocklist and management-exemption rules, Tier 2B micro per-source anomaly detection, the 13-phase `bpf_timer` state machine, and protocol-level host and dataplane invariants.
+This specification defines the clean-slate dataplane architecture for LAPIS 0.x (Layered Admission and Protection In-kernel System). It covers the BPF program and map inventory, the S0 through S6 packet-processing pipeline, operational blocklist and management-exemption rules, Tier 2B micro per-source anomaly detection, the 13-phase `bpf_timer` state machine, and protocol-level host and dataplane invariants.
 
 For companion specifications, see the [Programmable eBPF ACL architecture](acl_architecture.md), the [Macro detection specification](macro_detection_spec.md), the [Control plane architecture](control_plane.md), and the [CLI and API reference](../reference/cli_and_api.md).
 
-## ABI 15 contract and design invariants
+## binary schema contract and design invariants
 
-LAPIS v5 pins all shared BPF state under `LAPIS_PIN_DIR` (`"/sys/fs/bpf/lapis"`) and enforces a lockstep ABI version (`LAPIS_ABI == 15`) with configuration directory suffix `LAPIS_CONFIG_ABI_SUFFIX` (`"-abi15"`) and build profile `LAPIS_BUILD_PROFILE` (`"v5"`). The daemon validates `LAPIS_ABI`, `LAPIS_SCHEMA_HASH`, and map flags in `abi_meta` (`struct lapis_abi_meta`, 40 bytes) before reusing pinned maps.
+LAPIS 0.x pins all shared BPF state under `LAPIS_PIN_DIR` (`"/sys/fs/bpf/lapis"`) and enforces a lockstep ABI version (`LAPIS_SCHEMA_VERSION == 1`) with configuration directory suffix `LAPIS_VERSION_STR` (`"-abi15"`) and build profile `LAPIS_BUILD_PROFILE` (`"v5"`). The daemon validates `LAPIS_SCHEMA_VERSION`, `LAPIS_SCHEMA_HASH`, and map flags in `runtime_meta` (`struct lapis_runtime_meta`, 40 bytes) before reusing pinned maps.
 
 Three architectural invariants govern every dataplane subsystem:
 
@@ -19,20 +19,20 @@ Three architectural invariants govern every dataplane subsystem:
 2. **Pre-action invariance and zero spoofed micro allocation:** Tier 2A macro observers (`v5_observe_fwd()`) MUST run before stages S1 through S5 so post-action drops (`drops`, `l4hit`, GCRA token state) never contaminate macro detection inputs. Tier 2B per-source observers (`v5_observe_src_fwd()`) MUST run only after S1 through S3 and only for return-path-verified IPv4 sources (`x->ver || x->host_ver`), guaranteeing zero Tier 2B LRU hash allocations from spoofed volumetric floods.
 3. **Atomic two-slot configuration and unified boot clock:** `cfg_bundles` (`LAPIS_BUNDLE_SLOTS = 2`, 7,728 bytes per slot wrapping `struct lapis_cfg` at 7,712 bytes) and a single flat `blocked` LRU (`LAPIS_BLOCK_MAX = 65536`) eliminate map-of-maps block-table copy races during two-phase transactions (`tx_ctrl`, 64 bytes). All production dataplane timestamps, TTLs, transaction deadlines, and `ops_blocks` expiries MUST use `CLOCK_BOOTTIME` (`bpf_ktime_get_boot_ns()`) via `L_NOW()` and `L_BOOT()` so host suspend/resume cycles cannot create clock skew.
 
-### Core ABI 15 constants and structure sizes
+### Core LAPIS 0.x constants and structure sizes
 
 All ABI-critical structures carry compile-time `_Static_assert` checks in `include/lapis/types.h`, `include/lapis/acl.h`, `include/lapis/ml/macro_detector.h`, `include/lapis/ml/micro_detector.h`, and `src/bpf/maps.h`.
 
-| Constant or structure | Verified ABI 15 value | Source anchor |
+| Constant or structure | Verified LAPIS 0.x value | Source anchor |
 | :--- | :--- | :--- |
-| `LAPIS_ABI` | `15` | `include/lapis/types.h` |
+| `LAPIS_SCHEMA_VERSION` | `15` | `include/lapis/types.h` |
 | `LAPIS_PIN_BASE` / `LAPIS_PIN_DIR` | `"/sys/fs/bpf/lapis"` | `include/lapis/types.h` |
-| `LAPIS_CONFIG_ABI_SUFFIX` | `"-abi15"` | `include/lapis/types.h` |
+| `LAPIS_VERSION_STR` | `"-abi15"` | `include/lapis/types.h` |
 | `LAPIS_MAXCPU` | `128` | `include/lapis/types.h` |
 | `LAPIS_BUNDLE_SLOTS` | `2` | `include/lapis/types.h` |
 | `METER_POOL_TOTAL` | `458,816` (`64 B` per `lapis_meter`) | `include/lapis/types.h` |
 | `struct lapis_cfg` / `struct lapis_gen_bundle` | `7,712 B` / `7,728 B` | `include/lapis/types.h` |
-| `struct lapis_tx_ctrl` / `struct lapis_abi_meta` | `64 B` / `40 B` | `include/lapis/types.h` |
+| `struct lapis_tx_ctrl` / `struct lapis_runtime_meta` | `64 B` / `40 B` | `include/lapis/types.h` |
 | `struct pc_bank` / `struct ss_bank` | `904 B` / `2,048 B` | `include/lapis/types.h` |
 | `struct lapis_event` / `struct lapis_acl_log_event` | `296 B` / `96 B` (shared `8 B` `lapis_ev_hdr`) | `include/lapis/types.h`, `include/lapis/acl.h` |
 | `struct tstate` / `struct cagg` | `7,704 B` / `1,360 B` | `include/lapis/types.h` |
@@ -70,11 +70,11 @@ All BPF maps are declared in `src/bpf/maps.h`. The production build activates 73
 
 | Subsystem | Active (declared) | Maps and key capacities |
 | :--- | :---: | :--- |
-| Config, transactions, and scope | 4 (4) | `cfg_bundles` (2), `tx_ctrl` (1), `abi_meta` (1), `local_scope_map` (1 outer -> `LAPIS_LOCAL_ADDRS + 1` hash, `8,193`). |
+| Config, transactions, and scope | 4 (4) | `cfg_bundles` (2), `tx_ctrl` (1), `runtime_meta` (1), `local_scope_map` (1 outer -> `LAPIS_LOCAL_ADDRS + 1` hash, `8,193`). |
 | Epoch and per-CPU window banks | 6 (6) | `epoch` (1), `win_cpu` (1 per-CPU), `btag` (1 per-CPU), `pcb` (2 per-CPU), `hll` (10 per-CPU), `ss` (2 per-CPU). |
 | Telemetry, scratch, and sockops | 8 (8) | `why_cnt` (1 per-CPU), `verdict_stats` (32 per-CPU), `sockobs_scope` (1), `sk_established` (1 per-CPU), `sk_born` (1,024 LRU), `lat_hist` (10 per-CPU), `pctx_scratch` (1 per-CPU), `egress_scratch` (1 per-CPU). |
 | Tier 2A macro ML | 6 (6) | `v5_obs_bank` (10 per-CPU), `v5_ss_bank` (10 per-CPU), `v5_rev_bank` (2 per-CPU), `v5_loss` (1), `v5_macro_state` (30), `v5_scratch` (1). |
-| Tier 2B micro ML | 6 (6) | `v5_src_policy` (32,768 per-CPU LRU), `v5_src_obs_0` (16,384 per-CPU LRU), `v5_src_obs_1` (16,384 per-CPU LRU), `v5_src_cand` (2), `v5_pop_state` (1), `v5_src_state` (32,768 per-CPU LRU). |
+| Tier 2B micro ML | 6 (6) | `v5_src_policy` (32,768 shared LRU), `v5_src_obs_0` (16,384 per-CPU LRU), `v5_src_obs_1` (16,384 per-CPU LRU), `v5_src_cand` (2), `v5_pop_state` (1), `v5_src_state` (32,768 shared LRU). |
 | Admission and operational blocks | 7 (7) | `verified` (32,768 LRU), `verified_host` (32,768 per-CPU LRU), `chal_verified` (8,192 LRU), `chal_grants` (65,536 per-CPU LRU), `blocked` (65,536 shared LRU), `ops_blocks` (`69,760` hash, `BPF_F_RDONLY_PROG`), `ops_block_ctrl` (3 array, `BPF_F_RDONLY_PROG`). |
 | Programmable ACL | 15 (17) | `acl_bind_map` (512), `acl_bmp_pool` (`132,610`, mmapable), `acl_lpm_v4_slots` (2 outer -> 65,536 LPM), `acl_lpm_v6_slots` (2 outer -> 65,536 LPM), `acl_tuples` (512), `acl_tss_slots` (2 outer -> 4,096 hash), `acl_complex_rules` (512), `acl_ext_match` (2,048), `acl_frag_cache` (32,768 per-CPU LRU), `acl_meters` (`9,217`, mmapable), `acl_stats` (8,192 per-CPU), `acl_ep_v4_slots` (2 outer -> 16,384 LPM), `acl_ep_v6_slots` (2 outer -> 8,192 LPM), `acl_aux_hash` (8,192), `acl_devmap` (64). Compile-gated OFF: `acl_cpumap` (128), `acl_xskmap` (128). |
 | GCRA meters and services | 3 (3) | `meter_pool` (`458,816` mmapable), `glob_bud` (130 per-CPU), `svc_policy` (256). |
@@ -84,16 +84,16 @@ All BPF maps are declared in `src/bpf/maps.h`. The production build activates 73
 
 ### Per-CPU LRU shard capacity math
 
-Fifteen packet-path LRU maps use `BPF_F_NO_COMMON_LRU` to avoid global lock contention under high packet rates (`v5_src_policy`, `v5_src_obs_0`, `v5_src_obs_1`, `v5_src_state`, `verified_host`, `chal_grants`, `acl_frag_cache`, `chal_consumed`, `tcp_hs`, `tcp_flow`, `ipv6_tx`, `dns_q`, `udp_assoc`, `udp_pending`, `udp_server`). Linux allocates each CPU shard `ceil(max_entries / possible_cpus)` entries.
+Thirteen packet-path LRU maps use `BPF_F_NO_COMMON_LRU` to avoid global lock contention under high packet rates (`v5_src_obs_0`, `v5_src_obs_1`, `verified_host`, `chal_grants`, `acl_frag_cache`, `chal_consumed`, `tcp_hs`, `tcp_flow`, `ipv6_tx`, `dns_q`, `udp_assoc`, `udp_pending`, `udp_server`). Linux allocates each CPU shard `ceil(max_entries / possible_cpus)` entries.
 
 | Map capacity (`max_entries`) | Maps using `BPF_F_NO_COMMON_LRU` | Shard size (64 possible CPUs) | Shard size (128 possible CPUs) |
 | :---: | :--- | :---: | :---: |
 | `16,384` | `v5_src_obs_0`, `v5_src_obs_1` | `256` | `128` |
-| `32,768` | `v5_src_policy`, `v5_src_state`, `verified_host`, `acl_frag_cache`, `ipv6_tx` | `512` | `256` |
+| `32,768` | `verified_host`, `acl_frag_cache`, `ipv6_tx` | `512` | `256` |
 | `65,536` | `chal_grants`, `chal_consumed`, `tcp_hs`, `dns_q`, `udp_assoc`, `udp_pending`, `udp_server` | `1,024` | `512` |
 | `131,072` | `tcp_flow` | `2,048` | `1,024` |
 
-When qualifying a deployment, measure the busiest RSS queue against its per-CPU shard capacity rather than total `max_entries`. The flat `blocked` map (`65,536` entries) intentionally uses a shared LRU (no `BPF_F_NO_COMMON_LRU`) so timer writes and packet-path lookups share a single global eviction pool across all CPUs.
+When qualifying a deployment, measure the busiest RSS queue against its per-CPU shard capacity rather than total `max_entries`. The flat `blocked` map (`65,536` entries) and Tier 2B `v5_src_policy` / `v5_src_state` maps (`32,768` entries each) intentionally use shared LRUs (no `BPF_F_NO_COMMON_LRU`) so periodic timer writes and packet-path lookups share a single global eviction pool across all CPUs.
 
 ## Fast-path pipeline architecture (S0 through S6)
 
@@ -260,11 +260,11 @@ The periodic `bpf_timer` (`src/bpf/timer.h`) initializes on `CLOCK_BOOTTIME` via
 | `0` | `PH_ROTATE` | `tick_rotate_cb` | Scans `win_cpu` for busy readers on the upcoming bank (capped at 16 retries), calls `v5_on_rotate()` to clear the next `v5_src_cand` ring, and atomically bumps `epoch`. |
 | `1` | `PH_SUM` | `tick_sum_cb` | Waits for old-bank readers to drain (capped at 16 retries), checks generation consistency, sums per-CPU `pcb` counters (recording post-drop `cpu_pkts = off_pkts - drops`), and computes `ts->valid` from packet conservation, window timing, and observation completeness. |
 | `2–6` | `PH_HLL0`–`PH_HLL4` | `tick_hll0_cb`–`tick_hll4_cb` | Merges per-CPU 1,024-register HyperLogLog sketches for each of the 5 classes (`C_ARP` through `C_DNS`) to estimate `uniq` and `new_src`. |
-| `7` | `PH_HH` | `tick_hh_cb` | Merges per-CPU Space-Saving sketches into `cand` (512 entries), computes `top1`/`top8`, and zeroes old-bank slice `0` (`prepare_bank_slice(0)`). |
-| `8` | `PH_DECIDE` | `tick_decide_cb` | Runs Tier 2A `v5_macro_decide()` (evaluating only engines in `macro_eval_mask`), applies `mode_map` transitions, emits `EV_WINDOW`/`EV_MODE`, updates IPv6 attack state (`ts->v6_attack`), and zeroes old-bank slice `1`. |
+| `7` | `PH_HH` | `tick_hh_cb` | Merges per-CPU Space-Saving sketches into `cand` (512 entries), and computes `top1`/`top8`. |
+| `8` | `PH_DECIDE` | `tick_decide_cb` | Runs Tier 2A `v5_macro_decide()` (evaluating only engines in `macro_eval_mask`), applies `mode_map` transitions, emits `EV_WINDOW`/`EV_MODE`, and updates IPv6 attack state (`ts->v6_attack`). |
 | `9` | `PH_MICRO` | `tick_micro_cb` | Runs Tier 2B `ph_micro()` over `v5_src_cand`, updates `v5_src_policy`, and emits `EV_V5_SRC` on transitions. |
-| `10` | `PH_BLOCK` | `tick_block_cb` | Evaluates `cand` against heavy-hitter thresholds (`M_ATTACK` only, excluding `C_DNS`, max 64 blocks/window), writes flat `blocked` LRU, emits `EV_BLOCK`, and zeroes old-bank slice `2`. |
-| `11` | `PH_REBAL` | `tick_rebal_cb` | Zeroes old-bank slice `3` and runs `ph_rebal()` -> `apply_slices()` across all `(class, level)` budgets in `glob_bud`. |
+| `10` | `PH_BLOCK` | `tick_block_cb` | Evaluates `cand` against heavy-hitter thresholds (`M_ATTACK` only, excluding `C_DNS`, max 64 blocks/window), writes flat `blocked` LRU, and emits `EV_BLOCK`. |
+| `11` | `PH_REBAL` | `tick_rebal_cb` | Runs `ph_rebal()` -> `apply_slices()` across all `(class, level)` budgets in `glob_bud`, then zeroes all 4 slices of the retired bank via `prepare_old_bank()`. |
 | `12` | `PH_END` | `tick_end_cb` | Computes remaining delay until `ts->we_old + c->window_ns` (minimum `GAP_NS`) and re-arms `tick_rotate_cb`. |
 
 ### Per-CPU GCRA slice rebalancing math (`apply_slices`)
@@ -321,7 +321,7 @@ In host mode on `outside_if`, `lapis_parse_udp()` and `host_dhcp_reply()` (`incl
 Enabling `ipv6-guard` (`F_IPV6_GUARD_L4`) activates `guard_ipv6()` (`src/bpf/l3/ipv6.h`) and `lapis_parse_v6_prefix()` (`include/lapis/net/ipv6.h`). Enabling `ipv6-multicast` (`F_IPV6_MULTICAST`) permits MLD and other eligible multicast traffic across all IPv6 multicast scopes (RFC 4291 §2.7). Operators SHOULD test IPv6 management reachability with `ipv6-guard` enabled before relying on it remotely.
 
 - **Extension headers and fragments (RFC 8200 §4.5, RFC 5095, RFC 5722, RFC 6946):** Hop-by-Hop Options (`NH=0`) MUST appear only immediately after the 40-byte IPv6 base header. Extension chains MUST NOT exceed 6 headers or duplicate single-occurrence headers (`Routing`, `Fragment`, `AH`, `Mobility`), and Routing Header Type 0 (`RH0`) MUST be rejected (`W_DROP_IPV6_EXT`). Fragment offset 8, non-8-byte-aligned non-final fragment payloads, zero-length fragments, and reassembled payloads exceeding 65,535 bytes MUST be rejected. A first fragment carrying TCP MUST contain the complete TCP header; UDP length checks allow remaining fragments of a valid datagram to arrive separately. During `ts->v6_attack`, fragmented IPv6 packets are dropped (`W_DROP_FRAG`).
-- **Neighbor Discovery and MLD (RFC 6980 §5, RFC 4861 §§4.3, 6.1.2, 7.1):** Any Fragment Header (including RFC 6946 atomic fragments, tracked by `LAPIS_V6_F_FRAG_HDR`) MUST be rejected on ND (`types 133–137`) and MLD (`types 130–132, 143`). ND packets MUST have `Hop Limit == 255`; Redirect (`type=137`) is dropped; DAD Neighbor Solicitations from `::` MUST NOT include a Source Link-Layer Address option (`SLLAO`); Router Advertisements (`type=134`) MUST originate from a link-local address and known `gateway_mac`; and MLD requires `Hop Limit == 1` and Router Alert when Hop-by-Hop Options are present.
+- **Neighbor Discovery and MLD (RFC 6980 §5, RFC 4861 §§4.3, 6.1.2, 7.1):** Any Fragment Header (including RFC 6946 atomic fragments, tracked by `LAPIS_V6_F_FRAG_HDR`) MUST be rejected on ND (`types 133–137`) and MLD (`types 130–132, 143`). ND packets MUST have `Hop Limit == 255`; Redirect (`type=137`) is dropped; DAD Neighbor Solicitations from `::` MUST NOT include a Source Link-Layer Address option (`SLLAO`); Router Advertisements (`type=134`) MUST originate from a link-local address and known `gateway_mac`; and MLD requires `Hop Limit == 1`, a Hop-by-Hop Options header, and the Router Alert option.
 - **Packet Too Big (`type=2`, RFC 8201 §4) and ICMPv6 errors (`types 1, 3, 4`, RFC 4443):** PTB MUST be unfragmented, report `MTU >= 1280` strictly below `40 + quoted->payload_len`, match recent egress evidence in `ipv6_tx` (accounting for GSO upper-bound lengths), and match the live TCP sequence window (`+/-16 MiB` 30-bit window) when quoting TCP.
 - **IPv6 budget mapping:** `LV_IPV6_CTRL` and `LV_IPV6_FRAG` use the configured `icmp_unpaired` rate; `LV_IPV6_PTB` (shared by PTB and ICMPv6 errors) uses `icmp_err`; and `LV_IPV6_L4` uses `l4[C_UDP]`.
 

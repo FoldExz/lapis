@@ -1137,7 +1137,7 @@ def build_scenario_plan(args: argparse.Namespace, cfg: TestbedConfig) -> List[Di
 def verify_parsers_offline() -> Dict[str, Any]:
     """Self-test all response parsers against canonical LAPIS daemon output samples."""
     st = parse_status_reply(
-        "OK running=yes attached=yes out=ens18 in=ens20 pending_confirm=0 health=ready abi=15 "
+        "OK running=yes attached=yes out=ens18 in=ens20 pending_confirm=0 health=ready version=0.1.0 "
         "xdp_policy=auto xdp_out=native xdp_in=native topology=inline v5_mode=two-tier macro_engine=r-plus"
     )
     assert st["attached"] == "yes" and st["out"] == "ens18" and st["in"] == "ens20"

@@ -704,7 +704,7 @@ static int acl_log_rb_cb(void *ctx, void *data, size_t len)
 	struct acl_log_cap *cap = ctx;
 	if (len >= sizeof(struct lapis_ev_hdr)) {
 		const struct lapis_ev_hdr *h = data;
-		if (h->abi == LAPIS_ABI && h->type == EV_ACL_LOG && len >= sizeof(struct lapis_acl_log_event)) {
+		if (h->version == LAPIS_SCHEMA_VERSION && h->type == EV_ACL_LOG && len >= sizeof(struct lapis_acl_log_event)) {
 			cap->count++;
 			memcpy(&cap->last, data, sizeof(cap->last));
 		}
@@ -1070,7 +1070,7 @@ static void t_acl_subgate_2_1(void)
 	f.b[14 + 20 + 8 + 2] = 0xBE; f.b[14 + 20 + 8 + 3] = 0xEF;
 	CHECK(run(e, &f, OUT_IF, T0 + 1000) == XDP_DROP_, "payload-match near-tail bpf_dynptr_read matches DEADBEEF -> DROP");
 	if (rb) ring_buffer__consume(rb);
-	CHECK(cap.count >= 1 && cap.last.abi == LAPIS_ABI && cap.last.type == EV_ACL_LOG &&
+	CHECK(cap.count >= 1 && cap.last.version == LAPIS_SCHEMA_VERSION && cap.last.type == EV_ACL_LOG &&
 	      cap.last.log_id == 0xCAFE && cap.last.enforced == 1 && cap.last.action == LAPIS_ACL_ACT_DROP,
 	      "EV_ACL_LOG 96B emitted on Enforce DROP (count=%d log_id=%x enforced=%u)",
 	      cap.count, cap.last.log_id, (unsigned)cap.last.enforced);

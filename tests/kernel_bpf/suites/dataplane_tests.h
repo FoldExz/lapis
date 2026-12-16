@@ -1214,9 +1214,9 @@ static int collect_window_evidence(void *context, void *data, size_t size)
 	      "window carries generation and event loss");
 	CHECK(event->sketch_factor == seen->factor && event->sampled_cpus == seen->cpus,
 	      "window carries the per-CPU sketch sampling evidence");
-	CHECK(event->abi == LAPIS_ABI && event->macro_engine == V4_ENG_R_PLUS &&
+	CHECK(event->version == LAPIS_SCHEMA_VERSION && event->macro_engine == V4_ENG_R_PLUS &&
 	      event->v5_mode == V5_MODE_TWOTIER && event->ml_ready == 0,
-	      "window reports explicit ABI 15 macro/v5 telemetry");
+	      "window reports explicit macro/v5 telemetry");
 	if (event->cls < C_N) seen->classes |= 1U << event->cls;
 	if (event->cls == C_TCP)
 		CHECK(event->off_ver == seen->tcp_off && event->pass_ver == seen->tcp_pass,

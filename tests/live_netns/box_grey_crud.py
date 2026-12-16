@@ -752,7 +752,7 @@ class GreyBoxVerifier:
             blk2_after = self.cli.run_ok("inspect", "blocks").stdout
             require("198.51.100.78" not in blk2_after, f"v4 block 198.51.100.78 still present after v4-del: {blk2_after}")
 
-            # 3. block multi-add/del (optional: multi_blocks_fd is disabled in ABI 15)
+            # 3. block multi-add/del (optional: multi_blocks_fd is disabled)
             res_multi = self.cli.run("block", "multi-add", "198.51.100.79", "tcp", "198.51.100.20", "8080,8443", "--ttl", "60")
             multi_tested = False
             if res_multi.rc == 0:
@@ -783,7 +783,7 @@ class GreyBoxVerifier:
 
             if multi_tested:
                 return "block add/v4/multi/v6 add & del verified in inspect blocks"
-            return "block add/v4/v6 add & del verified (multi-add unsupported in ABI 15)"
+            return "block add/v4/v6 add & del verified (multi-add unsupported)"
 
         def test_live_acl_ep_session_and_sched_mask():
             self.cli.run_ok("acl", "ep-session", "add", "198.51.100.88", "ugrp=0x1", "ttl=60")
@@ -1763,7 +1763,7 @@ class _MockDaemonState:
             mgcra = "[REDACTED]" if redact else cfg["mgmt_gcra"]
             lines = [
                 f"OK revision={self.revision} generation={self.candidate_gen} parent_revision={max(1, self.revision - 1)} "
-                f"tree_id=1 abi=15 mode=enforce window_ms={cfg['window_ms']} settle_ms=200 flags={cfg['flags']} "
+                f"tree_id=1 version=0.1.0 mode=enforce window_ms={cfg['window_ms']} settle_ms=200 flags={cfg['flags']} "
                 f"ttl_ver={cfg['ttl_ver']} block0=30 blockmax=600 probation=60 flow_idle=60 escalate=3 hh_mult=4 "
                 f"overload_pps=0 sketch_factor=1 mgmt_src={msrc} mgmt_dst={mdst} mgmt_port={mport} mgmt_gcra={mgcra}",
                 f"class=2 floor={cfg['tcp_floor']} hh_min=100 l3=0 l4=0 reserve={cfg['tcp_reserve']}",
@@ -1922,7 +1922,7 @@ class _MockDaemonState:
                         return 0, json.dumps(self.config_dict(target, redact=want_redact)) + "\n", ""
                     return 0, self.format_config_text(target, redact=want_redact), ""
                 if verb == "status":
-                    return 0, f"OK running=yes attached={'yes' if self.attached else 'no'} out={self.out_if} in={self.in_if} xdp_policy={self.xdp_policy} pending_confirm={1 if self.pending_confirm else 0} health=ready abi=15\n", ""
+                    return 0, f"OK running=yes attached={'yes' if self.attached else 'no'} out={self.out_if} in={self.in_if} xdp_policy={self.xdp_policy} pending_confirm={1 if self.pending_confirm else 0} health=ready version=0.1.0\n", ""
                 if verb == "interfaces":
                     return 0, f"OK {self.out_if} {self.in_if}\n", ""
                 if verb == "traffic":
@@ -2053,7 +2053,7 @@ class _MockDaemonState:
 
             if grp == "acl":
                 if verb == "parse-err-action":
-                    return 2, "", "ERR parse-err-action unsupported in ABI 15\n"
+                    return 2, "", "ERR parse-err-action unsupported in dataplane\n"
                 if verb == "set" and len(rest) >= 3 and rest[0] in ("pfx4", "pfx6", "port", "proto"):
                     op, sid = rest[1], rest[2]
                     cascade = "--cascade" in rest

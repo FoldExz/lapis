@@ -122,7 +122,7 @@ static struct mock_block_row mock_blocks[BLOCK_ROWS];
 static struct lapis_tx_ctrl mock_tx;
 static pthread_mutex_t mock_tx_lock = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic int hold_block_copy, block_copy_entered;
-static struct lapis_abi_meta mock_meta;
+static struct lapis_runtime_meta mock_meta;
 static struct lapis_gen_bundle mock_slots[LAPIS_BUNDLE_SLOTS];
 static struct mode_s mock_modes[LAPIS_BUNDLE_SLOTS * C_N];
 static struct slice mock_budgets[LAPIS_BUNDLE_SLOTS * C_N * LV_N][2];
@@ -444,7 +444,7 @@ int __wrap_bpf_map_lookup_elem(int fd, const void *key, void *value)
 		memcpy(value, mock_budgets[*(const __u32 *)key], sizeof(mock_budgets[0]));
 		return 0;
 	}
-	if (fd == meta_fd) { *(struct lapis_abi_meta *)value = mock_meta; return 0; }
+	if (fd == meta_fd) { *(struct lapis_runtime_meta *)value = mock_meta; return 0; }
 	if (fd == bundle_fd) {
 		__u32 i = *(const __u32 *)key;
 		assert(i < LAPIS_BUNDLE_SLOTS);
@@ -615,7 +615,7 @@ int __wrap_bpf_map_update_elem(int fd, const void *key, const void *value, __u64
 		return 0;
 	}
 	if (fd == tx_fd) { assert(flags == BPF_F_LOCK); mock_tx = *(const struct lapis_tx_ctrl *)value; return 0; }
-	if (fd == meta_fd) { mock_meta = *(const struct lapis_abi_meta *)value; return 0; }
+	if (fd == meta_fd) { mock_meta = *(const struct lapis_runtime_meta *)value; return 0; }
 	if (fd == multi_blocks_fd) {
 		int slot = multi_slot(key);
 		if (slot < 0)
@@ -669,7 +669,7 @@ static void command(const char *request, const char *expected)
 static void window_event(__u64 epoch, __u64 start, __u32 cls, int valid)
 {
 	struct lapis_event event = {
-		.abi = LAPIS_ABI, .type = EV_WINDOW, .cls = cls, .valid = valid,
+		.version = LAPIS_SCHEMA_VERSION, .type = EV_WINDOW, .cls = cls, .valid = valid,
 		.epoch = epoch, .start_ns = start,
 	};
 	assert(!on_event(NULL, &event, sizeof(event)));
@@ -900,7 +900,7 @@ static void history_retention_test(void)
 		assert(!history_file(path, sizeof(path), rev));
 		FILE *imported = fopen(path, "wx");
 		assert(imported && fprintf(imported, "version=%u\nmode=observe\nwindow_ms=1000\nrevision=%llu\n",
-		                           LAPIS_ABI, (unsigned long long)rev) > 0 && !fclose(imported));
+		                           LAPIS_SCHEMA_VERSION, (unsigned long long)rev) > 0 && !fclose(imported));
 	}
 	struct rev_meta latest = {};
 	assert(load_history_entries(&latest, 1) == 0); /* A13-8: unframed legacy rejected by default */
@@ -1115,8 +1115,8 @@ static void pin_publication_test(const char *object)
 		dm_info.map_flags = 0;
 		assert(!pinned_map_matches(devm, &dm_info));
 	}
-	char published[sizeof(dir) + sizeof("/maps/abi_meta")];
-	assert(snprintf(published, sizeof(published), "%s/maps/abi_meta", dir) < (int)sizeof(published));
+	char published[sizeof(dir) + sizeof("/maps/runtime_meta")];
+	assert(snprintf(published, sizeof(published), "%s/maps/runtime_meta", dir) < (int)sizeof(published));
 	fail_pin_after = 2;
 	assert(pin_object(obj) && errno == EIO);
 	assert(access(published, F_OK) && errno == ENOENT);
@@ -1491,7 +1491,7 @@ static void overload_management_config_test(void)
 	assert(restored.tcp_cps_count == 1 &&
 	       !memcmp(restored.tcp_cps, candidate_cfg->tcp_cps, sizeof(restored.tcp_cps)));
 	FILE *legacy = fopen(path, "w");
-	assert(legacy && fprintf(legacy, "version=%u\nmode=observe\nwindow_ms=1000\nrevision=1\n", LAPIS_ABI) >= 0 && !fclose(legacy));
+	assert(legacy && fprintf(legacy, "version=%u\nmode=observe\nwindow_ms=1000\nrevision=1\n", LAPIS_SCHEMA_VERSION) >= 0 && !fclose(legacy));
 	assert(load_config_file(path, &restored, services, &rev, NULL, &present)); /* A13-8 default deny */
 	cfg_set_allow_legacy_config(1);
 	assert(!load_config_file(path, &restored, services, &rev, NULL, &present));
@@ -1544,7 +1544,7 @@ static void config_numeric_records_test(void)
 	assert(!memcmp(&cfg, &before, sizeof(cfg)) && !present);
 	file = fopen(path, "w");
 	assert(file && fprintf(file, "version=%u\r\nwindow_ms=1000\r\n # Legacy profile\r\nrevision=31\r\n"
-	                       "future_field=opaque\r\n mode =observe\r\nsvc_0=0,443,6,1\r\n", LAPIS_ABI) > 0 && !fclose(file));
+	                       "future_field=opaque\r\n mode =observe\r\nsvc_0=0,443,6,1\r\n", LAPIS_SCHEMA_VERSION) > 0 && !fclose(file));
 	assert(load_config_file(path, &cfg, services, &rev, &meta, &present)); /* A13-8 default deny */
 	cfg_set_allow_legacy_config(1);
 	assert(!load_config_file(path, &cfg, services, &rev, &meta, &present) && present && rev == 31);
@@ -1799,7 +1799,7 @@ int main(int argc, char **argv)
 	g_ncpu = 2;
 	assert(!init_generation(running_cfg, running_services));
 	assert(pinned_meta_matches(&mock_meta));
-	struct lapis_abi_meta wrong = mock_meta;
+	struct lapis_runtime_meta wrong = mock_meta;
 	wrong.schema_hash ^= 1;
 	assert(!pinned_meta_matches(&wrong));
 	wrong = mock_meta;
@@ -2233,7 +2233,7 @@ int main(int argc, char **argv)
 	FILE *retained_file = fopen(retained_snapshot, "wx");
 	assert(retained_file);
 	assert(fprintf(retained_file, "version=%u\r\nmode=enforce\r\nwindow_ms=1000\r\nrevision=%llu\r\n \tbundle_gen_id \t=0%llu\r\n",
-	               LAPIS_ABI, (unsigned long long)retained_rev, (unsigned long long)referenced_gen) > 0);
+	               LAPIS_SCHEMA_VERSION, (unsigned long long)retained_rev, (unsigned long long)referenced_gen) > 0);
 	assert(!fclose(retained_file));
 	struct lapis_cfg retained_cfg = *running_cfg;
 	struct rev_meta retained_meta;
@@ -2505,7 +2505,7 @@ int main(int argc, char **argv)
 		log_file = fmemopen(logbuf, sizeof(logbuf), "w+");
 		assert(log_file != NULL);
 		struct lapis_acl_log_event ae = {};
-		ae.abi = LAPIS_ABI;
+		ae.version = LAPIS_SCHEMA_VERSION;
 		ae.type = EV_ACL_LOG;
 		ae.ts_ns = 123456789ULL;
 		ae.acl_id = 7;
@@ -2637,11 +2637,11 @@ int main(int argc, char **argv)
 		command("SET acl fqdn add 127.0.0.1 pfx-set=1", "ERR ");
 		command("SET acl schedule set 1 days=0x7f start=00:00 end=24:00 tz=UTC", "OK candidate changed");
 		command("SET acl rule add acl=1 seq=25 dir=ingress stage=pre if=global act=drop src-pfx-set=0 log=ringbuf", "OK candidate changed");
-		command("SET acl rule add acl=1 seq=25 dir=ingress stage=pre if=global act=drop log=ringbuf log-rate=10", "ERR log-rate: unsupported in ABI 15 dataplane");
-		command("SET acl rule add acl=1 seq=25 dir=ingress stage=pre if=global act=drop log=ringbuf log-sample=10", "ERR log-sample: unsupported in ABI 15 dataplane");
+		command("SET acl rule add acl=1 seq=25 dir=ingress stage=pre if=global act=drop log=ringbuf log-rate=10", "ERR log-rate: unsupported in dataplane");
+		command("SET acl rule add acl=1 seq=25 dir=ingress stage=pre if=global act=drop log=ringbuf log-sample=10", "ERR log-sample: unsupported in dataplane");
 		command("SET acl rule add acl=1 seq=26 dir=ingress stage=pre if=global act=drop src-pfx-set=5", "OK candidate changed");
 		command("SET acl frag-miss-action ingress pre global drop", "OK candidate changed");
-		command("SET acl parse-err-action ingress pre global drop", "ERR parse-err-action: unsupported in ABI 15 dataplane");
+		command("SET acl parse-err-action ingress pre global drop", "ERR parse-err-action: unsupported in dataplane");
 		command("SET acl attach set dir=ingress hook=xdp stage=pre if=global acls=1,77", "OK candidate changed");
 		command("SET acl ep4 add 203.0.113.5/32 ugrp=0x1", "OK candidate changed");
 		command("SET acl ep6 add 2001:db8::5/128 ugrp=0x1", "OK candidate changed");
@@ -2672,7 +2672,7 @@ int main(int argc, char **argv)
 			FILE *saved_log = log_file;
 			log_file = NULL;
 			struct lapis_acl_log_event ae = {};
-			ae.abi = LAPIS_ABI;
+			ae.version = LAPIS_SCHEMA_VERSION;
 			ae.type = EV_ACL_LOG;
 			ae.l3_proto = LAPIS_L3_IPV4;
 			ae.l4_proto = 6;

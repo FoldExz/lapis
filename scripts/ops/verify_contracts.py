@@ -41,7 +41,7 @@ def verify_cli_registry():
     doc = json.loads(res.stdout)
     commands = doc.get("commands", [])
     if len(commands) != 80:
-        raise AssertionError(f"ABI 15 CLI_REGISTRY must export 80 commands, got {len(commands)}")
+        raise AssertionError(f"CLI_REGISTRY must export 80 commands, got {len(commands)}")
 
     seen = set()
     valid_tiers = {"RO", "OPS", "ADMIN"}

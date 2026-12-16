@@ -124,7 +124,7 @@ static void t_bundle_integrity(void)
 		struct lapis_gen_bundle corrupt = original;
 		if (fault == 0) corrupt.gen_id++;
 		else if (fault == 1) corrupt.schema_hash ^= 1;
-		else if (fault == 2) corrupt.cfg.abi++;
+		else if (fault == 2) corrupt.cfg.version++;
 		CHECK(!lapis_bundle_stage(e->m_bundle, tx.cur_slot, &corrupt), "publish malformed test-only snapshot");
 		CHECK(run(e, &frame, OUT_IF, T0 + fault + 1) == XDP_DROP_, "invalid bundle must not pass traffic, fault=%u", fault);
 		CHECK(!lapis_bundle_stage(e->m_bundle, tx.cur_slot, &original), "restore valid bundle");

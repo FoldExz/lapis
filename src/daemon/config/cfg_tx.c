@@ -551,10 +551,10 @@ int persist_generation(int snapshot)
 {
 	if (config_path[0] && save_config(running_cfg, running_services)) return -1;
 	__u32 zero = 0;
-	struct lapis_abi_meta abi;
-	if (bpf_map_lookup_elem(meta_fd, &zero, &abi)) return -1;
-	abi.active_gen_id = bundle_gen;
-	if (bpf_map_update_elem(meta_fd, &zero, &abi, BPF_ANY)) return -1;
+	struct lapis_runtime_meta rmeta;
+	if (bpf_map_lookup_elem(meta_fd, &zero, &rmeta)) return -1;
+	rmeta.active_gen_id = bundle_gen;
+	if (bpf_map_update_elem(meta_fd, &zero, &rmeta, BPF_ANY)) return -1;
 	if (!config_path[0]) return 0;
 	struct rev_meta meta = cfg_running_meta();
 	if (snapshot && save_history_snapshot(running_cfg, running_services, revision, &meta)) return -1;
@@ -640,12 +640,12 @@ static int finish_confirmation_writer(void)
 		errno = ESTALE;
 		return -1;
 	}
-	struct lapis_abi_meta abi;
+	struct lapis_runtime_meta rmeta;
 	__u32 zero = 0;
-	if (bpf_map_lookup_elem(meta_fd, &zero, &abi))
+	if (bpf_map_lookup_elem(meta_fd, &zero, &rmeta))
 		return -1;
-	abi.active_gen_id = expected;
-	if (bpf_map_update_elem(meta_fd, &zero, &abi, BPF_ANY))
+	rmeta.active_gen_id = expected;
+	if (bpf_map_update_elem(meta_fd, &zero, &rmeta, BPF_ANY))
 		return -1;
 	confirmation_writer.files_ready = 0;
 	confirmation_writer.started_ns = 0;
@@ -822,12 +822,12 @@ int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 		    stage_acl_for_slot(&b.cfg, &running_acl_policy, 0,
 		                       running_acl_origins, &running_acl_rule_count) ||
 		    lapis_bundle_bootstrap(bundle_fd, tx_fd, &policy_maps, &b)) return -1;
-		struct lapis_abi_meta abi = {
-			.abi_version = LAPIS_ABI, .schema_hash = LAPIS_SCHEMA_HASH,
+		struct lapis_runtime_meta rmeta = {
+			.version = LAPIS_SCHEMA_VERSION, .schema_hash = LAPIS_SCHEMA_HASH,
 			.map_flags_mask = 0, .active_gen_id = gen,
 		};
-		if (fill_random_nonzero(abi.instance_uuid, sizeof(abi.instance_uuid)) ||
-		    bpf_map_update_elem(meta_fd, &(__u32){0}, &abi, BPF_ANY)) return -1;
+		if (fill_random_nonzero(rmeta.instance_uuid, sizeof(rmeta.instance_uuid)) ||
+		    bpf_map_update_elem(meta_fd, &(__u32){0}, &rmeta, BPF_ANY)) return -1;
 		bundle_gen = gen;
 		record_slot_switch();
 		return 0;
@@ -896,13 +896,13 @@ int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 	}
 	bundle_gen = gen;
 	__u32 zero = 0;
-	struct lapis_abi_meta abi;
-	if (bpf_map_lookup_elem(meta_fd, &zero, &abi)) return -1;
+	struct lapis_runtime_meta rmeta;
+	if (bpf_map_lookup_elem(meta_fd, &zero, &rmeta)) return -1;
 	if (config_path[0]) {
 		int snapshot = !history_has_snapshot(revision);
-		if ((repaired || snapshot || abi.active_gen_id != gen) && persist_generation(snapshot))
+		if ((repaired || snapshot || rmeta.active_gen_id != gen) && persist_generation(snapshot))
 			return -1;
-	} else if (abi.active_gen_id != gen && persist_generation(0)) {
+	} else if (rmeta.active_gen_id != gen && persist_generation(0)) {
 		return -1;
 	}
 	cfg_clean_generation_records(&tx);

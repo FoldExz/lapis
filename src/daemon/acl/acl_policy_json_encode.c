@@ -107,8 +107,8 @@ int acl_policy_to_json_at(const struct lapis_acl_policy *pol, char *out, size_t 
 	char boot_id[64];
 	int have_boot_id = (read_kernel_boot_id(boot_id) == 0);
 
-	jb_fmt(&b, "{\"version\":1,\"abi\":%u,\"strict_rfc9899_isid\":%s",
-	       LAPIS_ABI, pol->non_strict_rfc9899_isid ? "false" : "true");
+	jb_fmt(&b, "{\"version\":%u,\"strict_rfc9899_isid\":%s",
+	       LAPIS_SCHEMA_VERSION, pol->non_strict_rfc9899_isid ? "false" : "true");
 	if (have_boot_id) {
 		jb_fmt(&b, ",\"boot_id\":");
 		jb_str_escaped(&b, boot_id);

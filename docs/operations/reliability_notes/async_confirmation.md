@@ -1,7 +1,7 @@
 # Asynchronous confirmation persistence
 
 **Document Type:** Explanation
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
 ## Purpose and scope
 
@@ -24,10 +24,10 @@ Confirmation persistence proceeds through these steps in `src/daemon/ctl/ctl_tx.
 3. The main loop clears `confirm_deadline` (setting it to `0`), stops the confirmation probe listener, updates the confirm-probe ACL guard, and calls `persist_confirmed_generation(trial_history)`.
 4. The main loop snapshots `running_cfg`, `running_services`, `running_acl_policy`, the running `rev_meta`, and `trial_history` into `confirmation_writer`, records `started_ns`, and starts `write_confirmation`.
 5. The worker writes the running `.conf` and companion `.acl.json` files via `save_config_to_with_acl`. When `trial_history` is `HISTORY_SAVE` (or `HISTORY_ENSURE` with a missing snapshot), the worker also writes `<CONFIG>.history/rev-<N>.conf` (and companion `.acl.json`) and prunes older snapshots beyond `LAPIS_HISTORY_MAX` while explicitly protecting the confirmed revision. The worker records `persistence_errno` and publishes `confirmation_writer.done` with release semantics.
-6. The main loop collects worker completion without blocking via `pthread_tryjoin_np`. On a clean join with no write error, it sets `files_ready=1` and runs `finish_confirmation_writer()`, which checks that `bundle_gen`, `tx.state == TX_CONFIRMED`, `tx.active_gen_id`, and `tx.tx_id` still match the persisted generation before updating `abi_meta.active_gen_id` in BPF.
-7. After `abi_meta` publication succeeds, the main loop prunes obsolete `.staging-*` journal files, clears `confirm_pending` and `persist_id` state, updates `candidate_base_rev`, increments `candidate_generation`, and emits `commit`/`saved` and `confirm`/`saved` audit records.
+6. The main loop collects worker completion without blocking via `pthread_tryjoin_np`. On a clean join with no write error, it sets `files_ready=1` and runs `finish_confirmation_writer()`, which checks that `bundle_gen`, `tx.state == TX_CONFIRMED`, `tx.active_gen_id`, and `tx.tx_id` still match the persisted generation before updating `runtime_meta.active_gen_id` in BPF.
+7. After `runtime_meta` publication succeeds, the main loop prunes obsolete `.staging-*` journal files, clears `confirm_pending` and `persist_id` state, updates `candidate_base_rev`, increments `candidate_generation`, and emits `commit`/`saved` and `confirm`/`saved` audit records.
 
-The worker accesses only files and its immutable snapshot copy. It never calls BPF syscalls or reads mutable running structures. Because at most one persistence job runs at a time, memory and thread usage remain bounded when storage is slow. Event and audit log workers run on separate threads (see [Asynchronous event and audit logging](async_logging.md)). For the full command and state reference, see the [LAPIS v5 control plane specification](../../architecture/control_plane.md).
+The worker accesses only files and its immutable snapshot copy. It never calls BPF syscalls or reads mutable running structures. Because at most one persistence job runs at a time, memory and thread usage remain bounded when storage is slow. Event and audit log workers run on separate threads (see [Asynchronous event and audit logging](async_logging.md)). For the full command and state reference, see the [LAPIS 0.x control plane specification](../../architecture/control_plane.md).
 
 ## Control-plane status contract
 
@@ -38,9 +38,9 @@ The `CONFIRM` reply and `GET running` fields report persistence progress:
 | `OK confirmed persistence=pending` | The kernel accepted `ADMIN_CONFIRM_TX`, and background disk persistence is still in progress. |
 | `pending_confirm=1 confirm_recovery=saving` | Confirmation finalization is active even though `confirm_deadline` is now zero. |
 | `persistence=writing` | The confirmation worker is writing and syncing configuration or history files. |
-| `persistence=finishing` | File writes succeeded, and the main loop is verifying `tx_ctrl` and updating `abi_meta`. |
+| `persistence=finishing` | File writes succeeded, and the main loop is verifying `tx_ctrl` and updating `runtime_meta`. |
 | `persistence=retrying` | A persistence or thread-creation attempt failed; the main loop will retry after the cooldown. |
-| `pending_confirm=0 persistence=idle` | Disk persistence and `abi_meta` publication are complete. |
+| `pending_confirm=0 persistence=idle` | Disk persistence and `runtime_meta` publication are complete. |
 | `persistence_age_ms` | Elapsed milliseconds for the current persistence attempt, not cumulative time across retries. |
 | `persistence=synchronous` | Asynchronous confirmation persistence is not enabled (for example, in synchronous host test fixtures). |
 
@@ -52,6 +52,6 @@ While `confirmation_writer_pending()` is true, the control plane rejects `SET` (
 
 File write failures (`ENOSPC`, `EDQUOT`, `EROFS`, `EACCES`, `EIO`, or generic write errors) and `pthread_create` failures keep `confirm_pending=1` and record `persistence_errno`, which `GET storage` exposes under the `config` sink (see [Storage exhaustion](storage_exhaustion.md)). After collecting a failed worker, the main loop enforces a 1-second retry cooldown (`retry_after_ns = mono_ns() + 1s`) so repeated status polling cannot trigger tight retry loops. Each retry writes the exact same confirmed configuration because policy mutations remain gated.
 
-If `abi_meta` publication in BPF fails after the files are already on disk, `files_ready` stays set so subsequent retries finish metadata publication without rewriting the files. If `tx_ctrl` or `bundle_gen` has diverged (`ESTALE`), `finish_confirmation_writer()` clears `files_ready`, `started_ns`, and `error`, records a `persist-stale` audit entry, and returns `ESTALE` so the control plane cannot remain permanently locked.
+If `runtime_meta` publication in BPF fails after the files are already on disk, `files_ready` stays set so subsequent retries finish metadata publication without rewriting the files. If `tx_ctrl` or `bundle_gen` has diverged (`ESTALE`), `finish_confirmation_writer()` clears `files_ready`, `started_ns`, and `error`, records a `persist-stale` audit entry, and returns `ESTALE` so the control plane cannot remain permanently locked.
 
-During graceful shutdown (`src/daemon/main.c`), `stop_confirmation_writer(2000)` waits up to 2 seconds for an active confirmation worker to finish and publish `abi_meta`. If the worker times out or fails, the daemon finishes BPF teardown and exits with status 1 via `_Exit(1)` so main-thread stdio cleanup does not wait on a blocked worker's I/O locks. On restart, recovery reconciles the running configuration file against pinned kernel state and generation journals as described in [Crash recovery and inline link adoption](crash_recovery.md) and [Storage integrity](storage_integrity.md).
+During graceful shutdown (`src/daemon/main.c`), `stop_confirmation_writer(2000)` waits up to 2 seconds for an active confirmation worker to finish and publish `runtime_meta`. If the worker times out or fails, the daemon finishes BPF teardown and exits with status 1 via `_Exit(1)` so main-thread stdio cleanup does not wait on a blocked worker's I/O locks. On restart, recovery reconciles the running configuration file against pinned kernel state and generation journals as described in [Crash recovery and inline link adoption](crash_recovery.md) and [Storage integrity](storage_integrity.md).

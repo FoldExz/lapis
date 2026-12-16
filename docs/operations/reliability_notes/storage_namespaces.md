@@ -1,7 +1,7 @@
 # Startup path separation and storage namespaces
 
 **Document Type:** Explanation
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
 Before opening logs, claiming locks, binding sockets, or loading BPF objects, LAPIS runs a read-only preflight check over every configured filesystem path. This preflight prevents one runtime role—such as log truncation, log rotation, or generation garbage collection—from overwriting, unlinking, or aliasing another role's files.
 
@@ -18,7 +18,7 @@ Preflight performs only metadata inspection and path resolution; it creates, mod
 
 ## Component-by-component symlink and traversal rejection
 
-Passing `O_NOFOLLOW` to `open(2)` rejects symlinks only on the final path component. To prevent parent-directory symlinks, leaf symlinks, dangling symlinks, and relative traversal segments from bypassing preflight checks, `validate_path_no_symlinks()` (`src/daemon/config/storage_paths.c`, lines 26–140) walks every component of every configured path from `/` (for absolute paths) or `.` (for relative paths):
+Passing `O_NOFOLLOW` to `open(2)` rejects symlinks only on the final path component. To prevent parent-directory symlinks, leaf symlinks, dangling symlinks, and relative traversal segments from bypassing preflight checks, `validate_path_no_symlinks()` (`src/daemon/config/storage_paths.c`, lines 29–140) walks every component of every configured path from `/` (for absolute paths) or `.` (for relative paths):
 
 1. **Path and component bounds**: Rejects empty paths, paths at or above `PATH_MAX`, and path components at or above `NAME_MAX + 1`.
 2. **Dot-segment rejection**: Rejects `.` and `..` components anywhere in the path with `EINVAL`.
@@ -68,7 +68,7 @@ In addition to namespace separation, `validate_storage_paths()` enforces two glo
 
 ## Related documentation
 
-- [Configuration storage integrity and ABI 15 enforcement](storage_integrity.md) for CRC32 framing, `.acl.json` atomic replacement, and `flock(2)` cleanup rules.
+- [Configuration storage integrity and LAPIS 0.x enforcement](storage_integrity.md) for CRC32 framing, `.acl.json` atomic replacement, and `flock(2)` cleanup rules.
 - [Storage exhaustion, inode limits, and persistence diagnostics](storage_exhaustion.md) for isolated configuration write failure diagnostics.
 - [Shared storage recovery and log loss accounting](shared_storage_recovery.md) for behavior when disjoint paths share one filesystem volume.
 - [Asynchronous logging](async_logging.md) for log rotation and archive naming.

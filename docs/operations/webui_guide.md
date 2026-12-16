@@ -42,7 +42,7 @@ The WebUI backend uses only the Python 3 standard library and serves pre-built s
 
 ### Review the systemd service defaults
 
-The packaged `lapis-webui.service` unit starts the console as the unprivileged `lapis-webui:lapis-webui` user with empty Linux capabilities and cgroup v2 resource limits (`MemoryHigh=144M`, `MemoryMax=192M`, `CPUQuota=15%`, `TasksMax=48`, `OOMScoreAdjust=500`):
+The packaged `lapis-webui.service` unit starts the console as the unprivileged `lapis-webui:lapis-webui` user (`SupplementaryGroups=lapis-audit`, optional `EnvironmentFile=-/etc/lapis/lapis-webui.env` passing `$LAPIS_WEBUI_ARGS`) with empty Linux capabilities and cgroup v2 resource limits (`MemoryHigh=144M`, `MemoryMax=192M`, `CPUQuota=15%`, `TasksMax=48`, `OOMScoreAdjust=500`):
 
 ```text
 /usr/bin/python3 /usr/local/share/lapis/lapis_webui.py \
@@ -52,7 +52,8 @@ The packaged `lapis-webui.service` unit starts the console as the unprivileged `
   --auth-file %d/admin \
   --operations-db %S/lapis-webui/operations.sqlite3 \
   --telemetry-log /var/log/lapis/lapis.jsonl \
-  --audit-log /var/log/lapis/lapisd.audit
+  --audit-log /var/log/lapis/lapisd.audit \
+  $LAPIS_WEBUI_ARGS
 ```
 
 Key runtime flags and environment variables supported by `lapis_webui.py`:
@@ -60,7 +61,7 @@ Key runtime flags and environment variables supported by `lapis_webui.py`:
 | Flag | Environment variable | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `--bind <ADDR:PORT>` | None | `127.0.0.1:8080` | Loopback or RFC 6598 Tailscale CGNAT (`100.64.0.0/10`) IPv4 bind address and port. |
-| `--socket <PATH>` | None | `/run/lapis/lapisd.sock` | Unix-domain control socket for `lapis_run`. |
+| `--socket <PATH>` | None | `/run/lapis/lapisd.sock` | Unix-domain control socket for `lapisd`. |
 | `--auth-file <PATH>` | None | `$HOME/.config/lapis/admin.json` | Administrator and user credentials JSON file (passed via `LoadCredential=admin:/etc/lapis/admin.json` under systemd). |
 | `--bearer-tokens-file <PATH>` | None | Unset | Separate JSON file containing SHA-256 hashed scoped Bearer tokens. |
 | `--allowed-host <HOST>` | None | Loopback and bind IP | Repeatable allowlisted `Host` header values required behind a reverse proxy or Tailscale Serve. |
@@ -74,6 +75,10 @@ Key runtime flags and environment variables supported by `lapis_webui.py`:
 | `--grafana-url <URL>` | `LAPIS_GRAFANA_URL` | Unset | Optional external Grafana dashboard URL (`/d/<UID>`) linked from the History view. |
 | `--probe-report <PATH>` | `LAPIS_PROBE_REPORT` | Unset | Optional application service probe JSON file for the Command Center service outage banner and application reachability status. |
 | `--enable-lifecycle-api` | None | Disabled | Opt-in flag enabling `POST /api/v1/daemon/lifecycle` for `admin` accounts (`admin` scope). |
+| `--browser-ssh-url <URL>` | `LAPIS_BROWSER_SSH_URL` | Unset | Optional upstream browser SSH terminal URL exposed via `/terminal/ssh`. |
+| `--browser-ssh-network <local|public|loopback>` | `LAPIS_BROWSER_SSH_NETWORK` | `local` | Controls the `Permissions-Policy` network directive (`local-network` / `loopback-network`) and whether loopback HTTP is permitted for `--browser-ssh-url`. |
+| `--latency-metrics-file <PATH>` | `LAPIS_LATENCY_METRICS_FILE` | Unset | Optional output path where the WebUI writes Prometheus latency bucket metrics (`lapis_daemon_latency_seconds_bucket`) every 15 seconds for a local exporter. |
+| `--benchmark-history-dir <PATH>` | `LAPIS_BENCHMARK_HISTORY_DIR` | Unset | Optional directory of benchmark latency history JSON files served by `/api/v1/history/benchmark-latency`. |
 
 ## Provision administrator credentials and Bearer tokens
 
@@ -114,7 +119,7 @@ Key runtime flags and environment variables supported by `lapis_webui.py`:
    '
    ```
 
-Browser sessions issue an `HttpOnly; SameSite=Strict` cookie (`lapis_session`, `8`-hour TTL, capped at `64` sessions per role and `8` per user) and throttle login attempts to `10` per `60` seconds per peer across `3` concurrent `scrypt` workers.
+Browser sessions issue an `HttpOnly; SameSite=Strict` cookie (`lapis_session`, `8`-hour absolute TTL, `1`-hour idle timeout `SESSION_IDLE_SECONDS = 3600`, capped at `64` sessions per role and `8` per user) and throttle login attempts to `10` per `60` seconds per peer across `3` concurrent `scrypt` workers.
 
 ### Provision scoped Bearer tokens for automation
 
@@ -251,26 +256,26 @@ The sidebar groups views under Monitor, Protect, and System. The header shows th
 
 ### Monitor
 
-- **Command Center (`#command-center`):** Real-time NOC dashboard with RX/Pass/Drop KPIs, **Active Blocks** breakdown (`timed`, `perm`, `LODA`), **Passive eBPF RTT** summary, **Protected Service Outage** banner, interactive **Live traffic telemetry** chart (`Protocols`, `PASS / DROP`, `Directional` with `PPS`/`bps` toggle), **Protocol detection matrix**, **Operational status** (`XDP Engine`, `Interfaces`, `Protection Modules`, `Daemon / Service`), **Active attacks & feed**, and **System & data plane resources**.
-- **Telemetry History (`#history`):** Historical telemetry event timeline and full-width **Latency Heatmap** (with optional external Grafana link when `--grafana-url` is configured).
+- **Overview (`#overview`):** Real-time NOC dashboard with RX/Pass/Drop KPIs, **Active Blocks** breakdown (`timed`, `perm`, `LODA`), **Passive eBPF RTT** summary, **Protected Service Outage** banner, interactive **Live traffic telemetry** chart (`Protocols`, `PASS / DROP`, `Directional` with `PPS`/`bps` toggle), **Protocol detection matrix**, **Operational status** (`XDP Engine`, `Interfaces`, `Protection Modules`, `Daemon / Service`), **Active attacks & feed**, and **System & data plane resources**.
+- **History (`#history`):** Historical telemetry event timeline and full-width **Latency Heatmap** (with optional external Grafana link when `--grafana-url` is configured).
 
 ### Protect
 
-- **Blocks & Threats (`#threats`):** Unified table combining **Active & Timed Blocks (Runtime)** (filterable by `All`, `Dataplane`, `Manual`, and `LODA` anomaly detections, with LODA/CUSUM scores and one-click unblock) and **Permanent (ACL Static · Staged)** rules.
-- **DDoS Policy (`#policy`):** Five-tab policy workbench:
-  - **Protection Groups & Thresholds:** Strict preset, **Protection modules**, **Global rate controls**, **Protocol rate limiters**, and **Reflection ports**.
-  - **Rate Limits & Zones:** Per-protocol detection floors, verified reserves, zone addressing, and bogon allowlist.
-  - **TCP CPS Rules:** Per-service TCP connections-per-second rules.
-  - **Service & Admin Reserve:** Protected service endpoints and management reserve (`admin`).
-  - **Detection & Limits:** Live anomaly detector status, **Rebaseline detector**, **Anomaly detection engine** (`Decision mode`, `Macro engine`, state TTLs), and **Windows and lifetimes**.
-- **Access Control List (`#acl`):** Four-tab ACL management (`Rules`, `Sets & Schedules`, `Live Operations`, `Logs & Analysis`) supporting candidate rule staging, JSON import, compile/shadowing analysis, and default/frag-miss actions.
+- **Threats (`#threats`):** Unified table combining **Active & Timed Blocks (Runtime)** (filterable by `All`, `Dataplane`, `Manual`, and `LODA` anomaly detections, with LODA/CUSUM scores and one-click unblock) and **Permanent (ACL Static · Staged)** rules.
+- **Policy (`#policy`):** Five-tab policy workbench:
+  - **Protection:** Strict preset, protection modules, global rate controls, protocol rate limiters, and reflection ports.
+  - **Budgets:** Per-protocol detection floors, verified reserves, zone addressing, and bogon allowlist.
+  - **TCP CPS:** Per-service TCP connections-per-second rules.
+  - **Services:** Protected service endpoints and management reserve (`admin`).
+  - **Detection:** Live anomaly detector status, rebaseline detector, anomaly detection engine (`Decision mode`, `Macro engine`, state TTLs), and windows and lifetimes.
+- **ACL (`#acl`):** Four-tab ACL management (**Rules**, **Objects**, **Live**, **Analysis**) supporting candidate rule staging, JSON import, compile/shadowing analysis, and default/frag-miss actions.
 
 ### System
 
-- **Network & Services (`#network`):** Interface inventory, inline/host attachment path, and service probes.
-- **Kernel & Daemon (`#daemon`):** XDP/BPF map status, **TCP Observer** telemetry, daemon lifecycle controls (when `--enable-lifecycle-api` is enabled), and storage health (`Event log`, `Audit log`, `Config`).
-- **Commit & Revisions (`#commit`):** **Candidate Diff & Commit** (filterable by `All`, `DDoS Policy`, `ACL`, `Network`), RFC 6241 candidate lock, TCP confirm probe status, and **Revision Tree** (`#commit/revisions`) for inspecting or restoring saved revisions.
-- **Operation Journal (`#commit/operations`):** Persistent audit log of mutating API operations, actors, idempotency keys, and outcomes.
+- **Network (`#network`):** Interface inventory, inline/host attachment path, and service probes.
+- **Daemon (`#network/daemon`):** XDP/BPF map status, **TCP Observer** telemetry, daemon lifecycle controls (when `--enable-lifecycle-api` is enabled), and storage health (`Event log`, `Audit log`, `Config`).
+- **Commits (`#commit`):** **Candidate Diff & Commit** (filterable by `All`, `DDoS Policy`, `ACL`, `Network`), RFC 6241 candidate lock, TCP confirm probe status, and **Revision Tree** (`#commit/revisions`) for inspecting or restoring saved revisions.
+- **Journal (`#commit/operations`):** Persistent audit log of mutating API operations, actors, idempotency keys, and outcomes.
 
 ## Integrated Web CLI console
 
@@ -317,7 +322,7 @@ If `lapisd.service` runs with `--oob-mode-switch` in a strictly out-of-band mana
 ### Inspect revisions, restore, and roll back
 
 - **Active trial rollback:** While a confirmed commit is pending, click **Rollback** (`rollback` or `cancel-commit`) to revert immediately to the previous running bank.
-- **Discard uncommitted draft:** Click **Discard Candidate** (`discard`, `admin` when dirty) to reset `candidate` back to `running`.
+- **Discard uncommitted draft:** Click **Discard Candidate** (`discard`, unconditionally `admin`) to reset `candidate` back to `running`.
 - **Restore an earlier revision:** Open **Commit & Revisions → Revision Tree** (`GET /api/v1/revisions`) to compare saved configuration revisions (`rev-<N>`), select a known-good revision, and click **Restore** (`restore`, `admin` role) to load it into `candidate`, then validate and commit it through the normal confirmed-commit workflow.
 
 ### Monitor live telemetry and the operation journal

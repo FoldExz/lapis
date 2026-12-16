@@ -1,6 +1,6 @@
 # LAPIS Macro: 6-engine apples-to-apples in-kernel benchmark and RFC 9411 evaluation
 
-> **Archival provenance:** This document is an archived LAPIS v4 empirical report preserved with verbatim numeric results from Phases 1–5. In LAPIS v5 (ABI 15), the advertised `--macro-engine` CLI in `src/daemon/main.c` exposes only `r-plus|hst|loda`; the supervised engines (`dt`, `rf`, `mlp`) are archived research baselines and are not exposed on the ABI 15 CLI.
+> **Archival provenance:** This document is an archived LAPIS v4 empirical report preserved with verbatim numeric results from Phases 1–5. In LAPIS 0.x, the production `--macro-engine` CLI in `src/daemon/main.c` advertises only engine R (`rule`/`r-plus`), `hst`, and `loda`; the supervised reference engines (`dt`, `rf`, `mlp`) require the explicit benchmark opt-in flag `--allow-supervised-engines`.
 
 **Status:** Complete and verified (Phases 1–5 plus independent forensic audit PASS)
 **Contract:** 100% apples-to-apples evaluation on 10 pre-action Q14 features (`z10[0..9]`), with identical `OnlineRobustNormalizer`, `Page's CUSUM`, `Asymmetric Hysteresis`, `floor_pps` Guard, `Universal Hard Saturation Override`, and `Poison-Safe Gated Update` — running 100% integer inside Linux 6.8 eBPF with an intact shared header contract ([LAPIS core ABI header](../../include/lapis/types.h)).

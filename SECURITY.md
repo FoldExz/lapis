@@ -2,12 +2,12 @@
 
 ## Supported versions
 
-LAPIS maintains security fixes for the current ABI 15 release line only. Earlier ABI versions are end of life and do not receive security updates.
+LAPIS maintains security fixes for the current LAPIS 0.x release line only. Earlier ABI versions are end of life and do not receive security updates.
 
 | Version | ABI | Security support |
 | :--- | :--- | :--- |
-| v5.x | ABI 15 | Supported |
-| v4.x and earlier | ABI 14 and earlier | Unsupported |
+| 0.x (`0.1.0`) | LAPIS 0.x | Supported |
+| Pre-LAPIS 0.x | ABI 14 and earlier | Unsupported |
 
 ## Reporting a vulnerability
 
@@ -31,7 +31,7 @@ LAPIS ships hardened systemd unit files under `deploy/systemd/` and defaults man
 
 - **Daemon privileges (`lapisd.service`):** Runs with scoped Linux capabilities (`CAP_BPF`, `CAP_NET_ADMIN`, `CAP_PERFMON`, `CAP_CHOWN`, `CAP_SYS_ADMIN`), `ProtectSystem=strict`, `MemoryMax=512M`, `TasksMax=32`, and `LAPIS_TOPOLOGY_ARGS=--standby` by default so interfaces are not placed into `--enforce` mode until an operator explicitly configures them.
 - **WebUI (`lapis-webui.service`):** Runs as the unprivileged `lapis-webui` user with zero capabilities, binds `127.0.0.1:8080`, enables `--secure-cookie`, and loads credentials via systemd `LoadCredential=admin:/etc/lapis/admin.json`.
-- **Metrics exporter (`lapis-exporter.service`):** Runs as the unprivileged `lapis-exporter` user with read-only access to `/var/log/lapis` and `InaccessiblePaths` blocking `/etc/lapis`, `/var/lib/lapis`, `/run/lapis`, `/sys/fs/bpf/lapis`, and `/var/log/lapis/lapisd.audit*`.
+- **Metrics exporter (`lapis-exporter.service`):** Runs as the unprivileged `lapis-exporter` user with read-only access to `/var/log/lapis` and `InaccessiblePaths` explicitly blocking `/etc/lapis`, `/var/lib/lapis`, `/run/lapis`, `/sys/fs/bpf/lapis`, `/var/log/lapis/lapisd.audit`, and rotated backups `/var/log/lapis/lapisd.audit.lapis-1` through `.lapis-4`.
 - **Monitoring loopback warning (`GRAFANA_HTTP_ADDR`):** `deploy/setup_monitoring.sh` binds Prometheus to `127.0.0.1:9090` and defaults `GRAFANA_HTTP_ADDR` to `127.0.0.1` (`GRAFANA_HTTP_PORT=3000`), but writes `GRAFANA_HTTP_ADDR` directly to `/etc/grafana/grafana.ini` without restricting it to loopback. Setting `GRAFANA_HTTP_ADDR` to a non-loopback address such as `0.0.0.0` exposes Grafana beyond localhost. Keep `GRAFANA_HTTP_ADDR=127.0.0.1` and place an authenticated HTTPS reverse proxy in front of Grafana if remote access is needed.
 
 See the [production deployment and operations guide](docs/operations/deployment_production.md) for full hardening and installation steps.

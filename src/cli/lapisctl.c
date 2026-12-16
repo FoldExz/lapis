@@ -2649,7 +2649,7 @@ static int translate_acl(int argc, char **argv, struct translated_cmd *out)
 		return LAPIS_EXIT_OK;
 	}
 	if (!strcmp(verb, "parse-err-action")) {
-		fprintf(stderr, "parse-err-action: unsupported in ABI 15 dataplane\n");
+		fprintf(stderr, "parse-err-action: unsupported in dataplane\n");
 		return LAPIS_EXIT_SYNTAX_ERR;
 	}
 	if (!strcmp(verb, "frag-miss-action")) {
@@ -2705,7 +2705,7 @@ static int translate_acl(int argc, char **argv, struct translated_cmd *out)
 			kbuf[klen] = '\0';
 			if (is_add) {
 				if (!strcmp(kbuf, "log-rate") || !strcmp(kbuf, "log-sample")) {
-					fprintf(stderr, "%s: unsupported in ABI 15 dataplane\n", kbuf);
+					fprintf(stderr, "%s: unsupported in dataplane\n", kbuf);
 					return LAPIS_EXIT_SYNTAX_ERR;
 				}
 				if (!is_valid_acl_rule_key(kbuf)) {

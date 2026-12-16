@@ -63,7 +63,7 @@ static inline __u32 ip4(const char *s)
 static inline void cfg_defaults(struct lapis_cfg *c, __u32 outside_if, __u32 inside_if, unsigned ncpu)
 {
 	memset(c, 0, sizeof(*c));
-	c->abi = LAPIS_ABI;
+	c->version = LAPIS_SCHEMA_VERSION;
 	c->flags = F_ENFORCE | F_UDP_DEFDROP | F_CHALLENGE | F_DROP_UNSUP | F_IPV6_GUARD_L4;
 	c->window_ns = L_NS;
 	c->settle_ns = 2000000ULL;
@@ -201,7 +201,7 @@ static inline int cfg_check(const struct lapis_cfg *c, char *why, unsigned n)
 			return -1;
 		}
 	}
-	if (c->abi != LAPIS_ABI || !c->window_ns || c->ncpu < 1 || c->ncpu > LAPIS_MAXCPU ||
+	if (c->version != LAPIS_SCHEMA_VERSION || !c->window_ns || c->ncpu < 1 || c->ncpu > LAPIS_MAXCPU ||
 	    c->window_ns < 100000000ULL || c->window_ns > 60 * L_NS ||
 	    c->settle_ns >= c->window_ns || !c->ttl_ver_s || !c->flow_idle_s || c->flow_idle_s > 86400 ||
 	    !c->outside_if || (c->topology == TOPOLOGY_INLINE &&

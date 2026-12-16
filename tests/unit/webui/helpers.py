@@ -30,13 +30,13 @@ from lapis_ui import telemetry_hub  # noqa: E402
 
 
 MOCK_RESPONSES = {
-    "STATUS\n": "OK running=yes attached=yes out=ens18 in=ens20 pending_confirm=0 health=ready abi=8\n",
+    "STATUS\n": "OK running=yes attached=yes out=ens18 in=ens20 pending_confirm=0 health=ready version=0.1.0\n",
     "GET running\n": (
         "OK running_revision=15 running_parent_revision=13 running_tree_id=13a candidate_base_revision=15 mode=observe window_ms=1000 flags=56 "
         "pending_confirm=0 confirm_remaining_s=0.0 running_gen=99 confirm_probe=ready confirm_recovery=none\n"
     ),
     "GET config\n": (
-        "OK revision=15 generation=900 parent_revision=13 tree_id=13a abi=8 mode=observe window_ms=1000 settle_ms=2 flags=56 "
+        "OK revision=15 generation=900 parent_revision=13 tree_id=13a version=0.1.0 mode=observe window_ms=1000 settle_ms=2 flags=56 "
         "ttl_ver=60 block0=10 blockmax=300 probation=30 flow_idle=3600 escalate=2 hh_mult=2 protected=192.168.20.3 gateway=192.168.10.2\n"
         "class=0 model=0 floor=200 hh_min=20 l3=20 l4=200 reserve=100 rule=4000,2000,-1,-1,900,600\n"
         "class=1 model=0 floor=200 hh_min=50 l3=200 l4=2000 reserve=500 rule=4000,2000,-1,-1,900,600\n"
@@ -68,7 +68,7 @@ MOCK_RESPONSES = {
         ']}\n'
     ),
     "GET revision 13\n": (
-        "OK revision=13 generation=900 parent_revision=0 tree_id=13 abi=8 mode=observe window_ms=1000 settle_ms=2 flags=56 "
+        "OK revision=13 generation=900 parent_revision=0 tree_id=13 version=0.1.0 mode=observe window_ms=1000 settle_ms=2 flags=56 "
         "ttl_ver=60 block0=10 blockmax=300 probation=30 flow_idle=3600 escalate=2 hh_mult=2 protected=192.168.20.3 gateway=192.168.10.2\n"
         "class=0 model=0 floor=200 hh_min=20 l3=20 l4=200 reserve=100 rule=4000,2000,-1,-1,900,600\n"
         "class=1 model=0 floor=200 hh_min=50 l3=200 l4=2000 reserve=500 rule=4000,2000,-1,-1,900,600\n"

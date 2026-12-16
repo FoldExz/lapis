@@ -483,7 +483,7 @@ static __noinline void emit_window(struct tstate *ts, const struct lapis_cfg *c,
 	if (!ev) { ts->ev_drops++; return; }
 	L_ZERO_OBJ(ev);
 	struct cagg *a = &ts->c[k];
-	ev->abi = LAPIS_ABI;
+	ev->version = LAPIS_SCHEMA_VERSION;
 	ev->type = EV_WINDOW;
 	ev->cls = k;
 	ev->valid = ts->valid;
@@ -572,7 +572,7 @@ static __noinline void v5_apply_macro_modes(struct tstate *ts, const struct lapi
 			struct lapis_event *ev = bpf_ringbuf_reserve(&events, sizeof(*ev), 0);
 			if (ev) {
 				L_ZERO_OBJ(ev);
-				ev->abi = LAPIS_ABI;
+				ev->version = LAPIS_SCHEMA_VERSION;
 				ev->type = EV_MODE;
 				ev->cls = k;
 				ev->valid = ts->valid;
@@ -688,7 +688,7 @@ static __noinline int block_key(const struct lapis_cfg *c, __u64 id, __u32 cls, 
 	struct lapis_event *ev = bpf_ringbuf_reserve(&events, sizeof(*ev), 0);
 	if (ev) {
 		L_ZERO_OBJ(ev);
-		ev->abi = LAPIS_ABI;
+		ev->version = LAPIS_SCHEMA_VERSION;
 		ev->type = EV_BLOCK;
 		ev->cls = cls;
 		ev->ip = id;

@@ -1,7 +1,7 @@
 # Asynchronous event and audit logging
 
 **Document Type:** Explanation
-**ABI Target:** LAPIS v5 (ABI 15)
+**ABI Target:** LAPIS 0.x
 
 ## Purpose and scope
 
@@ -45,7 +45,7 @@ The control plane gates policy-changing commands on audit health (`src/daemon/ct
 - `CONFIRM` requires `logger_audit_confirm_ready()`: the audit worker is alive, `worker_lag_ms < 2000`, `storage[1].state < 3`, and at least 9 audit slots are free.
 - Read-only commands (`STATUS`, `GET`) and recovery or emergency commands (`ROLLBACK`, `DETACH`, `DISCARD`, `CANCEL-COMMIT`, `BLOCK`, `UNBLOCK`) remain available when audit logging is degraded. Heavy recovery traffic can still exhaust the bounded audit queue; any dropped records are counted.
 
-Enqueueing a record confirms acceptance into daemon memory, not disk flush or `fsync(2)`. Configuration durability continues to follow the transaction protocol described in [LAPIS v5 control plane specification](../../architecture/control_plane.md).
+Enqueueing a record confirms acceptance into daemon memory, not disk flush or `fsync(2)`. Configuration durability continues to follow the transaction protocol described in [LAPIS 0.x control plane specification](../../architecture/control_plane.md).
 
 `dropped_records` combines producer-side drops (queue full, oversized record, or inactive worker) and consumer-side disk write failures. Loss counters remain cumulative after a sink recovers, and both `GET storage` and periodic `health` events read the same `logger_snapshot()` counters. Each worker also records consumer-side write loss directly in `worker->record_error`. During shutdown, `logger_stop()` returns failure if either worker timed out (`ETIMEDOUT`), recorded a close or write error (`EIO`), or saw any producer drops (`ENOBUFS`)—even if the log file later reopened and storage returned to `ok`. See [Shared storage recovery](shared_storage_recovery.md) for the shared-volume loss accounting details.
 

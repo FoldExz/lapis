@@ -601,7 +601,7 @@ export const indonesian: Record<string, string> = {
   // Wave 4 i18n sync (NOC Workbench overhaul)
   "0 faults": "0 kesalahan",
   "0 mitigated": "0 dimitigasi",
-  "ABI version": "Versi ABI",
+  "Version": "Versi",
   "ACL & Host Stack": "ACL & Stack Host",
   "ACL Event Ring Buffer": "Ring Buffer Event ACL",
   "ACL ID (0-63)": "ID ACL (0-63)",
