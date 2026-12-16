@@ -45,6 +45,22 @@ CASE_MEASUREMENTS = {
     "S1.3": {"packet", "security", "breaking_point"},
     "S8.3": {"classification", "macro_drift"},
 }
+FRAME_SWEEP_RATES = (25000, 50000, 100000)
+
+
+def profile_search_rates(protocol, hardware_profile="virtio_single_queue"):
+    hw = protocol.get("hardware_profiles", {}).get(hardware_profile or "virtio_single_queue", {})
+    rates = hw.get("search_rates_pps")
+    if rates:
+        return tuple(int(r) for r in rates)
+    return FRAME_SWEEP_RATES
+
+
+def frame_sweep_trial_seconds(spec, families, profile, sustain_s, *, rates=None):
+    active_rates = tuple(rates) if rates else FRAME_SWEEP_RATES
+    trials = len(active_rates) * sum(len(spec["frames"][family]) for family in families)
+    minimum = 2 if profile == "smoke" else 60
+    return max(minimum, -(-sustain_s // trials)), trials
 
 
 def shared_seed(*keys):
@@ -69,12 +85,12 @@ def cases(protocol, profile_name, selected_groups, repeats, *, finalist_engines,
         yield "S1.3", "wire_max_finalist", finalist_engines, "finalist_wire_max", repeats
     if "S8" in selected_groups and in_domain_retrain:
         _, supervised = engine_contract(protocol)
-        yield "S8.1b", "default", sorted(supervised), "confirmatory", repeats
+        yield "S8.1b", "default", sorted(e for e in supervised if e.startswith("lapis-macro-only-")), "offline", 1
 
 
 def build_plan(protocol, profile_name, *, groups=None, repeats=None, seed=2026,
                allow_supervised_engines=False, finalist_engines=(), soak_seconds=None,
-               in_domain_retrain=False):
+               in_domain_retrain=False, hardware_profile=None):
     selected_groups = tuple(groups) if groups is not None else GROUPS
     require(selected_groups and set(selected_groups).issubset(GROUPS), "unknown scenario group")
     profile = protocol["profiles"][profile_name]
@@ -82,7 +98,7 @@ def build_plan(protocol, profile_name, *, groups=None, repeats=None, seed=2026,
     require(type(repeats) is int and repeats >= 1, "repeats must be a positive integer")
     if profile_name in {"core", "extended"}:
         require(repeats >= protocol["statistics"]["minimum_paired_repeats"],
-                "confirmatory profiles require at least six pairs")
+                f"confirmatory profiles require at least {protocol['statistics']['minimum_paired_repeats']} pairs")
     if finalist_engines:
         require(profile_name in {"core", "extended"} and
                 set(finalist_engines).issubset(protocol["engines"]) and
@@ -131,6 +147,12 @@ def build_plan(protocol, profile_name, *, groups=None, repeats=None, seed=2026,
                 status = "unsupported"
             elif engine in supervised and not allow_supervised_engines:
                 status = "opt_in_required"
+            engine_timing = dict(timing)
+            if scenario == "S1.2" and status != "unsupported":
+                families = [family for family, support in family_status.items() if support == "supported"]
+                rates = profile_search_rates(protocol, hardware_profile) if hardware_profile else FRAME_SWEEP_RATES
+                trial_s, trials = frame_sweep_trial_seconds(spec, families, profile_name, timing["sustain_s"], rates=rates)
+                engine_timing["sustain_s"] = trial_s * trials
             labels = spec.get("supervised_labels", {})
             macro = protocol["engines"][engine].get("macro_engine")
             run = {
@@ -138,7 +160,7 @@ def build_plan(protocol, profile_name, *, groups=None, repeats=None, seed=2026,
                 "profile": profile_name, "scenario": scenario, "group": scenario.split(".")[0],
                 "variant": variant, "engine": engine, "track": tracks.get(engine, "comparator"),
                 "topology": spec["topology"], "family_status": family_status, "status": status,
-                "repeat": index, "seed": pair_seed, "schedule": timing,
+                "repeat": index, "seed": pair_seed, "schedule": engine_timing,
                 "allow_supervised_engines": allow_supervised_engines,
                 "requires_supervised_engines": engine in supervised,
             }
@@ -151,23 +173,13 @@ def build_plan(protocol, profile_name, *, groups=None, repeats=None, seed=2026,
 
 
 def plan_budget(protocol, profile_name, runs, repeats):
-    selected = {row["scenario"] for row in runs}
     result = {
         "status_counts": dict(Counter(row["status"] for row in runs)),
         "scheduled_seconds": sum(sum(row["schedule"].values()) for row in runs
                                  if row["status"] != "unsupported"),
     }
-    # The confirmatory wall clock includes the calibration and orchestration allowances in the SSOT.
     if profile_name == "core":
-        budgets = []
-        for batch in protocol["profiles"]["core"]["batches"]:
-            fraction = len(selected.intersection(batch["scenarios"])) / len(batch["scenarios"])
-            hours = batch["budget_hours"]
-            budget = hours["6"] + (repeats - 6) * (hours["10"] - hours["6"]) / 4
-            budgets.append(fraction * budget)
-        extras = sum(sum(run["schedule"].values()) for run in runs
-                     if run["variant"] == "wire_max_finalist" or run["scenario"] == "S8.1b")
-        result["reference_budget_hours"] = round(sum(budgets) + extras / 3600, 1)
+        result["reference_budget_hours"] = round(result["scheduled_seconds"] / 3600, 1)
         result["eligible_scheduled_seconds"] = sum(
             sum(run["schedule"].values()) for run in runs if run["status"] == "ready"
         )
@@ -180,6 +192,8 @@ def evaluate_measurements(protocol, run, evidence):
     scenario = run["scenario"]
     raw = evidence["measurements"]
     required = CASE_MEASUREMENTS.get(scenario, GROUP_MEASUREMENTS[run["group"]])
+    if run["group"] == "S7" and not run["engine"].startswith("lapis-"):
+        required = required - {"classification"}
     if scenario == "S8.3" and run["engine"].startswith("lapis-two-tier-"):
         required = required | {"micro_drift"}
     require(required <= raw.keys(), f"missing measurements: {sorted(required - raw.keys())}")
@@ -189,6 +203,20 @@ def evaluate_measurements(protocol, run, evidence):
     if scenario == "S4.4":
         require(observations.get("acl_path") == spec["acl_path"] and observations.get("gro") is True
                 and observations.get("non_linear_frames", 0) > 0, "non-linear ACL evidence is required")
+    if scenario == "S6.1" and run["engine"].startswith("lapis-"):
+        hits = observations.get("rule_hit_deltas", {})
+        outcomes = observations.get("service_probe_outcomes", {})
+        require(set(observations.get("actions", ())) == set(spec["actions"])
+                and hits.keys() == outcomes.keys() == {str(seq) for seq in range(10, 61, 10)}
+                and all(type(n) is int and n > 0 for n in hits.values()), "missing per-rule ACL hit evidence")
+        require(all(outcomes[seq] == result for seq, result in {
+                    "10": "delivered", "20": "delivered", "30": "timeout",
+                    "40": "refused", "60": "timeout",
+                }.items()) and outcomes["50"] in {"timeout", "delivered"}
+                and observations.get("redirect_verdict_delta", 0) >= hits["50"],
+                "ACL socket outcomes disagree with the tested policy")
+    if scenario == "S6.2" and (run["engine"].startswith("lapis-") or run["engine"] == "nftables"):
+        require(observations.get("loaded_rules") == int(run["variant"]), "running ACL policy differs from the planned scale")
     if scenario in {"S7.1", "S7.2"} and run["engine"].startswith("lapis-"):
         require(observations.get("verified_sources", 0) > 0, "missing verified source evidence")
         if run["engine"].startswith("lapis-two-tier-"):
@@ -196,12 +224,16 @@ def evaluate_measurements(protocol, run, evidence):
                     and observations.get("ml_ready") is True, "micro warm-up evidence is required")
     if scenario == "S8.2":
         require(observations.get("kernel_evidence") is True, "kernel evidence is required")
+    if scenario == "S8.1b":
+        require(observations.get("model_evaluation") == "in_domain_retrained_offline"
+                and observations.get("model_bundle_sha256"), "in-domain training evidence is required")
     if scenario == "S9.2":
         require(observations.get("topology") == "host-2vm", "host topology evidence is required")
     result = {}
     if scenario == "S4.4":
-        compared = observations["comparable_acl_frames"]
-        mismatches = observations["acl_verdict_mismatches"]
+        compared = observations.get("comparable_acl_frames")
+        mismatches = observations.get("acl_verdict_mismatches")
+        require(compared is not None and mismatches is not None, "missing paired linear and non-linear ACL verdicts")
         require(type(compared) is int and type(mismatches) is int and 0 <= mismatches <= compared
                 and compared >= observations["non_linear_frames"], "invalid ACL parity counts")
         result["acl_parity"] = {

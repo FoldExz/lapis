@@ -388,6 +388,14 @@ static __noinline void prepare_bank_slice(struct tstate *ts, const struct lapis_
 	bpf_loop(end - start, prepare_bank_cb, &h, 0);
 }
 
+/* DECIDE and REBAL still read the old bank's per-CPU counters. */
+static __noinline void prepare_old_bank(struct tstate *ts, const struct lapis_cfg *c)
+{
+#pragma unroll
+	for (__u32 slice = 0; slice < 4U; slice++)
+		prepare_bank_slice(ts, c, slice);
+}
+
 static __noinline int ph_hh(struct tstate *ts, const struct lapis_cfg *c)
 {
 	if (!ts || !c) return -1;
@@ -405,7 +413,6 @@ static __noinline int ph_hh(struct tstate *ts, const struct lapis_cfg *c)
 		for (int j = 0; j < 8; j++) s8 += a->top[j];
 		a->top1 = a->top[0]; a->top8 = s8;
 	}
-	prepare_bank_slice(ts, c, 0U);
 	return 0;
 }
 
@@ -640,7 +647,7 @@ static __noinline int block_key(const struct lapis_cfg *c, __u64 id, __u32 cls, 
 		old.ttl_s = L_READ_ONCE(be->ttl_s);
 		old.last_ns = L_READ_ONCE(be->last_ns);
 		if (ts->rejected_gen_id && old.created_gen_id == ts->rejected_gen_id)
-			return 0;
+			L_ZERO_OBJ(&old);
 	}
 	int renew = now < old.exp_ns;
 	if (renew) {
@@ -754,8 +761,7 @@ static __always_inline int cpu_active_weight(struct slice_rebal *ctx, __u32 cpu,
 	struct bank_tag *tg = bpf_map_lookup_percpu_elem(&btag, &z, cpu);
 	if (!tg) return -1; /* offline / non-possible CPU in sparse mask (A19-1) */
 	__u32 tep = L_READ_ONCE(tg->ep[bkey]);
-	/* prepare_bank_slice() advances active CPUs from ep_old to ep_old + 2 before PH_REBAL. */
-	if (tep != ctx->ep_old && tep != ctx->ep_old + 2U) return 0; /* online but idle (A19-3) */
+	if (tep != ctx->ep_old && (ctx->is_v6 || tep != ctx->ep_old + 2U)) return 0; /* online but idle (A19-3) */
 	__u64 pkts = 0ULL;
 	if (ctx->is_v6) {
 		/* A16-5: Rebalance IPv6 budgets using IPv6 passed packets, not IPv4 cpu_pkts. */
@@ -971,16 +977,21 @@ static __always_inline __u64 run_phase(struct tstate *ts, const struct lapis_gen
 	const struct lapis_cfg *c = &b->cfg;
 	if (phase_generation(ts, b, view, ph)) {
 		switch (ph) {
-		case PH_ROTATE: if (ph_rotate(ts, ncpu_of(c), now)) nxt = ph; delay = c->settle_ns; break;
+		case PH_ROTATE: {
+			int rc = ph_rotate(ts, ncpu_of(c), now);
+			if (rc) nxt = ph;
+			delay = rc < 0 ? c->window_ns : c->settle_ns;
+			break;
+		}
 		case PH_SUM:    if (ph_sum(ts, c, now)) nxt = ph; break;
 		case PH_HLL0: case PH_HLL1: case PH_HLL2: case PH_HLL3: case PH_HLL4: ph_hll(ts, c, ph - PH_HLL0); break;
 		case PH_HH:     ph_hh(ts, c); break;
-		case PH_DECIDE: ph_decide(ts, b, now); prepare_bank_slice(ts, c, 1U); break;
+		case PH_DECIDE: ph_decide(ts, b, now); break;
 		case PH_MICRO:  ph_micro(ts, b, now); break;
-		case PH_BLOCK:  ph_block(ts, c, now); prepare_bank_slice(ts, c, 2U); break;
+		case PH_BLOCK:  ph_block(ts, c, now); break;
 		case PH_REBAL:
-			prepare_bank_slice(ts, c, 3U);
 			if (!ph_rebal(ts, c)) ts->last_rebal_gen_id = b->gen_id;
+			prepare_old_bank(ts, c);
 			break;
 		default:        ph_end(ts, c, now, &delay); nxt = PH_ROTATE; break;
 		}
@@ -1064,7 +1075,7 @@ static int name(void *map, __u32 *key, struct tctl *tc)                         
 	TICK_SETUP();                                                           \
 	int done = phase_generation(ts, b, &view, phase_id) ? step(ts, c, now) : 1; \
 	/* A03-5: Re-arm at PH_ROTATE on transient error instead of permanently killing timer. */ \
-	if (done < 0) { ts->valid = 0; ts->phase = PH_ROTATE; TICK_ADVANCE(tick_rotate_cb, GAP_NS); } \
+	if (done < 0) { ts->valid = 0; ts->phase = PH_ROTATE; TICK_ADVANCE(tick_rotate_cb, c->window_ns); } \
 	if (!done) {                                                            \
 		__u64 dur = bpf_ktime_get_boot_ns() - t0;                       \
 		if (dur > ts->cb_max_ns) ts->cb_max_ns = dur;                   \
@@ -1083,11 +1094,11 @@ TICK_HLL_CB(tick_hll2_cb, tick_hll2, PH_HLL2, tick_hll3_cb, PH_HLL3)
 TICK_HLL_CB(tick_hll3_cb, tick_hll3, PH_HLL3, tick_hll4_cb, PH_HLL4)
 TICK_HLL_CB(tick_hll4_cb, tick_hll4, PH_HLL4, tick_hh_cb, PH_HH)
 TICK_CB(tick_hh_cb, PH_HH, PH_DECIDE, tick_decide_cb, tick_hh(ts, c, now))
-TICK_CB(tick_decide_cb, PH_DECIDE, PH_MICRO, tick_micro_cb, (void)c; ph_decide(ts, b, now); prepare_bank_slice(ts, c, 1U))
+TICK_CB(tick_decide_cb, PH_DECIDE, PH_MICRO, tick_micro_cb, (void)c; ph_decide(ts, b, now))
 TICK_CB(tick_micro_cb, PH_MICRO, PH_BLOCK, tick_block_cb, (void)c; ph_micro(ts, b, now))
-TICK_CB(tick_block_cb, PH_BLOCK, PH_REBAL, tick_rebal_cb, tick_block(ts, c, now); prepare_bank_slice(ts, c, 2U))
+TICK_CB(tick_block_cb, PH_BLOCK, PH_REBAL, tick_rebal_cb, tick_block(ts, c, now))
 TICK_CB(tick_rebal_cb, PH_REBAL, PH_END, tick_end_cb,
-        prepare_bank_slice(ts, c, 3U); tick_rebal(ts, c, now); ts->last_rebal_gen_id = b->gen_id)
+        tick_rebal(ts, c, now); prepare_old_bank(ts, c); ts->last_rebal_gen_id = b->gen_id)
 TICK_CB(tick_end_cb, PH_END, PH_ROTATE, tick_rotate_cb, ph_end(ts, c, now, &delay))
 
 #undef TICK_SETUP

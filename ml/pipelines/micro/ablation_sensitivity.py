@@ -7,7 +7,7 @@ Reads all grids and bounds from `experiments/protocols/eval_protocol.json` (`pil
     `reference_projections_grid` x `reference_bins_grid`.
   - M3 (Hyperparameter Sensitivity & Boundary): Sweeps `v5_warmup_min`,
     `v5_cusum_drift`, `tcp_cohort_floor_tn`, and `v5_cand_max_probe_sources`
-    (explicitly measuring the V5_CAND_MAX=64/epoch capacity boundary).
+    (explicitly measuring the V5_CAND_MAX=256/epoch capacity boundary).
 """
 from __future__ import annotations
 
@@ -158,7 +158,7 @@ def run_m2_loda_ablation(cfg: dict[str, Any], seed: int = 4242) -> dict[str, Any
         "n_bins": int(p1["in_kernel_bins"]),
         "roc_auc": round(_roc_auc(labels, inkernel_scores), 5),
         "tpr_at_0fpr": round(_tpr_at_zero_fpr(labels, inkernel_scores), 5),
-        "memory_bytes": 1160,
+        "memory_bytes": 1264,
     }
 
     grid_results = []
@@ -188,8 +188,7 @@ def run_m3_sensitivity(cfg: dict[str, Any], seed: int = 5252) -> dict[str, Any]:
     orig_warmup = g0.V5_WARMUP_MIN
     try:
         for w_min in sgrid["v5_warmup_min"]:
-            eff_w_min = min(int(w_min), g0.V5_LODA_WIN_SIZE)
-            g0.V5_WARMUP_MIN = eff_w_min
+            g0.V5_WARMUP_MIN = int(w_min)
             pop = g0.PopState()
             for _ in range(int(w_min)):
                 obs = g0.gen_benign_normal(rng) if rng.random() < 0.75 else g0.gen_benign_power_user(rng)
@@ -255,7 +254,7 @@ def run_m3_sensitivity(cfg: dict[str, Any], seed: int = 5252) -> dict[str, Any]:
     # 3. Candidate ring capacity boundary (V5_CAND_MAX = 256 per epoch)
     cand_cap = 256
     cand_sweep = []
-    for n_src in sgrid["v5_cand_max_probe_sources"]:
+    for n_src in sorted(set(sgrid["v5_cand_max_probe_sources"]) | {256, 257}):
         evaluated = min(int(n_src), cand_cap)
         deferred = max(0, int(n_src) - cand_cap)
         cand_sweep.append({
@@ -265,10 +264,28 @@ def run_m3_sensitivity(cfg: dict[str, Any], seed: int = 5252) -> dict[str, Any]:
             "single_epoch_coverage_pct": round(100.0 * evaluated / max(1, int(n_src)), 2),
         })
 
+    cohort_rng = random.Random(seed + 1)
+    indexed_windows = [
+        [g0.gen_benign_normal(cohort_rng) for _ in range(8)]
+        for _ in range(15)
+    ] + [
+        [g0.gen_attack_pulsing_shrew(cohort_rng) for _ in range(8)]
+        for _ in range(20)
+    ]
+    cohort_sweep = []
+    for floor in sgrid["tcp_cohort_floor_tn"]:
+        controller = g0.BaselineLapisRPlusMacro(l3_rate=12000, tcp_cohort_floor_tn=int(floor))
+        modes = [controller.step_window(window, verified_fraction=0.8) for window in indexed_windows]
+        cohort_sweep.append({
+            "tcp_cohort_floor_tn": int(floor),
+            "benign_attack_windows": modes[:15].count(2),
+            "detected_attack_windows": modes[15:].count(2),
+        })
+
     return {
         "warmup_min_sweep": warmup_sweep,
         "cusum_drift_sweep": cusum_sweep,
-        "tcp_cohort_floor_tn_grid": list(sgrid["tcp_cohort_floor_tn"]),
+        "tcp_cohort_floor_tn_sweep": cohort_sweep,
         "v5_cand_max_boundary": cand_sweep,
     }
 

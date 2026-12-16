@@ -97,7 +97,7 @@ def _read_regular_file_bounded(path, max_bytes=_MAX_EVAL_JSON_BYTES):
         os.close(fd)
 
 
-def _bounded_glob(root, pattern, depth):
+def _bounded_glob(root, pattern, depth, on_error=None):
     directories = [root]
     for level in range(depth + 1):
         children = []
@@ -109,7 +109,9 @@ def _bounded_glob(root, pattern, depth):
                             children.append(entry.path)
                         elif fnmatchcase(entry.name, pattern) and entry.is_file(follow_symlinks=False):
                             yield pathlib.Path(entry.path)
-            except OSError:
+            except OSError as exc:
+                if on_error is not None:
+                    on_error(directory, exc)
                 continue
         directories = children
 

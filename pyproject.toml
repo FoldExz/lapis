@@ -1,6 +1,6 @@
 [project]
 name = "lapis"
-version = "5.0.0"
+version = "0.1.0"
 description = "LAPIS eBPF/XDP + TC/TCX DDoS and network admission system"
 requires-python = ">=3.10"
 
@@ -10,3 +10,4 @@ line-length = 120
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
+pythonpath = ["."]

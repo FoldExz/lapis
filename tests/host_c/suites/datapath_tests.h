@@ -141,6 +141,14 @@ static void ipv6_guard_tests(void)
 	f.b[54] = 143;
 	CHECK(packet(&f, OUT_IF, T0) == XDP_DROP);
 	c->flags |= F_IPV6_MULTICAST;
+	CHECK(packet(&f, OUT_IF, T0) == XDP_DROP);
+	f_ipv6(&f, remote, group, 0, 1, 16);
+	f.b[54] = 58;
+	f.b[56] = 0x1e; f.b[57] = 4; /* Router Alert bytes inside a different TLV. */
+	f.b[58] = 5; f.b[59] = 2;
+	f.b[62] = 143;
+	CHECK(packet(&f, OUT_IF, T0) == XDP_DROP);
+	f.b[56] = 5; f.b[57] = 2; f.b[58] = f.b[59] = 0;
 	CHECK(packet(&f, OUT_IF, T0) == XDP_PASS);
 	f_ipv6(&sent, local, remote, 17, 64, 1360);
 	p16(sent.b, 54, 41000);

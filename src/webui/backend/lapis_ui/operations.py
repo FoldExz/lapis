@@ -116,7 +116,7 @@ def _text(value, max_length):
 
 
 _SENSITIVE_CMD_RE = re.compile(
-    r"(?i)\b(mgmt_[a-z0-9_-]*|token|secret|password|passwd|auth[_-]?key|api[_-]?key|bearer)\b"
+    r"(?i)\b(mgmt_[a-z0-9_-]*|management|persist[_-]id|token|secret|password|passwd|auth[_-]?key|api[_-]?key|bearer)\b"
 )
 
 
@@ -212,7 +212,7 @@ def _summarize_operation(action, body):
     if act in ("commit", "acl/commit", "commit-confirm"):
         seconds = args.get("seconds") if args.get("seconds") is not None else args.get("timeout")
         label = _clean_hint(args.get("label") or "", 64)
-        persist = _clean_hint(args.get("persist_id") or "", 32)
+        persist = "[REDACTED]" if args.get("persist_id") else ""
         gen = _clean_hint(args.get("generation") or "", 24)
         parts = []
         cli_parts = ["COMMIT"]
@@ -235,7 +235,7 @@ def _summarize_operation(action, body):
     if act in ("confirm", "acl/confirm", "rollback", "acl/rollback", "discard", "cancel-commit", "validate", "acl/validate"):
         base = act.removeprefix("acl/")
         gen = _clean_hint(args.get("generation") or "", 24)
-        persist = _clean_hint(args.get("persist_id") or "", 32)
+        persist = "[REDACTED]" if args.get("persist_id") else ""
         parts = [base]
         cli_parts = [base.upper()]
         if persist:
@@ -544,6 +544,12 @@ class OperationsStore:
         fields["cli"] = row["cli"] if "cli" in keys and row["cli"] is not None else ""
         if fields["state"] == "pending" and now_ms() - fields["updated_ms"] > PENDING_MS:
             fields["state"] = "unknown"
+        for key in ("summary", "cli"):
+            hint = re.sub(r"(?i)(\bpersist(?:[_-]id)?(?:=|\s+))([A-Za-z0-9._-]{1,32})(?=\s|$)",
+                          r"\1[REDACTED]", fields[key])
+            if not show_actor and _SENSITIVE_CMD_RE.search(hint):
+                hint = "[REDACTED]"
+            fields[key] = hint
         if show_actor:
             fields["actor"] = row["actor"]
         return fields

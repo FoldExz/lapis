@@ -189,6 +189,7 @@ class LapisMetricsState:
         self.active_source = ""
         self.active_run = ""
         self.events_processed = 0
+        self.tail_permission_denied = 0
         self.epoch = 0
         self.enforce = 0
         self.model_id = 0
@@ -573,6 +574,12 @@ class LapisMetricsState:
                 "gauge",
                 "Active LAPIS stream metadata",
                 [({"run": run_label, "health": self.health_state, "model": model_name}, 1)],
+            )
+            emit(
+                "lapis_exporter_tail_permission_denied_total",
+                "counter",
+                "Telemetry path permission errors encountered by the JSONL tailer",
+                [({}, self.tail_permission_denied)],
             )
             emit(
                 "lapis_exporter_events_processed_total",

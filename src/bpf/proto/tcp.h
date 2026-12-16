@@ -385,7 +385,7 @@ static __noinline void tcp_rst_admit(struct pctx *x, const struct lapis_cfg *c)
 	__builtin_memcpy(grant.mac, x->p.smac, 6);
 	int stored = store_grant(&chal_grants, &key, x->now, &grant);
 	if (stored < 0) cnt_why(C_TCP, W_FAILOPEN_FULL);
-	if (stored) cnt_why(C_TCP, W_CHALLENGE_OK);
+	else if (stored) cnt_why(C_TCP, W_CHALLENGE_OK);
 }
 
 static __always_inline void ver_syn_abuse(struct pctx *x, const struct lapis_cfg *c)

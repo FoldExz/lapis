@@ -111,8 +111,14 @@ static int match_map(int fd, const struct map_spec *spec, __u32 *id)
 	return 0;
 }
 
+struct block_undo {
+	struct lapis_ops_block_key key;
+	struct lapis_ops_block_val val;
+	int existed;
+};
+
 static int transfer_ops_blocks_merge(int from, int to, __u64 now, unsigned *mask,
-                                     __u64 *highest, unsigned *total, int merge_existing)
+                                     __u64 *highest, unsigned *total, int merge_existing, struct block_undo *undo, unsigned *undo_count)
 {
 	struct lapis_ops_block_key key = {}, next = {};
 	int rc, have = 0;
@@ -148,6 +154,8 @@ static int transfer_ops_blocks_merge(int from, int to, __u64 now, unsigned *mask
 		if (merge_existing) {
 			struct lapis_ops_block_val existing = {};
 			int erc = bpf_map_lookup_elem(to, &key, &existing);
+			if (undo)
+				undo[*undo_count] = (struct block_undo){ .key = key, .val = existing, .existed = !erc };
 			if (!erc) {
 				if (key.kind == LAPIS_OPS_KIND_MANUAL) {
 					for (__u32 n = 0; n < C_N - C_ICMP; n++) {
@@ -164,6 +172,7 @@ static int transfer_ops_blocks_merge(int from, int to, __u64 now, unsigned *mask
 			}
 		}
 		if (bpf_map_update_elem(to, &key, &val, BPF_ANY)) return -1;
+		if (undo) (*undo_count)++;
 		if (expiry > *highest) *highest = expiry;
 		(*total)++;
 	}
@@ -173,7 +182,7 @@ static int transfer_ops_blocks_merge(int from, int to, __u64 now, unsigned *mask
 
 static inline int transfer_ops_blocks(int from, int to, __u64 now, unsigned *mask, __u64 *highest, unsigned *total)
 {
-	return transfer_ops_blocks_merge(from, to, now, mask, highest, total, 0);
+	return transfer_ops_blocks_merge(from, to, now, mask, highest, total, 0, NULL, NULL);
 }
 
 static int transfer_ops_ctrl(int from, int to, __u64 now, unsigned *mask, __u64 *highest, unsigned *total)
@@ -299,25 +308,29 @@ int main(int argc, char **argv)
 
 	int from_blk = open_pin_at(src_maps, argv[1], "maps", ops_blocks_spec.name);
 	int to_blk = open_pin_at(dst_maps, argv[2], "maps", ops_blocks_spec.name);
-	__u32 from_id = 0, to_id = 0;
-	int failed = from_blk < 0 || to_blk < 0 ||
-	             match_map(from_blk, &ops_blocks_spec, &from_id) ||
-	             match_map(to_blk, &ops_blocks_spec, &to_id) || from_id == to_id ||
-	             transfer_ops_blocks_merge(from_blk, to_blk, now, &mask, &latest, &total, 1);
-	if (from_blk >= 0) close(from_blk);
-	if (to_blk >= 0) close(to_blk);
-	if (failed) {
-		fprintf(stderr, "Could not restore compatible timed-block map %s.\n", ops_blocks_spec.name);
-		close(src_maps); close(dst_maps); close(src_root); close(dst_root);
-		return 1;
-	}
-
 	int from_ctrl = open_pin_at(src_maps, argv[1], "maps", ops_ctrl_spec.name);
 	int to_ctrl = open_pin_at(dst_maps, argv[2], "maps", ops_ctrl_spec.name);
-	failed = from_ctrl < 0 || to_ctrl < 0 ||
-	         match_map(from_ctrl, &ops_ctrl_spec, &from_id) ||
-	         match_map(to_ctrl, &ops_ctrl_spec, &to_id) || from_id == to_id ||
-	         transfer_ops_ctrl(from_ctrl, to_ctrl, now, &mask, &latest, &total);
+	__u32 from_id = 0, to_id = 0;
+	unsigned undo_count = 0;
+	struct block_undo *undo = calloc(LAPIS_OPS_BLOCK_MAX, sizeof(*undo));
+	int failed = !undo || from_blk < 0 || to_blk < 0 || from_ctrl < 0 || to_ctrl < 0 ||
+	             match_map(from_blk, &ops_blocks_spec, &from_id) ||
+	             match_map(to_blk, &ops_blocks_spec, &to_id) || from_id == to_id ||
+	             match_map(from_ctrl, &ops_ctrl_spec, &from_id) ||
+	             match_map(to_ctrl, &ops_ctrl_spec, &to_id) || from_id == to_id ||
+	             transfer_ops_blocks_merge(from_blk, to_blk, now, &mask, &latest, &total, 1, undo, &undo_count) ||
+	             transfer_ops_ctrl(from_ctrl, to_ctrl, now, &mask, &latest, &total);
+	if (failed) {
+		while (undo_count) {
+			const struct block_undo *entry = &undo[--undo_count];
+			int rc = entry->existed ? bpf_map_update_elem(to_blk, &entry->key, &entry->val, BPF_ANY)
+			                        : bpf_map_delete_elem(to_blk, &entry->key);
+			if (rc) fprintf(stderr, "Could not roll back a timed-block write: %s\n", strerror(errno));
+		}
+	}
+	free(undo);
+	if (from_blk >= 0) close(from_blk);
+	if (to_blk >= 0) close(to_blk);
 	if (from_ctrl >= 0) close(from_ctrl);
 	if (to_ctrl >= 0) close(to_ctrl);
 	close(src_maps); close(dst_maps); close(src_root); close(dst_root);

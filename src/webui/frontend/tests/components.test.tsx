@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render } from "preact";
 import { act } from "preact/test-utils";
-import { AclPage } from "../src/acl";
+import { AclPage, buildRuleTokensFromDraft, ruleToEditorDraft } from "../src/acl";
 import { CommitPage } from "../src/commit";
 import { useEventStream, type Review, type Status } from "../src/dashboard";
 import { setLanguageContext } from "../src/language";
@@ -56,7 +56,7 @@ it("stages the ACL editor draft with the correct IPv4 and IPv6 wire keys", async
   fill("seq", "");
   expect(button("Stage Rule").disabled).toBe(true);
   fill("seq", "25");
-  fill("src", "198.51.100.0/24");
+  fill("src", "2001:db8:1::/64");
   fill("dst", "2001:db8::1/128");
   expect(button("Stage Rule").disabled).toBe(false);
   await act(async () => {
@@ -65,12 +65,29 @@ it("stages the ACL editor draft with the correct IPv4 and IPv6 wire keys", async
   const operation = fetch.mock.calls.find(([url]) => url === "/api/v1/operations");
   expect(operation).toBeDefined();
   expect(fetch).toHaveBeenCalledWith("/api/v1/operations", expect.objectContaining({
-    body: expect.stringMatching(/acl\/stage.*generation":"901".*seq=25.*src4=198\.51\.100\.0\/24.*dst6=2001:db8::1\/128/),
+    body: expect.stringMatching(/acl\/stage.*generation":"901".*seq=25.*src=2001:db8:1::\/64.*dst=2001:db8::1\/128/),
   }));
   await vi.waitFor(() => {
     expect(onChange).toHaveBeenCalledOnce();
     expect(root.querySelector("form#acl-rule-editor-form")).toBeNull();
   });
+});
+
+it("round-trips the daemon ACL rule fields through the rule editor", () => {
+  const draft = ruleToEditorDraft({ aclId: 1, seq: 24, action: "permit-inspect", raw: {
+    name: "display only", l4_proto: 6, src: "192.0.2.0/24", dport_min: 443, dport_max: 444,
+    dscp_val: 0, dscp_mask: 31, tcp_flags_val: 2, tcp_flags_mask: 18, tcp_flags_op: 4,
+    src_ugrp: "9223372036854775810", dst_ugrp: 1, vlan_min: 0, vlan_max: 0, ct_req: 3,
+    pay_anchor: 2, pay_off: 0, pay_pat: "ab", pay_mask: "ff", op_flags: 1,
+    rl_mode: 2, rl_rate: 100, rl_burst: 10, ext: { flags: 1 << 16, ecn: 0 },
+  } }, "edit");
+  const tokens = buildRuleTokensFromDraft(draft).split(" ");
+  expect(tokens).toEqual(expect.arrayContaining([
+    "acl=1", "seq=24", "act=permit-inspect", "proto=6", "src=192.0.2.0/24", "dport=443-444",
+    "dscp=0/31", "tcp-flags=2/18:exact", "src-ugrp=1", "src-ugrp=63", "dst-ugrp=0", "vlan=0",
+    "ct=new,established", "payload=l4:0:ab:ff:not", "rate-pps=100,10", "ecn=0",
+  ]));
+  expect(tokens.some(token => token.startsWith("name="))).toBe(false);
 });
 
 it("gates trial start on validation and clears validation for a new generation", async () => {

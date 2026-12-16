@@ -680,7 +680,6 @@ export function CommitPage({ review, etag, status, statusStartedAt, statusReceiv
   const [trialSecondsInput, setTrialSecondsInput] = useState("60");
   const [trialLabel, setTrialLabel] = useState("");
   const [trialPersistId, setTrialPersistId] = useState("");
-  const [lockTtlInput, setLockTtlInput] = useState("300");
   const [copiedNc, setCopiedNc] = useState(false);
   const copyNcTimerRef = useRef<number | null>(null);
 
@@ -688,10 +687,6 @@ export function CommitPage({ review, etag, status, statusStartedAt, statusReceiv
   const trialSeconds = Number.isFinite(parsedTrialSeconds) && parsedTrialSeconds > 0
     ? Math.max(1, Math.min(3600, Math.round(parsedTrialSeconds)))
     : 60;
-  const parsedLockTtl = Number(lockTtlInput.trim());
-  const lockTtl = Number.isFinite(parsedLockTtl) && parsedLockTtl > 0
-    ? Math.max(10, Math.min(3600, Math.round(parsedLockTtl)))
-    : 300;
   const [probeReply, setProbe] = useState<{ generation?: string; values: FieldMap } | null>(null);
   const [probeHidden, setProbeHidden] = useState(false);
   const [probeLoading, setProbeLoading] = useState(false);
@@ -1183,11 +1178,8 @@ export function CommitPage({ review, etag, status, statusStartedAt, statusReceiv
           <button
             type="button"
             class="button sm"
-            disabled={!canWrite}
-            title={!canWrite ? txActionDisabledReason : undefined}
-            onClick={() => {
-              void actions.run(() => request("lock", { instance, body: { ttl_s: lockTtl } }), "Candidate locked.");
-            }}
+            disabled
+            title={tr("Use candidate generation checks in the WebUI.")}
           >
             <Lock size={12} aria-hidden="true" />
             <span>{tr("Lock")}</span>
@@ -1450,24 +1442,11 @@ export function CommitPage({ review, etag, status, statusStartedAt, statusReceiv
               )}
               {operator && !candidateLocked && (
                 <div class="form-row">
-                  <label>{tr("Lease TTL (s)")}
-                    <input
-                      type="number"
-                      min={10}
-                      max={3600}
-                      value={lockTtlInput}
-                      disabled={!canWrite}
-                      onInput={event => setLockTtlInput(event.currentTarget.value)}
-                    />
-                  </label>
                   <button
                     type="button"
                     class="button sm"
-                    disabled={!canWrite}
-                    title={!canWrite ? txActionDisabledReason : undefined}
-                    onClick={() => {
-                      void actions.run(() => request("lock", { instance, body: { ttl_s: lockTtl } }), "Candidate locked.");
-                    }}
+                    disabled
+                    title={tr("Use candidate generation checks in the WebUI.")}
                   >
                     <Lock size={13} aria-hidden="true" />
                     <span>{tr("Lock candidate")}</span>

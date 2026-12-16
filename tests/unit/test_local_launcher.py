@@ -15,8 +15,11 @@ class LocalLauncherTests(unittest.TestCase):
             root = Path(directory)
             (root / "scripts" / "ops").mkdir(parents=True)
             (root / "build").mkdir()
+            src = Path(__file__).resolve().parents[2] / "scripts/ops/start_local_background.sh"
+            if not src.is_file():
+                self.skipTest("local-only scripts/ops/start_local_background.sh not present in checkout")
             script = root / "scripts/ops/start_local_background.sh"
-            shutil.copyfile(Path(__file__).resolve().parents[2] / "scripts/ops/start_local_background.sh", script)
+            shutil.copyfile(src, script)
             recorder = root / "build/lapis_run"
             recorder.write_text("#!/usr/bin/python3\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\n")
             recorder.chmod(0o700)

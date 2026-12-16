@@ -204,6 +204,7 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
         if getattr(_auth_mod, 'ApiRateLimiter', None) is not None
         else None
     )
+    CLI_STREAM_RATE_LIMITER = _auth_mod.ApiRateLimiter(max_requests=30, window_seconds=60.0)
     MUTATION_RATE_LIMITER = (
         _auth_mod.ApiRateLimiter(max_requests=120, window_seconds=60.0)
         if getattr(_auth_mod, "ApiRateLimiter", None) is not None
@@ -231,6 +232,7 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
     def log_message(self, fmt, *args):  # noqa: D102
         msg = fmt % args
         msg = re.sub(r"([?&]token=)[^&\s\"']+", r"\1[REDACTED]", msg)
+        msg = re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", msg)
         sys.stderr.write(f"[{self.log_date_time_string()}] {msg}\n")
 
     def _safe_write(self, data: bytes):
@@ -518,7 +520,10 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
             self._send_static(path)
             return
 
-        authed, auth_user, auth_role, _scheme, scopes = self._auth_details()
+        # Polling endpoints and SSE streams do not renew idle browser sessions.
+        authed, auth_user, auth_role, _scheme, scopes = self._auth_details(
+            touch=not path.startswith("/api/v1/") and path != "/metrics"
+        )
         if not authed:
             self._problem(401, "unauthorized", "Authentication required.",
                           extra_headers=[("WWW-Authenticate", 'Bearer realm="lapis-api"')])
@@ -582,6 +587,13 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
             return
 
         path = urllib.parse.urlparse(self.path).path
+        if path != "/api/v1/auth/login":
+            authed, auth_user, auth_role, _scheme, scopes = self._auth_details()
+            if not authed:
+                self.close_connection = True
+                self._problem(401, "unauthorized", "Authentication required.",
+                              extra_headers=[("WWW-Authenticate", 'Bearer realm="lapis-api"')])
+                return
         body, status, err, _ = self._read_json_body()
         if body is None:
             code = "payload_too_large" if status == 413 else "unsupported_media_type" if status == 415 else "invalid_body"
@@ -601,12 +613,6 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
             self._send_json({"ok": True}, extra_headers=[
                 ("Set-Cookie", f"{COOKIE_NAME}=; Max-Age=0; {self._cookie_attrs()}")
             ])
-            return
-
-        authed, auth_user, auth_role, _scheme, scopes = self._auth_details()
-        if not authed:
-            self._problem(401, "unauthorized", "Authentication required.",
-                          extra_headers=[("WWW-Authenticate", 'Bearer realm="lapis-api"')])
             return
 
         if path == "/api/v1/auth/sessions/revoke":
@@ -643,6 +649,8 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
             return
 
         lapis = self._lapis(actor=auth_user)
+        if path == "/api/v1/lock":
+            return self._post_lock(lapis, body)
 
         if path in ("/api/v1/operations", "/api/v1/daemon/lifecycle", "/api/v1/daemon/startup-config"):
             if not self._check_mutation_rate_limit(auth_user):
@@ -742,10 +750,12 @@ class LapisHandler(AuthMixin, QueryMixin, MutationMixin, http.server.BaseHTTPReq
         path = urllib.parse.urlparse(self.path).path
         authed, auth_user, auth_role, _scheme, scopes = self._auth_details()
         if not authed:
+            self.close_connection = True
             self._problem(401, "unauthorized", "Authentication required.",
                           extra_headers=[("WWW-Authenticate", 'Bearer realm="lapis-api"')])
             return
         if auth_role == "observer" or not self._has_scope(scopes, "write"):
+            self.close_connection = True
             self._problem(403, "insufficient_scope", "Write privileges required.", extra={"role": auth_role})
             return
 

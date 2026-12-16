@@ -50,7 +50,7 @@ all: bpf host $(OUT)/lapisd.service
 bpf: $(OUT)/lapis.bpf.o $(OUT)/lapis.test.bpf.o $(OUT)/xdp_pass.bpf.o
 $(OUT)/xdp_pass.bpf.o: tests/kernel_bpf/xdp_pass.bpf.c $(PROFILE_STAMP) | $(OUT)
 	$(CLANG) $(BPFFLAGS) -c $< -o $@
-host: $(OUT)/loader $(OUT)/kern_test $(OUT)/prim_test $(OUT)/e2e $(OUT)/lapis_attach $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/restore-timed-blocks
+host: $(OUT)/loader $(OUT)/kern_test $(OUT)/prim_test $(OUT)/e2e $(OUT)/lapis_attach $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/restore-timed-blocks $(OUT)/xdp_bench $(OUT)/lapis_txgen
 $(OUT):
 	mkdir -p $(OUT)
 $(PROFILE_STAMP): FORCE | $(OUT)
@@ -80,9 +80,6 @@ test: bpf $(OUT)/loader $(OUT)/kern_test $(OUT)/prim_test test-epoch-bank
 	$(KERN_TEST_RUNNER) $(OUT)/loader --load-only $(OUT)/lapis.test.bpf.o
 	$(KERN_TEST_RUNNER) $(OUT)/kern_test $(OUT)/lapis.test.bpf.o
 clean:
-	@if [ -f "$(PROFILE_STAMP)" ] && [ "$$(cat "$(PROFILE_STAMP)")" != '$(PROFILE_ID)' ]; then \
-		echo "$(OUT) belongs to a different LAPIS profile" >&2; exit 1; \
-	fi
 	rm -rf -- "$(OUT)"
 
 $(OUT)/e2e: tests/kernel_bpf/e2e.c tests/fixtures/kt.h tests/fixtures/frames.h $(HDRS) | $(OUT)
@@ -90,6 +87,9 @@ $(OUT)/e2e: tests/kernel_bpf/e2e.c tests/fixtures/kt.h tests/fixtures/frames.h $
 
 $(OUT)/xdp_bench: experiments/benchmarks/micro/xdp_bench.c $(OUT)/daemon_acl_compiler.o $(OUT)/daemon_acl_validate.o $(OUT)/daemon_acl_map_writer.o tests/fixtures/frames.h $(HDRS) | $(OUT)
 	$(CC) $(HOSTFLAGS) -Itests/fixtures -Wno-unused-function -Wno-missing-field-initializers $< $(OUT)/daemon_acl_compiler.o $(OUT)/daemon_acl_validate.o $(OUT)/daemon_acl_map_writer.o -o $@ -lbpf -lelf -lz $(HOST_LDFLAGS)
+
+$(OUT)/lapis_txgen: experiments/testbed/node1/lapis_txgen.c $(PROFILE_STAMP) | $(OUT)
+	$(CC) $(HOSTFLAGS) -std=c11 $< -o $@ $(HOST_LDFLAGS)
 
 $(OUT)/lapis_attach: src/tools/lapis_attach.c $(HDRS) | $(OUT)
 	$(CC) $(HOSTFLAGS) -Wno-missing-field-initializers $< -o $@ -lbpf -lelf -lz $(HOST_LDFLAGS)
@@ -161,7 +161,7 @@ test-host: $(OUT)/acl_compiler_host $(OUT)/timed_blocks_restore_host $(OUT)/prim
 	LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_lapisctl.py
 	LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_linenoise_pty.py
 	LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_cli_contract.py
-	LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_audit_regressions.py tests/unit/test_lapis_exporter.py tests/unit/test_profile_bench.py
+	LAPIS_TEST_OUT=$(OUT) python3 -m unittest -v tests/unit/test_audit_regressions.py tests/unit/test_lapis_exporter.py tests/unit/test_baselines_and_frames.py
 	$(OUT)/storage_paths_test
 	$(OUT)/acl_compiler_host
 	$(OUT)/timed_blocks_restore_host
@@ -277,6 +277,7 @@ check-tools:
 
 codegen-check:
 	python3 scripts/codegen/gen_ln_tab.py --check
+	python3 ml/pipelines/macro/train_supervised.py --check
 
 ##
 ## Web UI targets

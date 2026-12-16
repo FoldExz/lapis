@@ -771,7 +771,7 @@ def run_dry_run(args) -> dict:
         else:
             # Benign TCP uses socket-level HTTP/1.1 keep-alive (never raw unestablished 0x18)
             req = build_http_request(sz)
-            assert req.startswith(b"GET /tiny.bin HTTP/1.1\r\n") and req.endswith(b"\r\n\r\n")
+            assert req.startswith(b"GET /1k.bin HTTP/1.1\r\n") and req.endswith(b"\r\n\r\n")
             checked_frames += 1
 
     phases_summary = {}
@@ -940,7 +940,7 @@ def build_http_request(target_wire_bytes: int) -> bytes:
 
 
 class _HttpKeepAlivePool:
-    """Non-blocking pipelined HTTP/1.1 keep-alive workers sending GET /tiny.bin sized for szh[8]."""
+    """Non-blocking pipelined HTTP/1.1 keep-alive workers sending GET /1k.bin sized for szh[8]."""
 
     def __init__(self, dst_ip: str, port: int, src_ips: tuple[str, ...], rng: random.Random):
         self.dst_ip = dst_ip
@@ -983,7 +983,7 @@ class _HttpKeepAlivePool:
         src_ip = pool_ips[self.rng.randrange(len(pool_ips))]
         conn_idx = None
         for idx, (_, sip, used) in enumerate(self._conns):
-            if sip == src_ip and used < 30:  # reconnect before node3_service.py 32-req limit
+            if sip == src_ip and used < 2000:  # v2 nginx permits 10,000 keep-alive requests
                 conn_idx = idx
                 break
         if conn_idx is None:
@@ -1111,34 +1111,42 @@ class _PromotedUdpPool:
         self.sockets: list[tuple[socket.socket, dict]] = []
         tuples = []
         sock_map: dict[tuple[str, int, str, int], socket.socket] = {}
-        for i in range(n_tuples):
-            sip = src_ips[i % len(src_ips)]
-            dport = UDP_ECHO_PORTS[i % len(UDP_ECHO_PORTS)]
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.settimeout(2.0)
-            s.bind((sip, 0))
-            sport = s.getsockname()[1]
-            if sport < MIN_EPHEMERAL_SPORT or sport in REFLECTION_PORTS:
-                s.close()
+        opened: list[socket.socket] = []
+        try:
+            for i in range(n_tuples):
+                sip = src_ips[i % len(src_ips)]
+                dport = UDP_ECHO_PORTS[i % len(UDP_ECHO_PORTS)]
                 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                opened.append(s)
                 s.settimeout(2.0)
-                sport = choose_ephemeral_sport(rng)
-                s.bind((sip, sport))
-            s.connect((dst_ip, dport))
-            t = (sip, sport, dst_ip, dport)
-            tuples.append(t)
-            sock_map[t] = s
+                s.bind((sip, 0))
+                sport = s.getsockname()[1]
+                if sport < MIN_EPHEMERAL_SPORT or sport in REFLECTION_PORTS:
+                    s.close()
+                    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    opened.append(s)
+                    s.settimeout(2.0)
+                    sport = choose_ephemeral_sport(rng)
+                    s.bind((sip, sport))
+                s.connect((dst_ip, dport))
+                t = (sip, sport, dst_ip, dport)
+                tuples.append(t)
+                sock_map[t] = s
 
-        def _send_recv(t, payload):
-            s = sock_map[t]
-            s.sendall(payload)
-            return s.recv(2048)
+            def _send_recv(t, payload):
+                s = sock_map[t]
+                s.sendall(payload)
+                return s.recv(2048)
 
-        states = promote_udp_5tuples(tuples, _send_recv)
-        for t, st in zip(tuples, states):
-            s = sock_map[t]
-            s.setblocking(False)
-            self.sockets.append((s, st))
+            states = promote_udp_5tuples(tuples, _send_recv)
+            for t, st in zip(tuples, states):
+                s = sock_map[t]
+                s.setblocking(False)
+                self.sockets.append((s, st))
+        except BaseException:
+            for sock in opened:
+                sock.close()
+            raise
 
     def send_datagram(self, target_wire_bytes: int, idx: int) -> int:
         s, st = self.sockets[idx % len(self.sockets)]
@@ -1193,7 +1201,7 @@ def run_live(args) -> dict:
         dst_ip=args.dst_ip,
         transport=args.transport,
     )
-    node1_gen.assert_lab_iface(args.iface)
+    node1_gen.assert_lab_tx_safe(args.iface, [args.dst_ip], isolated_confirmed=args.isolated_confirmed)
     src_mac = Path("/sys/class/net", args.iface, "address").read_text().strip()
     src_mac_b = frames.mac_bytes(src_mac)
     dst_mac_b = frames.mac_bytes(args.dst_mac)
@@ -1215,6 +1223,7 @@ def run_live(args) -> dict:
     raw_sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
     try:
         raw_sock.bind((args.iface, 0))
+        node1_gen.enable_qdisc_bypass(raw_sock)
         raw_sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 << 20)
         raw_fd = raw_sock.fileno()
 
@@ -1308,7 +1317,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sustain-s", type=float, default=300.0)
     p.add_argument("--recovery-s", type=float, default=60.0)
     p.add_argument("--l3-rate", type=int, default=1000)
-    p.add_argument("--iface", default=env.get_env("LAPIS_NODE1_IFACE", "ens21"))
+    p.add_argument("--iface", default=env.get_env("LAPIS_NODE1_IFACE", ""))
     p.add_argument("--dst-mac", default=env.get_env("LAPIS_NODE2_OUTSIDE_MAC", "bc:24:11:62:80:25"))
     p.add_argument("--dst-ip", default=env.get_env("LAPIS_VIP_V4", env.get_env("LAPIS_PROTECTED_IP", "198.18.20.10")))
     p.add_argument("--seed", type=int, default=42)

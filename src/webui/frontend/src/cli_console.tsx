@@ -1,3 +1,4 @@
+import { endBrowserSession } from "./api";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
@@ -151,10 +152,14 @@ function loadHistory(): string[] {
   }
 }
 
-function isSensitiveCliCommand(cmd: string): boolean {
+function isSensitiveCliCommand(cmd: string, catalog: CatalogEntry[] = []): boolean {
   const norm = cmd.trim().replace(/^(?:sudo\s+)?(?:lapisctl|lapis)\s+/i, "").toLowerCase();
-  if (/\b(?:management|mgmt[-_][a-z_]+)\b/.test(norm)) return true;
+  if (/\b(?:management|mgmt[-_][a-z0-9_-]+|persist[-_]id|persist)\b/.test(norm)) return true;
   const tokens = norm.split(/\s+/);
+  if (tokens[0] === "tx" && ["commit", "confirm", "rollback", "cancel", "cancel-commit"].includes(tokens[1]) &&
+      tokens.length > 2) return true;
+  if (catalog.some(entry => entry.sensitive && entry.group.startsWith(tokens[0] ?? "") &&
+      Boolean(tokens[1]) && entry.verb.startsWith(tokens[1]))) return true;
   return tokens.some((word, i) => "ddos".startsWith(word) &&
     Boolean(tokens[i + 1]) && "management".startsWith(tokens[i + 1]));
 
@@ -392,7 +397,7 @@ function CliTerminalSession({
           cache: "no-store",
           signal: abort.signal,
         });
-        if (resp.status === 401) location.reload();
+        if (resp.status === 401) endBrowserSession();
         const data: CatalogResponse = await resp.json().catch(() => ({ ok: false }));
         if (!abort.signal.aborted && mountedRef.current) {
           if (resp.ok && Array.isArray(data.commands)) {
@@ -425,7 +430,7 @@ function CliTerminalSession({
           signal: abort.signal,
         });
         if (resp.status === 401) {
-          location.reload();
+          endBrowserSession();
           return;
         }
         const data = (await resp.json().catch(() => null)) as CliBannerState | null;
@@ -517,7 +522,7 @@ function CliTerminalSession({
 
   function pushHistory(cmd: string) {
     const trimmed = cmd.trim();
-    if (!trimmed) return;
+    if (!trimmed || isSensitiveCliCommand(trimmed, catalog)) return;
     setHistory(prev => {
       const next = prev[0] === trimmed ? prev : [trimmed, ...prev.filter(x => x !== trimmed)].slice(0, MAX_HISTORY);
       saveHistory(next);
@@ -545,6 +550,7 @@ function CliTerminalSession({
 
     try {
       const resp = await fetch("/api/v1/cli/execute", {
+        signal: AbortSignal.timeout(15000),
         method: "POST",
         cache: "no-store",
         headers: {
@@ -558,7 +564,7 @@ function CliTerminalSession({
         }),
       });
       if (resp.status === 401) {
-        location.reload();
+        endBrowserSession();
         return;
       }
 
@@ -892,7 +898,8 @@ function CliTerminalSession({
       ? item.outputText
       : `error[${item.errorStatus ?? "cli"}] ${item.errorCode ?? ""}: ${item.errorDetail ?? ""}`.trim();
     try {
-      await navigator.clipboard.writeText(text);
+      const clean = text.replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|[\x1b\x80-\x9f]/g, "");
+      await navigator.clipboard.writeText(clean);
       if (mountedRef.current) {
         setCopiedId(item.id);
         if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);

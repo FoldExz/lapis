@@ -368,6 +368,9 @@ int acl_policy_set_cli(struct lapis_acl_policy *p, char *args,
                        const struct lapis_cfg *cfg, char *err, size_t err_sz);
 int acl_policy_aux_cli(struct lapis_acl_policy *p, char *args,
                        const struct lapis_cfg *cfg, char *err, size_t err_sz);
+int acl_fqdn_hostname_valid(const char *host);
+int acl_validate_fqdn_alias(const char *host, int allow_private,
+                            const struct lapis_cfg *cfg, char *err, size_t err_sz);
 int acl_policy_fqdn_cli(struct lapis_acl_policy *p, char *args,
                         const struct lapis_cfg *cfg, char *err, size_t err_sz);
 int acl_policy_schedule_cli(struct lapis_acl_policy *p, char *args,

@@ -9,7 +9,7 @@
  *   - Scale-invariant per-source behavioral features (no raw PPS input)
  *   - Poison-safe gated population normalizer with cold-start drift bounds
  *   - O(1) XDP-collectible per-source observation struct
- *   - Map-backed population model (~1.5 KiB/class) + tiny per-source state (16 B)
+ *   - Map-backed population model (1264 B global, struct v5_pop_state) + tiny per-source state (16 B)
  */
 #ifndef LAPIS_V5_PERSRC_H
 #define LAPIS_V5_PERSRC_H
@@ -510,36 +510,47 @@ static __inline__ __attribute__((always_inline)) __u32 v5_loda_bin(__u32 j, cons
 	return b >= V5_LODA_BINS ? (V5_LODA_BINS - 1U) : (__u32)b;
 }
 
-V5_FN __u32 v5_loda_score(const struct v5_loda_pop *l, const __u32 z6[V5_FEATS])
+struct v5_z6 {
+	__u32 v[V5_FEATS];
+};
+
+V5_GLOBAL_FN __u32 v5_loda_score(const struct v5_loda_pop *l, const struct v5_z6 *z)
 {
+	if (!l || !z) return 0U;
 	if (l->total_ref < V5_WARMUP_MIN) return 0U;
-	__u32 total_eff = (__u32)l->total_ref + (l->has_base ? (__u32)l->total_base : 0U);
-	__u32 log_denom = v5_log2_q10((__u64)total_eff + V5_LODA_BINS - 1ULL);
-	__u64 nll_sum = 0ULL;
+	__s64 score_sum = 0;
 V5_NO_UNROLL
 	for (__u32 j = 0U; j < V5_LODA_PROJS; j++) {
-		__u32 bin = v5_loda_bin(j, z6) & (V5_LODA_BINS - 1U);
-		__u32 cnt = (__u32)l->ref_hist[j][bin] + (l->has_base ? (__u32)l->base_hist[j][bin] : 0U);
-		__u32 log_num = v5_log2_q10((__u64)cnt);
-		if (log_denom > log_num)
-			nll_sum += (__u64)(log_denom - log_num);
+		__u32 bin = v5_loda_bin(j, z->v) & (V5_LODA_BINS - 1U);
+		__u32 total = l->total_ref, cnt = l->ref_hist[j][bin];
+		if (l->has_base) {
+			cnt += l->base_hist[j][bin];
+V5_NO_UNROLL
+			for (__u32 b = 0U; b < V5_LODA_BINS; b++)
+				total += l->base_hist[j][b];
+		}
+		__u32 log_denom = v5_log2_q10((__u64)total + V5_LODA_BINS - 1ULL);
+		__u32 log_num = v5_log2_q10(cnt);
+		__u32 log_floor = v5_log2_q10((total * 35U) / 100U);
+		/* Normalize each projection with its own histogram mass before averaging. */
+		__u32 nll = log_denom > log_num ? log_denom - log_num : 0U;
+		__u32 floor = log_denom > log_floor ? log_denom - log_floor : 0U;
+		__u32 span = log_denom > floor ? log_denom - floor : 1U;
+		if (nll >= floor)
+			score_sum += (__u64)(nll - floor) * 1000ULL / span;
+		else
+			score_sum -= (__u64)(floor - nll) * 1000ULL / span;
 	}
-	__u32 avg_nll = (__u32)(nll_sum / V5_LODA_PROJS);
-	__u32 ref_floor = (total_eff * 35U) / 100U;
-	__u32 log_floor = v5_log2_q10((__u64)ref_floor);
-	__u32 nll_floor = log_denom > log_floor ? (log_denom - log_floor) : 0U;
-	if (avg_nll <= nll_floor) return 0U;
-	__u32 span = log_denom > nll_floor ? (log_denom - nll_floor) : 1U;
-	__u64 sc = ((__u64)(avg_nll - nll_floor) * 1000ULL) / (__u64)span;
-	return sc > 1000ULL ? 1000U : (__u32)sc;
+	return score_sum > 0 ? (__u32)((__u64)score_sum / V5_LODA_PROJS) : 0U;
 }
 
-V5_FN void v5_loda_update(struct v5_loda_pop *l, const __u32 z6[V5_FEATS])
+V5_GLOBAL_FN int v5_loda_update(struct v5_loda_pop *l, const struct v5_z6 *z)
 {
+	if (!l || !z) return 0;
 	__u16 inc_ref = (l->total_ref < V5_LODA_WIN_SIZE) ? 1U : 0U;
 V5_NO_UNROLL
 	for (__u32 j = 0U; j < V5_LODA_PROJS; j++) {
-		__u32 bin = v5_loda_bin(j, z6) & (V5_LODA_BINS - 1U);
+		__u32 bin = v5_loda_bin(j, z->v) & (V5_LODA_BINS - 1U);
 		l->cur_hist[j][bin]++;
 		l->ref_hist[j][bin] += inc_ref;
 	}
@@ -561,29 +572,46 @@ V5_NO_UNROLL
 	}
 
 	if (l->seen_cur >= V5_LODA_WIN_SIZE) {
-		__u32 new_base_tot = 0U;
+		if (l->has_base) {
+			__u32 new_base_tot = 0U;
 V5_NO_UNROLL
-		for (__u32 j = 0U; j < V5_LODA_PROJS; j++) {
+			for (__u32 j = 0U; j < V5_LODA_PROJS; j++) {
 V5_NO_UNROLL
-			for (__u32 b = 0U; b < V5_LODA_BINS; b++) {
-				__u16 cv = l->cur_hist[j][b];
-				if (l->has_base) {
+				for (__u32 b = 0U; b < V5_LODA_BINS; b++) {
+					__u16 cv = l->cur_hist[j][b];
+					__u32 cv32 = (__u32)cv;
+					/* Prevent clang-18 from folding branchless (cv32 != 0) back into a BPF jump */
+					__u32 neg = 0U - cv32;
+#ifdef __BPF__
+					asm volatile("" : "+r"(neg));
+#endif
+					__u32 round4 = ((cv32 | neg) >> 31U) << 2U;
 					/* A03-6: 7/8 decay blends verified-benign cur_hist into base_hist
 					 * so warmup poisoning cannot lock base_hist permanently. */
-					__u16 nb = (__u16)(((__u32)l->base_hist[j][b] * 7U + (__u32)cv + 4U) >> 3U);
+					__u16 nb = (__u16)(((__u32)l->base_hist[j][b] * 7U + cv32 + round4) >> 3U);
 					l->base_hist[j][b] = nb;
-					if (j == 0U) new_base_tot += (__u32)nb;
+					new_base_tot += (__u32)nb;
+					l->ref_hist[j][b] = cv;
+					l->cur_hist[j][b] = 0U;
+					L_COMPILER_BARRIER();
 				}
-				l->ref_hist[j][b] = cv;
-				l->cur_hist[j][b] = 0U;
-				L_COMPILER_BARRIER();
+			}
+			l->total_base = (__u16)(new_base_tot / V5_LODA_PROJS);
+		} else {
+V5_NO_UNROLL
+			for (__u32 j = 0U; j < V5_LODA_PROJS; j++) {
+V5_NO_UNROLL
+				for (__u32 b = 0U; b < V5_LODA_BINS; b++) {
+					l->ref_hist[j][b] = l->cur_hist[j][b];
+					l->cur_hist[j][b] = 0U;
+					L_COMPILER_BARRIER();
+				}
 			}
 		}
-		if (l->has_base && new_base_tot > 0U)
-			l->total_base = (__u16)(new_base_tot > 65535U ? 65535U : new_base_tot);
 		l->total_ref = l->seen_cur;
 		l->seen_cur = 0U;
 	}
+	return 0;
 }
 
 /* Bounded zeroing helpers (clang BPF rejects large __builtin_memset calls). */
@@ -691,10 +719,10 @@ V5_NO_UNROLL
 	src->wins_seen += 1U;
 
 	__u32 raw6[V5_FEATS] = {0};
-	__u32 z6[V5_FEATS] = {0};
+	struct v5_z6 z6 = {{0}};
 	v5_extract_feat6(obs, raw6);
-	__u32 max_z = v5_norm_transform(&pop->norm, raw6, z6);
-	__u32 score = v5_loda_score(&pop->loda, z6);
+	__u32 max_z = v5_norm_transform(&pop->norm, raw6, z6.v);
+	__u32 score = v5_loda_score(&pop->loda, &z6);
 
 	/* Per-source Page's CUSUM update (leaky-bucket calm decay handles pulsed duty-cycles). */
 	__s32 delta = (__s32)score - (__s32)V5_CUSUM_DRIFT;
@@ -744,8 +772,8 @@ V5_NO_UNROLL
 		if ((in_warmup && warmup_clean) ||
 		    (!in_warmup && score < V5_POP_UPD_MAX_SCORE)) {
 			v5_norm_update(&pop->norm, raw6);
-			v5_norm_transform(&pop->norm, raw6, z6);
-			v5_loda_update(&pop->loda, z6);
+			v5_norm_transform(&pop->norm, raw6, z6.v);
+			v5_loda_update(&pop->loda, &z6);
 			updated = 1U;
 		}
 	}
@@ -758,7 +786,7 @@ V5_NO_UNROLL
 V5_NO_UNROLL
 		for (__u32 i = 0U; i < V5_FEATS; i++) {
 			diag_out->raw6[i] = raw6[i];
-			diag_out->z6[i] = z6[i];
+			diag_out->z6[i] = z6.v[i];
 		}
 		diag_out->loda_score = score;
 		diag_out->max_z = max_z;

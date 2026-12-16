@@ -20,7 +20,7 @@ from pcap_parser import parse_l2_l3_l4, mac64  # type: ignore
 from observation_spec import (
     C_ARP, C_ICMP, C_TCP, C_UDP, C_DNS, C_N,
     DEFAULT_FLOOR_PPS, DEFAULT_L3_RATE, L_NS,
-    ElasticSketchHeavy, HLLTracker, V3Observation, mix64,
+    HLLTracker, V3Observation, mix64,
 )
 
 BENIGN_STRATA = (
@@ -55,6 +55,11 @@ HELD_OUT_ATTACK_STRATA = {"subtle_multi_feat_10g", "pulsing_rt3", "multi_dport_r
 
 REFL_PORTS = {19, 69, 123, 161, 389, 1900, 3702, 5353, 5683, 11211}
 SERVER_UDP_PORTS = {53, 443, 9000, 9001, 9002}
+BOGON_PREFIXES = tuple(map(ipaddress.IPv4Network, (
+    "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16",
+    "192.168.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24",
+    "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4",
+)))
 
 
 def _sz_bin(wire_len: int) -> int:
@@ -90,25 +95,29 @@ def _sim_sub_unv(nv: int, burst_mode: str, rng: random.Random) -> Tuple[int, ...
     if nv == 0:
         return (0,) * 16
     if burst_mode == "steady":
-        base = nv // 16
-        arr = [max(0, base + rng.randint(-max(1, base // 12), max(1, base // 12))) for _ in range(16)]
+        weights = [rng.randint(90, 110) for _ in range(16)]
     elif burst_mode == "micro_250ms":
-        # 250ms burst (4 active bins)
-        arr = [0] * 16
         start = rng.randint(0, 12)
-        for i in range(4):
-            arr[start + i] = max(1, nv // 4)
+        weights = [int(start <= i < start + 4) for i in range(16)]
     elif burst_mode == "spike_62ms":
-        arr = [0] * 16
-        arr[rng.randrange(16)] = nv
-    else:  # jittered
-        arr = [rng.randint(1, 10) for _ in range(16)]
-        s = sum(arr)
-        arr = [nv * v // s for v in arr]
-    diff = nv - sum(arr)
-    arr[0] = max(0, arr[0] + diff)
+        start = rng.randrange(16)
+        weights = [int(i == start) for i in range(16)]
+    elif burst_mode in ("flash_crowd", "periodic_cron"):
+        peak = rng.randrange(16)
+        if burst_mode == "flash_crowd":
+            weights = [1 + 4 * ((i - peak) % 16 < 5) for i in range(16)]
+        else:
+            weights = [1 + 8 * ((i - peak) % 8 < 2) for i in range(16)]
+    else:
+        lo, hi = (6, 12) if burst_mode == "mild" else (1, 10)
+        weights = [rng.randint(lo, hi) for _ in range(16)]
+    total = sum(weights)
+    quotients = [divmod(nv * weight, total) for weight in weights]
+    arr = [count for count, _ in quotients]
+    largest_remainders = sorted(range(16), key=lambda i: -quotients[i][1])
+    for i in largest_remainders[:nv - sum(arr)]:
+        arr[i] += 1
     return tuple(arr)
-
 
 def _base_profile(cls: int, workload: str, rate: int, rng: random.Random) -> dict:
     """Realistic workload parameters independent of scale."""
@@ -205,14 +214,14 @@ def _base_profile(cls: int, workload: str, rate: int, rng: random.Random) -> dic
             "upp": rng.uniform(0.02, 0.25),
             "unv_top8": rng.uniform(0.01, 0.10),
             "dport_bits": rng.randint(25, 55) if cls == C_DNS else rng.randint(1, 4),
-            "port_anom": 0.0,
-            "burst": "steady",
+            "port_anom": rng.uniform(0.0, 0.004) if cls in (C_TCP, C_UDP, C_DNS) else 0.0,
+            "burst": "flash_crowd",
             "udp_srv": cls == C_UDP,
         }
     # state_churn_and_failover or generic class steady
     if cls == C_ARP:
         return {
-            "sz_w": (98, 2, 0, 0, 0, 0, 0, 0),
+            "sz_w": (100, 0, 0, 0, 0, 0, 0, 0),
             "v_frac": rng.uniform(0.82, 0.97),
             "op_frac": rng.uniform(0.02, 0.16),
             "u_frac": rng.uniform(0.0, 0.015),
@@ -276,6 +285,16 @@ def _build_obs_from_mix(
     """Synthesize one coherent window observation (background + optional physics-based attack)."""
     bg_pps = max(32, int(round(base_pps * rate_mult * rng.uniform(0.92, 1.08))))
     bg_p = max(1, (bg_pps * dt_ns) // L_NS)
+    if prof["burst"] != "flash_crowd" and rng.random() < 0.22:
+        # Reconnection and periodic client jobs produce shape shifts even when
+        # no attack is present. ARP still uses fixed-size frames.
+        prof = {**prof, "op_frac": rng.uniform(0.15, 0.65) if cls != C_DNS else 0,
+                "u_frac": rng.uniform(0.04, 0.5) if cls == C_DNS else rng.uniform(0.04, 0.2),
+                "unv_top8": rng.uniform(0.12, 0.65),
+                "port_anom": rng.uniform(0.005, 0.05) if cls in (C_TCP, C_UDP, C_DNS) else 0.0,
+                "burst": rng.choice(("mild", "micro_250ms", "periodic_cron"))}
+        if cls != C_ARP:
+            prof["sz_w"] = rng.choice(((80, 15, 5, 0, 0, 0, 0, 0), (1, 7, 10, 15, 22, 20, 20, 5)))
     bg_mal = int(bg_p * prof["mal_frac"])
     bg_s = bg_p - bg_mal
     bg_u = min(bg_s, int(bg_s * prof["u_frac"]))
@@ -305,7 +324,7 @@ def _build_obs_from_mix(
             cls=cls, dt_ns=dt_ns, off_pkts=bg_p, off_bytes=bg_p * 512,
             off_struct_ok=bg_s, off_ver_pre=bg_v, off_opener=bg_op, off_unver_req=bg_u,
             off_port_anom=bg_pa, dport_bits=bg_dbits, szh=bg_sz, sub_unv=bg_sub,
-            uniq=bg_uniq, new_src=bg_new, unv_top1=max(1, bg_top8 // 4), unv_top8=bg_top8,
+            uniq=bg_uniq, new_src=bg_new, unv_top1=min(bg_top8, max(1, bg_top8 // 4)), unv_top8=bg_top8,
             hs_ack_matched=bg_hs_ack, rev_synack_tx=bg_srv_syn, rev_rst_tx=0,
             rev_dns_q=bg_dns_q, udp_srv_new=bg_udp_new, rev_udp_promoted=bg_udp_prom,
             udp_srv_active=prof["udp_srv"], dns_bad_or_incomp=bg_dns_bad,
@@ -421,15 +440,16 @@ def _build_obs_from_mix(
         a_burst = "jittered"
 
     tot_p = bg_p + atk_p
-    a_sz = _normalize_hist8(a_sz_w, atk_p, rng)
+    a_sz = _normalize_hist8(prof["sz_w"] if cls == C_ARP else a_sz_w, atk_p, rng)
     tot_sz = tuple(bg_sz[i] + a_sz[i] for i in range(8))
-    a_sub = _sim_sub_unv(atk_p, a_burst, rng)
+    a_nv = atk_p - a_v_echo
+    a_sub = _sim_sub_unv(a_nv, a_burst, rng)
     tot_sub = tuple(bg_sub[i] + a_sub[i] for i in range(16))
 
     a_uniq = max(1, int(atk_p * a_upp))
     tot_uniq = min(tot_p, bg_uniq + a_uniq)
     tot_new = min(tot_uniq, bg_new + int(a_uniq * a_churn))
-    tot_top8 = min(bg_nv + atk_p, bg_top8 + int(atk_p * a_conc))
+    tot_top8 = min(bg_nv + a_nv, bg_top8 + int(a_nv * a_conc))
     tot_dbits = min(64, max(bg_dbits, a_dbits))
 
     obs = V3Observation(
@@ -445,7 +465,7 @@ def _build_obs_from_mix(
         sub_unv=tot_sub,
         uniq=tot_uniq,
         new_src=tot_new,
-        unv_top1=max(1, tot_top8 // 3),
+        unv_top1=min(tot_top8, max(1, tot_top8 // 3)),
         unv_top8=tot_top8,
         hs_ack_matched=bg_hs_ack,
         rev_synack_tx=bg_srv_syn + a_srv_syn,
@@ -460,6 +480,8 @@ def _build_obs_from_mix(
         l3_rate=l3_rate, floor_pps=floor_pps,
         l4hit=0, drops=0, valid=True, blind_egress=blind_egress,
     )
+    assert sum(obs.sub_unv) <= obs.off_pkts - obs.off_ver_pre
+    assert obs.unv_top8 <= obs.off_pkts - obs.off_ver_pre
     return obs, 1
 
 
@@ -479,6 +501,14 @@ def generate_episode(
     """Generate a coherent sequential multi-window episode (warmup + eval)."""
     rng = random.Random(seed)
     prof = _base_profile(cls, workload, base_pps, rng)
+    if workload == "flash_crowd":
+        prof["burst"] = "flash_crowd"
+        if cls in (C_TCP, C_UDP, C_DNS) and rng.random() < 0.20:
+            prof["port_anom"] = rng.uniform(0.001, 0.008)
+    else:
+        prof["burst"] = rng.choices(("steady", "mild", "periodic_cron"), (5, 4, 1))[0]
+        if cls in (C_TCP, C_UDP, C_DNS) and rng.random() < 0.35:
+            prof["port_anom"] = rng.uniform(0.01, 0.2)
     rows: List[Tuple[V3Observation, int, dict]] = []
 
     for w in range(n_warmup):
@@ -544,7 +574,10 @@ def generate_episode(
                     attack_type=attack_type, atk_pps=atk_pps, blind_egress=blind_egress,
                 )
             sc = attack_type
-        rows.append((obs, y, {"phase": "eval", "window": n_warmup + w, "workload": workload, "scenario": sc}))
+        rows.append((obs, y, {
+            "phase": "eval", "window": n_warmup + w, "workload": workload, "scenario": sc,
+            "is_hysteresis_holdoff": sc == "pulsing_rt3" and y == 0,
+        }))
     return rows
 
 
@@ -601,21 +634,99 @@ def build_split_episodes(split: str, seed_base: int) -> List[List[Tuple[V3Observ
 # Bidirectional Real Testbed PCAP Replayer (experiments/results/pcap_calibration_fixtures/*)
 # ---------------------------------------------------------------------------
 
+class PcapSpaceSaving:
+    """Single-stream equivalent of the per-CPU macro sketch and its top-eight merge."""
+
+    def __init__(self, cls, seed=0x5EED1234):
+        self.cls = cls
+        self.seed = seed
+        self.reset()
+
+    def reset(self):
+        self.slots = [(0, 0, 0)] * 64
+
+    def update(self, source):
+        # IPv4 is stored as __be32. C hashes its native numeric representation.
+        if self.cls != C_ARP:
+            source = int.from_bytes(source.to_bytes(4, "big"), sys.byteorder)
+        packed = ((self.cls + 1) << 56) | source
+        start = ((mix64(packed ^ self.seed) >> 40) & 15) * 4
+        selected = start
+        for i in range(start, start + 4):
+            key, count, error = self.slots[i]
+            if key == packed:
+                self.slots[i] = key, min(count + 1, 0xFFFFFFFF), error
+                return
+            if count < self.slots[selected][1]:
+                selected = i
+        count = self.slots[selected][1]
+        self.slots[selected] = packed, min(count + 1, 0xFFFFFFFF), count
+
+    def top_eight(self):
+        candidates = {}
+        for key, count, error in self.slots:
+            if not key:
+                continue
+            start = (mix64(key) >> 40) & 511
+            for probe in range(8):
+                index = (start + probe) & 511
+                if index not in candidates:
+                    candidates[index] = count - error
+                    break
+        top = sorted(candidates.values(), reverse=True)[:8]
+        return max(top, default=0), sum(top)
+
+
+def discover_pcap_pairs(directory: pathlib.Path, allow_empty: bool = False):
+    """Find complete ingress/egress pairs, with explicit provenance for generated fixtures."""
+    pairs = []
+    for run in sorted(directory.glob("*-none")):
+        capture = run / "calibrate"
+        ingress = capture / "ingress.pcap"
+        egress = capture / "egress.pcap"
+        if not ingress.is_file():
+            continue
+        if not egress.is_file():
+            raise RuntimeError(f"Missing egress capture for {ingress}")
+        scenario = run.name.removesuffix("-none")
+        origin = "synthetic_fixture" if scenario.startswith("lapis-fixture-v1-") else "captured"
+        scenario = scenario.removeprefix("lapis-fixture-v1-").removeprefix("lapis-4004-")
+        pairs.append((scenario, origin, ingress, egress))
+    if not pairs and not allow_empty:
+        raise RuntimeError(f"No bidirectional PCAP pairs found in {directory}")
+    return pairs
+
+
 class PcapV3Extractor:
     """Replays real testbed ingress.pcap + egress.pcap through LAPIS-ML v3 pre-action counters."""
 
-    def __init__(self, protected_ip: str = "192.168.20.3", gateway_ip: str = "192.168.10.2"):
+    def __init__(self, protected_ip: str = "192.168.20.3", gateway_ip: str = "192.168.10.2",
+                 outside_prefix: str = "192.168.10.0/24", inside_prefix: str = "192.168.20.0/24",
+                 allow_prefixes: tuple[str, ...] = ("198.18.0.0/16",),
+                 server_udp_ports=SERVER_UDP_PORTS):
         self.prot_ip = int(ipaddress.IPv4Address(protected_ip))
         self.gw_ip = int(ipaddress.IPv4Address(gateway_ip))
         self.hll = [HLLTracker() for _ in range(C_N)]
-        self.es = ElasticSketchHeavy()
+        self.ss = [PcapSpaceSaving(cls) for cls in range(C_N)]
+        self.outside = ipaddress.IPv4Network(outside_prefix)
+        self.inside = ipaddress.IPv4Network(inside_prefix)
+        self.allow = tuple(ipaddress.IPv4Network(prefix) for prefix in allow_prefixes)
+        self.udp_ports = frozenset(server_udp_ports)
         self.tcp_hs: Dict[Tuple[int, int, int, int], Tuple[int, int, int]] = {}
         self.tcp_flow: Dict[Tuple[int, int, int, int], int] = {}
         self.dns_q: Dict[Tuple[int, int, int, int, bytes], Tuple[int, bool]] = {}
         self.icmp_echo: Dict[Tuple[int, int, int, int], int] = {}
         self.udp_assoc: Dict[Tuple[int, int, int, int], int] = {}
-        self.udp_srv: Dict[Tuple[int, int, int, int], Tuple[int, int]] = {}  # key -> (exp, stage: 0=init, 1=replied, 2=est)
+        self.udp_srv: Dict[Tuple[int, int, int, int], Tuple[int, int]] = {}  # expiration and stage (first, replied, second, active)
         self.arp_mac: Dict[int, int] = {}
+
+    def _valid_source(self, source: int) -> bool:
+        address = ipaddress.IPv4Address(source)
+        if address in self.inside:
+            return False
+        if address in self.outside or any(address in network for network in self.allow):
+            return True
+        return not any(address in network for network in BOGON_PREFIXES)
 
     def replay_pcap_pair(self, ingress_pcap: pathlib.Path, egress_pcap: Optional[pathlib.Path],
                          window_ns: int = L_NS) -> List[Dict[int, V3Observation]]:
@@ -644,7 +755,7 @@ class PcapV3Extractor:
         def new_bank() -> dict:
             for k in range(C_N):
                 self.hll[k].reset_window()
-            self.es.reset()
+                self.ss[k].reset()
             return {
                 "p": [0] * C_N, "by": [0] * C_N, "s_ok": [0] * C_N,
                 "v_est": [0] * C_N, "op": [0] * C_N, "u_req": [0] * C_N,
@@ -662,7 +773,7 @@ class PcapV3Extractor:
             w_obs: Dict[int, V3Observation] = {}
             for k in range(C_N):
                 uniq, new_src, step_chg = self.hll[k].finish_window(1, True)
-                top1, top8, _ = self.es.topk(k, 8, 1)
+                top1, top8 = self.ss[k].top_eight()
                 w_obs[k] = V3Observation(
                     cls=k, dt_ns=dt,
                     off_pkts=bk["p"][k], off_bytes=bk["by"][k],
@@ -718,17 +829,20 @@ class PcapV3Extractor:
                             self.tcp_flow[fk] = ts_ns + 3600 * L_NS
                 elif p["proto"] == 17 and not p["is_frag"]:
                     key = (p["dst"], p["src"], p["dport"], p["sport"])
-                    if p["dport"] == 53 and p["qr"] == 0 and p["qcomplete"]:
+                    if p["dport"] == 53 and p["dns_ok"] and p["qr"] == 0 and p["qcomplete"]:
                         bk["rev_dns_q"] += 1
                         dk = (p["src"], p["dst"], p["sport"], p["dnsid"], p["dns_key"])
                         pending = self.dns_q.get(dk)
                         if pending is None or ts_ns >= pending[0]:
                             self.dns_q[dk] = (ts_ns + 5 * L_NS, False)
-                    elif p["sport"] in SERVER_UDP_PORTS:
+                    elif p["sport"] in self.udp_ports and p["dport"] not in REFL_PORTS:
                         ent = self.udp_srv.get(key)
-                        if ent and ts_ns < ent[0] and ent[1] == 0:
-                            self.udp_srv[key] = (ts_ns + 120 * L_NS, 2)
-                            bk["rev_udp_prom"] += 1
+                        if ent and ts_ns < ent[0]:
+                            if ent[1] == 0:
+                                self.udp_srv[key] = (ts_ns + 5 * L_NS, 1)
+                                bk["rev_udp_prom"] += 1
+                            elif ent[1] == 2:
+                                self.udp_srv[key] = (ts_ns + 120 * L_NS, 3)
                     else:
                         self.udp_assoc[key] = ts_ns + 120 * L_NS
                 elif cls == C_ICMP and not p["is_frag"] and p["icmptype"] == 8:
@@ -753,17 +867,20 @@ class PcapV3Extractor:
             struct_ok = True
             if cls == C_ARP and p["smac"] != p["sha"]:
                 struct_ok = False
-            elif cls == C_TCP and not p["is_frag"]:
-                fl = p["tcpflags"]
-                if not fl or (fl & 3) == 3 or (fl & 6) == 6:
-                    struct_ok = False
-            elif cls == C_ICMP and not p["is_frag"]:
-                if p["icmptype"] not in (0, 3, 8, 11, 12):
-                    struct_ok = False
+            elif not p["is_arp"]:
+                struct_ok = self._valid_source(p["src"])
+                if p["proto"] == 6 and p["tcp_hlen"]:
+                    flags = p["tcpflags"]
+                    struct_ok &= bool(flags) and (flags & 3) != 3 and (flags & 6) != 6
+                elif cls == C_ICMP:
+                    kind, code = p["icmptype"], p["icmpcode"]
+                    struct_ok &= kind in (0, 3, 8, 11, 12) and (kind not in (0, 8) or code == 0)
+                elif p["proto"] == 17:
+                    struct_ok &= not p["quic_undersized"]
 
             if not struct_ok:
                 bk["sub_unv"][cls][si] += 1
-                self.es.update(cls, src_id, 1)
+                self.ss[cls].update(src_id)
                 continue
             bk["s_ok"][cls] += 1
 
@@ -787,13 +904,13 @@ class PcapV3Extractor:
                     is_ver = True
                 bk["dbits"][cls].add((mix64(p["dport"]) & 63))
             elif cls == C_DNS:
-                if p["qr"] == 1 and p["qcomplete"]:
+                if p["dns_ok"] and p["qr"] == 1 and p["qcomplete"]:
                     dk = (p["dst"], p["src"], p["dport"], p["dnsid"], p["dns_key"])
                     pending = self.dns_q.get(dk)
                     if pending and not pending[1] and ts_ns < pending[0]:
                         is_ver = True
                         self.dns_q[dk] = (pending[0], True)
-                if not p["qcomplete"]:
+                if not p["qcomplete"] or not p["dns_ok"]:
                     bk["dns_bad"] += 1
                 bk["dbits"][cls].add((mix64(p["dport"]) & 63))
             elif cls == C_UDP:
@@ -804,16 +921,18 @@ class PcapV3Extractor:
                     uk = (p["src"], p["dst"], p["sport"], p["dport"])
                     if ts_ns < self.udp_assoc.get(uk, 0):
                         is_ver = True
-                elif p["dport"] in SERVER_UDP_PORTS:
+                elif p["dport"] in self.udp_ports and p["dport"] not in REFL_PORTS:
                     uk = (p["src"], p["dst"], p["sport"], p["dport"])
                     ent = self.udp_srv.get(uk)
-                    if ent and ts_ns < ent[0] and ent[1] == 2:
+                    if ent and ts_ns < ent[0] and ent[1] == 3:
                         is_ver = True
                     else:
                         is_op = True
                         if not ent or ts_ns >= ent[0]:
                             self.udp_srv[uk] = (ts_ns + 5 * L_NS, 0)
                             bk["udp_srv_new"] += 1
+                        elif ent[1] == 1:
+                            self.udp_srv[uk] = (ts_ns + 5 * L_NS, 2)
                 else:
                     uk = (p["src"], p["dst"], p["sport"], p["dport"])
                     if ts_ns < self.udp_assoc.get(uk, 0):
@@ -831,7 +950,7 @@ class PcapV3Extractor:
                 else:
                     bk["icmp_bad"] += 1
             elif cls == C_ARP:
-                if ts_ns < self.arp_mac.get(mac64(p["smac"]), 0):
+                if p["src"] == self.gw_ip or ts_ns < self.arp_mac.get(mac64(p["smac"]), 0):
                     is_ver = True
                 elif p["arpop"] == 1:
                     is_op = True
@@ -843,11 +962,11 @@ class PcapV3Extractor:
             elif is_op:
                 bk["op"][cls] += 1
                 bk["sub_unv"][cls][si] += 1
-                self.es.update(cls, src_id, 1)
+                self.ss[cls].update(src_id)
             else:
                 bk["u_req"][cls] += 1
                 bk["sub_unv"][cls][si] += 1
-                self.es.update(cls, src_id, 1)
+                self.ss[cls].update(src_id)
 
         if include_partial and sum(bk["p"]) > 0:
             flush_window(ws, cur_end)

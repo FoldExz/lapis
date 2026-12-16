@@ -569,13 +569,18 @@ class AuthMixin:
         role_hdr = self.headers.get("Tailscale-User-Role", "").strip().lower()
         if role_hdr in ("observer", "read-only", "readonly"):
             return login, "observer"
-        if isinstance(self.TAILSCALE_ROLES, dict) and self.TAILSCALE_ROLES.get(login) == "observer":
+        def is_observer(roles):
+            return isinstance(roles, dict) and any(
+                isinstance(key, str) and key.lower() == login and value == "observer"
+                for key, value in roles.items()
+            )
+        if is_observer(self.TAILSCALE_ROLES):
             return login, "observer"
         admin = self.ADMIN
         if isinstance(admin, dict):
             observers = [str(u).lower() for u in admin.get("observers", ()) if isinstance(u, str)]
             ts_roles = admin.get("tailscale_roles")
-            if login in observers or (isinstance(ts_roles, dict) and ts_roles.get(login) == "observer"):
+            if login in observers or is_observer(ts_roles):
                 return login, "observer"
         return login, "operator"
 
@@ -655,6 +660,9 @@ class AuthMixin:
         login_peers = cfg.LOGIN_PEERS
         now = time.monotonic()
         with self.login_lock:
+            attempts = [t for t in self.login_attempts.get(peer, ()) if now - t < login_window]
+            if len(attempts) >= login_attempts:
+                return False
             if peer[0] not in ("ip",):
                 ip_key = ("ip_total", peer[0])
                 ip_attempts = [t for t in self.login_attempts.get(ip_key, ()) if now - t < login_window]
@@ -664,9 +672,6 @@ class AuthMixin:
                     self.login_attempts.popitem(last=False)
                 self.login_attempts[ip_key] = [*ip_attempts, now]
                 self.login_attempts.move_to_end(ip_key)
-            attempts = [t for t in self.login_attempts.get(peer, ()) if now - t < login_window]
-            if len(attempts) >= login_attempts:
-                return False
             if peer not in self.login_attempts and len(self.login_attempts) >= login_peers:
                 self.login_attempts.popitem(last=False)
             self.login_attempts[peer] = [*attempts, now]
@@ -715,10 +720,6 @@ class AuthMixin:
             self._problem(422, "unknown_field", f"Unexpected field(s): {', '.join(sorted(unknown))}.")
             return
         peer = self._login_peer()
-        if not self._reserve_login_attempt(peer):
-            self._problem(429, "rate_limited", "Too many login attempts. Try again in a minute.",
-                          extra_headers=[("Retry-After", str(_server_cfg().LOGIN_WINDOW))])
-            return
         with self.login_lock:
             reserved = peer not in self.login_inflight and self.login_worker.acquire(blocking=False)
             if reserved:
@@ -728,6 +729,10 @@ class AuthMixin:
                           extra_headers=[("Retry-After", "1")])
             return
         try:
+            if not self._reserve_login_attempt(peer):
+                self._problem(429, "rate_limited", "Too many login attempts. Try again in a minute.",
+                              extra_headers=[("Retry-After", str(_server_cfg().LOGIN_WINDOW))])
+                return
             valid, login_user, login_role = self._verify_login(body)
         finally:
             with self.login_lock:

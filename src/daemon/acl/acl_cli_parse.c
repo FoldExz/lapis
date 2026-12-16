@@ -239,7 +239,7 @@ static int acl_cli_calc_exp_ns(__u64 ttl_s, __u64 *out_exp)
 {
 	if (!ttl_s) { *out_exp = 0ULL; return 0; }
 	struct timespec ts;
-	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0 || ts.tv_sec < 0 || ts.tv_nsec < 0)
+	if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0 || ts.tv_sec < 0 || ts.tv_nsec < 0)
 		return -EIO;
 	__u64 now = (__u64)ts.tv_sec * 1000000000ULL + (__u64)ts.tv_nsec;
 	if (ttl_s > (UINT64_MAX - now) / 1000000000ULL)
@@ -474,6 +474,7 @@ int acl_policy_add_rule_cli(struct lapis_acl_policy *p, char *args,
 			if (!strcmp(eq, "ipv4")) want = LAPIS_L3_IPV4;
 			else if (!strcmp(eq, "ipv6")) want = LAPIS_L3_IPV6;
 			else if (!strcmp(eq, "arp")) want = LAPIS_L3_ARP;
+			else if (!strcmp(eq, "other")) want = LAPIS_L3_OTHER;
 			else return -EINVAL;
 			if (explicit_l3 && r.l3_proto != want) return -EINVAL;
 			r.match_flags |= LAPIS_ACE_F_L3_PROTO;
@@ -525,10 +526,31 @@ int acl_policy_add_rule_cli(struct lapis_acl_policy *p, char *args,
 			if (parse_port_range_str(eq, &r.vlan_min, &r.vlan_max) || r.vlan_max > 4095) return -EINVAL;
 			r.match_flags |= LAPIS_ACE_F_VLAN;
 		} else if (!strcmp(tok, "dscp")) {
-			__u64 v = 0;
-			if (parse_u64_strict(eq, 10, 63ULL, &v)) return -EINVAL;
-			r.dscp_val = (__u8)v;
-			r.dscp_mask = 0x3F;
+			__u32 value, mask;
+			if (parse_u32_val_mask_str(eq, 63U, 63U, &value, &mask)) return -EINVAL;
+			r.dscp_val = (__u8)value;
+			r.dscp_mask = (__u8)mask;
+		} else if (!strcmp(tok, "ttl")) {
+			char *op = strchr(eq, ':');
+			if (!op) return -EINVAL;
+			*op++ = '\0';
+			static const char *const ops[] = { "", "eq", "neq", "lt", "gt", "le", "ge" };
+			for (unsigned i = 1; i < sizeof(ops) / sizeof(ops[0]); i++)
+				if (!strcmp(op, ops[i])) r.ttl_op = (__u8)i;
+			__u64 value;
+			if (!r.ttl_op || parse_u64_strict(eq, 10, 255U, &value)) return -EINVAL;
+			r.ttl_val = (__u8)value;
+		} else if (!strcmp(tok, "disabled")) {
+			if (strcmp(eq, "1")) return -EINVAL;
+			r.match_flags |= LAPIS_ACE_F_DISABLED;
+		} else if (!strcmp(tok, "ext-eth") || !strcmp(tok, "ext-l3") || !strcmp(tok, "ext-icmp-type")) {
+			__u64 value;
+			int is_eth = !strcmp(tok, "ext-eth");
+			if (parse_u64_strict(eq, 10, is_eth ? 65535U : 255U, &value)) return -EINVAL;
+			r.has_ext = 1;
+			if (is_eth) { r.ext.flags |= LAPIS_EXT_F_ETHERTYPE; r.ext.ethertype = (__u16)value; }
+			else if (!strcmp(tok, "ext-l3")) { r.ext.flags |= LAPIS_EXT_F_L3_PROTO; r.ext.l3_proto = (__u8)value; }
+			else { r.ext.flags |= LAPIS_EXT_F_ICMP_TYPE; r.ext.icmp_type = (__u8)value; }
 		} else if (!strcmp(tok, "icmp-type")) {
 			__u64 v = 0;
 			if (parse_u64_strict(eq, 10, 255ULL, &v)) return -EINVAL;
@@ -1660,14 +1682,24 @@ int acl_policy_aux_cli(struct lapis_acl_policy *p, char *args,
 		}
 		copy->aux[target].used = 1;
 		copy->aux[target].key = key;
-		copy->aux[target].val.mask0 |= bit_mask;
 		__u64 exp_ns = 0ULL;
 		if (acl_cli_calc_exp_ns((__u64)ttl_s, &exp_ns)) {
 			free(copy);
-			if (err && err_sz) snprintf(err, err_sz, "failed to compute monotonic expiry");
+			if (err && err_sz) snprintf(err, err_sz, "failed to compute boottime expiry");
 			return -EIO;
 		}
-		copy->aux[target].val.exp_ns = exp_ns;
+		struct lapis_acl_aux_val *aux = &copy->aux[target].val;
+		if (match_idx >= 0 && aux->exp_ns != exp_ns && (!aux->exp_ns || !exp_ns)) {
+			if (exp_ns) {
+				free(copy);
+				if (err && err_sz) snprintf(err, err_sz, "temporary aux membership conflicts with a permanent entry");
+				return -EINVAL;
+			}
+			aux->mask0 = aux->mask1 = 0;
+		}
+		aux->mask0 |= bit_mask;
+		if (!aux->exp_ns || exp_ns < aux->exp_ns)
+			aux->exp_ns = exp_ns;
 	} else {
 		if (match_idx < 0 || !(copy->aux[match_idx].val.mask0 & bit_mask)) {
 			free(copy);
@@ -1695,85 +1727,6 @@ int acl_policy_aux_cli(struct lapis_acl_policy *p, char *args,
 	return 0;
 }
 
-static int ipv4_is_always_forbidden(__u32 ip_be, const struct lapis_cfg *cfg)
-{
-	__u32 h = ntohl(ip_be);
-	if ((h & 0xFF000000U) == 0x00000000U) return 1; /* 0.0.0.0/8 */
-	if ((h & 0xFF000000U) == 0x7F000000U) return 1; /* 127.0.0.0/8 */
-	if ((h & 0xF0000000U) == 0xE0000000U) return 1; /* 224.0.0.0/4 multicast + 240/4 reserved */
-	if (cfg) {
-		if ((cfg->mgmt.src && ip_be == cfg->mgmt.src) ||
-		    (cfg->mgmt.dst && ip_be == cfg->mgmt.dst) ||
-		    (cfg->gateway_ip && ip_be == cfg->gateway_ip) ||
-		    (cfg->protected_ip && ip_be == cfg->protected_ip))
-			return 1;
-	}
-	const struct lapis_acl_confirm_guard *probe = acl_get_confirm_probe_guard();
-	if (probe && probe->enabled) {
-		if (probe->dst_ip && ip_be == probe->dst_ip)
-			return 1;
-		if (probe->has_allowlist) {
-			for (unsigned i = 0; i < probe->allow_count && i < LAPIS_ACL_CONFIRM_ALLOW_MAX; i++) {
-				if (probe->allow_mask[i] &&
-				    (ip_be & probe->allow_mask[i]) == (probe->allow_net[i] & probe->allow_mask[i]))
-					return 1;
-			}
-		}
-	}
-	return 0;
-}
-
-static int ipv4_is_rfc6890_private(__u32 ip_be)
-{
-	__u32 h = ntohl(ip_be);
-	if ((h & 0xFF000000U) == 0x0A000000U) return 1; /* 10.0.0.0/8 */
-	if ((h & 0xFFC00000U) == 0x64400000U) return 1; /* 100.64.0.0/10 */
-	if ((h & 0xFFFF0000U) == 0xA9FE0000U) return 1; /* 169.254.0.0/16 */
-	if ((h & 0xFFF00000U) == 0xAC100000U) return 1; /* 172.16.0.0/12 */
-	if ((h & 0xFFFFFF00U) == 0xC0000000U) return 1; /* 192.0.0.0/24 */
-	if ((h & 0xFFFF0000U) == 0xC0A80000U) return 1; /* 192.168.0.0/16 */
-	return 0;
-}
-
-static int ipv6_is_always_forbidden(const __u8 ip[16])
-{
-	static const __u8 zero16[16] = {0};
-	static const __u8 loop16[16] = {0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1};
-	if (memcmp(ip, zero16, 16) == 0) return 1; /* ::/128 */
-	if (memcmp(ip, loop16, 16) == 0) return 1; /* ::1/128 */
-	if (ip[0] == 0xFFU) return 1;              /* ff00::/8 multicast */
-	if (is_ipv4_mapped_v6(ip, 128)) return 1;  /* ::ffff:0:0/96 */
-	return 0;
-}
-
-static int ipv6_is_rfc6890_private(const __u8 ip[16])
-{
-	if ((ip[0] & 0xFEU) == 0xFCU) return 1;                   /* fc00::/7 ULA */
-	if (ip[0] == 0xFEU && (ip[1] & 0xC0U) == 0x80U) return 1; /* fe80::/10 link-local */
-	return 0;
-}
-
-static int valid_fqdn_hostname(const char *h)
-{
-	size_t n = h ? strlen(h) : 0;
-	if (n == 0 || n >= 128) return 0;
-	for (size_t i = 0; i < n; i++) {
-		unsigned char c = (unsigned char)h[i];
-		if (!isalnum(c) && c != '.' && c != '-' && c != '_')
-			return 0;
-	}
-	return 1;
-}
-
-static int fqdn_is_local_alias(const char *h)
-{
-	if (!strcasecmp(h, "localhost")) return 1;
-	size_t n = strlen(h);
-	if (n >= 10 && !strcasecmp(h + n - 10, ".localhost")) return 1;
-	if (n >= 6 && !strcasecmp(h + n - 6, ".local")) return 1;
-	return 0;
-}
-
 /* ---- FQDN Aliases: SET acl fqdn add|del <host> ... ---- */
 int acl_policy_fqdn_cli(struct lapis_acl_policy *p, char *args,
                         const struct lapis_cfg *cfg, char *err, size_t err_sz)
@@ -1781,7 +1734,7 @@ int acl_policy_fqdn_cli(struct lapis_acl_policy *p, char *args,
 	char *save = NULL;
 	char *op_s   = strtok_r(args, " \t", &save);
 	char *host_s = strtok_r(NULL, " \t", &save);
-	if (!op_s || !host_s || !valid_fqdn_hostname(host_s)) {
+	if (!op_s || !host_s || !acl_fqdn_hostname_valid(host_s)) {
 		if (err && err_sz)
 			snprintf(err, err_sz, "usage: SET acl fqdn add <host> pfx-set=<0-63> [family=v4|v6] [ttl=S] [--allow-private] | del <host> [--cascade]");
 		return -EINVAL;
@@ -1850,24 +1803,8 @@ int acl_policy_fqdn_cli(struct lapis_acl_policy *p, char *args,
 		if (err && err_sz) snprintf(err, err_sz, "fqdn add requires pfx-set=<0-63>");
 		return -EINVAL;
 	}
-	{
-		struct in_addr a4;
-		struct in6_addr a6;
-		if ((inet_pton(AF_INET, host_s, &a4) == 1 && ipv4_is_always_forbidden(a4.s_addr, cfg)) ||
-		    (inet_pton(AF_INET6, host_s, &a6) == 1 && ipv6_is_always_forbidden(a6.s6_addr))) {
-			if (err && err_sz)
-				snprintf(err, err_sz, "RFC 6890 forbidden/mgmt address: '%s' cannot be overridden", host_s);
-			return -EACCES;
-		}
-		if (!allow_priv &&
-		    (fqdn_is_local_alias(host_s) ||
-		     (inet_pton(AF_INET, host_s, &a4) == 1 && ipv4_is_rfc6890_private(a4.s_addr)) ||
-		     (inet_pton(AF_INET6, host_s, &a6) == 1 && ipv6_is_rfc6890_private(a6.s6_addr)))) {
-			if (err && err_sz)
-				snprintf(err, err_sz, "RFC 6890 bogon/mgmt guardrail: '%s' rejected (pass --allow-private to override)", host_s);
-			return -EACCES;
-		}
-	}
+	int valid = acl_validate_fqdn_alias(host_s, allow_priv, cfg, err, err_sz);
+	if (valid) return valid;
 
 	struct lapis_acl_policy *copy = calloc(1, sizeof(*copy));
 	if (!copy) return -ENOMEM;
@@ -2224,8 +2161,12 @@ static int parse_ep_cli(struct lapis_acl_policy *p, char *args, int is_v6,
 	}
 
 	__u64 exp_ns = 0ULL;
+	if (ttl_s && (is_v6 ? c6.prefixlen != 128U : c4.prefixlen != 32U)) {
+		if (err && err_sz) snprintf(err, err_sz, "endpoint TTL requires /32 or /128");
+		return -EINVAL;
+	}
 	if (acl_cli_calc_exp_ns(ttl_s, &exp_ns)) {
-		if (err && err_sz) snprintf(err, err_sz, "failed to compute monotonic expiry");
+		if (err && err_sz) snprintf(err, err_sz, "failed to compute boottime expiry");
 		return -EIO;
 	}
 	if (!is_v6) {

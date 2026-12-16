@@ -1,3 +1,4 @@
+import { endBrowserSession } from "./api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 export type CliTuiDescriptor = {
@@ -21,9 +22,9 @@ type SeriesPalette = {
 const MAX_TRAFFIC_POINTS = 120;
 const MAX_VNSTAT_BUCKETS = 16;
 const VNSTAT_BUCKET_SEC = 10;
-const MIN_INTERVAL_MS = 200;
+const MIN_INTERVAL_MS = 1000;
 const MAX_INTERVAL_MS = 10000;
-const INTERVAL_STEPS = [200, 500, 1000, 2000, 3000, 5000, 10000] as const;
+const INTERVAL_STEPS = [1000, 2000, 3000, 5000, 10000] as const;
 
 const PROTO_NAMES = ["TCP", "DNS", "ARP", "ICMP", "UDP"] as const;
 const THEME_NAMES = ["Lapis", "Neon", "Soft"] as const;
@@ -2018,8 +2019,13 @@ export function CliLiveTui({
       : createEmptyLatencyState(),
   );
 
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [hidden, setHidden] = useState(() => document.hidden);
+  useEffect(() => {
+    const onVisibility = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
   const intervalRef = useRef(intervalMs);
   intervalRef.current = intervalMs;
   const latSourceRef = useRef(latSource);
@@ -2047,8 +2053,8 @@ export function CliLiveTui({
 
   /* SSE EventSource streaming */
   useEffect(() => {
-    if (!descriptor.live || daemonOffline) {
-      setConnState(daemonOffline ? "OFFLINE" : pausedRef.current ? "PAUSED" : "LIVE");
+    if (!descriptor.live || daemonOffline || paused || hidden) {
+      setConnState(daemonOffline ? "OFFLINE" : (paused || hidden) ? "PAUSED" : "LIVE");
       return;
     }
 
@@ -2057,11 +2063,14 @@ export function CliLiveTui({
       return;
     }
 
-    setConnState(pausedRef.current ? "PAUSED" : "RECONNECTING");
-    const es = new EventSource(effectiveUrl);
+    let stopped = false;
+    let source: EventSource | null = null;
+    let retryTimer: number | null = null;
+    let backoff = 1000;
+    const abort = new AbortController();
 
     const handlePayload = (rawData: string) => {
-      if (pausedRef.current) return;
+      if (stopped) return;
       let parsed: unknown;
       try {
         parsed = JSON.parse(rawData);
@@ -2085,26 +2094,46 @@ export function CliLiveTui({
       if (typeof msg.data === "string") handlePayload(msg.data);
     };
 
-    es.addEventListener("frame", onFrame);
-    es.onmessage = (ev) => {
-      if (typeof ev.data === "string") handlePayload(ev.data);
-    };
-    es.onopen = () => {
-      setConnState(pausedRef.current ? "PAUSED" : "LIVE");
-    };
-    es.onerror = () => {
-      if (es.readyState === EventSource.CLOSED) {
-        setConnState("OFFLINE");
-      } else {
-        setConnState(pausedRef.current ? "PAUSED" : "RECONNECTING");
-      }
-    };
-
+    function connect() {
+      if (stopped) return;
+      setConnState("RECONNECTING");
+      const es = new EventSource(effectiveUrl);
+      source = es;
+      es.addEventListener("frame", onFrame);
+      es.onmessage = onFrame;
+      es.onopen = () => {
+        if (source !== es) return;
+        backoff = 1000;
+        setConnState("LIVE");
+      };
+      es.onerror = async () => {
+        if (stopped || source !== es) return;
+        es.close();
+        source = null;
+        setConnState("RECONNECTING");
+        try {
+          const res = await fetch("/api/v1/status", {
+            cache: "no-store",
+            signal: AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]),
+          });
+          if (!stopped && res.status === 401) {
+            endBrowserSession();
+            return;
+          }
+        } catch { /* Retry transient transport errors. */ }
+        if (stopped) return;
+        retryTimer = window.setTimeout(connect, backoff);
+        backoff = Math.min(16000, backoff * 2);
+      };
+    }
+    connect();
     return () => {
-      es.removeEventListener("frame", onFrame);
-      es.close();
+      stopped = true;
+      abort.abort();
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      source?.close();
     };
-  }, [descriptor.live, descriptor.mode, daemonOffline, effectiveUrl]);
+  }, [descriptor.live, descriptor.mode, daemonOffline, effectiveUrl, paused, hidden]);
 
   const handleTogglePause = useCallback(() => {
     setPaused((p) => {
@@ -2227,8 +2256,9 @@ export function CliLiveTui({
       }
     };
 
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    const root = rootRef.current;
+    root?.addEventListener("keydown", onKeyDown);
+    return () => root?.removeEventListener("keydown", onKeyDown);
   }, [
     descriptor.mode,
     onExit,
@@ -2255,6 +2285,8 @@ export function CliLiveTui({
 
   return (
     <div
+      ref={rootRef}
+      tabIndex={0}
       class="cli-tui-container flex flex-col gap-2 rounded border border-slate-700 bg-[#0d1016] p-2.5 text-slate-200 font-mono"
       role="region"
       aria-label={descriptor.mode === "traffic" ? "Live Traffic Detail TUI" : "Live Latency Heatmap TUI"}

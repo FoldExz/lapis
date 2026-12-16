@@ -357,7 +357,12 @@ static void read_peer(nfds_t index)
 void confirm_probe_poll(const struct pollfd *fds, nfds_t count)
 {
 	if (listener < 0 || verified) return;
-	int ready = fds && count > peer_count && (fds[peer_count].revents & POLLIN);
+	short listener_events = fds && count > peer_count ? fds[peer_count].revents : 0;
+	if (listener_events & (POLLERR | POLLHUP | POLLNVAL)) {
+		confirm_probe_stop();
+		return;
+	}
+	int ready = listener_events & POLLIN;
 	/* Read ready peer data before expiring deadlines so a brief loop delay does not discard valid tokens. */
 	for (nfds_t i = peer_count; i && !verified;) {
 		i--;

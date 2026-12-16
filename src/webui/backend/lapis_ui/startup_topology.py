@@ -4,10 +4,12 @@
 import fcntl
 import json
 import os
+import pwd
 from pathlib import Path
 import re
 import shlex
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -22,10 +24,18 @@ IFACE = re.compile(r"[A-Za-z0-9_.:][A-Za-z0-9_.:-]{0,14}")
 MODE_FLAGS = {"auto": "", "native": "--require-native", "generic": "--generic"}
 
 
+def _peer_uid(sock):
+    creds = struct.Struct("=iII")
+    _, uid, _ = creds.unpack(sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, creds.size))
+    return uid
+
+
 def request(command, *, timeout=3):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         client.settimeout(timeout)
         client.connect(SOCKET_PATH)
+        if _peer_uid(client) != 0:
+            raise PermissionError("Startup topology socket must be owned by the root service.")
         client.sendall(command.encode("ascii") + b"\n")
         with client.makefile("rb") as stream:
             line = _read_line(stream)
@@ -192,8 +202,10 @@ def _handle(command, path=ENV_PATH, base_path=BASE_PATH, interfaces=_interfaces,
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return "ERR 409 Another topology change is in progress. Check the active path and retry."
-        if spec != _load(path):
-            _store(path, spec)
+        saved = _load(path)
+        if spec == (saved if saved is not None else _read_base(base_path)):
+            return _result(spec, "managed" if saved is not None else "host")
+        _store(path, spec)
         if action == "restart":
             try:
                 restart_service()
@@ -205,10 +217,15 @@ def _handle(command, path=ENV_PATH, base_path=BASE_PATH, interfaces=_interfaces,
 
 def main():
     try:
-        reply = _handle(_read_line(sys.stdin.buffer))
+        with socket.fromfd(sys.stdin.fileno(), socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            uid = _peer_uid(connection)
+        if uid != 0 and uid != pwd.getpwnam("lapis-webui").pw_uid:
+            reply = "ERR 403 Unauthorized startup topology peer."
+        else:
+            reply = _handle(_read_line(sys.stdin.buffer))
     except ValueError as exc:
         reply = f"ERR 400 {exc}"
-    except OSError as exc:
+    except (OSError, KeyError) as exc:
         print(f"Startup topology: {exc}", file=sys.stderr)
         reply = "ERR 503 Could not read or save startup topology on the host."
     print(reply, flush=True)

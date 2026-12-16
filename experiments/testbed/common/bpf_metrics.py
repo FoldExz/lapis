@@ -124,36 +124,36 @@ def _decode_u64(raw_val) -> int:
     return int.from_bytes(b[:8], sys.byteorder)
 
 
-def parse_verdict_dump(dump_obj) -> dict[str, int]:
-    """Parse `bpftool -j map dump` output of `verdict_cnt` PERCPU_ARRAY."""
-    totals = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0}
-    if not isinstance(dump_obj, list):
-        return {"rx": 0, "aborted": 0, "drop": 0, "pass": 0, "tx": 0, "redirect": 0}
-    for row in dump_obj:
+def parse_verdict_dump_directional(dump_obj) -> dict[str, dict[str, int]]:
+    """Decode ABI 15 verdict_stats totals and direction slots without double counting."""
+    actions = ("aborted", "drop", "pass", "tx", "redirect")
+    slots = {base + i: (name, action)
+             for base, name in ((0, "total"), (8, "outside"), (16, "inside"))
+             for i, action in enumerate(actions)}
+    totals = {side: dict.fromkeys(actions, 0) for side in ("total", "outside", "inside")}
+    for row in dump_obj if isinstance(dump_obj, list) else ():
         if not isinstance(row, dict):
             continue
         fmt = row.get("formatted") if isinstance(row.get("formatted"), dict) else {}
         key_raw = fmt.get("key", row.get("key"))
         if key_raw is None:
             continue
-        k = _decode_u32(key_raw)
-        if k not in totals:
+        slot = slots.get(_decode_u32(key_raw))
+        if slot is None:
             continue
+        side, action = slot
         values = fmt.get("values", row.get("values"))
         if isinstance(values, list):
-            for cpu_ent in values:
-                if isinstance(cpu_ent, dict) and "value" in cpu_ent:
-                    totals[k] += _decode_u64(cpu_ent["value"])
+            totals[side][action] += sum(_decode_u64(entry["value"]) for entry in values
+                                        if isinstance(entry, dict) and "value" in entry)
         elif "value" in fmt or "value" in row:
-            totals[k] += _decode_u64(fmt.get("value", row.get("value")))
-    return {
-        "rx": sum(totals.values()),
-        "aborted": totals[0],
-        "drop": totals[1],
-        "pass": totals[2],
-        "tx": totals[3],
-        "redirect": totals[4],
-    }
+            totals[side][action] += _decode_u64(fmt.get("value", row.get("value")))
+    return {side: {"rx": sum(counts.values()), **counts} for side, counts in totals.items()}
+
+
+def parse_verdict_dump(dump_obj) -> dict[str, int]:
+    """Return the aggregate ABI 15 verdict counters."""
+    return parse_verdict_dump_directional(dump_obj)["total"]
 
 
 def parse_why_lookup(lookup_obj) -> dict[str, dict[str, int]]:
@@ -555,7 +555,7 @@ def _write_raw_csv(path: Path, rows: list[dict]):
 _NORM_STRUCT = struct.Struct("<I5i5I8HB3x")     # 64 B
 _HST_STRUCT = struct.Struct("<128H128HHH")      # 516 B
 _HEAD_STRUCT = struct.Struct("<I4BI")           # 12 B
-_DIAG_STRUCT = struct.Struct("<Q10I10I5I5B7x")  # 120 B
+_DIAG_STRUCT = struct.Struct("<Q10I10I5I6B6x")  # 120 B
 V4_CLS_STATE_SIZE = (
     _NORM_STRUCT.size + _HST_STRUCT.size + _HEAD_STRUCT.size + _DIAG_STRUCT.size
 )
@@ -592,6 +592,7 @@ def unpack_v4_cls_state(raw: bytes) -> dict:
         "calm": head_u[2],
         "shadow_mode": head_u[3],
         "abstained": head_u[4],
+        "eval_count": head_u[5],
         "diag": {
             "r_pps": diag_u[0],
             "raw10": list(diag_u[1:11]),
@@ -606,6 +607,7 @@ def unpack_v4_cls_state(raw: bytes) -> dict:
             "ver_overload": diag_u[28],
             "allow_attack": diag_u[29],
             "updated": diag_u[30],
+            "override_triggered": bool(diag_u[31]),
         },
     }
 

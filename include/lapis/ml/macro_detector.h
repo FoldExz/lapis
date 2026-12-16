@@ -558,6 +558,7 @@ V4_NO_UNROLL
 		n->mu[idx] += step;
 		__u32 abs_err = delta >= 0 ? (__u32)delta : (__u32)(-(__s64)delta);
 		__s32 mstep = v4_sar_sym((__s32)abs_err - (__s32)n->mad[idx], shift);
+		if (mstep < -max_step_down) mstep = -max_step_down;
 		if (mstep > max_step_up) mstep = max_step_up;
 		__s32 mnew = (__s32)n->mad[idx] + mstep;
 		if (mnew < 256) mnew = 256;
@@ -567,7 +568,10 @@ V4_NO_UNROLL
 V4_NO_UNROLL
 	for (int i = 0; i < 8; i++) {
 		__s32 diff = (__s32)sz_q14[i] - (__s32)n->sz_hist[i];
-		__s32 hnew = (__s32)n->sz_hist[i] + v4_sar_sym(diff, shift);
+		__s32 step = v4_sar_sym(diff, shift);
+		if (step < -max_step_down) step = -max_step_down;
+		if (step > max_step_up) step = max_step_up;
+		__s32 hnew = (__s32)n->sz_hist[i] + step;
 		if (hnew < 0) hnew = 0;
 		if (hnew > (__s32)V4_Q14_ONE) hnew = (__s32)V4_Q14_ONE;
 		n->sz_hist[i] = (__u16)hnew;
@@ -633,12 +637,13 @@ static __inline__ __attribute__((always_inline)) __u32 v4_eval_dt_tree(
 {
 	__u32 idx = 0U;
 V4_NO_UNROLL
-	for (__u32 d = 0U; d < 7U; d++) {
+	for (__u32 d = 0U; d <= V4_DT_MAX_DEPTH; d++) {
 		if (idx >= V4_DT_MAX_NODES) return 0U;
 		const struct v4_dt_node *n = &tree->nodes[idx];
 		if (n->is_leaf) return n->score > 1000U ? 1000U : n->score;
-		__u32 f = n->feat < 10U ? n->feat : 0U;
-		__u32 next = (z10[f] <= n->thr) ? n->left : n->right;
+		__u32 f = n->feat;
+		if (f >= 4U) return 0U;
+		__u32 next = (z10[6U + f] <= n->thr) ? n->left : n->right;
 		if (next >= V4_DT_MAX_NODES) return 0U;
 #ifdef __BPF__
 		asm volatile("" : "+r"(next));
@@ -681,8 +686,8 @@ V4_NO_UNROLL
 	for (__u32 h = 0U; h < V4_MLP_HIDDEN; h++) {
 		__s64 acc = (__s64)m->b1[h] * 1024LL;
 V4_NO_UNROLL
-		for (__u32 f = 0U; f < V4_MLP_IN; f++) {
-			acc += (__s64)st->diag.z10[f] * (__s64)m->w1[h][f];
+		for (__u32 f = 0U; f < 4U; f++) {
+			acc += (__s64)st->diag.z10[6U + f] * (__s64)m->w1[h][f];
 		}
 		__u64 h_q14 = (__u64)v4_relu64(acc) >> 10U;
 		logit_q24 += (__s64)h_q14 * (__s64)m->w2[h];
@@ -830,8 +835,8 @@ V4_GLOBAL_FN __u8 v4_mode_step(struct v4_cls_state *st, const struct v4_obs *obs
 	if (!obs->valid || obs->x_missing > 0U) {
 		/* A03-1 & A16-3: Evaluate Universal Hard Capacity Override BEFORE x_missing abstain
 		 * so capacity saturation still escalates to M_ATTACK even on incomplete windows. */
-		if (obs->l3_rate > 0ULL && obs->off_pkts > 0ULL) {
-			__u64 dt_ns = obs->dt_ns ? obs->dt_ns : V4_L_NS;
+		if (obs->l3_rate > 0ULL && obs->off_pkts > 0ULL && obs->dt_ns >= 50000000ULL) {
+			__u64 dt_ns = obs->dt_ns;
 			__u64 r_pps = v4_scale_pps(obs->off_pkts, dt_ns);
 			__u64 N = obs->off_pkts > obs->off_ver_pre ? obs->off_pkts - obs->off_ver_pre : 0ULL;
 			__u64 r_unv = v4_scale_pps(N, dt_ns);
@@ -884,24 +889,24 @@ V4_GLOBAL_FN __u8 v4_mode_step(struct v4_cls_state *st, const struct v4_obs *obs
 	__u32 a_score = 0U;
 	__u32 fused = r_score;
 	if (st->norm.ready_wins >= 3U) {
-		if (engine == V4_ENG_DT) {
+#if !defined(__BPF__) && defined(LAPIS_MACRO_CANDIDATE_SCORE)
+		if (engine >= V4_ENG_DT && engine <= V4_ENG_MLP && LAPIS_MACRO_CANDIDATE_SCORE)
+			a_score = LAPIS_MACRO_CANDIDATE_SCORE(st->diag.z10);
+		else
+#endif
+		if (engine == V4_ENG_DT)
 			a_score = v4_score_dt(st, obs->cls);
-			fused = a_score;
-		} else if (engine == V4_ENG_RF) {
+		else if (engine == V4_ENG_RF)
 			a_score = v4_score_rf(st, obs->cls);
-			fused = a_score;
-		} else if (engine == V4_ENG_MLP) {
+		else if (engine == V4_ENG_MLP)
 			a_score = v4_score_mlp(st, obs->cls);
-			fused = a_score;
-		} else if (engine == V4_ENG_HST) {
+		else if (engine == V4_ENG_HST)
 			a_score = v4_hst_score(&st->hst, &st->diag.z10[6]);
-			fused = r_score + (a_score * 45U) / 100U;
-			if (fused > 1000U) fused = 1000U;
-		} else if (engine == V4_ENG_LODA) {
+		else if (engine == V4_ENG_LODA)
 			a_score = v4_score_loda(st);
-			fused = r_score + (a_score * 45U) / 100U;
-			if (fused > 1000U) fused = 1000U;
-		}
+
+		fused = r_score + (a_score * 45U) / 100U;
+		if (fused > 1000U) fused = 1000U;
 	}
 	if (ver_overload && fused < 700U) fused = 700U;
 	if (!allow_attack && fused > 520U) fused = 520U;

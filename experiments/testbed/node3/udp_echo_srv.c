@@ -60,8 +60,10 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <netinet/in.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -76,6 +78,8 @@
 #define MAX_PORTS           16
 #define MAX_ECHO_SOCKS      (MAX_PORTS * 2)
 #define MAX_EVENTS          64
+#define MAX_DRAIN_BATCHES   32
+#define MAX_WORKERS         64U
 #define MAX_STATUS_CLIENTS  16
 #define DEFAULT_MAX_PKT     1472U
 #define MIN_MAX_PKT         64U
@@ -125,12 +129,14 @@ struct epoll_tag {
 	size_t index;
 };
 
-static volatile sig_atomic_t g_stop = 0;
+_Static_assert(ATOMIC_BOOL_LOCK_FREE == 2, "signal handler requires lock-free atomic bool");
+static _Atomic bool g_stop;
+static _Atomic bool g_failed;
 
 static void handle_signal(int signo)
 {
 	(void)signo;
-	g_stop = 1;
+	atomic_store_explicit(&g_stop, true, memory_order_relaxed);
 }
 
 static uint64_t mono_ms(void)
@@ -151,8 +157,10 @@ static void usage(const char *prog)
 	        "  --status-bind <ip:port>   Optional strict OOB HTTP JSON status bind (e.g. 10.0.0.103:9100)\n"
 	        "  --max-pkt <bytes>         Max accepted UDP payload size (%u..%u, default: %u)\n"
 	        "  --batch <count>           recvmmsg/sendmmsg batch size (1..%u, default: %u)\n"
+	        "  --workers <count>         UDP workers with per-worker sockets (1..%u, default: 1)\n"
+	        "  --pin-cpus                Pin worker i to CPU (i %% nproc) to align with NIC RX queues\n"
 	        "  -h, --help                Show this help\n",
-	        prog, MIN_MAX_PKT, HARD_MAX_PKT, DEFAULT_MAX_PKT, HARD_MAX_BATCH, DEFAULT_BATCH);
+	        prog, MIN_MAX_PKT, HARD_MAX_PKT, DEFAULT_MAX_PKT, HARD_MAX_BATCH, DEFAULT_BATCH, MAX_WORKERS);
 }
 
 static bool parse_u32_range(const char *s, uint32_t lo, uint32_t hi, uint32_t *out)
@@ -278,7 +286,21 @@ static bool parse_host_port(const char *spec, struct sockaddr_storage *ss, sockl
 	return true;
 }
 
-static int open_udp_socket(int family, const void *addr_ptr, uint16_t port)
+static void set_socket_buffer(int fd, int opt, const char *name, bool report)
+{
+	const int requested = 4 * 1024 * 1024;
+	int actual = 0;
+	socklen_t size = sizeof(actual);
+	if (setsockopt(fd, SOL_SOCKET, opt, &requested, sizeof(requested)) != 0 ||
+	    getsockopt(fd, SOL_SOCKET, opt, &actual, &size) != 0) {
+		if (report) fprintf(stderr, "warning: %s: %s\n", name, strerror(errno));
+	} else if (report && actual / 2 < requested) {
+		fprintf(stderr, "warning: %s requested %d bytes, got %d bytes (excluding kernel bookkeeping)\n",
+		        name, requested, actual / 2);
+	}
+}
+
+static int open_udp_socket(int family, const void *addr_ptr, uint16_t port, bool reuse_port, bool report)
 {
 	int fd = socket(family, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
 	if (fd < 0) {
@@ -288,9 +310,13 @@ static int open_udp_socket(int family, const void *addr_ptr, uint16_t port)
 
 	int one = 1;
 	(void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-	int buf_sz = 4 * 1024 * 1024;
-	(void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz));
-	(void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buf_sz, sizeof(buf_sz));
+	if (reuse_port && setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one)) != 0) {
+		perror("setsockopt(SO_REUSEPORT)");
+		close(fd);
+		return -1;
+	}
+	set_socket_buffer(fd, SO_RCVBUF, "SO_RCVBUF", report);
+	set_socket_buffer(fd, SO_SNDBUF, "SO_SNDBUF", report);
 
 	struct sockaddr_storage ss;
 	socklen_t slen = 0;
@@ -511,7 +537,7 @@ static void free_echo_buffers(struct echo_buffers *b)
 static void drain_echo_socket(const struct echo_sock *sock, struct port_stats *st,
                               struct echo_buffers *b)
 {
-	for (;;) {
+	for (unsigned batch = 0; batch < MAX_DRAIN_BATCHES && !g_stop; batch++) {
 		for (uint32_t i = 0; i < b->batch; i++) {
 			memset(&b->rx_msgs[i], 0, sizeof(b->rx_msgs[i]));
 			b->rx_iov[i].iov_base = b->payloads + ((size_t)i * b->max_pkt);
@@ -608,6 +634,77 @@ static void drain_echo_socket(const struct echo_sock *sock, struct port_stats *s
 	}
 }
 
+struct echo_worker {
+	pthread_t thread;
+	uint32_t worker_idx;
+	bool pin_cpus;
+	int epfd;
+	size_t n_socks;
+	struct echo_sock sockets[MAX_ECHO_SOCKS];
+	struct epoll_tag tags[MAX_ECHO_SOCKS];
+	struct echo_buffers buffers;
+	struct port_stats *stats;
+};
+
+static void pin_current_thread_cpu(uint32_t worker_idx)
+{
+	long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+	if (ncpu <= 0)
+		return;
+	int cpu = (int)(worker_idx % (uint32_t)ncpu);
+	cpu_set_t mask;
+	CPU_ZERO(&mask);
+	CPU_SET(cpu, &mask);
+	int err = pthread_setaffinity_np(pthread_self(), sizeof(mask), &mask);
+	if (err != 0)
+		fprintf(stderr, "warning: pthread_setaffinity_np(worker=%u, cpu=%d): %s\n",
+		        worker_idx, cpu, strerror(err));
+}
+
+static bool add_echo_listener(struct echo_worker *worker, int family, const void *address,
+                              uint16_t port, size_t index, bool reuse_port, bool report)
+{
+	const size_t sock_index = worker->n_socks;
+	int fd = open_udp_socket(family, address, port, reuse_port, report && index == 0);
+	if (fd < 0)
+		return false;
+	worker->sockets[sock_index] = (struct echo_sock){.fd = fd, .family = family, .port_idx = index};
+	worker->tags[sock_index] = (struct epoll_tag){.kind = EP_KIND_ECHO, .index = sock_index};
+	struct epoll_event event = {.events = EPOLLIN, .data.ptr = &worker->tags[sock_index]};
+	if (epoll_ctl(worker->epfd, EPOLL_CTL_ADD, fd, &event) != 0) {
+		perror("epoll_ctl(ADD UDP)");
+		close(fd);
+		return false;
+	}
+	worker->n_socks++;
+	return true;
+}
+
+static void *run_echo_worker(void *opaque)
+{
+	struct echo_worker *worker = opaque;
+	if (worker->pin_cpus)
+		pin_current_thread_cpu(worker->worker_idx);
+	struct epoll_event events[MAX_EVENTS];
+	while (!g_stop) {
+		int n = epoll_wait(worker->epfd, events, MAX_EVENTS, 250);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			perror("UDP worker epoll_wait");
+			g_failed = true;
+			g_stop = true;
+			break;
+		}
+		for (int i = 0; i < n && !g_stop; i++) {
+			const struct epoll_tag *tag = events[i].data.ptr;
+			const struct echo_sock *sock = &worker->sockets[tag->index];
+			drain_echo_socket(sock, &worker->stats[sock->port_idx], &worker->buffers);
+		}
+	}
+	return NULL;
+}
+
 int main(int argc, char **argv)
 {
 	const char *bind_v4_str = NULL;
@@ -616,6 +713,8 @@ int main(int argc, char **argv)
 	const char *status_bind_str = NULL;
 	uint32_t max_pkt = DEFAULT_MAX_PKT;
 	uint32_t batch = DEFAULT_BATCH;
+	uint32_t n_workers = 1;
+	bool pin_cpus = false;
 
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--bind-v4") == 0 && i + 1 < argc) {
@@ -636,6 +735,13 @@ int main(int argc, char **argv)
 				fprintf(stderr, "error: invalid --batch (range 1..%u)\n", HARD_MAX_BATCH);
 				return 2;
 			}
+		} else if (strcmp(argv[i], "--workers") == 0 && i + 1 < argc) {
+			if (!parse_u32_range(argv[++i], 1, MAX_WORKERS, &n_workers)) {
+				fprintf(stderr, "error: invalid --workers (range 1..%u)\n", MAX_WORKERS);
+				return 2;
+			}
+		} else if (strcmp(argv[i], "--pin-cpus") == 0) {
+			pin_cpus = true;
 		} else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
 			usage(argv[0]);
 			return 0;
@@ -697,15 +803,11 @@ int main(int argc, char **argv)
 		atomic_init(&stats[i].partial_sends, 0);
 	}
 
-	int epfd = epoll_create1(EPOLL_CLOEXEC);
-	if (epfd < 0) {
-		perror("epoll_create1");
-		return 1;
-	}
-
-	struct echo_sock echo_socks[MAX_ECHO_SOCKS];
-	struct epoll_tag echo_tags[MAX_ECHO_SOCKS];
-	size_t n_socks = 0;
+	struct echo_worker *workers = calloc(n_workers, sizeof(*workers));
+	if (!workers) { perror("allocate UDP workers"); return 1; }
+	for (uint32_t i = 0; i < n_workers; i++) workers[i].epfd = -1;
+	uint32_t started = 0;
+	int epfd = -1;
 	int status_listen_fd = -1;
 	struct epoll_tag status_listen_tag = { .kind = EP_KIND_STATUS_LISTEN, .index = 0 };
 	struct status_client clients[MAX_STATUS_CLIENTS];
@@ -718,41 +820,34 @@ int main(int argc, char **argv)
 	}
 
 	int rc = 1;
-	struct echo_buffers bufs;
-	if (!alloc_echo_buffers(&bufs, batch, max_pkt)) {
-		fprintf(stderr, "error: out of memory allocating echo buffers\n");
-		goto cleanup;
+	for (uint32_t i = 0; i < n_workers; i++) {
+		struct echo_worker *worker = &workers[i];
+		worker->worker_idx = i;
+		worker->pin_cpus = pin_cpus;
+		worker->stats = stats;
+		worker->epfd = epoll_create1(EPOLL_CLOEXEC);
+		if (worker->epfd < 0) { perror("epoll_create1"); goto cleanup; }
+		if (!alloc_echo_buffers(&worker->buffers, batch, max_pkt)) {
+			fprintf(stderr, "error: out of memory allocating echo buffers\n");
+			goto cleanup;
+		}
+		for (size_t port = 0; port < n_ports; port++) {
+			if (bind_v4_str && !add_echo_listener(worker, AF_INET, &v4_addr, ports[port], port,
+			                                     n_workers > 1, i == 0))
+				goto cleanup;
+			if (bind_v6_str && !add_echo_listener(worker, AF_INET6, &v6_addr, ports[port], port,
+			                                     n_workers > 1, i == 0))
+				goto cleanup;
+		}
 	}
-
-	for (size_t i = 0; i < n_ports; i++) {
-		if (bind_v4_str) {
-			int fd = open_udp_socket(AF_INET, &v4_addr, ports[i]);
-			if (fd < 0)
-				goto cleanup;
-			echo_socks[n_socks] = (struct echo_sock){ .fd = fd, .family = AF_INET, .port_idx = i };
-			echo_tags[n_socks] = (struct epoll_tag){ .kind = EP_KIND_ECHO, .index = n_socks };
-			struct epoll_event ev = { .events = EPOLLIN, .data.ptr = &echo_tags[n_socks] };
-			if (epoll_ctl(epfd, EPOLL_CTL_ADD, fd, &ev) != 0) {
-				perror("epoll_ctl(ADD v4)");
-				close(fd);
-				goto cleanup;
-			}
-			n_socks++;
+	epfd = workers[0].epfd;
+	for (uint32_t i = 1; i < n_workers; i++) {
+		int err = pthread_create(&workers[i].thread, NULL, run_echo_worker, &workers[i]);
+		if (err) {
+			fprintf(stderr, "pthread_create: %s\n", strerror(err));
+			goto cleanup;
 		}
-		if (bind_v6_str) {
-			int fd = open_udp_socket(AF_INET6, &v6_addr, ports[i]);
-			if (fd < 0)
-				goto cleanup;
-			echo_socks[n_socks] = (struct echo_sock){ .fd = fd, .family = AF_INET6, .port_idx = i };
-			echo_tags[n_socks] = (struct epoll_tag){ .kind = EP_KIND_ECHO, .index = n_socks };
-			struct epoll_event ev = { .events = EPOLLIN, .data.ptr = &echo_tags[n_socks] };
-			if (epoll_ctl(epfd, EPOLL_CTL_ADD, fd, &ev) != 0) {
-				perror("epoll_ctl(ADD v6)");
-				close(fd);
-				goto cleanup;
-			}
-			n_socks++;
-		}
+		started++;
 	}
 
 	if (status_bind_str) {
@@ -766,15 +861,17 @@ int main(int argc, char **argv)
 		}
 	}
 
+	if (pin_cpus)
+		pin_current_thread_cpu(0);
 	uint64_t start_ms = mono_ms();
 	fprintf(stderr,
-	        "udp_echo_srv ready pid=%ld v4=%s v6=%s ports=%s status=%s max_pkt=%u batch=%u\n",
+	        "udp_echo_srv ready pid=%ld v4=%s v6=%s ports=%s status=%s max_pkt=%u batch=%u workers=%u pin_cpus=%u\n",
 	        (long)getpid(),
 	        bind_v4_str ? bind_v4_str : "none",
 	        bind_v6_str ? bind_v6_str : "none",
 	        ports_str,
 	        status_bind_str ? status_bind_str : "none",
-	        max_pkt, batch);
+	        max_pkt, batch, n_workers, pin_cpus ? 1U : 0U);
 	fflush(stderr);
 
 	struct epoll_event events[MAX_EVENTS];
@@ -794,8 +891,8 @@ int main(int argc, char **argv)
 				continue;
 
 			if (tag->kind == EP_KIND_ECHO) {
-				const struct echo_sock *es = &echo_socks[tag->index];
-				drain_echo_socket(es, &stats[es->port_idx], &bufs);
+				const struct echo_sock *es = &workers[0].sockets[tag->index];
+				drain_echo_socket(es, &stats[es->port_idx], &workers[0].buffers);
 			} else if (tag->kind == EP_KIND_STATUS_LISTEN) {
 				for (;;) {
 					int cfd = accept4(status_listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -908,16 +1005,23 @@ int main(int argc, char **argv)
 		}
 	}
 
-	rc = 0;
+	rc = g_failed ? 1 : 0;
 cleanup:
+	g_stop = true;
+	for (uint32_t i = 1; i <= started; i++)
+		pthread_join(workers[i].thread, NULL);
 	for (size_t k = 0; k < MAX_STATUS_CLIENTS; k++)
 		close_status_client(epfd, &clients[k]);
 	if (status_listen_fd >= 0)
 		close(status_listen_fd);
-	for (size_t i = 0; i < n_socks; i++)
-		close(echo_socks[i].fd);
-	if (epfd >= 0)
-		close(epfd);
-	free_echo_buffers(&bufs);
+	for (uint32_t i = 0; i < n_workers; i++) {
+		struct echo_worker *worker = &workers[i];
+		for (size_t j = 0; j < worker->n_socks; j++)
+			close(worker->sockets[j].fd);
+		if (worker->epfd >= 0)
+			close(worker->epfd);
+		free_echo_buffers(&worker->buffers);
+	}
+	free(workers);
 	return rc;
 }

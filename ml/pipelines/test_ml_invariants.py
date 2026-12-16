@@ -21,7 +21,7 @@ Run with:
 
 from __future__ import annotations
 
-import copy
+from dataclasses import replace
 import ctypes
 import json
 import os
@@ -59,6 +59,7 @@ from verify_parity import (  # type: ignore
     V4_ENG_HST,
     V4_ENG_LODA,
     V4_ENG_NAMES,
+    V4_ENG_N,
     V4_ENG_R_PLUS,
     _SyntheticStressGen,
     build_stress_episodes,
@@ -141,7 +142,7 @@ class TestPreActionInvariance(unittest.TestCase):
         macro_code = _strip_c_comments((ROOT / "include" / "lapis" / "ml" / "macro_detector.h").read_text("utf-8"))
         micro_code = _strip_c_comments((ROOT / "include" / "lapis" / "ml" / "micro_detector.h").read_text("utf-8"))
 
-        forbidden_tokens = ("F_DROP", "W_DROP_", "drop_cnt", "dropped_pkts", "l4hit")
+        forbidden_tokens = ("F_DROP", "W_DROP_", "drop_cnt", "dropped_pkts", "l4hit", "->drops", "verdict_stats")
         for tok in forbidden_tokens:
             self.assertNotIn(tok, macro_code, f"macro_detector.h executable code references {tok}")
             self.assertNotIn(tok, micro_code, f"micro_detector.h executable code references {tok}")
@@ -160,7 +161,7 @@ class TestPreActionInvariance(unittest.TestCase):
         tmp_root = pathlib.Path(tempfile.mkdtemp(prefix="lapis_invar_macro_"))
         try:
             lib = compile_host_lib(tmp_root)
-            for eng in (V4_ENG_R_PLUS, V4_ENG_HST, V4_ENG_LODA):
+            for eng in range(V4_ENG_N):
                 py_clean = CanonicalV4Controller(engine=eng)
                 py_dropped = CanonicalV4Controller(engine=eng)
                 c_st_clean = CV4ClsState()
@@ -171,32 +172,22 @@ class TestPreActionInvariance(unittest.TestCase):
                 lib.v4_host_reset(ctypes.byref(c_st_dropped))
 
                 for step_idx, v3_obs in enumerate(raw_seq):
-                    obs_a = copy.deepcopy(v3_obs)
-                    obs_b = copy.deepcopy(v3_obs)
-                    # Attach synthetic post-action drop counters (F_DROP) to simulate heavy mitigation drops
-                    setattr(obs_a, "F_DROP", 0)
-                    setattr(obs_a, "drops", 0)
-                    setattr(obs_b, "F_DROP", 999_999)
-                    setattr(obs_b, "drops", obs_b.off_pkts)
-
+                    obs_a = replace(v3_obs, drops=0, l4hit=0)
+                    obs_b = replace(v3_obs, drops=v3_obs.off_pkts, l4hit=v3_obs.off_pkts)
                     dict_a = obs_dict_from_v3(obs_a)
                     dict_b = obs_dict_from_v3(obs_b)
-                    dict_b_extra = dict(dict_b)
-                    dict_b_extra["F_DROP"] = 999_999
-                    dict_b_extra["post_action_drops"] = obs_b.off_pkts
-
                     raw_a, sz_a, pps_a, pool_a = v4_extract_shared10_int(dict_a)
-                    raw_b, sz_b, pps_b, pool_b = v4_extract_shared10_int(dict_b_extra)
+                    raw_b, sz_b, pps_b, pool_b = v4_extract_shared10_int(dict_b)
                     self.assertEqual((raw_a, sz_a, pps_a, pool_a), (raw_b, sz_b, pps_b, pool_b))
 
                     m_py_a = py_clean.step(dict_a)
-                    m_py_b = py_dropped.step(dict_b_extra)
+                    m_py_b = py_dropped.step(dict_b)
                     self.assertEqual(m_py_a, m_py_b, f"Python mode diverged at eng={eng} step={step_idx}")
                     self.assertEqual(py_clean.last_diag, py_dropped.last_diag)
                     self.assertEqual(py_clean.cusum, py_dropped.cusum)
 
                     fill_c_obs(c_obs_clean, dict_a)
-                    fill_c_obs(c_obs_dropped, dict_b_extra)
+                    fill_c_obs(c_obs_dropped, dict_b)
                     m_c_a = int(lib.v4_host_step(ctypes.byref(c_st_clean), ctypes.byref(c_obs_clean), eng))
                     m_c_b = int(lib.v4_host_step(ctypes.byref(c_st_dropped), ctypes.byref(c_obs_dropped), eng))
                     self.assertEqual(m_c_a, m_c_b)
@@ -216,17 +207,17 @@ class TestPreActionInvariance(unittest.TestCase):
         src_b = SrcState()
 
         for obs in trace:
-            obs_a = copy.deepcopy(obs)
-            obs_b = copy.deepcopy(obs)
-            # Simulate external post-action drop counters (F_DROP) differing by 0 vs 100% drop
-            setattr(obs_a, "F_DROP", 0)
-            setattr(obs_b, "F_DROP", obs.pkts)
+            # Perturb the corresponding captured dataplane counters before
+            # constructing the actual feature ABI for each replay.
+            clean = {**vars(obs), "post_action_drops": 0}
+            mitigated = {**vars(obs), "post_action_drops": obs.pkts}
+            fields = tuple(SrcObs.__dataclass_fields__)
+            obs_a = SrcObs(**{name: clean[name] for name in fields})
+            obs_b = SrcObs(**{name: mitigated[name] for name in fields})
             self.assertEqual(v5_extract_feat6_py(obs_a), v5_extract_feat6_py(obs_b))
             act_a, diag_a = v5_persrc_step_py(pop_a, src_a, obs_a, allow_pop_update=1)
             act_b, diag_b = v5_persrc_step_py(pop_b, src_b, obs_b, allow_pop_update=1)
-            self.assertEqual(act_a, act_b)
-            self.assertEqual(diag_a, diag_b)
-            self.assertEqual(src_a, src_b)
+            self.assertEqual((act_a, diag_a, src_a), (act_b, diag_b, src_b))
 
 
 class TestFlashCrowdFPRBound(unittest.TestCase):
@@ -574,6 +565,59 @@ class TestBaselineAlignmentAndMicroParity(unittest.TestCase):
             self.assertTrue(res["kernel_verified"])
             self.assertEqual(res["kernel_mismatches"], 0)
             self.assertEqual(res["batch64_mismatches"], 0)
+
+
+class TestAblationAndStandaloneMetrics(unittest.TestCase):
+    """Verify train_supervised._standalone_metrics [0,1000] scale and evaluate_ablation permanent_shift indexing."""
+
+    def test_standalone_metrics_uses_thousandth_scale_and_permanent_shift_uses_decisions(self) -> None:
+        try:
+            import numpy as np
+            import sklearn  # noqa: F401
+        except ImportError:
+            self.skipTest("numpy and scikit-learn are required for train_supervised ablation tests")
+        import train_supervised  # type: ignore
+
+        feats = np.array([[0] * 10, [1] * 10, [800] * 10, [900] * 10], dtype=np.int64)
+        labels = np.array([0, 0, 1, 1], dtype=np.int64)
+        scorer = lambda row: int(row[0])
+        m = train_supervised._standalone_metrics(feats, labels, scorer)
+        self.assertEqual(m["tp"], 2)
+        self.assertEqual(m["fp"], 0)
+        self.assertEqual(m["tpr"], 1.0)
+        self.assertEqual(m["fpr"], 0.0)
+        self.assertEqual(m["pr_auc"], 1.0)
+
+        # Verify evaluate_ablation permanent_shift uses result[3]=decision_labels and result[4]=decisions
+        fake_ep = [(None, 0, {"scenario": "flash_crowd", "workload": "flash_crowd"})]
+        holdout = [[fake_ep] for _ in range(5)]
+        dummy_bundle = {name: [None] * 5 for name in train_supervised.ENGINES}
+        # Deliberately give result[1] (length 3) != result[3] (length 4) and 1 false positive in result[4]
+        fake_replay_ret = (
+            np.array([[100] * 10, [200] * 10, [700] * 10], dtype=np.int64),
+            np.array([0, 0, 0], dtype=np.int64),
+            np.array([100, 200, 700], dtype=np.int64),
+            np.array([0, 0, 0, 0], dtype=np.int64),   # decision_labels (all benign)
+            np.array([0, 1, 0, 0], dtype=np.int64),   # decisions (1 FP out of 4 -> benign_fpr = 0.25)
+        )
+        orig_replay = train_supervised.replay
+        orig_scorer = train_supervised.make_scorer
+        with tempfile.TemporaryDirectory(prefix="lapis_ablation_test_") as tmp:
+            out_path = pathlib.Path(tmp) / "ablation.json"
+            try:
+                train_supervised.replay = lambda *_a, **_kw: fake_replay_ret
+                train_supervised.make_scorer = lambda *_a, **_kw: scorer
+                train_supervised.evaluate_ablation(None, out_path, holdout, dummy_bundle, dummy_bundle)
+            finally:
+                train_supervised.replay = orig_replay
+                train_supervised.make_scorer = orig_scorer
+            rep = json.loads(out_path.read_text(encoding="utf-8"))
+        ps_entry = rep["full_10f"]["permanent_shift"]["dt"][train_supervised.CLS_NAMES[0]]
+        self.assertEqual(ps_entry["fp"], 1)
+        self.assertEqual(ps_entry["tn"], 3)
+        self.assertAlmostEqual(ps_entry["benign_fpr"], 0.25, places=4)
+        self.assertEqual(ps_entry["standalone"]["fp"], 1)
+        self.assertEqual(ps_entry["standalone"]["tn"], 2)
 
 
 if __name__ == "__main__":

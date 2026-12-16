@@ -597,7 +597,7 @@ static void ctl_command_body(char *line)
 	    !strncmp(line, "STAGE ", 6) || !strncmp(line, "DELETE-REVISION ", 16) ||
 	    cmd_has_verb(line, "DISCARD") ||
 	    cmd_has_verb(line, "ROLLBACK") ||
-	    cmd_has_verb(line, "CANCEL-COMMIT")) {
+	    cmd_has_verb(line, "CANCEL-COMMIT") || cmd_has_verb(line, "CONFIRM")) {
 		char lock_why[256] = "";
 		if (ctl_check_candidate_lock(lock_why, sizeof(lock_why))) {
 			char msg[320];

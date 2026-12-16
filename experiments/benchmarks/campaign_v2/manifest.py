@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import math
 import os
 import stat
 import subprocess
@@ -15,7 +16,6 @@ from experiments.benchmarks import baselines, engine_names
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_PROTOCOL = ROOT / "experiments/protocols/eval_protocol_v2.json"
-LOCK_PATH = Path("/tmp/lapis_testbed.lock")
 GROUPS = tuple(f"S{i}" for i in range(1, 12))
 CAPABILITY_KEYS = {"inline", "host", "ipv4", "ipv6"}
 SUPERVISED = {"dt", "rf", "mlp"}
@@ -151,13 +151,21 @@ def _validate(protocol):
                 all(type(value) is int and value >= 0 for value in schedule.values()),
                 f"invalid timing for {name}")
     require(protocol["wire_max"] == {
-        "target_pps": 0, "smoke_s": 120, "core_s": 300, "finalist_s": 600, "core_repeats": [6, 10],
+        "target_pps": 0, "smoke_s": 120, "core_s": 300, "finalist_s": 600, "core_repeats": [10],
     }, "invalid Wire-Max policy")
     for name, sustain in (("smoke_wire_max", 120), ("confirmatory", 300), ("finalist_wire_max", 600)):
         require(schedules[name]["sustain_s"] == sustain, f"invalid {name} sustain")
-    require(protocol["statistics"] == {"minimum_paired_repeats": 6, "alpha": 0.05,
-                                        "bootstrap_resamples": 10000,
-                                        "generator_tx_loss_max_pct": 0.1}, "invalid statistics policy")
+    policy = protocol["statistics"]
+    minimum = policy["minimum_paired_repeats"]
+    require(type(minimum) is int and minimum >= 10, "confirmatory tests require at least ten paired repeats")
+    require(policy["alpha"] == 0.05 and policy["bootstrap_resamples"] == 10000
+            and policy["generator_tx_loss_max_pct"] == 0.1, "invalid statistics policy")
+    # Best attainable two-sided signed-rank p-value, assuming all pairs are
+    # informative. This checks whether the first Holm rejection is reachable.
+    require(math.ldexp(2.0, -minimum) < policy["alpha"] / (len(engines) - 1),
+            "minimum paired repeats cannot reach the first Holm-Bonferroni threshold")
+    for name in ("smoke", "smoke_wire_max", "fragment", "functional", "chaos", "confirmatory"):
+        require(schedules[name]["recovery_s"] >= 45, f"{name}: recovery must cover the block TTL and settling time")
 
     profiles = protocol["profiles"]
     require({key: row["name"] for key, row in profiles.items()} ==
@@ -170,23 +178,22 @@ def _validate(protocol):
     for row in runs:
         require(row["engine"] in engines and row["variant"] in scenarios[row["scenario"]]["variants"],
                 "invalid smoke run")
-    require(len({(row["scenario"], row["engine"], row["variant"]) for row in runs}) == 18 and
-            sum(sum(schedules[row["schedule"]].values()) for row in runs) == 2760,
-            "smoke must contain distinct runs totaling 46 minutes")
+    require(len({(row["scenario"], row["engine"], row["variant"]) for row in runs}) == 18,
+            "smoke must contain 18 distinct runs")
     wire = [row for row in runs if row["scenario"] == "S1.3"]
     require(len(wire) == 1 and wire[0]["variant"] == "wire_max" and
             wire[0]["schedule"] == "smoke_wire_max", "invalid smoke Wire-Max run")
 
     core = profiles["core"]
-    require((core["repeats"], core["recommended_repeats"]) == (6, 10), "invalid paired repeats")
+    require(core["recommended_repeats"] >= core["repeats"] >= minimum, "invalid paired repeats")
     seen_core = set()
     for batch in core["batches"]:
         unique_subset(batch["engines"], engines, "core engines")
         unique_subset(batch["scenarios"], scenarios, "core scenarios")
         require(batch["schedule"] in schedules and batch["repeats"] in (1, 3, "paired"),
                 "invalid core batch schedule or repeats")
-        require(set(batch["budget_hours"]) == {"6", "10"} and
-                all(type(value) in (int, float) and 0 <= value < 148
+        require(set(batch["budget_hours"]) == {str(core["repeats"])} and
+                all(type(value) in (int, float) and math.isfinite(value) and value >= 0
                     for value in batch["budget_hours"].values()), "invalid core batch budget")
         for key in batch["scenarios"]:
             selected = batch.get("variants", scenarios[key]["variants"])
@@ -200,11 +207,10 @@ def _validate(protocol):
                         "core Wire-Max must be paired with a 300-second sustain")
     require({key.split(".")[0] for key, _ in seen_core} == set(GROUPS[:-1]) and
             ("S1.3", "wire_max") in seen_core, "incomplete core coverage")
-    require([round(sum(batch["budget_hours"][n] for batch in core["batches"]), 1)
-             for n in ("6", "10")] == [101.0, 148.0], "invalid core budget")
     extended = profiles["extended"]
-    require((extended["repeats"], extended["recommended_repeats"], extended["budget_hours"])
-            == (6, 10, [230, 365]), "invalid extended profile")
+    require(extended["recommended_repeats"] >= extended["repeats"] >= minimum, "invalid extended repeats")
+    low, high = extended["budget_hours"]
+    require(0 < low <= high, "invalid extended budget")
     seen_extended = set()
     for batch in extended["batches"]:
         unique_subset(batch["scenarios"], scenarios, "extended scenarios")
@@ -236,7 +242,12 @@ def unique_subset(values, allowed, label):
 
 
 @contextmanager
-def testbed_lock(path=LOCK_PATH):
+def testbed_lock(path=None, *, out_dir=None):
+    if path is None:
+        runtime = os.environ.get("XDG_RUNTIME_DIR")
+        directory = Path(runtime) if runtime else Path(out_dir or ROOT / "experiments/results/campaign")
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / ".lapis-testbed.lock"
     fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
     try:
         info = os.fstat(fd)
@@ -251,6 +262,21 @@ def testbed_lock(path=LOCK_PATH):
 
 def git_head():
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+
+
+def runtime_provenance(cfg, runner):
+    from experiments.testbed.common.labutil import sha256_file
+
+    dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True)
+    uname = runner.run(["uname", "-a"], timeout=5)
+    return {
+        "git_dirty": bool(dirty.strip()),
+        "uname": uname.stdout.strip() if uname.returncode == 0 else None,
+        "artifact_sha256": {
+            name: sha256_file(path) if Path(path).is_file() else None
+            for name, path in (("lapis.bpf.o", cfg["lapis_obj"]), ("lapis_run", cfg["lapis_run_bin"]))
+        },
+    }
 
 
 def write_json(path, data):

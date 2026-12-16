@@ -33,9 +33,17 @@ static __noinline void v5_update_src_policy(struct v5_micro_ctx *ctx, const stru
 	__u64 ttl_s = (act == V5_ACT_BLOCK) ? ctx->blk_ttl_s : (act == V5_ACT_PROBATION) ? ctx->prob_ttl_s : 0ULL;
 	__u64 exp_ns = ttl_s ? (ctx->now + ttl_s * L_NS) : 0ULL;
 	if (pol) {
+		__u8 enforce_en = (act != V5_ACT_PASS && ctx->v5_mode == V5_MODE_TWOTIER) ? 1U : 0U;
+		if (!enforce_en) {
+			L_WRITE_ONCE(pol->pad, 0U);
+			L_BARRIER(pol->exp_ns);
+		}
+		L_WRITE_ONCE(pol->exp_ns, 0ULL);
+		L_BARRIER(pol->action);
 		L_WRITE_ONCE(pol->action, act);
 		L_WRITE_ONCE(pol->cusum, st->cusum);
 		L_WRITE_ONCE(pol->last_score, st->last_score);
+		L_WRITE_ONCE(pol->pad, enforce_en);
 		L_BARRIER(pol->exp_ns);
 		L_WRITE_ONCE(pol->exp_ns, exp_ns);
 	} else if (act != V5_ACT_PASS) {
@@ -45,6 +53,7 @@ static __noinline void v5_update_src_policy(struct v5_micro_ctx *ctx, const stru
 			.cusum = st->cusum,
 			.last_score = st->last_score,
 			.action = act,
+			.pad = ctx->v5_mode == V5_MODE_TWOTIER,
 		};
 		(void)bpf_map_update_elem(&v5_src_policy, &ip, &fresh, BPF_ANY);
 	}

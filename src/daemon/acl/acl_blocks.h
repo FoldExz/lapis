@@ -10,6 +10,8 @@ void reap_ops_blocks(__u64 now);
 int parse_acl(char *text, struct acl_rule *rule, unsigned *seconds);
 void format_acl(const struct acl_rule *rule, char *out, size_t size);
 int acl_gateway_conflict(const struct acl_rule *rule, const struct lapis_cfg *cfg);
+int parse_block_network(const char *text, __u32 *ip, __u32 *mask);
+int validate_live_ingress_blocks(const struct lapis_cfg *cfg, char *why, size_t why_sz);
 void change_ingress_block(char *args, int add);
 void change_acl(char *args, int add, int permanent);
 size_t format_acl_row(const struct acl_rule *rule, char *out, size_t size,

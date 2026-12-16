@@ -1,3 +1,4 @@
+import { endBrowserSession } from "./api";
 import { Pause, Play } from "lucide-preact";
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -180,6 +181,7 @@ async function fetchJsonSafe<T>(url: string, signal: AbortSignal): Promise<{ ok:
       headers: { Accept: "application/json" },
       signal,
     });
+    if (res.status === 401) endBrowserSession();
     const text = await res.text();
     let parsed: unknown = null;
     if (text) {

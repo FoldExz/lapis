@@ -173,7 +173,7 @@ class TestWebUIAuth(WebUITestMixin, unittest.TestCase):
         finally:
             self.handler_cls.ADMIN = old_admin
 
-    def test_login_throttle_runs_before_worker_with_proxy_headers(self):
+    def test_busy_login_does_not_reserve_an_attempt_with_proxy_headers(self):
         body = {"token": self.token}
         forged = {"Tailscale-User-Login": "admin@example.com", "X-Forwarded-For": "203.0.113.12"}
         peer = ("ip", "127.0.0.1")
@@ -181,13 +181,15 @@ class TestWebUIAuth(WebUITestMixin, unittest.TestCase):
         with mock.patch.object(self.handler_cls, "login_worker", worker), \
                 mock.patch.object(self.handler_cls, "TRUST_TAILSCALE_SERVE", False):
             self.handler_cls.login_attempts[peer] = [lapis_webui.time.monotonic()] * 10
-            self.assertEqual(self._req("POST", "/api/v1/auth/login", headers=forged, body=body)[0], 429)
-            worker.acquire.assert_not_called()
+            self.assertEqual(self._req("POST", "/api/v1/auth/login", headers=forged, body=body)[0], 503)
+            worker.acquire.assert_called_once_with(blocking=False)
+            self.assertEqual(len(self.handler_cls.login_attempts[peer]), 10)
             self.handler_cls.login_attempts.clear()
+            worker.reset_mock()
             status, headers, _ = self._req("POST", "/api/v1/auth/login", body=body)
             self.assertEqual((status, headers["Retry-After"]), (503, "1"))
             worker.acquire.assert_called_once_with(blocking=False)
-            self.assertIn(peer, self.handler_cls.login_attempts)
+            self.assertNotIn(peer, self.handler_cls.login_attempts)
 
     def test_trusted_serve_logins_use_separate_throttle_and_inflight_keys(self):
         body = {"token": self.token}
@@ -198,8 +200,11 @@ class TestWebUIAuth(WebUITestMixin, unittest.TestCase):
                 mock.patch.object(self.handler_cls, "login_inflight", {key}):
             self.assertEqual(self._req("POST", "/api/v1/auth/login", headers=alice, body=body)[0], 503)
             self.assertEqual(self._req("POST", "/api/v1/auth/login", headers=bob, body=body)[0], 200)
+            self.handler_cls.login_inflight.remove(key)
             self.handler_cls.login_attempts[key] = [lapis_webui.time.monotonic()] * 10
+            total = len(self.handler_cls.login_attempts[("ip_total", "127.0.0.1")])
             self.assertEqual(self._req("POST", "/api/v1/auth/login", headers=alice, body=body)[0], 429)
+            self.assertEqual(len(self.handler_cls.login_attempts[("ip_total", "127.0.0.1")]), total)
             self.assertEqual(self._req("POST", "/api/v1/auth/login", headers=bob, body=body)[0], 200)
 
     def test_login_uses_one_scrypt_for_known_and_unknown_user(self):
@@ -360,11 +365,15 @@ class TestWebUIAuth(WebUITestMixin, unittest.TestCase):
             op_cookie = hdrs["Set-Cookie"].split(";")[0]
             op_headers = {"Cookie": op_cookie, "X-Requested-With": "lapis-webui",
                           "Content-Type": "application/merge-patch+json", "If-Match": '"local:900"'}
-            with mock.patch.dict(MOCK_RESPONSES, {"@actor=op_user STAGE 900 SET mode observe\n": "OK generation=901\n"}):
-                s, _, res_raw = self._req("PATCH", "/api/v1/config/candidate", headers=op_headers, body={"mode": "observe"})
+            with mock.patch.dict(MOCK_RESPONSES, {"@actor=op_user STAGE 900 SET mode enforce\n": "OK generation=901\n"}):
+                s, _, res_raw = self._req("PATCH", "/api/v1/config/candidate", headers=op_headers, body={"mode": "enforce"})
                 self.assertEqual(s, 200)
                 self.assertTrue(json.loads(res_raw)["ok"])
-                self.assertIn("@actor=op_user STAGE 900 SET mode observe", self.daemon.seen_cmds)
+                self.assertIn("@actor=op_user STAGE 900 SET mode enforce", self.daemon.seen_cmds)
+
+            denied, _, _ = self._req("PATCH", "/api/v1/config/candidate", headers=op_headers,
+                                     body={"mode": "observe"})
+            self.assertEqual(denied, 403)
 
             # Tailscale-User-Login RBAC separation when TRUST_TAILSCALE_SERVE is active
             with mock.patch.object(self.handler_cls, "TRUST_TAILSCALE_SERVE", True):
@@ -375,11 +384,11 @@ class TestWebUIAuth(WebUITestMixin, unittest.TestCase):
 
                 ts_op = {"X-Lapis-Token": self.token, "Tailscale-User-Login": "netadmin@example.com",
                          "Content-Type": "application/merge-patch+json", "If-Match": '"local:900"'}
-                with mock.patch.dict(MOCK_RESPONSES, {"@actor=netadmin@example.com STAGE 900 SET mode observe\n": "OK generation=901\n"}):
-                    s, _, v_raw = self._req("PATCH", "/api/v1/config/candidate", headers=ts_op, body={"mode": "observe"})
+                with mock.patch.dict(MOCK_RESPONSES, {"@actor=netadmin@example.com STAGE 900 SET mode enforce\n": "OK generation=901\n"}):
+                    s, _, v_raw = self._req("PATCH", "/api/v1/config/candidate", headers=ts_op, body={"mode": "enforce"})
                     self.assertEqual(s, 200)
                     self.assertTrue(json.loads(v_raw)["ok"])
-                    self.assertIn("@actor=netadmin@example.com STAGE 900 SET mode observe", self.daemon.seen_cmds)
+                    self.assertIn("@actor=netadmin@example.com STAGE 900 SET mode enforce", self.daemon.seen_cmds)
         finally:
             self.handler_cls.ADMIN = old_admin
             self.handler_cls.OBSERVER_TOKEN = old_obs_tok

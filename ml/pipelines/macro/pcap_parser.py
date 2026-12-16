@@ -7,7 +7,7 @@ from typing import Optional
 C_ARP, C_ICMP, C_TCP, C_UDP, C_DNS, C_N = 0, 1, 2, 3, 4, 5
 
 def parse_l2_l3_l4(buf: bytes, dir_fwd: bool = True) -> Optional[dict]:
-    """Parses Ethernet (+ up to 2 VLAN tags) -> ARP or IPv4 -> ICMP/TCP/UDP/DNS matching bpf/pktpath.h."""
+    """Parse the captured Ethernet frame within its declared IPv4 and transport lengths."""
     n = len(buf)
     if n < 14:
         return None
@@ -49,86 +49,115 @@ def parse_l2_l3_l4(buf: bytes, dir_fwd: bool = True) -> Optional[dict]:
     if (v_ihl >> 4) != 4:
         return None
     ihl = (v_ihl & 0x0F) * 4
-    if ihl < 20 or tot_len < ihl or n < off + ihl:
+    if ihl < 20 or not ihl <= tot_len <= n - off:
         return None
 
-    is_frag = bool(frag_off & 0x3FFF)
-    first_frag = (frag_off & 0x1FFF) == 0
+    # Match the IPv4 sanity checks in include/lapis/net/ipv4.h.
+    frag_units = frag_off & 0x1FFF
+    more_fragments = bool(frag_off & 0x2000)
+    is_frag = bool(frag_units or more_fragments)
+    ip_payload = tot_len - ihl
+    if (frag_off & 0x8000 or (frag_off & 0x4000 and is_frag)
+            or (more_fragments and (not ip_payload or ip_payload % 8))
+            or (frag_units and (not ip_payload or 8 * frag_units + tot_len > 65535))):
+        return None
+
+    end = off + tot_len
     l4_off = off + ihl
+    option = off + 20
+    while option < l4_off:
+        kind = buf[option]
+        if kind == 0:
+            break
+        if kind == 1:
+            option += 1
+            continue
+        if kind in (0x83, 0x89) or option + 2 > l4_off:
+            return None
+        size = buf[option + 1]
+        if size < 2 or option + size > l4_off:
+            return None
+        option += size
 
     res = {
         "is_arp": False, "smac": smac, "dmac": dmac, "src": src, "dst": dst,
-        "proto": proto, "is_frag": is_frag, "first_frag": first_frag,
-        "sport": 0, "dport": 0, "tcpflags": 0, "seq": 0, "ack": 0,
+        "proto": proto, "is_frag": is_frag, "first_frag": more_fragments and not frag_units,
+        "sport": 0, "dport": 0, "tcpflags": 0, "tcp_hlen": 0, "seq": 0, "ack": 0,
         "icmptype": 0, "icmpcode": 0, "icmpid": 0, "icmpseq": 0,
-        "dnsid": 0, "qr": 0, "qcomplete": 0, "dns_key": b"",
+        "dnsid": 0, "qr": 0, "dns_ok": False, "qcomplete": 0, "dns_key": b"",
+        "quic_undersized": False,
     }
 
-    if is_frag:
-        # bpf/pktpath.h:111: any IPv4 fragment is classified into C_UDP (no L4 header inspection).
-        res["cls"] = C_UDP if proto in (1, 6, 17) else C_N
+    # The production parser rejects fragmented ICMP before macro observation.
+    if proto == 1:
+        if is_frag or ip_payload < 8:
+            return None
+        icmptype, icmpcode, _, icmpid, icmpseq = struct.unpack_from("!BBHHH", buf, l4_off)
+        res.update(cls=C_ICMP, icmptype=icmptype, icmpcode=icmpcode, icmpid=icmpid, icmpseq=icmpseq)
         return res
 
-    if proto == 1:  # ICMP
-        res["cls"] = C_ICMP
-        if n >= l4_off + 8:
-            icmptype, icmpcode, _, icmpid, icmpseq = struct.unpack("!BBHHH", buf[l4_off : l4_off + 8])
-            res["icmptype"] = icmptype
-            res["icmpcode"] = icmpcode
-            res["icmpid"] = icmpid
-            res["icmpseq"] = icmpseq
+    if proto == 6:
+        res["cls"] = C_UDP if is_frag else C_TCP
+        if frag_units:
+            return None if frag_units == 1 else res
+        if ip_payload < 20:
+            return None
+        sport, dport, seq, ack, doff_res, flags = struct.unpack_from("!HHIIBB", buf, l4_off)
+        tcp_len = (doff_res >> 4) * 4
+        if tcp_len < 20 or (not is_frag and tcp_len > ip_payload):
+            return None
+        res.update(sport=sport, dport=dport, tcpflags=flags, tcp_hlen=tcp_len, seq=seq, ack=ack)
         return res
 
-    if proto == 6:  # TCP
-        res["cls"] = C_TCP
-        if n >= l4_off + 20:
-            sport, dport, seq, ack, doff_res, flags = struct.unpack("!HHIIBB", buf[l4_off : l4_off + 14])
-            res["sport"] = sport
-            res["dport"] = dport
-            res["seq"] = seq
-            res["ack"] = ack
-            res["tcpflags"] = flags
+    if proto == 17:
+        res["cls"] = C_UDP
+        if frag_units:
+            return res
+        if ip_payload < 8:
+            return None
+        sport, dport, udplen, _ = struct.unpack_from("!HHHH", buf, l4_off)
+        if udplen < 8 or (not is_frag and udplen > ip_payload):
+            return None
+        res.update(sport=sport, dport=dport)
+        udp_end = min(end, l4_off + udplen)
+        if not is_frag and dport == 443 and 13 <= udplen < 1208:
+            first_byte, version = struct.unpack_from("!BI", buf, l4_off + 8)
+            kind = first_byte & 0x30
+            res["quic_undersized"] = bool(first_byte & 0x80) and (
+                (version == 1 and kind == 0)
+                or (version == 0x6B3343CF and kind == 0x10)
+                or (version & 0x0F0F0F0F == 0x0A0A0A0A and kind == 0)
+            )
+        if not is_frag and sport == 53 and dir_fwd:
+            res["cls"] = C_DNS
+        if (sport == 53 or (dport == 53 and not is_frag)) and udp_end >= l4_off + 20:
+            _parse_dns(buf, l4_off + 8, udp_end, res)
         return res
 
-    if proto == 17:  # UDP / DNS
-        if n >= l4_off + 8:
-            sport, dport, udplen, _ = struct.unpack("!HHHH", buf[l4_off : l4_off + 8])
-            res["sport"] = sport
-            res["dport"] = dport
-            if (dir_fwd and sport == 53) or (not dir_fwd and dport == 53):
-                if n >= l4_off + 20:
-                    dnsid, dflags, qdcount = struct.unpack("!HHH", buf[l4_off + 8 : l4_off + 14])
-                    res["dnsid"] = dnsid
-                    res["qr"] = (dflags >> 15) & 1
-                    if qdcount >= 1:
-                        qbuf = buf[l4_off + 20 : min(n, l4_off + 20 + 132)]
-                        # Canonical lowercase question key up to null label + 4 bytes (QTYPE/QCLASS)
-                        pos = 0
-                        qbytes = bytearray()
-                        ok = False
-                        while pos < len(qbuf):
-                            ln = qbuf[pos]
-                            qbytes.append(ln)
-                            pos += 1
-                            if ln == 0:
-                                if pos + 4 <= len(qbuf):
-                                    qbytes.extend(qbuf[pos : pos + 4])
-                                    ok = True
-                                break
-                            if (ln & 0xC0) or pos + ln > len(qbuf):
-                                break
-                            for b in qbuf[pos : pos + ln]:
-                                qbytes.append(b + 32 if 65 <= b <= 90 else b)
-                            pos += ln
-                        if ok:
-                            res["qcomplete"] = 1
-                            res["dns_key"] = bytes(qbytes)
-        res["cls"] = C_DNS if (dir_fwd and res["sport"] == 53) else C_UDP
-        return res
-
-    # Other IPv4 protocols (e.g. GRE proto 47) are out of C_0..C_4 scope (classified as C_N)
     res["cls"] = C_N
     return res
+
+
+def _parse_dns(buf: bytes, start: int, end: int, res: dict) -> None:
+    dnsid, flags, questions, answers = struct.unpack_from("!4H", buf, start)
+    response = bool(flags & 0x8000)
+    count_ok = (questions <= 1 and bool(questions or answers)) if response else questions == 1
+    port_ok = res["sport"] == 53 if response else res["dport"] == 53
+    res.update(dnsid=dnsid, qr=int(response), dns_ok=not (flags & 0x7840) and count_ok and port_ok)
+    if questions != 1:
+        return
+    name = start + 12
+    pos = name
+    while pos < end and pos - name < 128:
+        size = buf[pos]
+        if size == 0:
+            if pos + 5 <= end:
+                # The production pairing key preserves DNS 0x20 wire case.
+                res.update(qcomplete=1, dns_key=buf[name:pos + 5])
+            return
+        if size > 63 or pos + 1 + size > end:
+            return
+        pos += 1 + size
 
 
 def mac64(mac: bytes) -> int:

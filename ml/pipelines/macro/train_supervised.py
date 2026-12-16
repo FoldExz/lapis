@@ -1,57 +1,47 @@
 #!/usr/bin/env python3
-"""Zero-leakage training & pure-integer C/JSON export for LAPIS v4 supervised engines.
+"""Fit and export four-feature supervised residual models for LAPIS.
 
-Trains per-class (C_ARP..C_DNS) models on the EXACT canonical integer 10-feature
-contract z10[0..9] (produced by v4_extract_shared10_int + CanonicalNorm with the
-identical poison-safe update gate):
-  - v4-DT  : DecisionTreeClassifier (max_depth <= 6, <= 63 nodes, leaf score 0..1000)
-  - v4-RF  : RandomForestClassifier (7 trees x max_depth <= 6, leaf score 0..1000)
-  - v4-MLP : MLPClassifier (10 -> 16 ReLU -> 1, Q10 weights s16, Q14 bias s32)
-
-Strict Anti-Leakage Contract:
-  - Uses ONLY build_split_episodes("train", 1001) for fitting and
-    build_split_episodes("calibration", 2002) for hyperparameter selection.
-  - NEVER reads holdout (seed_base=3003), held-out attack strata
-    (subtle_multi_feat_10g, pulsing_rt3, multi_dport_rt1), Stress Audit,
-    or any real testbed PCAPs.
+The host C controller supplies features and replays candidate scores in order.
+Training and calibration use separate episode seeds. Holdout is read only for
+the optional offline feature-set ablation, after model selection.
 """
 from __future__ import annotations
 
 import argparse
+import ctypes
+import functools
 import hashlib
 import json
 import math
 import pathlib
 import sys
-from collections import Counter
+import tempfile
 from typing import Any, Dict, List, Tuple
-
-import numpy as np
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import average_precision_score, f1_score, roc_auc_score
-from sklearn.neural_network import MLPClassifier
-from sklearn.tree import DecisionTreeClassifier
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "ml" / "pipelines" / "macro"))
 sys.path.insert(0, str(ROOT / "experiments" / "testbed" / "common"))
 
-from workload_corpus import build_split_episodes  # type: ignore
-from observation_spec import CLS_NAMES, C_ARP, C_N  # type: ignore
+from workload_corpus import HELD_OUT_ATTACK_STRATA, PcapV3Extractor, build_split_episodes  # type: ignore
+from observation_spec import CLS_NAMES, C_N, M_ATTACK  # type: ignore
 from verify_parity import (  # type: ignore
-    CanonicalNorm,
+    CV4ClsState,
+    CV4Obs,
     Q14,
-    V4_ARP_MIN_FLOOR_PPS,
-    V4_MIN_PKTS,
+    V4CandidateScore,
+    V4_ENG_DT,
+    V4_ENG_MLP,
+    V4_ENG_R_PLUS,
+    V4_ENG_RF,
+    compile_host_lib,
+    fill_c_obs,
     obs_dict_from_v3,
-    v4_extract_shared10_int,
-    v4_protocol_risk_score_int,
 )
 
 V4_DT_MAX_NODES = 63
-V4_DT_MAX_DEPTH = 6
+V4_DT_MAX_DEPTH = 5
 V4_RF_TREES = 7
-V4_MLP_IN = 10
+V4_MLP_IN = 4
 V4_MLP_HIDDEN = 16
 
 # Exact integer sigmoid LUT: round(1000 / (1 + exp(-x))) for x in [-8.0, +8.0] step 0.25
@@ -73,80 +63,53 @@ def v4_sigmoid_0_1000(x_q10: int) -> int:
     return y0 + (((y1 - y0) * frac) >> 8)
 
 
-def extract_z10_dataset(
-    split: str, seed_base: int
-) -> Dict[int, Tuple[np.ndarray, np.ndarray, List[str]]]:
-    """Replay split episodes through canonical integer normalizer to collect post-warmup z10."""
-    episodes = build_split_episodes(split, seed_base=seed_base)
-    by_cls_x: Dict[int, List[List[int]]] = {c: [] for c in range(C_N)}
-    by_cls_y: Dict[int, List[int]] = {c: [] for c in range(C_N)}
-    by_cls_sc: Dict[int, List[str]] = {c: [] for c in range(C_N)}
+def prepare_episodes(episodes):
+    by_class = [[] for _ in range(C_N)]
+    for episode in episodes:
+        records = []
+        for obs, label, meta in episode:
+            native = CV4Obs()
+            fill_c_obs(native, obs_dict_from_v3(obs))
+            records.append((native, label, meta))
+        if records:
+            by_class[records[0][0].cls].append(records)
+    return by_class
 
-    for ep in episodes:
-        norm = CanonicalNorm()
-        mode = 0   # M_NORMAL=0, M_SUSPECT=1, M_ATTACK=2 (strictly causal)
-        cusum = 0
-        calm = 0
-        for obs, lbl, meta in ep:
-            if not obs.valid or obs.off_pkts < V4_MIN_PKTS:
-                continue
-            od = obs_dict_from_v3(obs)
-            raw10, sz_q14, _rp, pool_tot = v4_extract_shared10_int(od)
-            z10 = norm.transform(raw10, sz_q14)
-            r_score, ver_ov, allow_attack = v4_protocol_risk_score_int(z10, pool_tot, od["cls"])
 
-            # Collect post-warmup samples (ready_wins >= 3 matches kernel inference gate)
-            if norm.ready_wins >= 3:
-                by_cls_x[od["cls"]].append(z10)
-                by_cls_y[od["cls"]].append(int(lbl))
-                by_cls_sc[od["cls"]].append(str(meta.get("scenario", "unknown")))
+def replay(lib, episodes, engine=V4_ENG_R_PLUS, candidate=None):
+    """Replay every window. Collect scores from ready windows and decisions from all evaluation windows."""
+    import numpy as np
 
-            # Causal CUSUM + mode + calm tracking (matches kernel macro_detector.h without oracle lbl == 0)
-            fused = r_score
-            if ver_ov and fused < 700:
-                fused = 700
-            if not allow_attack and fused > 520:
-                fused = 520
-            delta = max(-130, fused - 260)
-            cusum = max(0, min(2000, cusum + delta))
-            if (fused >= 620 or cusum >= 850) and allow_attack:
-                cand = 2
-            elif fused >= 360 or cusum >= 380:
-                cand = 1
-            else:
-                cand = 0
-            # Match include/lapis/ml/macro_detector.h:922-929 floor_pps & V4_ARP_MIN_FLOOR_PPS guard
-            atk_floor = int(obs.floor_pps)
-            if od["cls"] == C_ARP and atk_floor < V4_ARP_MIN_FLOOR_PPS:
-                atk_floor = V4_ARP_MIN_FLOOR_PPS
-            if cand == 2 and _rp < atk_floor and (od["cls"] == C_ARP or (r_score < 450 and not ver_ov)):
-                cand = 1
-            if cand > mode:
-                mode = min(2, mode + 1)
-                calm = 0
-            elif cand < mode:
-                calm += 1
-                if calm >= 3:
-                    mode = max(0, mode - 1)
-                    calm = 0
-            else:
-                calm = 0
-            if obs.l3_rate > 0 and _rp >= obs.floor_pps and z10[3] >= 13107:
-                mode = 2
-                calm = 0
-                if cusum < 850:
-                    cusum = 850
+    features, labels, scores = [], [], []
+    decision_labels, decisions = [], []
+    candidate_score = None
+    if candidate is not None:
+        @functools.lru_cache(maxsize=32768)
+        def cached(values):
+            return candidate(values)
 
-            # Strictly causal poison-safe normalizer update gate (no oracle lbl == 0; matches kernel macro_detector.h)
-            if mode == 0 and cusum == 0 and r_score < 180 and not ver_ov and z10[3] < 4096:
-                norm.update(raw10, sz_q14)
-
-    out: Dict[int, Tuple[np.ndarray, np.ndarray, List[str]]] = {}
-    for c in range(C_N):
-        X = np.asarray(by_cls_x[c], dtype=np.int64)
-        y = np.asarray(by_cls_y[c], dtype=np.int64)
-        out[c] = (X, y, by_cls_sc[c])
-    return out
+        candidate_score = V4CandidateScore(lambda p: cached(tuple(p[:10])))
+    lib.v4_host_set_candidate(candidate_score)
+    try:
+        for episode in episodes:
+            state = CV4ClsState()
+            for obs, label, meta in episode:
+                ready = state.norm.ready_wins >= 3
+                mode = lib.v4_host_step(ctypes.byref(state), ctypes.byref(obs), engine)
+                if meta["phase"] == "eval":
+                    decision_labels.append(label)
+                    decisions.append(mode == M_ATTACK)
+                if ready and not state.diag.abstained and meta["phase"] != "conditioning":
+                    features.append(tuple(state.diag.z10))
+                    labels.append(label)
+                    scores.append(state.diag.a_score)
+    finally:
+        lib.v4_host_set_candidate(None)
+    return (
+        np.asarray(features, dtype=np.int64).reshape(-1, 10),
+        np.asarray(labels), np.asarray(scores),
+        np.asarray(decision_labels), np.asarray(decisions),
+    )
 
 
 def export_sklearn_tree(clf_tree) -> Dict[str, Any]:
@@ -194,30 +157,22 @@ def export_sklearn_tree(clf_tree) -> Dict[str, Any]:
     return {"n_nodes": len(nodes), "nodes": nodes}
 
 
-def eval_int_tree(tree_d: Dict[str, Any], X: np.ndarray) -> np.ndarray:
-    nodes = tree_d["nodes"]
-    out = np.zeros(len(X), dtype=np.int64)
-    for row_i, row in enumerate(X):
-        idx = 0
-        for _ in range(7):
-            n = nodes[idx]
-            if n["is_leaf"]:
-                out[row_i] = n["score"]
-                break
-            idx = n["left"] if int(row[n["feat"]]) <= n["thr"] else n["right"]
-    return out
+def score_tree(tree, row):
+    nodes = tree["nodes"]
+    idx = 0
+    for _ in range(V4_DT_MAX_DEPTH + 1):
+        node = nodes[idx]
+        if node["is_leaf"]:
+            return node["score"]
+        idx = node["left"] if row[node["feat"]] <= node["thr"] else node["right"]
+    raise ValueError("tree exceeds the export depth limit")
 
 
-def eval_int_rf(trees: List[Dict[str, Any]], X: np.ndarray) -> np.ndarray:
-    acc = np.zeros(len(X), dtype=np.int64)
-    for td in trees:
-        acc += eval_int_tree(td, X)
-    return acc // len(trees)
+def quantize_mlp(mlp: MLPClassifier, training_features: np.ndarray) -> Dict[str, Any]:
+    """Quantize ReLU MLP weights to Q10 and biases to Q14."""
+    import numpy as np
 
-
-def quantize_mlp(mlp: MLPClassifier) -> Dict[str, Any]:
-    """Quantize 10->16->1 ReLU MLP trained on X/16384 to Q10 s16 weights and Q14 s32 biases."""
-    W1 = mlp.coefs_[0]       # shape (10, 16)
+    W1 = mlp.coefs_[0]
     B1 = mlp.intercepts_[0]  # shape (16,)
     W2 = mlp.coefs_[1][:, 0] # shape (16,)
     B2 = float(mlp.intercepts_[1][0])
@@ -230,48 +185,69 @@ def quantize_mlp(mlp: MLPClassifier) -> Dict[str, Any]:
         iv = int(round(v * 16384.0))
         return max(-2_000_000_000, min(2_000_000_000, iv))
 
-    w1_q = [[q10_s16(float(W1[f, h])) for f in range(V4_MLP_IN)] for h in range(V4_MLP_HIDDEN)]
+    w1_q = [[q10_s16(float(W1[f, h])) for f in range(W1.shape[0])] for h in range(V4_MLP_HIDDEN)]
     b1_q = [q14_s32(float(B1[h])) for h in range(V4_MLP_HIDDEN)]
     w2_q = [q10_s16(float(W2[h])) for h in range(V4_MLP_HIDDEN)]
     b2_q = q14_s32(B2)
-    return {"w1": w1_q, "b1": b1_q, "w2": w2_q, "b2": b2_q}
+    # Recycle units inactive across the fitting data by splitting the outgoing
+    # weight of an active unit. This preserves the integer logit on the fit set.
+    active = (training_features @ np.asarray(w1_q).T + np.asarray(b1_q) * 1024 > 0).any(axis=0)
+    usable = list(np.flatnonzero(active))
+    recycled = 0
+    if usable:
+        for dead in np.flatnonzero(~active):
+            donor = max(usable, key=lambda unit: abs(w2_q[unit]))
+            share = w2_q[donor] // 2
+            if not share or share == w2_q[donor]:
+                break
+            w1_q[dead] = w1_q[donor].copy()
+            b1_q[dead] = b1_q[donor]
+            w2_q[dead] = share
+            w2_q[donor] -= share
+            usable.append(dead)
+            recycled += 1
+    return {"w1": w1_q, "b1": b1_q, "w2": w2_q, "b2": b2_q, "recycled_units": recycled}
 
 
-def eval_int_mlp(m: Dict[str, Any], X: np.ndarray) -> np.ndarray:
-    w1 = m["w1"]
-    b1 = m["b1"]
-    w2 = m["w2"]
-    b2 = m["b2"]
-    out = np.zeros(len(X), dtype=np.int64)
-    for row_i, row in enumerate(X):
-        logit_q24 = b2 * 1024
-        for h in range(V4_MLP_HIDDEN):
-            acc = b1[h] * 1024
-            wh = w1[h]
-            for f in range(V4_MLP_IN):
-                acc += int(row[f]) * wh[f]
-            if acc > 0:
-                h_q14 = acc >> 10
-                logit_q24 += h_q14 * w2[h]
-        logit_q10 = logit_q24 >> 14
-        out[row_i] = v4_sigmoid_0_1000(logit_q10)
-    return out
+def score_mlp(model, row):
+    logit_q24 = model["b2"] * 1024
+    for weights, bias, out_weight in zip(model["w1"], model["b1"], model["w2"]):
+        acc = bias * 1024 + sum(z * weight for z, weight in zip(row, weights))
+        logit_q24 += (max(0, acc) >> 10) * out_weight
+    return v4_sigmoid_0_1000(logit_q24 >> 14)
 
 
-def val_objective(y_true: np.ndarray, scores: np.ndarray) -> Tuple[float, Dict[str, float]]:
-    """Select best model on calibration split balancing high F1/PR-AUC and low FPR (>=620)."""
-    preds = (scores >= 620).astype(np.int64)
-    ben = y_true == 0
-    atk = y_true == 1
-    fpr = float(preds[ben].mean()) if ben.any() else 0.0
-    rec = float(preds[atk].mean()) if atk.any() else 0.0
-    f1 = float(f1_score(y_true, preds, zero_division=0))
-    pr = float(average_precision_score(y_true, scores / 1000.0)) if (ben.any() and atk.any()) else 0.0
-    roc = float(roc_auc_score(y_true, scores / 1000.0)) if (ben.any() and atk.any()) else 0.0
-    # Penalize benign FP heavily (security base-rate discipline)
-    obj = f1 + 0.25 * pr - 4.0 * fpr
-    return obj, {"f1": round(f1, 4), "fpr": round(fpr, 4), "rec": round(rec, 4),
-                 "pr_auc": round(pr, 4), "roc_auc": round(roc, 4)}
+def make_scorer(engine, model, feature_start):
+    def score(z10):
+        row = z10[feature_start:]
+        if engine == V4_ENG_DT:
+            return score_tree(model, row)
+        if engine == V4_ENG_RF:
+            return sum(score_tree(tree, row) for tree in model) // len(model)
+        return score_mlp(model, row)
+
+    return score
+
+
+def validation_metrics(replayed):
+    import numpy as np
+    from sklearn.metrics import average_precision_score, brier_score_loss, f1_score
+
+    _, labels, scores, decision_labels, decisions = replayed
+    if len(np.unique(labels)) != 2 or len(np.unique(decision_labels)) != 2:
+        raise ValueError("calibration requires both benign and anomalous windows")
+    probabilities = scores / 1000.0
+    fpr = float(decisions[decision_labels == 0].mean())
+    return {
+        "causal_f1": float(f1_score(decision_labels, decisions, zero_division=0)),
+        "causal_fpr": fpr,
+        "pr_auc": float(average_precision_score(labels, probabilities)),
+        "brier": float(brier_score_loss(labels, probabilities)),
+    }
+
+
+def validation_objective(metrics):
+    return metrics["causal_f1"] - 2 * metrics["causal_fpr"] + 0.25 * (metrics["pr_auc"] - metrics["brier"])
 
 
 def build_loda_projections() -> List[Dict[str, Any]]:
@@ -308,13 +284,13 @@ def render_c_header(bundle: Dict[str, Any]) -> str:
     lines = [
         "/* AUTO-GENERATED by ml/pipelines/macro/train_supervised.py — DO NOT EDIT BY HAND.",
         " * Pure-integer fixed-point LAPIS v4 models (v4-DT, v4-RF, v4-MLP, v4A-LODA).",
-        f" * Train split: seed_base=1001 | Val split: seed_base=2002 | SHA256: {bundle['sha256']}",
         " */",
         "#ifndef LAPIS_V4_MODELS_H",
         "#define LAPIS_V4_MODELS_H",
         "",
         "#include <linux/types.h>",
         "",
+        f'#define LAPIS_MACRO_MODELS_SHA256 "{bundle["sha256"]}"',
         f"#define V4_DT_MAX_NODES {V4_DT_MAX_NODES}U",
         f"#define V4_DT_MAX_DEPTH {V4_DT_MAX_DEPTH}U",
         f"#define V4_RF_TREES     {V4_RF_TREES}U",
@@ -404,120 +380,362 @@ def render_c_header(bundle: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out-h", type=pathlib.Path, default=ROOT / "src" / "models" / "macro_models.h")
-    ap.add_argument("--out-json", type=pathlib.Path, default=ROOT / "src" / "models" / "macro_models.json")
-    args = ap.parse_args()
+ENGINES = {"dt": V4_ENG_DT, "rf": V4_ENG_RF, "mlp": V4_ENG_MLP}
 
-    print("[v4-train] Extracting canonical integer z10 features (train=1001, val=2002)...")
-    tr = extract_z10_dataset("train", 1001)
-    va = extract_z10_dataset("calibration", 2002)
 
-    dt_models: List[Dict[str, Any]] = []
-    rf_models: List[List[Dict[str, Any]]] = []
-    mlp_models: List[Dict[str, Any]] = []
-    val_report: Dict[str, Any] = {}
+def fit_candidates(engine, c, X, y):
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.neural_network import MLPClassifier
+    from sklearn.tree import DecisionTreeClassifier
 
-    for c in range(C_N):
-        X_tr, y_tr, _ = tr[c]
-        X_va, y_va, _ = va[c]
-        cname = CLS_NAMES[c]
-        print(f"  Class {cname}: train={len(X_tr)} (pos={int(y_tr.sum())}), val={len(X_va)} (pos={int(y_va.sum())})")
+    if engine == V4_ENG_MLP:
+        for alpha in (0.01, 0.001, 0.0001):
+            for seed in (242, 1042, 2042):
+                params = {"alpha": alpha, "seed": seed + c}
+                clf = MLPClassifier(hidden_layer_sizes=(V4_MLP_HIDDEN,), activation="relu",
+                                    learning_rate_init=0.01, max_iter=400,
+                                    random_state=params["seed"], alpha=alpha)
+                clf.fit(X / Q14, y)
+                yield clf, quantize_mlp(clf, X), params
+        return
 
-        # 1. Decision Tree (select best hyperparams on val using exact integer evaluator)
-        best_dt = (-1e9, None, None, None)
-        for depth in (4, 5, 6):
-            for msl in (5, 15, 30):
-                for cw in (None, {0: 2.0, 1: 1.0}, {0: 4.0, 1: 1.0}):
-                    clf = DecisionTreeClassifier(
-                        max_depth=depth, min_samples_leaf=msl, class_weight=cw, random_state=42 + c
-                    )
-                    clf.fit(X_tr, y_tr)
-                    td = export_sklearn_tree(clf)
-                    # Reject degenerate depth-1 stumps (<= 3 nodes) when deeper splits are available
-                    if len(td["nodes"]) <= 3 and best_dt[1] is not None and len(best_dt[1]["nodes"]) > 3:
-                        continue
-                    sc = eval_int_tree(td, X_va)
-                    obj, met = val_objective(y_va, sc)
-                    if (best_dt[1] is not None and len(best_dt[1]["nodes"]) <= 3 and len(td["nodes"]) > 3) or obj > best_dt[0]:
-                        best_dt = (obj, td, met, {"depth": depth, "msl": msl, "cw": str(cw)})
-        dt_models.append(best_dt[1])
+    for depth in (3, 4, 5):
+        for min_leaf in (30, 15, 5):
+            params = {"max_depth": depth, "min_samples_leaf": min_leaf}
+            if engine == V4_ENG_DT:
+                clf = DecisionTreeClassifier(random_state=42 + c, **params)
+                clf.fit(X, y)
+                yield clf, export_sklearn_tree(clf), params
+            else:
+                clf = RandomForestClassifier(n_estimators=V4_RF_TREES, random_state=142 + c, **params)
+                clf.fit(X, y)
+                yield clf, [export_sklearn_tree(t) for t in clf.estimators_], params
 
-        # 2. Random Forest (7 trees, depth <= 6)
-        best_rf = (-1e9, None, None, None)
-        for depth in (5, 6):
-            for msl in (4, 12, 25):
-                for cw in (None, {0: 2.0, 1: 1.0}, {0: 4.0, 1: 1.0}):
-                    clf = RandomForestClassifier(
-                        n_estimators=V4_RF_TREES, max_depth=depth, min_samples_leaf=msl,
-                        class_weight=cw, random_state=142 + c, n_jobs=1,
-                    )
-                    clf.fit(X_tr, y_tr)
-                    tds = [export_sklearn_tree(est) for est in clf.estimators_]
-                    sc = eval_int_rf(tds, X_va)
-                    obj, met = val_objective(y_va, sc)
-                    if obj > best_rf[0]:
-                        best_rf = (obj, tds, met, {"depth": depth, "msl": msl, "cw": str(cw)})
-        rf_models.append(best_rf[1])
 
-        # 3. MLP (10 -> 16 ReLU -> 1, trained on X / 16384.0)
-        X_tr_f = X_tr.astype(np.float64) / float(Q14)
-        best_mlp = (-1e9, None, None, None)
-        for alpha in (1e-4, 1e-3, 1e-2):
-            for ben_rep in (1, 2):
-                if ben_rep > 1:
-                    ben_idx = np.where(y_tr == 0)[0]
-                    X_fit = np.vstack([X_tr_f, np.repeat(X_tr_f[ben_idx], ben_rep - 1, axis=0)])
-                    y_fit = np.concatenate([y_tr, np.repeat(y_tr[ben_idx], ben_rep - 1, axis=0)])
-                else:
-                    X_fit, y_fit = X_tr_f, y_tr
-                clf = MLPClassifier(
-                    hidden_layer_sizes=(V4_MLP_HIDDEN,), activation="relu",
-                    solver="adam", learning_rate_init=0.01, alpha=alpha,
-                    max_iter=600, early_stopping=False, tol=1e-4,
-                    random_state=242 + c,
-                )
-                clf.fit(X_fit, y_fit)
-                mq = quantize_mlp(clf)
-                sc = eval_int_mlp(mq, X_va)
-                obj, met = val_objective(y_va, sc)
-                if obj > best_mlp[0]:
-                    best_mlp = (obj, mq, met, {"alpha": alpha, "ben_rep": ben_rep})
-        mlp_models.append(best_mlp[1])
+def quantization_metrics(engine, estimator, model, features, scores):
+    import numpy as np
 
-        val_report[cname] = {
-            "train_n": int(len(X_tr)), "train_pos": int(y_tr.sum()),
-            "val_n": int(len(X_va)), "val_pos": int(y_va.sum()),
-            "dt": {"metrics": best_dt[2], "params": best_dt[3]},
-            "rf": {"metrics": best_rf[2], "params": best_rf[3]},
-            "mlp": {"metrics": best_mlp[2], "params": best_mlp[3]},
-        }
-        print(f"    DT  val={best_dt[2]} | RF val={best_rf[2]} | MLP val={best_mlp[2]}")
+    scaled = features / Q14 if engine == V4_ENG_MLP else features
+    probability = estimator.predict_proba(scaled)[:, 1]
+    # Compare the deployed thousandth-score boundary to the floating model.
+    metrics = {"classification_agreement": float(((probability >= 0.5) == (scores >= 500)).mean())}
+    if engine == V4_ENG_MLP:
+        active = (features @ np.asarray(model["w1"]).T + np.asarray(model["b1"]) * 1024 > 0)
+        metrics["dead_relu_fraction"] = float((~active.any(axis=0)).mean())
+    return metrics
 
-    loda_projs = build_loda_projections()
+
+def fit_bundle(lib, training, calibration, feature_start, *, classes=range(C_N), minimum_tree_nodes=4):
+    import numpy as np
+
     payload = {
-        "schema": "lapis_v4_models_v1",
-        "anti_leakage": {
-            "train_split": "build_split_episodes('train', seed_base=1001)",
-            "val_split": "build_split_episodes('calibration', seed_base=2002)",
-            "excluded": ["holdout(3003)", "subtle_multi_feat_10g", "pulsing_rt3",
-                         "multi_dport_rt1", "stress_audit", "real_testbed_pcaps"],
-        },
+        "schema": "lapis_v4_models_v2",
+        "supervised_features": list(range(feature_start, 10)),
+        "residual_weight": {"numerator": 45, "denominator": 100},
         "sigmoid_tab": V4_SIGMOID_TAB,
-        "loda_projs": loda_projs,
-        "dt": dt_models,
-        "rf": rf_models,
-        "mlp": mlp_models,
-        "val_report": val_report,
+        "loda_projs": build_loda_projections(),
+        "val_report": {},
+        **{name: [None] * C_N for name in ENGINES},
     }
-    raw_hash = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
-    payload["sha256"] = raw_hash
+    for c in classes:
+        class_name = CLS_NAMES[c]
+        X, y, *_ = replay(lib, training[c])
+        X = X[:, feature_start:]
+        if len(np.unique(y)) != 2:
+            positives = int(y.sum())
+            raise ValueError(f"{class_name}: training requires both labels among usable windows "
+                             f"after normalizer warm-up (benign={len(y) - positives}, attack={positives})")
+        report = payload["val_report"][class_name] = {"train_n": len(X), "train_pos": int(y.sum())}
+        for name, engine in ENGINES.items():
+            best = None
+            for clf, model, params in fit_candidates(engine, c, X, y):
+                trees = [model] if engine == V4_ENG_DT else model if engine == V4_ENG_RF else []
+                if any(tree["n_nodes"] < minimum_tree_nodes for tree in trees):
+                    continue
+                result = replay(lib, calibration[c], engine, make_scorer(engine, model, feature_start))
+                features, _, scores, *_ = result
+                quant = quantization_metrics(engine, clf, model, features[:, feature_start:], scores)
+                if quant["classification_agreement"] < 0.995 or quant.get("dead_relu_fraction", 0) >= 0.05:
+                    continue
+                metrics = validation_metrics(result)
+                objective = validation_objective(metrics)
+                # Candidates are ordered by stronger regularization within a fixed depth.
+                if best is None or objective > best[0] + 1e-4:
+                    best = objective, model, {"metrics": metrics, "params": params, "quantization": quant}
+            if best is None:
+                raise RuntimeError(f"{class_name}/{name}: no candidate passed the quantization and complexity gates")
+            payload[name][c] = best[1]
+            report[name] = best[2]
+            print(f"[v4-train] {class_name}/{name} selected {best[2]}", flush=True)
+    return payload
 
+
+def verify_export(bundle, calibration, work):
+    header = work / "macro_models.h"
+    header.write_text(render_c_header(bundle), encoding="utf-8")
+    native = compile_host_lib(work, work)
+    for c, class_name in enumerate(CLS_NAMES):
+        for name, engine in ENGINES.items():
+            features, _, scores, *_ = replay(native, calibration[c], engine)
+            reference = make_scorer(engine, bundle[name][c], 6)
+            for row, native_score in zip(features.tolist(), scores):
+                if reference(row) != native_score:
+                    raise RuntimeError(f"{class_name}/{name}: C/Python quantized score mismatch")
+
+
+def bundle_hash(payload):
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+def check_artifacts(header, model_json):
+    payload = json.loads(model_json.read_text(encoding="utf-8"))
+    digest = payload.pop("sha256")
+    if (digest != bundle_hash(payload) or payload["supervised_features"] != [6, 7, 8, 9]
+            or header.read_text(encoding="utf-8") != render_c_header({**payload, "sha256": digest})):
+        raise ValueError("macro model header and JSON differ from the verified export")
+
+
+def _standalone_metrics(features, labels, scorer, threshold=500):
+    """Evaluate a supervised scorer standalone (without LAPIS rule-gate fusion) to avoid strawman bias."""
+    import numpy as np
+    from sklearn.metrics import average_precision_score
+
+    scores = np.array([scorer(row) for row in features.tolist()], dtype=np.int64)
+    preds = (scores >= threshold).astype(np.int64)
+    y = np.asarray(labels, dtype=np.int64)
+    tp = int(np.sum((y == 1) & (preds == 1)))
+    fp = int(np.sum((y == 0) & (preds == 1)))
+    fn = int(np.sum((y == 1) & (preds == 0)))
+    tn = int(np.sum((y == 0) & (preds == 0)))
+    tpr = tp / max(1, tp + fn)
+    fpr = fp / max(1, fp + tn)
+    return {
+        "tpr": round(tpr, 4),
+        "fpr": round(fpr, 4),
+        "macro_recall": round(0.5 * (tpr + (1.0 - fpr)), 4),
+        "pr_auc": round(float(average_precision_score(y, scores)), 4) if len(np.unique(y)) == 2 else None,
+        "tp": tp, "fp": fp, "fn": fn, "tn": tn,
+    }
+
+
+def evaluate_ablation(lib, ablation_path, holdout, shape_bundle, full_bundle):
+    import numpy as np
+
+    permanent_shift_workloads = {"flash_crowd", "state_churn_and_failover"}
+    report = {}
+    for feature_set, start, bundle in (("shape_4f", 6, shape_bundle), ("full_10f", 0, full_bundle)):
+        report[feature_set] = {}
+        for domain in ("in_distribution", "held_out_strata", "permanent_shift"):
+            report[feature_set][domain] = {}
+            for name, engine in ENGINES.items():
+                by_class = {}
+                for c, class_name in enumerate(CLS_NAMES):
+                    episodes = []
+                    for ep in holdout[c]:
+                        held_out = any(meta["scenario"] in HELD_OUT_ATTACK_STRATA for _, _, meta in ep)
+                        perm_shift = any(meta.get("workload") in permanent_shift_workloads for _, _, meta in ep)
+                        benign = not any(label for _, label, _ in ep)
+                        if domain == "permanent_shift":
+                            if perm_shift:
+                                episodes.append(ep)
+                        elif benign or held_out == (domain == "held_out_strata"):
+                            episodes.append(ep)
+                    if not episodes:
+                        continue
+                    scorer = make_scorer(engine, bundle[name][c], start)
+                    result = replay(lib, episodes, engine, scorer)
+                    if len(np.unique(result[1])) == 2 and len(np.unique(result[3])) == 2:
+                        entry = validation_metrics(result)
+                        if feature_set == "full_10f":
+                            entry["standalone"] = _standalone_metrics(result[0], result[1], scorer)
+                        by_class[class_name] = entry
+                    elif domain == "permanent_shift" and len(result[3]) > 0:
+                        # Pure benign permanent-shift episodes report benign FPR for both fused and standalone
+                        y_arr = np.asarray(result[3], dtype=np.int64)
+                        p_arr = np.asarray(result[4], dtype=np.int64)
+                        fp = int(np.sum((y_arr == 0) & (p_arr == 1)))
+                        tn = int(np.sum((y_arr == 0) & (p_arr == 0)))
+                        entry = {"benign_fpr": round(fp / max(1, fp + tn), 4), "fp": fp, "tn": tn}
+                        if feature_set == "full_10f" and len(result[1]) > 0:
+                            entry["standalone"] = _standalone_metrics(result[0], result[1], scorer)
+                        by_class[class_name] = entry
+                report[feature_set][domain][name] = by_class
+    ablation_path.parent.mkdir(parents=True, exist_ok=True)
+    ablation_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
+def load_target_domain(manifest_path):
+    """Load independently labeled dual-direction recordings with disjoint capture identities.
+
+    Each capture declares its split, SHA-256 values, and half-open attack
+    windows in one-second indices relative to the first captured packet. A
+    capture can declare a separately recorded benign prefix with the same
+    topology under preceding_benign. Those windows update the controller
+    before the capture begins and are excluded from fitting and evaluation.
+    """
+    manifest_path = manifest_path.resolve()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    domain = manifest.get("domain")
+    if not isinstance(domain, str) or not domain.strip():
+        raise ValueError("target domain must have a name")
+    class_names = manifest.get("classes")
+    if not isinstance(class_names, list) or not class_names or set(class_names) - set(CLS_NAMES):
+        raise ValueError("target domain must declare its protocol classes")
+    classes = sorted({CLS_NAMES.index(name) for name in class_names})
+    splits = {key: [] for key in ("train", "calibration", "test")}
+    capture_ids, capture_hashes = set(), set()
+
+    def replay_pair(capture_id, recording, testbed):
+        paths = {}
+        for direction in ("ingress", "egress"):
+            ref = recording[direction]
+            path = (manifest_path.parent / ref["path"]).resolve()
+            if not path.is_relative_to(manifest_path.parent):
+                raise ValueError(f"{capture_id}: path escapes target-domain manifest directory")
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if ref["sha256"] != digest:
+                raise ValueError(f"{capture_id}: {direction} digest mismatch")
+            if digest in capture_hashes:
+                raise ValueError(f"{capture_id}: {direction} PCAP reused in another capture or warm-up")
+            capture_hashes.add(digest)
+            paths[direction] = path
+        return PcapV3Extractor(**testbed).replay_timed_pair(paths["ingress"], paths["egress"])
+
+    for capture in manifest["captures"]:
+        capture_id = capture["id"]
+        if not isinstance(capture_id, str) or not capture_id or capture_id in capture_ids:
+            raise ValueError("duplicate or missing target-domain capture ID")
+        capture_ids.add(capture_id)
+        split = capture["split"]
+        if split not in splits:
+            raise ValueError(f"{capture_id}: invalid target-domain split")
+        replay_config = capture.get("testbed", {})
+        windows = replay_pair(capture_id, capture, replay_config)
+        prefix = capture.get("preceding_benign")
+        benign_windows = []
+        if prefix is not None:
+            benign_recording = replay_pair(f"{capture_id} preceding benign", prefix, replay_config)
+            begin, end = prefix["windows"]
+            if not (type(begin) is type(end) is int and 0 <= begin < end <= len(benign_recording)
+                    and end - begin >= 3):
+                raise ValueError(f"{capture_id}: invalid preceding benign window range")
+            benign_windows = benign_recording[begin:end]
+        warmup = capture["warmup_windows"]
+        if type(warmup) is not int or not 0 <= warmup < len(windows) or warmup + len(benign_windows) < 3:
+            raise ValueError(f"{capture_id}: insufficient labeled windows after warmup")
+        attacks = capture["attack_windows"]
+        if not isinstance(attacks, dict) or set(attacks) != set(class_names):
+            raise ValueError(f"{capture_id}: declare attack windows for every selected class")
+        for c in classes:
+            active = set()
+            for start, end in attacks[CLS_NAMES[c]]:
+                if not (type(start) is type(end) is int and warmup <= start < end <= len(windows)):
+                    raise ValueError(f"{capture_id}: invalid attack window range")
+                active.update(range(start, end))
+            prior = [(obs[c], 0, {"phase": "conditioning", "scenario": capture_id})
+                     for _, _, obs in benign_windows]
+            splits[split].append(prior + [
+                (obs[c], int(index in active), {
+                    "phase": "conditioning" if index < warmup else "eval",
+                    "scenario": capture_id,
+                })
+                for index, (_, _, obs) in enumerate(windows)
+            ])
+    for split, episodes in splits.items():
+        for c in classes:
+            labels = {label for ep in episodes for obs, label, meta in ep
+                      if obs.cls == c and obs.off_pkts >= 4 and meta["phase"] == "eval"}
+            if labels != {0, 1}:
+                raise ValueError(f"{split}/{CLS_NAMES[c]}: need benign and attack windows with packets")
+    return domain, classes, {name: prepare_episodes(episodes) for name, episodes in splits.items()}
+
+
+def retrain_target_domain(dataset_path, report_path):
+    domain, classes, splits = load_target_domain(dataset_path)
+    with tempfile.TemporaryDirectory(prefix="lapis-in-domain-") as directory:
+        native = compile_host_lib(pathlib.Path(directory))
+        # An independently held-out domain may support a single split. Allow
+        # that calibration result in this offline arm and still reject constants.
+        bundle = fit_bundle(native, splits["train"], splits["calibration"], 6, classes=classes,
+                            minimum_tree_nodes=3)
+        report = {
+            "evaluation": "in_domain_retrained_offline",
+            "domain": domain,
+            "manifest_sha256": hashlib.sha256(dataset_path.read_bytes()).hexdigest(),
+            "model_bundle_sha256": bundle_hash(bundle),
+            "minimum_tree_nodes": 3,
+            "calibration": bundle["val_report"],
+            "models": {name: bundle[name] for name in ENGINES},
+            "test": {name: {"labels": [], "predictions": [], "scores": []} for name in ENGINES},
+        }
+        for name, engine in ENGINES.items():
+            for c in classes:
+                target = report["test"][name]
+                score = make_scorer(engine, bundle[name][c], 6)
+                native_cb = V4CandidateScore(lambda p: score(tuple(p[:10])))
+                native.v4_host_set_candidate(native_cb)
+                try:
+                    for episode in splits["test"][c]:
+                        state = CV4ClsState()
+                        for obs, label, meta in episode:
+                            mode = native.v4_host_step(ctypes.byref(state), ctypes.byref(obs), engine)
+                            if meta["phase"] == "eval":
+                                target["labels"].append(int(label))
+                                target["predictions"].append(int(mode == M_ATTACK))
+                                target["scores"].append(int(state.diag.fused))
+                finally:
+                    native.v4_host_set_candidate(None)
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out-h", type=pathlib.Path, default=ROOT / "src/models/macro_models.h")
+    parser.add_argument("--out-json", type=pathlib.Path, default=ROOT / "src/models/macro_models.json")
+    parser.add_argument("--check", action="store_true", help="Verify the committed JSON and header without training")
+    parser.add_argument("--verify-quantization", action="store_true", help="Verify the compiled export against Python")
+    parser.add_argument("--offline-10f-ablation", action="store_true")
+    parser.add_argument("--ablation-output", type=pathlib.Path,
+                        default=ROOT / "ml/results/supervised_10f_vs_4f_ablation.json")
+    parser.add_argument("--in-domain-manifest", type=pathlib.Path)
+    parser.add_argument("--in-domain-report", type=pathlib.Path)
+    args = parser.parse_args()
+    if args.in_domain_manifest:
+        if not args.in_domain_report or args.check or args.offline_10f_ablation:
+            parser.error("--in-domain-manifest requires --in-domain-report and a separate invocation")
+        return retrain_target_domain(args.in_domain_manifest, args.in_domain_report)
+    if args.check:
+        check_artifacts(args.out_h, args.out_json)
+        return 0
+
+    training = prepare_episodes(build_split_episodes("train", 1001))
+    calibration = prepare_episodes(build_split_episodes("calibration", 2002))
+    with tempfile.TemporaryDirectory(prefix="lapis-macro-train-") as directory:
+        work = pathlib.Path(directory)
+        native = compile_host_lib(work)
+        payload = fit_bundle(native, training, calibration, 6)
+        payload["anti_leakage"] = {
+            "train_split": "build_split_episodes('train', seed_base=1001)",
+            "validation_split": "build_split_episodes('calibration', seed_base=2002)",
+            "excluded_from_fit": sorted(HELD_OUT_ATTACK_STRATA),
+        }
+        payload["sha256"] = bundle_hash(payload)
+        if args.verify_quantization:
+            export_dir = work / "export"
+            export_dir.mkdir()
+            verify_export(payload, calibration, export_dir)
+        if args.offline_10f_ablation:
+            full = fit_bundle(native, training, calibration, 0)
+            holdout = prepare_episodes(build_split_episodes("holdout", 3003))
+            evaluate_ablation(native, args.ablation_output, holdout, payload, full)
     args.out_json.parent.mkdir(parents=True, exist_ok=True)
+    args.out_h.parent.mkdir(parents=True, exist_ok=True)
     args.out_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     args.out_h.write_text(render_c_header(payload), encoding="utf-8")
-    print(f"[v4-train] Exported {args.out_h} and {args.out_json} (sha256={raw_hash})")
+    print(f"[v4-train] Exported {args.out_h} and {args.out_json} (sha256={payload['sha256']})")
     return 0
 
 

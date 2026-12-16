@@ -43,7 +43,7 @@ def recommend(events, plan):
     if plan["benign_label_verified"] is not True or plan["egress_observation_complete"] is not True:
         return {**result, "reason": "benign labels or egress observation are incomplete"}
 
-    # Define the observation interval by complete window boundaries. A health
+    # Both window boundaries and health sample_ns use CLOCK_BOOTTIME. A health
     # record after the interval can expose a lost final class or block event.
     windows = {}
     before, after = None, None

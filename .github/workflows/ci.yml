@@ -15,7 +15,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-18 gcc libbpf-dev libelf-dev zlib1g-dev libssl-dev python3 nodejs
+          sudo apt-get install -y clang-18 llvm-18 gcc libbpf-dev libelf-dev zlib1g-dev libssl-dev python3 python3-numpy python3-sklearn nodejs
       - uses: actions/setup-node@v6
         with:
           node-version: '22'

@@ -508,8 +508,9 @@ L_GLOBAL int acl_apply_meter_and_log(struct pctx *x, __u32 packed, __u8 enforced
 	__u8 dir = (__u8)((packed >> 8) & 1U);
 	__u8 hook = (__u8)((packed >> 16) & 1U);
 	__u8 stage = (__u8)((packed >> 24) & 1U);
-	/* A14-5: TC egress cannot generate REJECT; downgrade to DROP before audit logging. */
-	if (hook == LAPIS_ACL_HOOK_TC && x->acl_res.action == LAPIS_ACL_ACT_REJECT)
+	/* A14-5: TC and later fragments cannot generate REJECT replies. */
+	if ((hook == LAPIS_ACL_HOOK_TC || (x->acl_meta.frag_bits & LAPIS_FRAG_LF)) &&
+	    x->acl_res.action == LAPIS_ACL_ACT_REJECT)
 		x->acl_res.action = LAPIS_ACL_ACT_DROP;
 	__u32 rule_idx = x->acl_res.rule_idx;
 	if (rule_idx >= LAPIS_ACL_MAX_RULES)
@@ -660,7 +661,7 @@ static __always_inline int acl_v6_flow_active(const struct lapis_pkt_meta *m, __
 			return 1;
 		}
 	}
-	/* Also check forward direction (egress / inline). */
+	if (m->dir != LAPIS_ACL_DIR_EGRESS) return 0;
 	__builtin_memcpy(k.src, m->src6, 16);
 	__builtin_memcpy(k.dst, m->dst6, 16);
 	k.l4[0] = (__u8)(m->sport >> 8);
@@ -805,6 +806,14 @@ struct acl_icmp6_quote_ctx {
 	__u64 now;
 };
 
+static __always_inline void acl_swap_v6_addresses(struct v6_evidence_key *key)
+{
+	unsigned char src[16];
+	__builtin_memcpy(src, key->src, sizeof(src));
+	__builtin_memcpy(key->src, key->dst, sizeof(key->src));
+	__builtin_memcpy(key->dst, src, sizeof(key->dst));
+}
+
 static __noinline int acl_icmp6_quote_evidence_dp(const struct bpf_dynptr *dp, struct pctx *x,
                                                   const struct acl_icmp6_quote_ctx *q)
 {
@@ -855,6 +864,7 @@ static __noinline int acl_icmp6_quote_evidence_dp(const struct bpf_dynptr *dp, s
 			}
 		}
 
+		acl_swap_v6_addresses(&k);
 		__u32 qack = 0;
 		int have_qack = 0;
 		if (q->proto == 6 && q->rem >= 12U) {
@@ -864,8 +874,6 @@ static __noinline int acl_icmp6_quote_evidence_dp(const struct bpf_dynptr *dp, s
 				have_qack = 1;
 			}
 		}
-		__builtin_memcpy(k.src, qip6 + 24, 16);
-		__builtin_memcpy(k.dst, qip6 + 8, 16);
 		k.l4[0] = ql4_ports[2]; k.l4[1] = ql4_ports[3];
 		k.l4[2] = ql4_ports[0]; k.l4[3] = ql4_ports[1];
 		ee = bpf_map_lookup_elem(&ipv6_tx, &k);
@@ -891,8 +899,7 @@ static __noinline int acl_icmp6_quote_evidence_dp(const struct bpf_dynptr *dp, s
 	const struct exp_ent *ee = bpf_map_lookup_elem(&ipv6_tx, &k);
 	if (ee && L_READ_ONCE(ee->exp_ns) > q->now)
 		return 1;
-	__builtin_memcpy(k.src, qip6 + 24, 16);
-	__builtin_memcpy(k.dst, qip6 + 8, 16);
+	acl_swap_v6_addresses(&k);
 	ee = bpf_map_lookup_elem(&ipv6_tx, &k);
 	return ee && L_READ_ONCE(ee->exp_ns) > q->now;
 }

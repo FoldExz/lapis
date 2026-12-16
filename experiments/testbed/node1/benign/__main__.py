@@ -11,7 +11,7 @@ from . import defaults, probes
 
 import env
 from labutil import ROOT, monotonic_clock_id, read_host_metrics, read_proc_tree_stats, save
-from node1_util import assert_lab_iface
+from node1_util import assert_lab_tx_safe
 
 
 def build_config(job, overrides):
@@ -34,7 +34,7 @@ def build_config(job, overrides):
         "udp_bytes": job.get("udp_bytes", 32),
         "icmp_bytes": job.get("icmp_bytes", 56),
         "server": env.get_env("LAPIS_PROTECTED_IP", "192.168.20.3"),
-        "iface": env.get_env("LAPIS_NODE1_BENIGN_IFACE", "ens21"),
+        "iface": env.get_env("LAPIS_NODE1_BENIGN_IFACE", ""),
         "ssh_key": env.get_env("LAPIS_BENIGN_SSH_KEY", str(Path.home() / ".ssh/xdp_lab_ed25519")),
         "known_hosts": env.get_env("LAPIS_BENIGN_KNOWN_HOSTS", str(Path.home() / ".ssh/known_hosts")),
         "cafile": env.get_env("LAPIS_BENIGN_CAFILE", str(ROOT / "cert.pem")),
@@ -71,7 +71,7 @@ def main(argv=None):
     job = json.loads(args.job.read_text())
     overrides = json.loads(args.benign_cfg.read_text()) if args.benign_cfg else {}
     cfg = build_config(job, overrides)
-    assert_lab_iface(cfg["iface"])
+    assert_lab_tx_safe(cfg["iface"], [cfg["server"]], isolated_confirmed=args.isolated_confirmed)
 
     wall_ns, mono_ns = time.time_ns(), time.monotonic_ns()
     host_before = read_host_metrics()

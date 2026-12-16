@@ -29,8 +29,9 @@ class AuditRegressionTests(unittest.TestCase):
     # --- C2: Zero oracle label leakage (lbl == 0) & aligned z10[3] < 4096 gate ---
     def test_c2_no_oracle_leakage_and_aligned_gate(self):
         ts = (ROOT / "ml/pipelines/macro/train_supervised.py").read_text()
-        self.assertNotIn("if lbl == 0 and r_score < 180", ts)
-        self.assertIn("if mode == 0 and cusum == 0 and r_score < 180 and not ver_ov and z10[3] < 4096:", ts)
+        header = (ROOT / "include/lapis/ml/macro_detector.h").read_text()
+        self.assertIn("mode = lib.v4_host_step(ctypes.byref(state), ctypes.byref(obs), engine)", ts)
+        self.assertIn("st->cusum == 0U && !ver_overload && st->diag.z10[3] < 4096U", header)
 
     # --- C3: macro_parity_report.json has no leaked local absolute paths ---
     def test_c3_parity_report_no_abs_path_leak(self):
@@ -207,7 +208,7 @@ class AuditRegressionTests(unittest.TestCase):
         self.assertIn("target_bank = 1U - dst_cur_bank", rtb)
         self.assertIn("udp dport 53 add @flood_dns_qry", bl)
         self.assertIn("TCP RST flood", bl)
-        self.assertIn("ip_pps = 500L", bl)
+        self.assertIn("flow_pps = 50L, tcp_syn = true, tcp_ack = false", bl)
 
 
     # --- Argon Scope 11 & 12 invariants ---
@@ -225,8 +226,8 @@ class AuditRegressionTests(unittest.TestCase):
         self.assertIn("min(V5_WARMUP_MIN, V5_LODA_WIN_SIZE)",
                       (ROOT / "ml/pipelines/micro/micro_loda_falsify.py").read_text())
         # A10-8: causal mode/cusum normalizer gate
-        self.assertIn("mode == 0 and cusum == 0 and r_score < 180",
-                      (ROOT / "ml/pipelines/macro/train_supervised.py").read_text())
+        self.assertIn("st->mode == M_NORMAL && r_score < 180U && fused < 180U && a_score < 250U",
+                      (ROOT / "include/lapis/ml/macro_detector.h").read_text())
         # A16-8: pulsing_rt3 OFF window labeled 0
         self.assertIn("y = 0  # OFF window has no attack traffic (A16-8)",
                       (ROOT / "ml/pipelines/macro/workload_corpus.py").read_text())

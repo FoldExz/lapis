@@ -191,11 +191,16 @@ static inline int cfg_seed_secret(struct lapis_cfg *c)
 
 static inline int cfg_check(const struct lapis_cfg *c, char *why, unsigned n)
 {
-	for (int k = 0; k < C_N; k++)
+	for (int k = 0; k < C_N; k++) {
+		if (!c->l3_rate[k]) {
+			snprintf(why, n, "class %d: L3 rate must be positive", k);
+			return -1;
+		}
 		if ((__u64)c->l3_rate[k] + c->reserve_rate[k] > c->l4_rate[k]) {
 			snprintf(why, n, "class %d: L3 %u + reserve %u > L4 %u", k, c->l3_rate[k], c->reserve_rate[k], c->l4_rate[k]);
 			return -1;
 		}
+	}
 	if (c->abi != LAPIS_ABI || !c->window_ns || c->ncpu < 1 || c->ncpu > LAPIS_MAXCPU ||
 	    c->window_ns < 100000000ULL || c->window_ns > 60 * L_NS ||
 	    c->settle_ns >= c->window_ns || !c->ttl_ver_s || !c->flow_idle_s || c->flow_idle_s > 86400 ||

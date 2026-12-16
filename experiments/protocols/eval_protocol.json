@@ -1,6 +1,8 @@
 {
   "schema_version": "lapis-eval-protocol-v5.2",
   "abi": 15,
+  "status": "archived",
+  "successor": "experiments/protocols/eval_protocol_v2.json",
   "output_root": "experiments/results/final_eval_r2",
   "protected_output_dirs": [
     "experiments/results/pcap_calibration_fixtures",

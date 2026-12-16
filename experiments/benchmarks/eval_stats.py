@@ -9,6 +9,7 @@ paired comparisons on any campaign summary JSON (`multi5_summary.json`,
 from __future__ import annotations
 
 import argparse
+from functools import lru_cache
 import json
 import math
 from pathlib import Path
@@ -24,52 +25,79 @@ from experiments.benchmarks.eval_protocol import DEFAULT_CONFIG_PATH, load_proto
 from experiments.benchmarks import engine_names  # noqa: E402
 
 
-def wilcoxon_signed_rank_two_sided(xs: list[float], ys: list[float]) -> tuple[float, float]:
-    """Exact (for n <= 16) / normal-approx two-sided Wilcoxon signed-rank test."""
-    diffs = [x - y for x, y in zip(xs, ys) if abs(x - y) > 1e-12]
-    n = len(diffs)
-    if n == 0:
-        return 0.0, 1.0
-    abs_sorted = sorted((abs(d), i) for i, d in enumerate(diffs))
-    ranks = [0.0] * n
+TIE_TOLERANCE = 1e-12
+EXACT_LIMIT = 50
+
+
+def _signed_ranks(differences):
+    ordered = sorted((abs(d), d > 0) for d in differences if abs(d) > TIE_TOLERANCE)
+    doubled = []
+    positive = 0
     i = 0
-    while i < n:
-        j = i
-        while j + 1 < n and abs_sorted[j + 1][0] == abs_sorted[i][0]:
+    while i < len(ordered):
+        j = i + 1
+        while j < len(ordered) and ordered[j][0] - ordered[i][0] <= TIE_TOLERANCE:
             j += 1
-        avg_rank = 0.5 * (i + j) + 1.0
-        for k in range(i, j + 1):
-            ranks[abs_sorted[k][1]] = avg_rank
-        i = j + 1
+        rank = i + j + 1  # Twice the average rank of this tie group.
+        doubled.extend([rank] * (j - i))
+        positive += rank * sum(is_positive for _, is_positive in ordered[i:j])
+        i = j
+    return tuple(doubled), positive
 
-    w_plus = sum(r for d, r in zip(diffs, ranks) if d > 0)
-    w_minus = sum(r for d, r in zip(diffs, ranks) if d < 0)
-    w = min(w_plus, w_minus)
 
-    if n <= 16:
-        # Exact enumeration over 2^n sign assignments (valid with or without ties)
-        total = 1 << n
-        extreme = 0
-        sum_r = sum(ranks)
-        for mask in range(total):
-            wp = sum(ranks[idx] for idx in range(n) if (mask >> idx) & 1)
-            wm = sum_r - wp
-            if min(wp, wm) <= w + 1e-12:
-                extreme += 1
-        return w, min(1.0, extreme / total)
+@lru_cache(maxsize=128)
+def _subset_sum_counts(ranks):
+    counts = [1]
+    for rank in ranks:
+        updated = counts + [0] * rank
+        for i, count in enumerate(counts):
+            updated[i + rank] += count
+        counts = updated
+    return tuple(counts)
 
-    mean_w = n * (n + 1) / 4.0
-    # Apply standard Wilcoxon tie-correction term: sum(t^3 - t) / 48
-    tie_counts: dict[float, int] = {}
-    for d in diffs:
-        ad = abs(d)
-        tie_counts[ad] = tie_counts.get(ad, 0) + 1
-    tie_corr = sum((t ** 3 - t) for t in tie_counts.values() if t > 1) / 48.0
-    var_w = max(1e-12, (n * (n + 1) * (2 * n + 1) / 24.0) - tie_corr)
-    sd_w = math.sqrt(var_w)
-    z = (abs(w - mean_w) - 0.5) / sd_w
-    p = math.erfc(max(0.0, z) / math.sqrt(2.0))
-    return w, min(1.0, max(0.0, p))
+
+def wilcoxon_signed_rank_two_sided(xs: list[float], ys: list[float]) -> tuple[float, float]:
+    """Two-sided signed ranks with conditional exact probabilities for small samples."""
+    ranks, positive = _signed_ranks(x - y for x, y in zip(xs, ys))
+    if not ranks:
+        return 0.0, 1.0
+    w = min(positive, sum(ranks) - positive)
+    if len(ranks) <= EXACT_LIMIT:
+        tail = sum(_subset_sum_counts(ranks)[:w + 1]) / (1 << len(ranks))
+        return w / 2, min(1.0, 2 * tail)
+
+    # Variance of the sign-randomized sum, using doubled midranks throughout.
+    mean = sum(ranks) / 2
+    sd = math.sqrt(sum(rank * rank for rank in ranks)) / 2
+    z = max(0.0, (mean - w - 1) / sd)
+    return w / 2, math.erfc(z / math.sqrt(2))
+
+
+def paired_rank_biserial(differences):
+    ranks, positive = _signed_ranks(differences)
+    total = sum(ranks)
+    return (2 * positive - total) / total if total else 0.0
+
+
+def hodges_lehmann(differences, alpha=0.05):
+    """Paired shift and finite-sample Walsh interval under continuous symmetric differences."""
+    walsh = sorted((x + y) / 2 for i, x in enumerate(differences) for y in differences[i:])
+    if not walsh:
+        return None, None, None
+    shift = statistics.median(walsh)
+    n = len(differences)
+    if n > EXACT_LIMIT:
+        return shift, None, None
+    cumulative = 0
+    critical = -1
+    for rank_sum, count in enumerate(_subset_sum_counts(tuple(range(1, n + 1)))):
+        cumulative += count
+        if 2 * cumulative / (1 << n) >= alpha:
+            break
+        critical = rank_sum
+    if critical < 0:
+        return shift, None, None  # The exact interval is unbounded at this confidence level.
+    return shift, walsh[critical], walsh[-critical - 1]
 
 
 def holm_bonferroni(p_values: list[float]) -> list[float]:
@@ -151,6 +179,8 @@ def compare_engines(
             comp_key = (
                 str(r.get("scenario", "")),
                 str(r.get("profile", "")),
+                str(r.get("variant", "")),
+                str(r.get("family", "")),
                 str(r.get("target_pps", "")),
                 str(rep_key),
             )
@@ -164,11 +194,15 @@ def compare_engines(
     raw_results = []
     for eng in others:
         common = sorted(set(ref_map) & set(by_eng_seed[eng]))
+        if not common:
+            continue
         xs = [ref_map[k] for k in common]
         ys = [by_eng_seed[eng][k] for k in common]
         w, p_raw = wilcoxon_signed_rank_two_sided(xs, ys)
         delta = cliffs_delta(xs, ys)
         ci_lo, ci_hi = bootstrap_ci_mean_diff(xs, ys, n_resamples=n_boot)
+        differences = [x - y for x, y in zip(xs, ys)]
+        shift, hl_lo, hl_hi = hodges_lehmann(differences)
         raw_results.append({
             "ref_engine": ref_engine,
             "cmp_engine": eng,
@@ -176,7 +210,11 @@ def compare_engines(
             "ref_mean": round(statistics.mean(xs), 4) if xs else None,
             "cmp_mean": round(statistics.mean(ys), 4) if ys else None,
             "wilcoxon_w": round(w, 4),
-            "p_raw": round(p_raw, 6),
+            "p_raw": p_raw,
+            "paired_rank_biserial": round(paired_rank_biserial(differences), 4),
+            "hodges_lehmann_shift": shift,
+            "hodges_lehmann_ci95_lo": hl_lo,
+            "hodges_lehmann_ci95_hi": hl_hi,
             "cliffs_delta": round(delta, 4),
             "diff_ci95_lo": round(ci_lo, 4),
             "diff_ci95_hi": round(ci_hi, 4),
@@ -184,6 +222,7 @@ def compare_engines(
 
     adj = holm_bonferroni([r["p_raw"] for r in raw_results])
     for r, p_adj in zip(raw_results, adj):
+        r["p_raw"] = round(r["p_raw"], 6)
         r["p_holm"] = round(p_adj, 6)
         r["significant_alpha"] = p_adj < alpha
     return raw_results

@@ -31,7 +31,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
         (self.root / name).write_bytes(raw)
         return {"path": name, "sha256": hashlib.sha256(raw).hexdigest()}
 
-    def services(self, name, latency=3, success=None, usable=True, start=0, seconds=2):
+    def services(self, name, latency=3, success=None, usable=True, start=0, seconds=2, severity="NORMAL"):
         end = start + seconds * release_gates.NS
         requests = max(200, seconds)
         if success is None:
@@ -46,6 +46,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
                                        latency_ns=duration, outcome=result, response_bytes=1))
         return self.write(name, {"capture_id": name, "clock_id": "lab-clock", "mono_start_ns": start,
                                  "mono_sustain_end_ns": end, "operations": operations,
+                                 "classification_windows": [{"start_ns": start, "end_ns": end, "mode": severity}],
                                  "protocols": probes.report(operations, [("during", start, end)])})
 
     def trace(self, seconds=2):
@@ -63,9 +64,8 @@ class ReleaseEvidenceTests(unittest.TestCase):
                  **self.services(f"run-{i}.json", start=2 * i * release_gates.NS)}
                 for i in range(20)]
         return runs + [{"session_id": "attack", "attack": True, "predicted_attack": True,
-                        **self.write("positive.json", {"capture_id": "positive", "clock_id": "lab-clock",
-                                                       "mono_start_ns": 40 * release_gates.NS,
-                                                       "mono_sustain_end_ns": 42 * release_gates.NS})}]
+                        **self.services("positive.json", start=40 * release_gates.NS, severity="ATTACK")}]
+
 
     def test_missing_and_mismatched_evidence(self):
         self.assertEqual(release_gates.assess(self.plan_path)["status"], "incomplete")
@@ -127,6 +127,9 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertAlmostEqual(release_gates.binomial_upper95(1, 5), .6574083180)
         self.assertEqual(release_gates.check_flash(self.plan, runs[1:], self.root)["status"], "incomplete")
         runs[0]["predicted_attack"] = True
+        with self.assertRaisesRegex(ValueError, "differs from captured classifications"):
+            release_gates.check_flash(self.plan, runs, self.root)
+        runs[0].update(self.services("run-0.json", severity="ATTACK"))
         self.assertEqual(release_gates.check_flash(self.plan, runs, self.root)["status"], "fail")
         with self.assertRaisesRegex(ValueError, "duplicate session evidence"):
             release_gates.check_flash(self.plan, runs + [{**runs[-1], "session_id": "new-id"}], self.root)
@@ -198,7 +201,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
     def test_capacity_requires_sampling_and_reserved_admission(self):
         trace = self.trace()
         for row in trace["intervals"]:
-            row.update(sketch_factor=1, mgmt_reserved_passes=0)
+            row.update(sketch_factor=1, overload_active=True, mgmt_reserved_passes=0)
         refs = {"quiet": self.services("quiet.json"), "services": self.services("load.json"),
                 "measurements": self.write("trace.json", trace)}
         result = release_gates.check_soak(self.short_soak(), refs, self.root)

@@ -154,10 +154,10 @@ static int jp_key_add(struct jp_key_set *ks, const char *k)
 	return 0;
 }
 
-static __u64 dec_mono_ns(void)
+static __u64 dec_boot_ns(void)
 {
 	struct timespec ts;
-	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0 || ts.tv_sec < 0 || ts.tv_nsec < 0)
+	if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0 || ts.tv_sec < 0 || ts.tv_nsec < 0)
 		return 0ULL;
 	return (__u64)ts.tv_sec * 1000000000ULL + (__u64)ts.tv_nsec;
 }
@@ -197,6 +197,17 @@ static int jp_u64(struct jparse *p, __u64 *out)
 		v = v * 10ULL + d;
 	}
 	*out = v;
+	return 0;
+}
+
+/* The Web API uses RFC 7951 decimal strings for uint64 masks and rates. */
+static int jp_u64_wire(struct jparse *p, __u64 *out)
+{
+	jp_ws(p);
+	int quoted = p->i < p->n && p->s[p->i] == '"';
+	if (quoted && (++p->i >= p->n || !isdigit((unsigned char)p->s[p->i]))) return -1;
+	if (jp_u64(p, out)) return -1;
+	if (quoted && (p->i >= p->n || p->s[p->i++] != '"')) return -1;
 	return 0;
 }
 
@@ -517,31 +528,31 @@ static int parse_rule_obj(struct jparse *p, struct lapis_acl_rule_spec *r)
 		} else if (!strcmp(k, "dst6") || !strcmp(k, "destination-ipv6-network")) {
 			if (jp_str(p, sv, sizeof(sv)) || parse_cidr6_j(sv, &r->dst_cidr6)) return -1;
 			r->has_dst_cidr6 = 1; r->l3_proto = LAPIS_L3_IPV6; r->match_flags |= LAPIS_ACE_F_L3_PROTO;
-		} else if (!strcmp(k, "src_pfx_set")) { if (jp_u64(p, &v)) return -1; r->src_pfx_set_req = v; }
-		else if (!strcmp(k, "dst_pfx_set")) { if (jp_u64(p, &v)) return -1; r->dst_pfx_set_req = v; }
-		else if (!strcmp(k, "sport_set")) { if (jp_u64(p, &v)) return -1; r->sport_set_req = v; }
-		else if (!strcmp(k, "dport_set")) { if (jp_u64(p, &v)) return -1; r->dport_set_req = v; }
-		else if (!strcmp(k, "proto_set")) { if (jp_u64(p, &v)) return -1; r->proto_set_req = v; }
-		else if (!strcmp(k, "icmp_set")) { if (jp_u64(p, &v)) return -1; r->icmp_set_req = v; }
-		else if (!strcmp(k, "sched_mask") || !strcmp(k, "effective-schedule")) { if (jp_u64(p, &v)) return -1; r->sched_mask = v; }
-		else if (!strcmp(k, "smac_set")) { if (jp_u64(p, &v)) return -1; r->smac_set_req = v; }
-		else if (!strcmp(k, "dmac_set")) { if (jp_u64(p, &v)) return -1; r->dmac_set_req = v; }
-		else if (!strcmp(k, "src_ugrp")) { if (jp_u64(p, &v)) return -1; r->src_user_grp_req = v; }
-		else if (!strcmp(k, "dst_ugrp")) { if (jp_u64(p, &v)) return -1; r->dst_user_grp_req = v; }
-		else if (!strcmp(k, "src_dgrp")) { if (jp_u64(p, &v)) return -1; r->src_dev_grp_req = v; }
-		else if (!strcmp(k, "dst_dgrp")) { if (jp_u64(p, &v)) return -1; r->dst_dev_grp_req = v; }
-		else if (!strcmp(k, "app_grp")) { if (jp_u64(p, &v)) return -1; r->app_grp_req = v; }
+		} else if (!strcmp(k, "src_pfx_set")) { if (jp_u64_wire(p, &v)) return -1; r->src_pfx_set_req = v; }
+		else if (!strcmp(k, "dst_pfx_set")) { if (jp_u64_wire(p, &v)) return -1; r->dst_pfx_set_req = v; }
+		else if (!strcmp(k, "sport_set")) { if (jp_u64_wire(p, &v)) return -1; r->sport_set_req = v; }
+		else if (!strcmp(k, "dport_set")) { if (jp_u64_wire(p, &v)) return -1; r->dport_set_req = v; }
+		else if (!strcmp(k, "proto_set")) { if (jp_u64_wire(p, &v)) return -1; r->proto_set_req = v; }
+		else if (!strcmp(k, "icmp_set")) { if (jp_u64_wire(p, &v)) return -1; r->icmp_set_req = v; }
+		else if (!strcmp(k, "sched_mask") || !strcmp(k, "effective-schedule")) { if (jp_u64_wire(p, &v)) return -1; r->sched_mask = v; }
+		else if (!strcmp(k, "smac_set")) { if (jp_u64_wire(p, &v)) return -1; r->smac_set_req = v; }
+		else if (!strcmp(k, "dmac_set")) { if (jp_u64_wire(p, &v)) return -1; r->dmac_set_req = v; }
+		else if (!strcmp(k, "src_ugrp")) { if (jp_u64_wire(p, &v)) return -1; r->src_user_grp_req = v; }
+		else if (!strcmp(k, "dst_ugrp")) { if (jp_u64_wire(p, &v)) return -1; r->dst_user_grp_req = v; }
+		else if (!strcmp(k, "src_dgrp")) { if (jp_u64_wire(p, &v)) return -1; r->src_dev_grp_req = v; }
+		else if (!strcmp(k, "dst_dgrp")) { if (jp_u64_wire(p, &v)) return -1; r->dst_dev_grp_req = v; }
+		else if (!strcmp(k, "app_grp")) { if (jp_u64_wire(p, &v)) return -1; r->app_grp_req = v; }
 		else if (!strcmp(k, "ct_req")) { if (jp_u64(p, &v) || (v & ~0x0FULL)) return -1; r->ct_req = (__u8)v; }
 		else if (!strcmp(k, "rl_mode")) { if (jp_u64(p, &v) || v > 2ULL) return -1; r->rl_mode = (__u8)v; have_rl_mode = 1; }
 		else if (!strcmp(k, "rl_rate") || !strcmp(k, "rate-limit")) {
-			if (jp_u64(p, &v)) return -1;
+			if (jp_u64_wire(p, &v)) return -1;
 			r->rl_rate = v;
 			if (!have_rl_mode && !r->rl_mode && v) r->rl_mode = 1; /* RFC 9899 default: bytes/sec */
-		} else if (!strcmp(k, "rl_burst")) { if (jp_u64(p, &v)) return -1; r->rl_burst = v; }
+		} else if (!strcmp(k, "rl_burst")) { if (jp_u64_wire(p, &v)) return -1; r->rl_burst = v; }
 		else if (!strcmp(k, "log_mode")) { if (jp_u64(p, &v) || v > 1ULL) return -1; r->log_mode = (__u8)v; }
 		else if (!strcmp(k, "log_id")) { if (jp_u64(p, &v) || v > 0xFFFFFFFFULL) return -1; r->log_id = (__u32)v; }
-		else if (!strcmp(k, "log_rate_pps")) { if (jp_u64(p, &v) || v > 0xFFFFFFFFULL) return -1; r->log_rate_pps = (__u32)v; }
-		else if (!strcmp(k, "log_sample_n")) { if (jp_u64(p, &v) || v > 0xFFFFFFFFULL) return -1; r->log_sample_n = (__u32)v; }
+		else if (!strcmp(k, "log_rate_pps")) { if (jp_u64(p, &v) || v) return -1; }
+		else if (!strcmp(k, "log_sample_n")) { if (jp_u64(p, &v) || v) return -1; }
 		else if (!strcmp(k, "remark_dscp")) { if (jp_u64(p, &v) || v > 63ULL) return -1; r->has_remark_dscp = 1; r->remark_dscp = (__u8)v; }
 		else if (!strcmp(k, "redirect_id")) { if (jp_u64(p, &v) || v > 0xFFFFFFFFULL) return -1; r->redirect_id = (__u32)v; }
 		else if (!strcmp(k, "pay_anchor")) { if (jp_u64(p, &v) || v > 2ULL) return -1; r->pay_anchor = (__u8)v; }
@@ -664,12 +675,13 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 							else if (!strcmp(ak, "frag_miss_act")) {
 								if (jp_str(&p, sv, sizeof(sv))) return -EINVAL;
 								if (!strcmp(sv, "none")) d->frag_miss_act = LAPIS_ACL_ACT_NONE;
-								else if (str_to_act(sv, &d->frag_miss_act) || d->frag_miss_act == LAPIS_ACL_ACT_REDIRECT) return -EINVAL;
+								else if (str_to_act(sv, &d->frag_miss_act) ||
+								         (d->frag_miss_act != LAPIS_ACL_ACT_DROP && d->frag_miss_act != LAPIS_ACL_ACT_PERMIT_INSPECT)) return -EINVAL;
 							}
 							else if (!strcmp(ak, "parse_err_act")) {
 								if (jp_str(&p, sv, sizeof(sv))) return -EINVAL;
 								if (!strcmp(sv, "none")) d->parse_err_act = LAPIS_ACL_ACT_NONE;
-								else if (str_to_act(sv, &d->parse_err_act) || d->parse_err_act == LAPIS_ACL_ACT_REDIRECT) return -EINVAL;
+								else return -ENOTSUP;
 							}
 							else if (!strcmp(ak, "rules") || !strcmp(ak, "aces")) {
 								if (jp_expect(&p, '[')) return -EINVAL;
@@ -839,7 +851,7 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 							if (jp_str(&p, fk, sizeof(fk)) || jp_key_add(&fq_ks, fk) || jp_expect(&p, ':')) return -EINVAL;
 							if (!strcmp(fk, "pfx_set")) { if (jp_u64(&p, &v) || v >= LAPIS_ACL_MAX_SETS) return -EINVAL; fq.pfx_set_idx = (__u8)v; have_pfx_set = 1; }
 							else if (!strcmp(fk, "is_v6")) { if (jp_u64(&p, &v) || v > 1ULL) return -EINVAL; fq.is_v6 = (__u8)v; }
-							else if (!strcmp(fk, "ttl_s")) { if (jp_u64(&p, &v) || v > 0xFFFFFFFFULL) return -EINVAL; fq.ttl_s = (__u32)(v ? v : 60); }
+							else if (!strcmp(fk, "ttl_s")) { if (jp_u64(&p, &v) || v > 0xFFFFFFFFULL) return -EINVAL; fq.ttl_s = (__u32)(v < 30 ? 30 : v > 86400 ? 86400 : v); }
 							else if (!strcmp(fk, "flags")) { if (jp_u64(&p, &v) || (v & ~(unsigned long long)(LAPIS_FQDN_F_ALLOW_PRIVATE | LAPIS_FQDN_F_TRUNCATED | LAPIS_FQDN_F_STALE))) return -EINVAL; fq.flags = (__u8)(v & LAPIS_FQDN_F_ALLOW_PRIVATE); }
 							else if (!strcmp(fk, "hostname")) {
 								if (jp_str(&p, fq.hostname, sizeof(fq.hostname)) || !fq.hostname[0]) return -EINVAL;
@@ -1086,10 +1098,10 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 							char ek[32], cs[64]; __u64 v = 0;
 							if (jp_str(&p, ek, sizeof(ek)) || jp_key_add(&ep_ks, ek) || jp_expect(&p, ':')) return -EINVAL;
 							if (!strcmp(ek, "cidr")) { if (jp_str(&p, cs, sizeof(cs)) || parse_cidr4_j(cs, &ep.cidr)) return -EINVAL; have_cidr = 1; }
-							else if (!strcmp(ek, "ugrp")) { if (jp_u64(&p, &v)) return -EINVAL; ep.val.user_grp_mask = v; }
-							else if (!strcmp(ek, "dgrp")) { if (jp_u64(&p, &v)) return -EINVAL; ep.val.dev_grp_mask = v; }
-							else if (!strcmp(ek, "ttl_rem_ns")) { if (jp_u64(&p, &v)) return -EINVAL; tm.has_ttl_rem = 1; tm.ttl_rem_ns = v; }
-							else if (!strcmp(ek, "exp_ns")) { if (jp_u64(&p, &v)) return -EINVAL; tm.has_legacy_exp = 1; tm.legacy_exp_ns = v; }
+							else if (!strcmp(ek, "ugrp")) { if (jp_u64_wire(&p, &v)) return -EINVAL; ep.val.user_grp_mask = v; }
+							else if (!strcmp(ek, "dgrp")) { if (jp_u64_wire(&p, &v)) return -EINVAL; ep.val.dev_grp_mask = v; }
+							else if (!strcmp(ek, "ttl_rem_ns")) { if (jp_u64_wire(&p, &v)) return -EINVAL; tm.has_ttl_rem = 1; tm.ttl_rem_ns = v; }
+							else if (!strcmp(ek, "exp_ns")) { if (jp_u64_wire(&p, &v)) return -EINVAL; tm.has_legacy_exp = 1; tm.legacy_exp_ns = v; }
 							else if (jp_skip(&p)) return -EINVAL;
 							jp_ws(&p);
 							if (p.i < p.n && p.s[p.i] == ',') { p.i++; continue; }
@@ -1127,10 +1139,10 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 							char ek[32], cs[96]; __u64 v = 0;
 							if (jp_str(&p, ek, sizeof(ek)) || jp_key_add(&ep_ks, ek) || jp_expect(&p, ':')) return -EINVAL;
 							if (!strcmp(ek, "cidr")) { if (jp_str(&p, cs, sizeof(cs)) || parse_cidr6_j(cs, &ep.cidr)) return -EINVAL; have_cidr = 1; }
-							else if (!strcmp(ek, "ugrp")) { if (jp_u64(&p, &v)) return -EINVAL; ep.val.user_grp_mask = v; }
-							else if (!strcmp(ek, "dgrp")) { if (jp_u64(&p, &v)) return -EINVAL; ep.val.dev_grp_mask = v; }
-							else if (!strcmp(ek, "ttl_rem_ns")) { if (jp_u64(&p, &v)) return -EINVAL; tm.has_ttl_rem = 1; tm.ttl_rem_ns = v; }
-							else if (!strcmp(ek, "exp_ns")) { if (jp_u64(&p, &v)) return -EINVAL; tm.has_legacy_exp = 1; tm.legacy_exp_ns = v; }
+							else if (!strcmp(ek, "ugrp")) { if (jp_u64_wire(&p, &v)) return -EINVAL; ep.val.user_grp_mask = v; }
+							else if (!strcmp(ek, "dgrp")) { if (jp_u64_wire(&p, &v)) return -EINVAL; ep.val.dev_grp_mask = v; }
+							else if (!strcmp(ek, "ttl_rem_ns")) { if (jp_u64_wire(&p, &v)) return -EINVAL; tm.has_ttl_rem = 1; tm.ttl_rem_ns = v; }
+							else if (!strcmp(ek, "exp_ns")) { if (jp_u64_wire(&p, &v)) return -EINVAL; tm.has_legacy_exp = 1; tm.legacy_exp_ns = v; }
 							else if (jp_skip(&p)) return -EINVAL;
 							jp_ws(&p);
 							if (p.i < p.n && p.s[p.i] == ',') { p.i++; continue; }
@@ -1175,10 +1187,10 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 								if (jp_str(&p, ds, sizeof(ds)) || parse_hex_str(ds, hbuf, &hlen) || hlen != 16) return -EINVAL;
 								memcpy(ax.key.data, hbuf, 16);
 							}
-							else if (!strcmp(ak, "mask0")) { if (jp_u64(&p, &v)) return -EINVAL; ax.val.mask0 = v; }
-							else if (!strcmp(ak, "mask1")) { if (jp_u64(&p, &v)) return -EINVAL; ax.val.mask1 = v; }
-							else if (!strcmp(ak, "ttl_rem_ns")) { if (jp_u64(&p, &v)) return -EINVAL; tm.has_ttl_rem = 1; tm.ttl_rem_ns = v; }
-							else if (!strcmp(ak, "exp_ns")) { if (jp_u64(&p, &v)) return -EINVAL; tm.has_legacy_exp = 1; tm.legacy_exp_ns = v; }
+							else if (!strcmp(ak, "mask0")) { if (jp_u64_wire(&p, &v)) return -EINVAL; ax.val.mask0 = v; }
+							else if (!strcmp(ak, "mask1")) { if (jp_u64_wire(&p, &v)) return -EINVAL; ax.val.mask1 = v; }
+							else if (!strcmp(ak, "ttl_rem_ns")) { if (jp_u64_wire(&p, &v)) return -EINVAL; tm.has_ttl_rem = 1; tm.ttl_rem_ns = v; }
+							else if (!strcmp(ak, "exp_ns")) { if (jp_u64_wire(&p, &v)) return -EINVAL; tm.has_legacy_exp = 1; tm.legacy_exp_ns = v; }
 							else if (jp_skip(&p)) return -EINVAL;
 							jp_ws(&p);
 							if (p.i < p.n && p.s[p.i] == ',') { p.i++; continue; }
@@ -1211,14 +1223,16 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 		jp_err(&p, "trailing garbage after JSON object");
 		return -EINVAL;
 	}
-	/* A17-1: Rebase ep_v4/ep_v6/aux TTLs into current CLOCK_MONOTONIC domain safely across reboots. */
+	/* A17-1: Rebase ep_v4/ep_v6/aux TTLs into current CLOCK_BOOTTIME domain safely across reboots. */
 	if (ne4_total || ne6_total || nax_total) {
 		char cur_boot_id[64] = "";
 		int have_cur_boot = (dec_read_boot_id(cur_boot_id) == 0);
 		int same_boot = (have_file_boot_id && have_cur_boot && strcmp(file_boot_id, cur_boot_id) == 0);
-		__u64 now_mono = dec_mono_ns();
+		__u64 now_boot = dec_boot_ns();
 		__u64 now_wall = dec_wall_ns();
-		__u64 wall_elapsed = (have_saved_wall && now_wall > saved_wall_ns) ? (now_wall - saved_wall_ns) : 0ULL;
+		__u64 wall_elapsed = 0;
+		if (have_saved_wall)
+			wall_elapsed = now_wall >= saved_wall_ns ? now_wall - saved_wall_ns : UINT64_MAX;
 
 		unsigned w4 = 0;
 		for (unsigned i = 0; i < ne4_total; i++) {
@@ -1227,19 +1241,23 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 			int live = 1;
 			if (tm->has_ttl_rem) {
 				if (tm->ttl_rem_ns > 0) {
-					if (!now_mono || wall_elapsed >= tm->ttl_rem_ns) live = 0;
+					if (!now_boot || wall_elapsed >= tm->ttl_rem_ns) live = 0;
 					else {
 						__u64 rem = tm->ttl_rem_ns - wall_elapsed;
-						exp_ns = (rem > UINT64_MAX - now_mono) ? UINT64_MAX : (now_mono + rem);
+						exp_ns = (rem > UINT64_MAX - now_boot) ? UINT64_MAX : (now_boot + rem);
 					}
 				}
 			} else if (tm->has_legacy_exp && tm->legacy_exp_ns > 0) {
-				if (same_boot && now_mono && tm->legacy_exp_ns > now_mono)
+				if (same_boot && now_boot && tm->legacy_exp_ns > now_boot)
 					exp_ns = tm->legacy_exp_ns;
 				else
 					live = 0;
 			}
 			if (!live) continue;
+			if (exp_ns && out->ep_v4[i].cidr.prefixlen != 32U) {
+				jp_err(&p, "endpoint TTL requires /32 or /128");
+				return -EINVAL;
+			}
 			out->ep_v4[i].val.exp_ns = exp_ns;
 			if (w4 != i) out->ep_v4[w4] = out->ep_v4[i];
 			w4++;
@@ -1253,19 +1271,23 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 			int live = 1;
 			if (tm->has_ttl_rem) {
 				if (tm->ttl_rem_ns > 0) {
-					if (!now_mono || wall_elapsed >= tm->ttl_rem_ns) live = 0;
+					if (!now_boot || wall_elapsed >= tm->ttl_rem_ns) live = 0;
 					else {
 						__u64 rem = tm->ttl_rem_ns - wall_elapsed;
-						exp_ns = (rem > UINT64_MAX - now_mono) ? UINT64_MAX : (now_mono + rem);
+						exp_ns = (rem > UINT64_MAX - now_boot) ? UINT64_MAX : (now_boot + rem);
 					}
 				}
 			} else if (tm->has_legacy_exp && tm->legacy_exp_ns > 0) {
-				if (same_boot && now_mono && tm->legacy_exp_ns > now_mono)
+				if (same_boot && now_boot && tm->legacy_exp_ns > now_boot)
 					exp_ns = tm->legacy_exp_ns;
 				else
 					live = 0;
 			}
 			if (!live) continue;
+			if (exp_ns && out->ep_v6[i].cidr.prefixlen != 128U) {
+				jp_err(&p, "endpoint TTL requires /32 or /128");
+				return -EINVAL;
+			}
 			out->ep_v6[i].val.exp_ns = exp_ns;
 			if (w6 != i) out->ep_v6[w6] = out->ep_v6[i];
 			w6++;
@@ -1279,14 +1301,14 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 			int live = 1;
 			if (tm->has_ttl_rem) {
 				if (tm->ttl_rem_ns > 0) {
-					if (!now_mono || wall_elapsed >= tm->ttl_rem_ns) live = 0;
+					if (!now_boot || wall_elapsed >= tm->ttl_rem_ns) live = 0;
 					else {
 						__u64 rem = tm->ttl_rem_ns - wall_elapsed;
-						exp_ns = (rem > UINT64_MAX - now_mono) ? UINT64_MAX : (now_mono + rem);
+						exp_ns = (rem > UINT64_MAX - now_boot) ? UINT64_MAX : (now_boot + rem);
 					}
 				}
 			} else if (tm->has_legacy_exp && tm->legacy_exp_ns > 0) {
-				if (same_boot && now_mono && tm->legacy_exp_ns > now_mono)
+				if (same_boot && now_boot && tm->legacy_exp_ns > now_boot)
 					exp_ns = tm->legacy_exp_ns;
 				else
 					live = 0;
@@ -1297,6 +1319,21 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 			wax++;
 		}
 		for (unsigned i = wax; i < nax_total; i++) memset(&out->aux[i], 0, sizeof(out->aux[i]));
+	}
+
+	for (unsigned i = 0; i < nfq; i++) {
+		const struct lapis_acl_fqdn_def *fq = &out->fqdns[i];
+		unsigned index = fq->pfx_set_idx;
+		if (acl_validate_fqdn_alias(fq->hostname, fq->flags & LAPIS_FQDN_F_ALLOW_PRIVATE, NULL, NULL, 0)) {
+			jp_err(&p, "FQDN violates address or hostname policy");
+			return -EINVAL;
+		}
+		if (fq->is_v6 ? out->pfx6_sets[index].count : out->pfx_sets[index].count) {
+			jp_err(&p, "FQDN prefix set already contains static CIDRs");
+			return -EINVAL;
+		}
+		if (fq->is_v6) out->pfx6_sets[index].used = 1;
+		else out->pfx_sets[index].used = 1;
 	}
 
 	/* Post-parse strict RFC 9899 ISID check (key-order independent). */

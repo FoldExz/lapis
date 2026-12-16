@@ -17,7 +17,7 @@ _ETHERNET_LINKTYPE = 1
 _MAX_FRAME_LEN = 262_144
 
 
-def read_pcap_frames(path):
+def read_pcap_frames(path, *, allow_snaplen=False):
     """Yield (timestamp_ns, wire_length, data), rejecting incomplete captures."""
     with open(path, "rb", opener=lambda name, flags: os.open(
         name, flags | os.O_NONBLOCK | os.O_NOCTTY
@@ -43,7 +43,7 @@ def read_pcap_frames(path):
             sec, fraction, captured, original = record.unpack(packet)
             if captured > min(snaplen, _MAX_FRAME_LEN) or captured > original:
                 raise ValueError(f"{path}: invalid pcap packet lengths")
-            if captured != original:
+            if captured != original and not allow_snaplen:
                 raise ValueError(f"{path}: snaplen-truncated Ethernet packet")
             if fraction * scale >= _NS_PER_SECOND:
                 raise ValueError(f"{path}: invalid pcap packet timestamp")

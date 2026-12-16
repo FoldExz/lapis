@@ -327,10 +327,10 @@ function buildAnsiClassName(state: AnsiStyleState): string {
   return classes.join(" ");
 }
 
-const ANSI_CSI_RE = /\x1b\[([0-9;?]*)([A-Za-z])/g;
+const ANSI_CSI_RE = /(?:\x1b\[|\x9b)([0-?]*[ -/]*)([@-~])/g;
 
 export function renderAnsiText(text: string): ComponentChildren {
-  if (!text || !text.includes("\x1b")) {
+  if (!text || !/[\x1b\x9b]/.test(text)) {
     return text;
   }
 

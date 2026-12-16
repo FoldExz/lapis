@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import live_exec, manifest, metrics_v2, scenarios_v2
+from . import live_exec, manifest, metrics_v2, scenarios_v2, traffic_v2
 
 COMPARISON_METRICS = (
     "security.pure_benign_bsr_pct", "security.cgnat_benign_bsr_pct", "security.adr_pct",
@@ -20,15 +20,16 @@ COMPARISON_METRICS = (
 )
 
 
-def resolve_binary(name, *, root=manifest.ROOT, environ=None, sbin=Path("/usr/local/sbin")):
-    if name not in {"lapis_run", "lapisctl"}:
-        raise ValueError(f"unknown LAPIS executable {name}")
-    environ = os.environ if environ is None else environ
-    configured = environ.get("LAPIS_BIN_DIR")
-    paths = [sbin / name, root / "build" / name]
-    if configured:
-        paths.insert(0, Path(configured).resolve() / name)
-    return next((path for path in paths if path.is_file() and os.access(path, os.X_OK)), paths[-1])
+resolve_binary = live_exec.resolve_binary
+
+
+def expected_ports(cfg, topology):
+    if topology == "offline":
+        return set()
+    ports = {f"node1:{cfg['node1_if']}", f"node2:{cfg['outside_if']}"}
+    if topology == "inline":
+        ports.update((f"node2:{cfg['inside_if']}", f"node3:{cfg['node3_if']}"))
+    return ports
 
 
 def protocol_digest(protocol):
@@ -49,7 +50,7 @@ def resume_result(path, run, digest):
     return None
 
 
-def analyze_run(protocol, run, archived):
+def analyze_run(protocol, run, archived, cfg=None):
     manifest.require(archived["run_id"] == run["run_id"] and archived["seed"] == run["seed"]
                      and archived["engine"] == run["engine"], "evidence does not identify this run")
     evidence_head = archived["git_head"]
@@ -61,18 +62,17 @@ def analyze_run(protocol, run, archived):
     preflight = archived["preflight"]
     manifest.require(type(preflight["ok"]) is bool, "preflight must state its result")
     ethtool = archived.get("ethtool_k", {})
-    expected_ports = {
-        "inline": {"node1:ens21", "node2:ens18", "node2:ens20", "node3:ens18"},
-        "host": {"node1:ens21", "node2:ens18"},
-        "offline": set(),
-    }[run["topology"]]
+    expected = expected_ports(cfg or live_exec.load_testbed_config(), run["topology"])
     if preflight["ok"]:
-        manifest.require(expected_ports <= ethtool.keys() and
+        manifest.require(expected <= ethtool.keys() and
                          all(isinstance(ethtool[port], str) and ethtool[port].strip()
-                             for port in expected_ports), "missing ethtool -k snapshot")
+                             for port in expected), "missing ethtool -k snapshot")
     result = {"git_head": evidence_head, "hardware_profile": hardware,
               "hardware_profile_spec": protocol["hardware_profiles"][hardware],
               "ethtool_k": ethtool, "preflight": preflight}
+    for key in ("provenance", "nic_configuration", "xdp_attach_mode"):
+        if key in archived:
+            result[key] = archived[key]
     if not preflight["ok"]:
         return {**result, "status": "invalid", "invalid_reasons": ["preflight_failed"], "metrics": {}}
     if archived.get("invalid_reasons"):
@@ -101,7 +101,20 @@ def analyze_run(protocol, run, archived):
     return result
 
 
-def run_evidence(protocol, plans, *, evidence_dir, out_dir, resume):
+def comparison_rows(rows, full_plan, *, out_dir, digest, hardware_profile=None):
+    by_id = {row["run_id"]: row for row in rows}
+    for run in full_plan or ():
+        if run["run_id"] in by_id or run["status"] != "ready":
+            continue
+        path = out_dir / run["run_id"] / "run_manifest.json"
+        existing = resume_result(path, run, digest)
+        if existing is not None and (not hardware_profile or existing.get("hardware_profile") == hardware_profile):
+            by_id[run["run_id"]] = {**run, **existing}
+    return list(by_id.values())
+
+
+def run_evidence(protocol, plans, *, evidence_dir, out_dir, resume, cfg=None, comparison_plan=None,
+                 hardware_profile=None):
     digest = protocol_digest(protocol)
     analyzer_head = manifest.git_head()
     rows = []
@@ -122,7 +135,7 @@ def run_evidence(protocol, plans, *, evidence_dir, out_dir, resume):
         }
         try:
             archived = manifest.read_json(source)
-            result = analyze_run(protocol, run, archived)
+            result = analyze_run(protocol, run, archived, cfg=cfg)
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             result = {"status": "invalid", "invalid_reasons": ["unusable_evidence"],
                       "evidence_error": str(exc), "metrics": {}}
@@ -131,6 +144,8 @@ def run_evidence(protocol, plans, *, evidence_dir, out_dir, resume):
         invalid += result["status"] == "invalid"
         completed += result["status"] == "valid"
 
+    rows = comparison_rows(rows, comparison_plan, out_dir=out_dir, digest=digest,
+                           hardware_profile=hardware_profile)
     comparisons = [
         row for metric in COMPARISON_METRICS
         for row in metrics_v2.paired_comparisons(rows, ref_engine="lapis-two-tier-rule",
@@ -164,6 +179,78 @@ def _parse_repeat_indices(spec: str, max_repeat: int) -> set[int]:
     return selected
 
 
+def run_contract_preflight(protocol, runs, *, hardware_profile, config_path=None):
+    """Validate protocol, testbed config, RFC 2544/5180/6598 CIDRs, reflector /30s, and 10GbE readiness."""
+    common_dir = manifest.ROOT / "experiments" / "testbed" / "common"
+    node1_dir = manifest.ROOT / "experiments" / "testbed" / "node1"
+    for p in (common_dir, node1_dir):
+        if str(p) not in sys.path:
+            sys.path.insert(0, str(p))
+    import node1_util  # noqa: E402
+    import reflector_lifecycle  # noqa: E402
+
+    checks: dict[str, dict] = {}
+    errors: list[str] = []
+
+    hw_spec = protocol["hardware_profiles"][hardware_profile]
+    search_rates = hw_spec.get("search_rates_pps") or []
+    attack_pps = hw_spec.get("attack_pps")
+    if not search_rates or not all(isinstance(r, int) and r > 0 for r in search_rates):
+        errors.append(f"hardware_profile {hardware_profile!r} missing positive search_rates_pps")
+    if not isinstance(attack_pps, int) or attack_pps <= 0:
+        errors.append(f"hardware_profile {hardware_profile!r} missing positive attack_pps")
+    checks["hardware_profile"] = {
+        "name": hardware_profile,
+        "search_rates_pps": list(search_rates),
+        "attack_pps": attack_pps,
+        "require_native_xdp": bool(hw_spec.get("require_native_xdp", False)),
+    }
+
+    cfg = live_exec.load_testbed_config(config_path)
+    checks["interfaces"] = {
+        "node1_if": cfg["node1_if"],
+        "outside_if": cfg["outside_if"],
+        "inside_if": cfg["inside_if"],
+        "node3_if": cfg["node3_if"],
+    }
+
+    try:
+        pairs = reflector_lifecycle.validate_reflector_ips(cfg["reflector_ips"])
+        checks["reflector_subnets"] = {
+            "ok": True,
+            "reflectors": [{"ip": r_ip, "host_ip": h_ip, "cidr": str(net)} for r_ip, h_ip, net in pairs],
+        }
+    except ValueError as exc:
+        errors.append(f"reflector /30 contract violation: {exc}")
+        checks["reflector_subnets"] = {"ok": False, "error": str(exc)}
+
+    dst_candidates = [
+        cfg["vip_v4"], cfg["vip_v6"], cfg["benign_primary_v4"], cfg["benign_primary_v6"],
+        cfg["gateway_inline"], cfg["gateway_host"], cfg["node2_inside_ip"], *cfg["reflector_ips"],
+    ]
+    try:
+        node1_util.assert_lab_dst_ips(dst_candidates, allow_reflectors=True)
+        checks["lab_cidrs"] = {"ok": True, "checked": len(dst_candidates)}
+    except ValueError as exc:
+        errors.append(f"lab destination CIDR contract violation: {exc}")
+        checks["lab_cidrs"] = {"ok": False, "error": str(exc)}
+
+    txgen_bin = traffic_v2.resolve_txgen_binary()
+    txgen_needed = hardware_profile == "bare_metal_multi_queue"
+    checks["txgen"] = {
+        "path": str(txgen_bin) if txgen_bin else None,
+        "available": txgen_bin is not None,
+        "recommended_for_profile": txgen_needed,
+    }
+    checks["planned_runs"] = {"total": len(runs), "ready": sum(r["status"] == "ready" for r in runs)}
+    return {
+        "ok": not errors,
+        "hardware_profile": hardware_profile,
+        "errors": errors,
+        "checks": checks,
+    }
+
+
 def parser():
     cli = argparse.ArgumentParser(
         description=__doc__,
@@ -184,11 +271,14 @@ def parser():
     cli.add_argument("--finalist-wire-max", help="comma-separated finalists for the 600-second case")
     cli.add_argument("--soak-seconds", type=int)
     cli.add_argument("--in-domain-retrain", action="store_true")
+    cli.add_argument("--in-domain-manifest", type=Path, help="labeled capture manifest for S8.1b")
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--run", action="store_true", help="evaluate archived evidence or execute live campaign")
     mode.add_argument("--validate-only", action="store_true")
     cli.add_argument("--live", action="store_true", help="execute live 3-VM/2-VM scenarios S1-S11 (requires --run)")
+    cli.add_argument("--preflight", action="store_true",
+                     help="validate protocol, config, RFC 2544/5180/6598 CIDRs, and reflector /30 contracts")
     cli.add_argument("--resume", action="store_true")
     cli.add_argument("--evidence-dir", type=Path, help="directory of recorded <run_id>.json files")
     cli.add_argument("--config", type=Path, default=live_exec.DEFAULT_CONFIG_PATH,
@@ -217,7 +307,7 @@ def main(argv=None):
             print(f"Protocol valid: {len(protocol['engines'])} configurations, "
                   f"{len(manifest.GROUPS)} groups, {len(protocol['profiles'])} profiles.")
             return 0
-        if args.live and args.hardware_profile not in protocol["hardware_profiles"]:
+        if args.hardware_profile not in protocol["hardware_profiles"]:
             cli.error(f"unknown --hardware-profile {args.hardware_profile!r}")
         repeats = protocol["profiles"][args.profile]["repeats"] if args.repeats is None else args.repeats
         runs = scenarios_v2.build_plan(
@@ -225,6 +315,7 @@ def main(argv=None):
             repeats=repeats, seed=args.seed, allow_supervised_engines=args.allow_supervised_engines,
             finalist_engines=args.finalist_wire_max.split(",") if args.finalist_wire_max else (),
             soak_seconds=args.soak_seconds, in_domain_retrain=args.in_domain_retrain,
+            hardware_profile=args.hardware_profile,
         )
         if args.scenarios:
             wanted_scenarios = {s.strip() for s in args.scenarios.split(",") if s.strip()}
@@ -232,14 +323,26 @@ def main(argv=None):
             if unknown:
                 raise ValueError(f"unknown scenarios: {unknown}")
             runs = [r for r in runs if r["scenario"] in wanted_scenarios]
+        comparison_plan = runs if args.repeat_indices else None
         if args.repeat_indices:
             max_rep = max((r["repeat"] for r in runs), default=repeats)
             wanted_reps = _parse_repeat_indices(args.repeat_indices, max(max_rep, repeats))
             runs = [r for r in runs if r["repeat"] in wanted_reps]
         budget = scenarios_v2.plan_budget(protocol, args.profile, runs, repeats)
-        plan = {"profile": args.profile, "seed": args.seed, "repeats": repeats, **budget,
+        plan = {"profile": args.profile, "seed": args.seed, "repeats": repeats,
+                "hardware_profile": args.hardware_profile,
+                "hardware_profile_spec": protocol["hardware_profiles"][args.hardware_profile], **budget,
                 "binaries": {binary: str(resolve_binary(binary)) for binary in ("lapis_run", "lapisctl")},
                 "runs": runs}
+        preflight_report = None
+        if args.preflight:
+            preflight_report = run_contract_preflight(
+                protocol, runs, hardware_profile=args.hardware_profile, config_path=args.config,
+            )
+            plan["preflight"] = preflight_report
+            if not preflight_report["ok"]:
+                print(json.dumps(preflight_report, indent=2), file=sys.stderr)
+                return 1
         if args.run:
             if args.live:
                 import signal
@@ -248,7 +351,9 @@ def main(argv=None):
                     raise SystemExit(143)
 
                 signal.signal(signal.SIGTERM, _sigterm_to_exit)
-            with manifest.testbed_lock():
+            if args.live and any(run["scenario"] == "S8.1b" for run in runs) and not args.in_domain_manifest:
+                cli.error("--in-domain-manifest is required to execute S8.1b")
+            with manifest.testbed_lock(out_dir=args.out_dir):
                 manifest.write_json(args.out_dir / "plan.json", plan)
                 if args.live:
                     return live_exec.run_live_campaign(
@@ -260,9 +365,13 @@ def main(argv=None):
                         ssh_user=args.ssh_user,
                         ssh_key=args.ssh_key,
                         evidence_dir=args.evidence_dir,
+                        in_domain_manifest=args.in_domain_manifest,
+                        comparison_plan=comparison_plan,
                     )
                 return run_evidence(protocol, runs, evidence_dir=args.evidence_dir,
-                                    out_dir=args.out_dir, resume=args.resume)
+                                    out_dir=args.out_dir, resume=args.resume,
+                                    cfg=live_exec.load_testbed_config(args.config),
+                                    comparison_plan=comparison_plan, hardware_profile=args.hardware_profile)
         manifest.write_json(args.out_dir / "plan.json", plan)
     except BlockingIOError:
         print("Campaign invalid: testbed lock contested.", file=sys.stderr)
@@ -286,6 +395,10 @@ def main(argv=None):
     if "full_matrix_budget_hours_range" in budget:
         low, high = budget["full_matrix_budget_hours_range"]
         print(f"Full Extended matrix reference budget: ~{low}–{high} hr.")
+    if preflight_report is not None:
+        print(f"Preflight OK ({args.hardware_profile}): "
+              f"reflectors={len(preflight_report['checks']['reflector_subnets']['reflectors'])}, "
+              f"txgen={'ready' if preflight_report['checks']['txgen']['available'] else 'python-fallback'}.")
     return 0
 
 

@@ -94,7 +94,7 @@ _PERSIST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 _IFACE_RE = re.compile(r"^[A-Za-z0-9._:-]{1,15}$")
 _GEN_RE = re.compile(r"^[0-9]{1,20}$")
 _U64_DEC_RE = re.compile(r"^[0-9]{1,20}$")
-_MGMT_KV_RE = re.compile(r"\b(mgmt[_-][A-Za-z0-9_-]+)=([^\s]+)")
+_MGMT_KV_RE = re.compile(r"\b(mgmt[_-][A-Za-z0-9_-]+|persist[_-]id)=([^\s]+)")
 _ERRNO_RE = re.compile(r"\[Errno\s+\d+\]\s*", re.IGNORECASE)
 _PATH_RE = re.compile(r"(?:/[A-Za-z0-9._-]+){2,}")
 
@@ -1078,16 +1078,8 @@ def _sanitize_raw_input(raw_command: str) -> list[str]:
             "command_too_many_tokens",
             f"Command exceeds maximum of {MAX_TOKENS} tokens.",
         )
-    # Reject embedded whitespace/control chars in quoted tokens (except free-text --label value)
-    # to prevent space-delimited IPC wire argument smuggling.
-    _skip_ws = False
+    # Every token becomes one space-delimited IPC argument.
     for _tok in tokens:
-        if _skip_ws:
-            _skip_ws = False
-            continue
-        if _tok == "--label":
-            _skip_ws = True
-            continue
         if any(_ch.isspace() or ord(_ch) < 0x20 or ord(_ch) == 0x7f for _ch in _tok):
             raise CliError(400, "invalid_cli_syntax", "Whitespace or control characters inside quoted arguments are not permitted.")
     if tokens[0] == "sudo" and len(tokens) >= 2 and tokens[1] in ("lapis", "lapisctl"):
@@ -3270,8 +3262,14 @@ def _redact_text(text: str) -> str:
 def _redact_data(obj: Any) -> Any:
     if isinstance(obj, dict):
         out: dict[str, Any] = {}
+        field = str(obj.get("field") or obj.get("key") or "")
+        sensitive_diff = field.startswith(("mgmt_", "management"))
         for k, v in obj.items():
-            if isinstance(k, str) and (k.startswith("mgmt_") or k.startswith("mgmt-")):
+            if k == "persist_id":
+                continue
+            if (isinstance(k, str) and k.startswith(("mgmt_", "mgmt-"))) or (
+                sensitive_diff and k in ("old", "new", "running", "candidate", "from", "to", "value")
+            ):
                 out[k] = "[REDACTED]"
             else:
                 out[k] = _redact_data(v)
@@ -3612,16 +3610,16 @@ def _redact_native_output(output):
 
 def _native(handler, sock_path, args, *, parsed, actor="", dry_run=False,
             output_format="text", topology=False, restart=False):
+    redact = parsed["redact"] or parsed.get("redact_sensitive", False)
     try:
         code, output = run_lapisctl(
             sock_path, args, binary=getattr(handler, "CLI_BINARY", LAPISCTL), actor=actor,
-            dry_run=dry_run, output_format=output_format, restart=restart,
+            dry_run=dry_run, output_format=output_format, restart=restart, redact=redact,
             topology_socket=startup_topology.SOCKET_PATH if topology else None,
         )
     except CliProcessError as exc:
         raise CliError(503, "lapisctl_unavailable", str(exc)) from exc
 
-    redact = parsed["redact"] or parsed.get("redact_sensitive", False)
     if redact:
         output = _redact_native_output(output)
     if code:
@@ -3709,13 +3707,18 @@ def execute_cli_command(
     dry_run = bool(body.get("dry_run", False)) or bool(parsed["dry_run"])
     confirm_destructive = bool(body.get("confirm_destructive", False))
 
+    redact_command = (parsed["sensitive"] and (parsed["redact"] or role == "observer")) or bool(
+        re.search(r"\bpersist(?:[_-]id)?(?:=|\s)", parsed["wire_command"], re.IGNORECASE)
+    )
+    cli_equiv = "[REDACTED]" if redact_command else parsed["cli_equivalent"]
+    display_wire = "[REDACTED]" if redact_command else parsed["wire_command"]
     if parsed["destructive"] and not confirm_destructive and not dry_run:
         raise CliError(
             409, "confirmation_required", "Destructive command requires explicit confirmation.",
-            extra={"cli_equivalent": parsed["cli_equivalent"], "wire_command": parsed["wire_command"], "destructive": True},
+            extra={"cli_equivalent": cli_equiv, "wire_command": display_wire, "destructive": True},
         )
 
-    parsed["redact_sensitive"] = parsed["sensitive"] and role == "observer"
+    parsed["redact_sensitive"] = role == "observer"
     sock_path = str(getattr(handler, "SOCK_PATH", LAPIS_SOCK_DEFAULT))
     lapis = LapisSocket(sock_path, actor=actor)
     wire_cmd = parsed["wire_command"]
@@ -3779,8 +3782,8 @@ def execute_cli_command(
 
     result = {
         "ok": True, "executor": "lapisctl", "exit_code": 0, "dry_run": dry_run,
-        "state_changed": changed, "cli_equivalent": parsed["cli_equivalent"],
-        "wire_command": wire_cmd, "group": parsed["group"], "verb": parsed["verb"],
+        "state_changed": changed, "cli_equivalent": cli_equiv,
+        "wire_command": "[REDACTED]" if redact_command else wire_cmd, "group": parsed["group"], "verb": parsed["verb"],
         "lifecycle": parsed["lifecycle"], "auth_tier": parsed["auth_tier"],
         "mutating": parsed["mutating"], "destructive": parsed["destructive"],
         "output": output, "data": data,

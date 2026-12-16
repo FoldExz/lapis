@@ -112,7 +112,7 @@ LPP void dns_question(const unsigned char *n, const unsigned char *end, __u32 av
 LPP void lapis_parse_dns(const unsigned char *l4, const unsigned char *end,
 			 __u32 ul, struct pkt *o)
 {
-	if ((o->sport == 53 || o->dport == 53) && !o->is_frag && ul >= 20 && l4 + 20 <= end) {
+	if ((o->sport == 53 || o->dport == 53) && (!o->is_frag || (o->first_frag && o->sport == 53)) && ul >= 20 && l4 + 20 <= end) {
 		const unsigned char *d = l4 + 8;
 		__u16 bits = rd16(d + 2), qd = rd16(d + 4), an = rd16(d + 6);
 		o->dnsid = rd16(d);

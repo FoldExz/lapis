@@ -1,4 +1,4 @@
-"""Evaluate ABI 10 release evidence for a single preregistered profile."""
+"""Evaluate ABI 15 release evidence for a single preregistered profile."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -18,6 +19,7 @@ GATES = {
     "C": (4, 5, 7, 8, 13, 14),
     "D": (6, 9, 10, 13, 14),
     "E": (1, 2, 4, 5, 6, 8, 12, 13, 14),
+    "F": (1, 2, 4, 5, 6, 8, 11, 12, 13, 14),
 }
 CASES = {
     1: ("multicpu", "cpu_cap", "non_ethernet"),
@@ -128,19 +130,21 @@ def validate_plan(plan):
                 f"invalid deployment {key}")
     if profile in ("A", "B", "C"):
         require(deployment["topology"] == "host", "profile requires Host topology")
+    version = re.match(r"^(\d+)\.(\d+)(?=[.\-+]|$)", deployment["kernel"])
+    require(version is not None, "invalid kernel release")
+    kernel = tuple(int(part) for part in version.groups())
     if profile in ("A", "B"):
-        kmajor, kminor = (int(x) for x in deployment["kernel"].split(".")[:2])
-        require((kmajor, kminor) >= (6, 6) and deployment["hook"] == "tcx", "profile requires TCX on Linux >= 6.6")
+        require(kernel >= (6, 6) and deployment["hook"] == "tcx", "profile requires TCX on Linux >= 6.6")
         require(deployment["ipv6_guard"] is (profile == "B") and deployment["dnat"] is False,
                 "IPv6 guard or DNAT setting differs from profile")
     if profile == "C":
-        require(deployment["kernel"].split(".")[:2] == ["6", "1"] and deployment["hook"] == "clsact",
+        require(kernel == (6, 1) and deployment["hook"] == "clsact",
                 "profile C requires clsact on Linux 6.1")
         require(deployment["dnat"] is True, "profile C requires an actual Host+DNAT path")
-    if profile == "E":
+    if profile in ("E", "F"):
         require(deployment["topology"] == "inline" and deployment["hook"] == "xdp-native",
-                "profile E requires Inline topology with native XDP")
-        require(deployment["ipv6_guard"] is False, "profile E covers Inline IPv4")
+                f"profile {profile} requires Inline topology with native XDP")
+        require(deployment["ipv6_guard"] is (profile == "F"), "IPv6 guard differs from profile")
     slo = plan["slo"]
     require(isinstance(slo["services"], dict) and len(slo["services"]) >= 2, "declare at least two services")
     for name, limits in slo["services"].items():
@@ -169,11 +173,11 @@ def check_cases(profile, gate, records, root):
         cases += ("dnat_backend",)
     if profile == "C" and gate == 5:
         cases = ("clsact_lifecycle", "virtio_modes", "foreign_xdp", "sk_lookup")
-    if profile == "E" and gate == 4:
+    if profile in ("E", "F") and gate == 4:
         cases = ("stack_cookie", "stateless_challenge", "s4_evidence")
-    if profile == "E" and gate == 5:
+    if profile in ("E", "F") and gate == 5:
         cases = ("native_pair_lifecycle", "foreign_xdp")
-    if profile == "E" and gate == 12:
+    if profile in ("E", "F") and gate == 12:
         cases += ("inline_endpoints",)
     missing, failed = [], []
     for name in cases:
@@ -252,7 +256,7 @@ def check_flash(plan, records, root):
     development = set(plan["development_sessions"])
     for row in unique_entries(records, "session_id"):
         require(row["session_id"] not in development, "session was used for development")
-        require(type(row["attack"]) is bool and type(row["predicted_attack"]) is bool, "invalid classification")
+        require(type(row["attack"]) is bool, "invalid ground-truth label")
         require(row["sha256"] not in capture_digests, "duplicate session evidence")
         capture_digests.add(row["sha256"])
         report = read_artifact(root, row)
@@ -260,19 +264,30 @@ def check_flash(plan, records, root):
         require(capture_id not in development, "capture was used for development")
         require(capture_id not in capture_ids, "duplicate capture ID")
         capture_ids.add(capture_id)
-        spans[identifier(report["clock_id"], "capture clock ID")].append(capture_span(report))
+        start, end = capture_span(report)
+        spans[identifier(report["clock_id"], "capture clock ID")].append((start, end))
+        windows = report.get("classification_windows")
+        require(isinstance(windows, list) and windows, "missing captured classification windows")
+        for window in windows:
+            begin = integer(window["start_ns"], "classification start", start)
+            finish = integer(window["end_ns"], "classification end", begin + 1)
+            require(finish <= end, "classification window lies outside capture")
+            require(window["mode"] in ("NORMAL", "SUSPECT", "ATTACK"), "invalid captured classification")
+        predicted_attack = any(window["mode"] == "ATTACK" for window in windows)
+        if "predicted_attack" in row:
+            require(row["predicted_attack"] is predicted_attack, "prediction differs from captured classifications")
+        operations = report["operations"]
+        require(isinstance(operations, list) and operations, "missing benign probe operations")
+        digest_key = hashlib.sha256(json.dumps(operations, sort_keys=True).encode()).hexdigest()
+        require(digest_key not in probe_digests, "duplicate benign probe operations")
+        probe_digests.add(digest_key)
         if row["attack"]:
-            confusion["tp" if row["predicted_attack"] else "fn"] += 1
+            confusion["tp" if predicted_attack else "fn"] += 1
         else:
-            operations = report["operations"]
-            require(isinstance(operations, list) and operations, "missing benign probe operations")
-            digest_key = hashlib.sha256(json.dumps(operations, sort_keys=True).encode()).hexdigest()
-            require(digest_key not in probe_digests, "duplicate benign probe operations")
-            probe_digests.add(digest_key)
-            confusion["fp" if row["predicted_attack"] else "tn"] += 1
+            confusion["fp" if predicted_attack else "tn"] += 1
             shapes.add(row["shape"])
-            if not all(m["pass"] for m in services(report, slo).values()):
-                failed.append(row["session_id"])
+        if not all(m["pass"] for m in services(report, slo).values()):
+            failed.append(row["session_id"])
     for intervals in spans.values():
         ordered = sorted(intervals)
         require(all(left[1] <= right[0] for left, right in zip(ordered, ordered[1:])),
@@ -337,15 +352,17 @@ def check_soak(slo, record, root):
     service_report = read_artifact(root, record["services"])
     require(record["quiet"]["sha256"] != record["services"]["sha256"], "quiet and soak evidence must differ")
     trace = read_artifact(root, record["measurements"])
-    scenarios = ("lru_full", "rss_single_queue", "conntrack_active")
+    scenarios = ("lru_full", "conntrack_active")
     missing = [key for key in scenarios if trace.get(key) is not True]
+    if not any(trace.get(mode) is True for mode in ("rss_single_queue", "rss_multi_queue")):
+        missing.append("RSS queue configuration")
     failures = []
     samples = trace["intervals"]
     require(isinstance(samples, list) and samples, "sustain trace has no intervals")
     start = integer(samples[0]["start_ns"], "first sustain start")
     end = start
     minima = dict.fromkeys((*CAPACITY, "sessions"), math.inf)
-    sampled, management_reserved = False, 0
+    overloaded, sampled, management_reserved = False, False, 0
     for interval in samples:
         require(integer(interval["start_ns"], "interval start") == end, "gap or overlap in sustain measurements")
         next_end = integer(interval["end_ns"], "interval end", end + 1)
@@ -364,7 +381,10 @@ def check_soak(slo, record, root):
             failures.append("management availability")
         factor = integer(interval["sketch_factor"], "recorded sketch factor", 1)
         require(factor <= 256 and not (factor & (factor - 1)), "invalid recorded sketch factor")
-        sampled |= factor > 1
+        overload = interval.get("overload_active", factor > 1)
+        require(type(overload) is bool, "invalid recorded overload flag")
+        overloaded |= overload
+        sampled |= overload and factor > 1
         management_reserved += integer(interval["mgmt_reserved_passes"], "management reserve admissions")
         for key in ("oom", "softlockup", "event_drops"):
             if integer(interval[key], key):
@@ -380,7 +400,7 @@ def check_soak(slo, record, root):
     else:
         failures.extend(name for name, m in steady.items() if not quiet[name]["pass"] or not m["pass"] or
                         m["p99_ms"] > 2 * quiet[name]["p99_ms"])
-    if not sampled:
+    if overloaded and not sampled:
         missing.append("observed sketch sampling")
     if not management_reserved:
         missing.append("observed management reserve admission")

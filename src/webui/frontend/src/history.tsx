@@ -280,7 +280,7 @@ export function HistoryPage({ theme, revision }: { theme: string; revision: numb
     if (!data) return;
     const esc = (v: unknown) => {
       const raw = String(v ?? "");
-      const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      const s = /^(?:[\t\r\n]|\s*[=+\-@])/.test(raw) ? `'${raw}` : raw;
       return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
     };
     const header = ["time", "kind", "vector", "source", "mode", "enforce", "would_drop", "decision", "operation_id"];

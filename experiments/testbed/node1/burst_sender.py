@@ -2,11 +2,15 @@
 """High-rate stress stimulus sender for isolated 3-VM testbed breaking-point sweeps using Linux sendmmsg(2)."""
 import argparse
 import ctypes
+import errno
 import json
+import os
 from pathlib import Path
 import random
+import shutil
 import socket
 import struct
+import subprocess
 import sys
 import time
 
@@ -15,6 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import env  # noqa: E402
 import frames  # noqa: E402
 import node1_util as node1_gen  # noqa: E402
+
+CGNAT_SHARED24_IPS = tuple(f"100.64.24.{o}" for o in range(100, 255))
 
 _LIBC = ctypes.CDLL("libc.so.6", use_errno=True)
 
@@ -50,23 +56,37 @@ def _disjoint_src_ip(idx):
     return f"198.19.{third}.{fourth}"
 
 
-def _build_pool(profile, src_mac, dst_mac, pool_size=256, ip_mode="shared24", seed=None):
+def resolve_txgen_binary() -> Path | None:
+    """Locate compiled C 10GbE line-rate generator `lapis_txgen` if available."""
+    candidates = [
+        env.get_env("LAPIS_TXGEN_BIN", ""),
+        str(env.REPO_ROOT / "build" / "lapis_txgen"),
+        "/usr/local/bin/lapis-txgen",
+        shutil.which("lapis-txgen") or "",
+    ]
+    for item in candidates:
+        if item and Path(item).is_file() and os.access(item, os.X_OK):
+            return Path(item)
+    return None
+
+
+def _build_pool(profile, src_mac, dst_mac, pool_size=256, ip_mode="shared24", seed=None, dst_ip=None):
     tpl = frames.make_template(frames.mac_bytes(src_mac), frames.mac_bytes(dst_mac))
     rng = random.Random(int(seed)) if seed is not None else None
     seq_salt = rng.getrandbits(32) if rng is not None else 0
     port_salt = rng.randrange(1, 60000) if rng is not None else 0
+    target_ip = dst_ip or frames.VICTIM_IP
     out = []
     for idx in range(pool_size):
         sub_profile = profile
         if profile == "mix":
             sub_profile = ("syn", "udp", "icmp", "syn")[idx & 3]
         src_idx = idx % 8
-        raw = bytearray(tpl({"profile": sub_profile, "size": 60}, src_idx))
         if ip_mode == "disjoint":
             src_ip = _disjoint_src_ip(idx)
-            raw[26:30] = socket.inet_aton(src_ip)
-            struct.pack_into("!H", raw, 24, 0)
-            struct.pack_into("!H", raw, 24, frames.checksum(raw[14:34]))
+        else:
+            src_ip = CGNAT_SHARED24_IPS[idx % len(CGNAT_SHARED24_IPS)]
+        raw = bytearray(tpl({"profile": sub_profile, "size": 60, "src_ip": src_ip, "dst_ip": target_ip}, src_idx))
         if sub_profile == "syn":
             sport = 2000 + (((idx * 17) + port_salt) % 60000)
             struct.pack_into("!H", raw, 34, sport)
@@ -88,16 +108,74 @@ def _build_pool(profile, src_mac, dst_mac, pool_size=256, ip_mode="shared24", se
     return out
 
 
+def _run_c_txgen(txgen_bin: Path, iface: str, dst_mac: str, dst_ip: str, profile: str,
+                 target_pps: int, seconds: float, *, ip_mode: str, seed, backend: str, threads: int) -> dict:
+    cmd = [
+        str(txgen_bin),
+        "--iface", iface,
+        "--dst-mac", dst_mac,
+        "--dst-ip", dst_ip,
+        "--profile", profile,
+        "--ip-mode", ip_mode,
+        "--pps", str(int(target_pps)),
+        "--seconds", str(float(seconds)),
+        "--backend", backend,
+        "--isolated-confirmed",
+    ]
+    mgmt_iface = env.get_env("LAPIS_MGMT_IFACE")
+    if mgmt_iface:
+        cmd.extend(["--mgmt-iface", mgmt_iface])
+    if threads > 0:
+        cmd.extend(["--threads", str(int(threads))])
+    if seed is not None:
+        cmd.extend(["--seed", str(int(seed))])
+    sub_env = dict(os.environ)
+    if mgmt_iface:
+        sub_env["LAPIS_MGMT_IFACE"] = mgmt_iface
+    mgmt_addrs = env.get_env("LAPIS_MGMT_ADDRS")
+    if mgmt_addrs:
+        sub_env["LAPIS_MGMT_ADDRS"] = mgmt_addrs
+    host_before = node1_gen.read_host_metrics()
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=sub_env)
+    host_after = node1_gen.read_host_metrics()
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise RuntimeError(f"lapis_txgen ({backend}) failed rc={proc.returncode}: {detail}")
+    data = json.loads((proc.stdout or "").strip().splitlines()[-1])
+    data.setdefault("host_before", host_before)
+    data.setdefault("host_after", host_after)
+    return data
+
+
 def run_burst(iface, dst_mac, profile, target_pps, seconds, batch=64,
-              *, ip_mode="shared24", seed=None, mono=time.monotonic_ns, sleep=time.sleep):
-    """Transmit prebuilt lab frames via sendmmsg(2) at target_pps (or unthrottled if target_pps <= 0)."""
-    node1_gen.assert_lab_iface(iface)
+              *, ip_mode="shared24", seed=None, dst_ip=None, backend="auto", threads=0,
+              isolated_confirmed=True, mono=time.monotonic_ns, sleep=time.sleep):
+    """Transmit prebuilt lab frames via lapis_txgen (10GbE) or AF_PACKET sendmmsg(2) at target_pps."""
+    target_ip = dst_ip or frames.VICTIM_IP
+    node1_gen.assert_lab_tx_safe(iface, [target_ip], isolated_confirmed=isolated_confirmed)
+    if backend in ("afxdp", "afpacket", "pktgen"):
+        txgen_bin = resolve_txgen_binary()
+        if txgen_bin is None:
+            raise RuntimeError(f"backend={backend!r} requested but lapis_txgen binary not found")
+        return _run_c_txgen(
+            txgen_bin, iface, dst_mac, target_ip, profile, target_pps, seconds,
+            ip_mode=ip_mode, seed=seed, backend=backend, threads=threads,
+        )
+    if backend == "auto" and mono is time.monotonic_ns and (target_pps == 0 or target_pps >= 100_000):
+        txgen_bin = resolve_txgen_binary()
+        if txgen_bin is not None:
+            return _run_c_txgen(
+                txgen_bin, iface, dst_mac, target_ip, profile, target_pps, seconds,
+                ip_mode=ip_mode, seed=seed, backend="auto", threads=threads,
+            )
+
     src_mac = Path("/sys/class/net", iface, "address").read_text().strip()
     n_banks = 64 if ip_mode == "disjoint" else 4
     n_pool = batch * n_banks
-    pool = _build_pool(profile, src_mac, dst_mac, pool_size=n_pool, ip_mode=ip_mode, seed=seed)
+    pool = _build_pool(profile, src_mac, dst_mac, pool_size=n_pool, ip_mode=ip_mode, seed=seed, dst_ip=target_ip)
     sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
     sock.bind((iface, 0))
+    node1_gen.enable_qdisc_bypass(sock)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 << 20)
     fd = sock.fileno()
 
@@ -161,6 +239,7 @@ def run_burst(iface, dst_mac, profile, target_pps, seconds, batch=64,
                 if mono() >= t_end:
                     break
 
+            ctypes.set_errno(0)
             rc = _LIBC.sendmmsg(fd, banks[bank_idx], batch, 0)
             post_send = mono()
             last_send_ns = post_send
@@ -169,6 +248,9 @@ def run_burst(iface, dst_mac, profile, target_pps, seconds, batch=64,
                 sent += rc
             else:
                 errors += 1
+                err = ctypes.get_errno()
+                if err in (errno.ENOBUFS, errno.EAGAIN, errno.EWOULDBLOCK):
+                    sleep(0.0002)
             if interval_ns > 0.0:
                 floor_due = float(post_send) - credit_ns
                 next_due = max(floor_due, next_due + interval_ns)
@@ -195,11 +277,14 @@ def run_burst(iface, dst_mac, profile, target_pps, seconds, batch=64,
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--iface", default=env.get_env("LAPIS_NODE1_IFACE", "ens21"))
+    p.add_argument("--iface", default=env.get_env("LAPIS_NODE1_IFACE", ""))
     p.add_argument("--dst-mac", default=env.get_env("LAPIS_NODE2_OUTSIDE_MAC", "bc:24:11:62:80:25"))
-    p.add_argument("--profile", choices=("syn", "udp", "mix"), default="syn")
+    p.add_argument("--dst-ip", default=env.get_env("LAPIS_VIP_V4", frames.VICTIM_IP))
+    p.add_argument("--profile", choices=("syn", "udp", "icmp", "mix"), default="syn")
     p.add_argument("--ip-mode", choices=("shared24", "disjoint"), default="shared24",
-                   help="Source IP topology: shared24 (legacy 192.168.10.x) or disjoint (4096 IPs across botnet 198.19.1..254.0/24)")
+                   help="Source IP topology: shared24 (CGNAT 100.64.24.100..254) or disjoint (botnet 198.19.1..254.x)")
+    p.add_argument("--backend", choices=("auto", "python", "afxdp", "afpacket", "pktgen"), default="auto")
+    p.add_argument("--threads", type=int, default=0, help="TX worker threads for C backend (0=auto)")
     p.add_argument("--pps", type=int, default=100000, help="Target PPS (0 = unthrottled wire max)")
     p.add_argument("--seconds", type=float, default=15.0)
     p.add_argument("--batch", type=int, default=64)
@@ -210,7 +295,9 @@ def main():
     if not args.isolated_confirmed:
         raise SystemExit("Refusing to transmit without --isolated-confirmed")
     res = run_burst(args.iface, args.dst_mac, args.profile, args.pps, args.seconds,
-                    batch=args.batch, ip_mode=args.ip_mode, seed=args.seed)
+                    batch=args.batch, ip_mode=args.ip_mode, seed=args.seed,
+                    dst_ip=args.dst_ip, backend=args.backend, threads=args.threads,
+                    isolated_confirmed=args.isolated_confirmed)
     if args.out:
         from labutil import save
         save(args.out, res)

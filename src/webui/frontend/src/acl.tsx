@@ -158,7 +158,6 @@ type RuleEditorState = {
   origSeq?: number;
   aclId: string;
   seq: string;
-  name: string;
   action: string;
   proto: string;
   src: string;
@@ -175,7 +174,6 @@ const EMPTY_RULE_DRAFT: RuleEditorState = {
   mode: "add",
   aclId: "0",
   seq: "100",
-  name: "",
   action: "drop",
   proto: "",
   src: "",
@@ -221,7 +219,7 @@ function renderJsonList(items: unknown): Record<string, unknown>[] {
 function nonEmpty(val: unknown): string {
   if (val === undefined || val === null) return "";
   const s = String(val).trim();
-  return s && s !== "0" && s !== "any" ? s : "";
+  return s && s !== "any" ? s : "";
 }
 
 function summarizeRule(rule: Record<string, unknown>) {
@@ -419,19 +417,17 @@ function formatLogPorts(row: Record<string, unknown>): string {
   return "—";
 }
 
-function buildRuleTokensFromDraft(draft: RuleEditorState): string {
+export function buildRuleTokensFromDraft(draft: RuleEditorState): string {
   const tokens = [
     `acl=${draft.aclId.trim() || "0"}`,
     `seq=${draft.seq.trim()}`,
     `act=${draft.action}`,
   ];
-  const cleanName = draft.name.trim().replace(/\s+/g, "-");
-  if (cleanName) tokens.push(`name=${cleanName}`);
   const cleanProto = draft.proto.trim();
   if (cleanProto && cleanProto.toLowerCase() !== "any") tokens.push(`proto=${cleanProto}`);
-  if (draft.src.trim()) tokens.push(draft.src.includes(":") ? `src6=${draft.src.trim()}` : `src4=${draft.src.trim()}`);
+  if (draft.src.trim()) tokens.push(`src=${draft.src.trim()}`);
   if (draft.sport.trim()) tokens.push(`sport=${draft.sport.trim()}`);
-  if (draft.dst.trim()) tokens.push(draft.dst.includes(":") ? `dst6=${draft.dst.trim()}` : `dst4=${draft.dst.trim()}`);
+  if (draft.dst.trim()) tokens.push(`dst=${draft.dst.trim()}`);
   if (draft.dport.trim()) tokens.push(`dport=${draft.dport.trim()}`);
   if (draft.ratePps.trim()) tokens.push(`rate-pps=${draft.ratePps.trim()}`);
   if (draft.rateBps.trim()) tokens.push(`rate-bps=${draft.rateBps.trim()}`);
@@ -440,43 +436,107 @@ function buildRuleTokensFromDraft(draft: RuleEditorState): string {
   return tokens.join(" ");
 }
 
-function ruleToEditorDraft(rule: RuleRow, mode: "edit" | "clone"): RuleEditorState {
+export function ruleToEditorDraft(rule: Pick<RuleRow, "aclId" | "seq" | "action" | "raw">, mode: "edit" | "clone"): RuleEditorState {
   const raw = rule.raw;
   const src = nonEmpty(raw.src6) || nonEmpty(raw.src4) || nonEmpty(raw.src);
   const dst = nonEmpty(raw.dst6) || nonEmpty(raw.dst4) || nonEmpty(raw.dst);
-  const sport = nonEmpty(raw.sport);
-  const dport = nonEmpty(raw.dport);
-  const proto = nonEmpty(raw.proto);
-  const ratePps = nonEmpty(raw.rate_pps ?? raw["rate-pps"]);
-  const rateBps = nonEmpty(raw.rate_bps ?? raw["rate-bps"]);
-  const sched = nonEmpty(raw.sched ?? raw.sched_mask);
-
+  const range = (lo: unknown, hi: unknown) => {
+    const from = nonEmpty(lo);
+    const to = nonEmpty(hi);
+    return from && to && from !== to ? `${from}-${to}` : from;
+  };
+  const maskIndices = (value: unknown): number[] => {
+    if (value == null) return [];
+    try {
+      const mask = BigInt(String(value));
+      return Array.from({ length: 64 }, (_, i) => i).filter(i => (mask & (1n << BigInt(i))) !== 0n);
+    } catch {
+      return [];
+    }
+  };
+  const sport = nonEmpty(raw.sport) || range(raw.sport_min, raw.sport_max);
+  const dport = nonEmpty(raw.dport) || range(raw.dport_min, raw.dport_max);
+  const proto = nonEmpty(raw.l4_proto ?? raw.proto ?? ((Number(raw.match_flags) & 4) ? 0 : undefined));
+  const rate = raw.rl_rate == null ? "" : `${raw.rl_rate},${raw.rl_burst ?? 0}`;
+  const ratePps = Number(raw.rl_mode) === 2 ? rate : nonEmpty(raw.rate_pps ?? raw["rate-pps"]);
+  const rateBps = Number(raw.rl_mode) === 1 ? rate : nonEmpty(raw.rate_bps ?? raw["rate-bps"]);
+  const sched = nonEmpty(raw.sched_mask ?? raw.sched);
   const extraParts: string[] = [];
-  const extraMap: [string, string][] = [
-    ["dscp", "dscp"],
-    ["tcp_flags", "tcp-flags"],
-    ["src_pfx_set", "src-pfx-set"],
-    ["dst_pfx_set", "dst-pfx-set"],
-    ["sport_set", "sport-set"],
-    ["dport_set", "dport-set"],
-    ["proto_set", "proto-set"],
-    ["ugrp", "ugrp"],
-    ["dgrp", "dgrp"],
-    ["log", "log"],
-  ];
-  for (const [rawKey, wireKey] of extraMap) {
-    const val = nonEmpty(raw[rawKey]);
-    if (val) extraParts.push(`${wireKey}=${val}`);
+  const add = (key: string, value: unknown) => {
+    const text = nonEmpty(value);
+    if (text) extraParts.push(`${key}=${text}`);
+  };
+  const layers: Record<number, string> = { 0: "other", 4: "ipv4", 6: "ipv6", 134: "arp" };
+  const match = Number(raw.match_flags);
+  if (raw.l3_proto != null || (match & 2)) add("l3", layers[Number(raw.l3_proto ?? 0)]);
+  if (match & 128) add("disabled", 1);
+  if (raw.stage != null) add("stage", Number(raw.stage) === 1 ? "post" : "pre");
+  add("eth", raw.ethertype ?? ((match & 1) ? 0 : undefined));
+  add("v6ext", raw.ipv6_ext_req);
+  add("icmp-type", raw.icmp_type);
+  add(raw.vlan_neq ? "vlan-neq" : "vlan", range(raw.vlan_min, raw.vlan_max));
+  add("dscp", raw.dscp_mask == null ? raw.dscp : `${raw.dscp_val}/${raw.dscp_mask}`);
+  const ttlOp = ["", "eq", "neq", "lt", "gt", "le", "ge"][Number(raw.ttl_op)];
+  if (ttlOp) add("ttl", `${raw.ttl_val}:${ttlOp}`);
+  const tcpOp = ["", "any", "not", "match", "exact"][Number(raw.tcp_flags_op)];
+  add("tcp-flags", tcpOp ? `${raw.tcp_flags_val}/${raw.tcp_flags_mask}:${tcpOp}` : raw.tcp_flags);
+  const flags = Number(raw.op_flags) || 0;
+  if (raw.frag_mask || (flags >> 4)) {
+    add("frag", `${raw.frag_mask ?? 0}/${raw.frag_req ?? 0}`);
+    add("frag-op", ["mask", "match", "not", "any"][flags >> 4]);
+  }
+  if (raw.pay_pat) {
+    const anchor = ["l2", "l3", "l4"][Number(raw.pay_anchor ?? 0)];
+    const operation = ["match", "not", "any"][flags & 15];
+    add("payload", [anchor, raw.pay_off ?? 0, raw.pay_pat, raw.pay_mask, operation].filter(value => value != null).join(":"));
+  }
+  add("ct", ["new", "established", "related", "invalid"].filter((_, i) => Number(raw.ct_req) & (1 << i)).join(","));
+  add("log", raw.log_mode ?? (raw.log === true ? 1 : raw.log === false ? 0 : raw.log));
+  add("log-id", raw.log_id);
+  add("remark-dscp", raw.remark_dscp);
+  if (raw.redirect_id) {
+    const id = Number(raw.redirect_id) >>> 0;
+    add("redirect-if", `${id & 0x7fffffff}${id & 0x80000000 ? ",ingress" : ""}`);
+  }
+  for (const field of ["src_pfx_set", "dst_pfx_set", "sport_set", "dport_set", "proto_set", "icmp_set"]) {
+    add(field.replaceAll("_", "-"), maskIndices(raw[field]).join(","));
+  }
+  for (const field of ["src_ugrp", "dst_ugrp", "src_dgrp", "dst_dgrp", "app_grp", "smac_set", "dmac_set"]) {
+    for (const bit of maskIndices(raw[field])) add(field.replaceAll("_", "-"), bit);
   }
 
-  const rawName = nonEmpty(raw.name) || nonEmpty(raw.description) || nonEmpty(raw.comment);
+  if (raw.ext && typeof raw.ext === "object") {
+    const ext = raw.ext as Record<string, unknown>;
+    const enabled = (i: number) => Boolean(Number(ext.flags) & (1 << i));
+    const ipv4 = (value: unknown) => [0, 8, 16, 24].map(shift => (Number(value) >>> shift) & 255).join(".");
+    const ip6 = (value: unknown) => String(value).match(/.{4}/g)?.join(":");
+    const mac = (value: unknown) => String(value).match(/.{2}/g)?.join(":");
+    const fields: [number, string, unknown][] = [
+      [0, "mpls", range(ext.mpls_min, ext.mpls_max)], [1, "mpls-tc", ext.mpls_tc],
+      [2, "mpls-bos", ext.mpls_bos], [3, "mpls-ttl", range(ext.mpls_ttl_min, ext.mpls_ttl_max)],
+      [4, ext.isid_neq ? "isid-neq" : "isid", range(ext.isid_min, ext.isid_max)],
+      [5, "ipv6-flow", `${ext.ipv6_flow_val}/${ext.ipv6_flow_mask}`],
+      [6, "icmp-code", ext.icmp_code], [7, "icmp-rest", `${ext.icmp_rest_val}/${ext.icmp_rest_mask}`],
+      [8, "src4-mask", `${ipv4(ext.src4_val)}/${ipv4(ext.src4_mask)}`],
+      [9, "dst4-mask", `${ipv4(ext.dst4_val)}/${ipv4(ext.dst4_mask)}`],
+      [10, "src6-mask", `${ip6(ext.src6_val)}/${ip6(ext.src6_mask)}`],
+      [11, "dst6-mask", `${ip6(ext.dst6_val)}/${ip6(ext.dst6_mask)}`],
+      [12, "inner-vlan", range(ext.inner_vlan_min, ext.inner_vlan_max)], [13, "vlan-pcp", ext.vlan_pcp],
+      [14, "vlan-ftype", ["", "untagged", "single", "qinq"][Number(ext.vlan_ftype)]],
+      [15, "pkt-len", range(ext.pkt_len_min, ext.pkt_len_max)], [16, "ecn", ext.ecn],
+      [17, "tcp-win", range(ext.tcp_win_min, ext.tcp_win_max)], [18, "tcp-doff", range(ext.tcp_doff_min, ext.tcp_doff_max)],
+      [19, "smac", `${mac(ext.smac)}/${mac(ext.smac_mask)}`], [20, "dmac", `${mac(ext.dmac)}/${mac(ext.dmac_mask)}`],
+      [21, "ext-eth", ext.ethertype], [22, "ext-l3", ext.l3_proto], [23, "ext-icmp-type", ext.icmp_type],
+    ];
+    for (const [bit, key, value] of fields) if (enabled(bit)) add(key, value);
+  }
+
   return {
     mode,
     origAclId: rule.aclId,
     origSeq: rule.seq,
     aclId: String(rule.aclId),
     seq: mode === "clone" ? String(Math.min(65535, rule.seq + 10)) : String(rule.seq),
-    name: rawName,
     action: normalizeEditorAction(rule.action || "drop"),
     proto,
     src,
@@ -2468,16 +2528,6 @@ export function AclPage({ route, status, review, operator, isAdmin, locked, revi
                 </select>
               </label>
             </div>
-            <label>
-              {tr("Name / Comment")}
-              <input
-                name="name"
-                value={ruleEditor.name}
-                placeholder="drop-known-botnet-v4"
-                disabled={!canStage}
-                onInput={e => setRuleEditor(prev => prev ? { ...prev, name: (e.currentTarget as HTMLInputElement).value } : null)}
-              />
-            </label>
           </fieldset>
 
           {/* Section 2: Match Criteria */}

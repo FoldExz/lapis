@@ -139,7 +139,7 @@ function severityRank(s: NotificationSeverity): number {
 
 function trimItems(list: NotificationItem[]): NotificationItem[] {
   if (list.length <= MAX_ITEMS) return list;
-  const activeCritical = list.filter(i => i.status === "active" && i.severity === "critical");
+  const activeCritical = list.filter(i => i.status === "active" && i.severity === "critical").slice(0, MAX_ITEMS);
   const rest = list
     .filter(i => !(i.status === "active" && i.severity === "critical"))
     .sort((a, b) => {
@@ -178,11 +178,13 @@ export function NotificationProvider({
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const readSetRef = useRef<Set<string>>(loadReadSet(roleScope));
+  const fingerprintsRef = useRef(new Set<string>());
   const timersRef = useRef<Map<string, number>>(new Map());
   const seqRef = useRef(0);
 
   useEffect(() => {
     readSetRef.current = loadReadSet(roleScope);
+    fingerprintsRef.current = new Set();
   }, [roleScope]);
 
   useEffect(() => () => {
@@ -379,6 +381,16 @@ export function NotificationProvider({
       return updated ? next : prev;
     });
   }, [roleScope]);
+
+  useEffect(() => {
+    const live = new Set(items.map(item => item.fingerprint));
+    let updated = false;
+    for (const fingerprint of fingerprintsRef.current) {
+      if (!live.has(fingerprint)) updated = readSetRef.current.delete(fingerprint) || updated;
+    }
+    fingerprintsRef.current = live;
+    if (updated) saveReadSet(roleScope, readSetRef.current);
+  }, [items, roleScope]);
 
   const clearResolved = useCallback(() => {
     setItems(prev => prev.filter(item => item.category === "system" && item.status === "active"));

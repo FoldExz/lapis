@@ -162,7 +162,7 @@ static void format_v5_sources(char *why, size_t why_sz)
 		snprintf(why, why_sz, "ERR v5_src_policy map unavailable\n");
 		return;
 	}
-	__u64 now = mono_ns(), deadline = now + 5 * 1000000ULL;
+	__u64 now = boot_ns(), deadline = now + 5 * 1000000ULL;
 	if (!why || why_sz <= sizeof("(truncated)\n")) return;
 	size_t cap = why_sz - sizeof("(truncated)\n");
 	size_t used = 0;
@@ -172,7 +172,7 @@ static void format_v5_sources(char *why, size_t why_sz)
 	__u32 key = 0, next = 0;
 	int have = 0;
 	while (!truncated && !bpf_map_get_next_key(v5_src_policy_fd, have ? &key : NULL, &next)) {
-		if (mono_ns() >= deadline) { truncated = 1; break; }
+		if (boot_ns() >= deadline) { truncated = 1; break; }
 		key = next;
 		have = 1;
 		struct v5_src_policy_ent ent;

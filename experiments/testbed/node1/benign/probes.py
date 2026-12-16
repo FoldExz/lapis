@@ -167,7 +167,8 @@ async def _http_get(reader, writer, path, expected_len, keep_alive=False):
     if fields[0].split()[1] != '200':
         raise ValueError('HTTP status differs')
     lengths = [int(x.split(':', 1)[1]) for x in fields[1:] if x.lower().startswith('content-length:')]
-    if lengths != [expected_len] or await reader.readexactly(expected_len) != b'B' * expected_len:
+    expected_byte = b'A' if path == '/1k.bin' else b'B'
+    if lengths != [expected_len] or await reader.readexactly(expected_len) != expected_byte * expected_len:
         raise ValueError('HTTP body/length differs')
     return expected_len
 
@@ -175,6 +176,7 @@ async def _http_get(reader, writer, path, expected_len, keep_alive=False):
 async def operation(kind, source, number, cfg, tls, scheduled_ns=None):
     server = cfg.get('server') or _env.get_env('LAPIS_PROTECTED_IP', '192.168.20.3')
     ports = cfg.get('ports', {})
+    testbed_v2 = cfg.get('testbed_v2', server == _env.get_env('LAPIS_VIP_V4', '198.18.20.10'))
     vary = bool(cfg.get('vary_sizes', True))
     imperfect = cfg.get('imperfect') or {}
     rng = _op_rng(cfg, kind, number)
@@ -197,6 +199,11 @@ async def operation(kind, source, number, cfg, tls, scheduled_ns=None):
         try:
             if writer.get_extra_info('sockname')[0] != source:
                 raise ValueError('TCP source differs')
+            if testbed_v2:
+                choices = (('/1k.bin', 1024), ('/16k.bin', 16384))
+                use_larger = cron_active or (vary and number % 3 == 0) or kind == 'https'
+                path, expected_len = choices[use_larger]
+                return await _http_get(reader, writer, path, expected_len)
             if cron_active:
                 path, expected_len = tuple(cfg.get('cron_http_choice', ('/large.bin', 65536)))
                 return await _http_get(reader, writer, path, expected_len, keep_alive=False)
@@ -218,6 +225,18 @@ async def operation(kind, source, number, cfg, tls, scheduled_ns=None):
                 await writer.wait_closed()
             except (OSError, ssl.SSLError):
                 pass
+    if kind == 'dns' and testbed_v2:
+        zone = _env.get_env('LAPIS_DNS_ZONE', 'lab.lapis.internal').rstrip('.')
+        port = ports.get('dns', 53)
+        query = ('missing.' if imperfect.get('dns_miss_every') and
+                 (number + 1) % int(imperfect['dns_miss_every']) == 0 else '') + zone + '.'
+        reply = await subprocess_checked(['dig', '-b', source, '-p', str(port), '+noall', '+answer',
+                                          '+time=2', '+tries=1', '@' + server, query, 'A'])
+        valid = any(line.split() == [zone.encode('ascii') + b'.', b'300', b'IN', b'A', server.encode('ascii')]
+                    for line in reply.splitlines())
+        if not valid:
+            raise ValueError('DNS resource record differs')
+        return len(reply)
     if kind in ('udp', 'dns'):
         loop = asyncio.get_running_loop()
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -260,7 +279,9 @@ async def operation(kind, source, number, cfg, tls, scheduled_ns=None):
         out = await subprocess_checked(['ssh', '-i', cfg['ssh_key'], '-b', source,
                 '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
                 '-o', 'UserKnownHostsFile='+cfg['known_hosts'],
-                '-o', 'ConnectTimeout=2', f'{ssh_user}@{server}', remote])
+                '-o', 'ConnectTimeout=2', '-p',
+                str(ports.get('ssh', _env.get_env('LAPIS_BENCH_SSH_PORT', '2222') if testbed_v2 else 22)),
+                f'{ssh_user}@{server}', remote])
         if out != b'B'*32:
             raise ValueError('SSH output differs')
         return len(out)
@@ -268,7 +289,7 @@ async def operation(kind, source, number, cfg, tls, scheduled_ns=None):
         icmp_len = rng.choice(cfg.get('icmp_sizes', ICMP_SIZES)) if vary else cfg['icmp_bytes']
         await subprocess_checked(['ping', '-n', '-I', source, '-c', '1', '-W', '2', '-s', str(icmp_len), server])
     elif kind == 'arp':
-        iface = cfg.get('iface') or _env.get_env('LAPIS_NODE1_BENIGN_IFACE', 'ens21')
+        iface = cfg.get('iface') or _env.get_env('LAPIS_NODE1_BENIGN_IFACE', '')
         gateway = cfg.get('gateway') or _env.get_env('LAPIS_GATEWAY_IP', '192.168.10.2')
         crowd_sources = cfg.get('crowd_arp_sources') or ()
         if cfg.get('arping') or int(cfg.get('arp_wire_bytes', 60)) < 60:

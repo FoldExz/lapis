@@ -450,7 +450,6 @@ V5_GLOBAL_FN int v5_observe_src_fwd_inner(struct pctx *x, __u64 recip_sub, __u32
 			.sub_state_word = init_sub_word,
 			.epoch = ep31,
 			.flags_word = 0U,
-			.pad_obs = 1U,
 		};
 		long rc = v5_src_obs_insert(x->bank, &ip, &init);
 		if (!rc || rc != -EEXIST)
@@ -485,7 +484,7 @@ V5_GLOBAL_FN int v5_observe_src_fwd_inner(struct pctx *x, __u64 recip_sub, __u32
 		ent->len_dport_word = init_len_word;
 		ent->sub_state_word = init_sub_word;
 		ent->flags_word = 0U;
-		ent->pad_obs = 1U;
+		ent->pad_obs = 0U;
 		L_BARRIER(ent->epoch);
 		L_WRITE_ONCE(ent->epoch, ep31);
 		return 0;
@@ -539,51 +538,56 @@ V5_GLOBAL_FN int v5_observe_src_fwd_inner(struct pctx *x, __u64 recip_sub, __u32
 	if (ts_ok) {
 		__u64 iat = x->now >= old_ts ? (x->now - old_ts) : 0ULL;
 		if (iat) __sync_fetch_and_add(&ent->obs.iat_sum_ns, iat);
-		__u32 prev_flags = __sync_fetch_and_or(&ent->flags_word, V5_OBS_F_HAS_IAT);
 		__u64 old_piat = iat;
 		int piat_ok = 0;
 #pragma unroll
 		for (int tries = 0; tries < 3; tries++) {
 			__u64 pi = L_READ_ONCE(ent->prev_iat_ns);
-			if (__sync_val_compare_and_swap(&ent->prev_iat_ns, pi, iat) == pi) {
+			if (iat && __sync_val_compare_and_swap(&ent->prev_iat_ns, pi, iat) == pi) {
 				old_piat = pi;
 				piat_ok = 1;
 				break;
 			}
 		}
-		if (piat_ok && (prev_flags & V5_OBS_F_HAS_IAT)) {
+		if (piat_ok && old_piat) {
 			__u64 idiff = iat >= old_piat ? (iat - old_piat) : (old_piat - iat);
 			if (idiff) __sync_fetch_and_add(&ent->obs.iat_abs_diff_sum_ns, idiff);
 		}
 	}
 
-	/* Atomic CAS update for sub_mask_16b, cur_sub_idx, cur_sub_pkts, and sub_max_pkts.
-	 * A03-3: Keep cidx monotonic against multi-CPU sub_idx jitter, and propagate
-	 * counts above 12-bit 4095 saturation directly into 32-bit sub_max_pkts. */
+	/* Keep the bin, mask and saturating count in one atomic update.
+	 * A03-3: Propagate counts above 12-bit 4095 saturation into 32-bit sub_max_pkts. */
 	__u32 new_sub_pkts = 0U;
-	int sub_advanced = 0, sub_matched = 0;
+	int saturated = 0;
 #pragma unroll
 	for (int tries = 0; tries < 3; tries++) {
 		__u32 sw = L_READ_ONCE(ent->sub_state_word);
 		__u32 mask = (sw & 0xFFFFU) | (1U << sub_idx);
-		__u32 cidx = (sw >> 16) & 0xFU;
-		__u32 nidx = cidx;
-		if (sub_idx > cidx)
-			nidx = sub_idx;
-		__u32 next_sw = mask | (nidx << 16);
+		__u32 idx = (sw >> 16) & 0xFU;
+		__u32 pkts = sw >> 20;
+		int sat = 0;
+		if (sub_idx > idx) {
+			idx = sub_idx;
+			pkts = 1U;
+		} else if (sub_idx == idx) {
+			if (pkts < 4095U)
+				pkts++;
+			else
+				sat = 1;
+		}
+		__u32 next_sw = mask | (idx << 16) | (pkts << 20);
 		if (__sync_val_compare_and_swap(&ent->sub_state_word, sw, next_sw) == sw) {
-			if (sub_idx > cidx) sub_advanced = 1;
-			else if (sub_idx == cidx) sub_matched = 1;
+			new_sub_pkts = pkts;
+			saturated = sat;
 			break;
 		}
 	}
-	if (sub_advanced) {
-		L_WRITE_ONCE(ent->pad_obs, 1U);
-		new_sub_pkts = 1U;
-	} else if (sub_matched) {
-		new_sub_pkts = __sync_add_and_fetch(&ent->pad_obs, 1U);
-	}
-	if (new_sub_pkts > 0U) {
+	if (saturated) {
+		__u32 smax = L_READ_ONCE(ent->obs.sub_max_pkts);
+		if (smax < 4095U)
+			(void)__sync_val_compare_and_swap(&ent->obs.sub_max_pkts, smax, 4095U);
+		__sync_fetch_and_add(&ent->obs.sub_max_pkts, 1U);
+	} else if (new_sub_pkts > 0U) {
 #pragma unroll
 		for (int tries = 0; tries < 3; tries++) {
 			__u32 smax = L_READ_ONCE(ent->obs.sub_max_pkts);
@@ -610,7 +614,7 @@ V5_GLOBAL_FN int v5_observe_src_fwd_inner(struct pctx *x, __u64 recip_sub, __u32
 static __always_inline void v5_observe_src_fwd(struct pctx *x, const struct lapis_cfg *c)
 {
 	if (!x || !c || c->v5_mode == V5_MODE_MACRO_ONLY) return;
-	if (x->p.is_arp || x->p.is_frag || !(x->ver || x->host_ver)) return;
+	if (x->p.is_arp || x->p.is_frag || !(x->ver || x->host_ver) || is_mgmt_exempt(c, &x->p)) return;
 	if (x->p.src == c->protected_ip || (c->gateway_ip && x->p.src == c->gateway_ip)) return;
 	__u32 is_opener = 0U;
 	if (x->p.proto == 6 && (x->p.tcpflags & 0x12U) == 0x02U) is_opener = 1U;
@@ -620,9 +624,10 @@ static __always_inline void v5_observe_src_fwd(struct pctx *x, const struct lapi
 }
 
 /* Reverse-path reply attribution: LOOKUP ONLY (0 allocation) with Dekker bank pinning. */
-V5_GLOBAL_FN int v5_observe_src_rev(__u32 remote_ip)
+V5_GLOBAL_FN int v5_observe_src_rev(__u32 remote_ip, __u32 ncpu)
 {
-	if (!remote_ip) return 0;
+	if (ncpu > LAPIS_MAXCPU) ncpu = LAPIS_MAXCPU;
+	if (!remote_ip || !ncpu || bpf_get_smp_processor_id() >= ncpu) return 0;
 	const __u32 zero = 0;
 	struct epoch_s *e = bpf_map_lookup_elem(&epoch, &zero);
 	struct win_cpu_s *w = bpf_map_lookup_elem(&win_cpu, &zero);

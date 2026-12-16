@@ -12,14 +12,14 @@
     "kernel_bpf": {
       "v4_parity_steps": 384222,
       "mismatches": 0,
-      "bpf_ns_per_step": 776,
+      "bpf_ns_per_step": 803,
       "per_engine_ns": {
-        "r_plus": 593,
-        "dt": 611,
-        "rf": 697,
-        "mlp": 780,
-        "hst": 853,
-        "loda": 1124
+        "r_plus": 606,
+        "dt": 618,
+        "rf": 722,
+        "mlp": 849,
+        "hst": 863,
+        "loda": 1160
       }
     },
     "engine_tracks": {

@@ -88,8 +88,6 @@ struct v5_ss_merge_ctx {
 	__u32 ep_old;
 	__u32 key;
 	__u32 bank;
-	__u32 sampled;
-	__u32 fallback_sf;
 	__u32 top[8];
 };
 
@@ -130,10 +128,7 @@ static long v5_merge_ss_cpu_cb(__u32 cpu, void *opaque)
 	__u32 bkey = ctx->bank & 1U;
 	struct pc_bank *pb = bpf_map_lookup_percpu_elem(&pcb, &bkey, cpu);
 	__u32 sf = pb ? L_READ_ONCE(pb->sketch_factor) : 0U;
-	/* Fallback to ts->sketch_factor if prepare_bank_slice(0U) already zeroed pcb[bkey]. */
-	if (sf <= 1U && ctx->fallback_sf > 1U) sf = ctx->fallback_sf;
 	__u64 factor = sf > 1U ? (__u64)sf : 1ULL;
-	if (factor > 1ULL) ctx->sampled = 1U;
 V4_NO_UNROLL
 	for (__u32 i = 0U; i < V4_SS_ENTRIES; i++) {
 		__u64 k = L_READ_ONCE(sb->e[i].key);
@@ -150,7 +145,7 @@ static long v5_merge_ss_scan_cb(__u32 i, void *opaque)
 	if (i >= V4_CAND_N) return 1;
 	struct v4_ss_ent *e = &ctx->sc->cand[i];
 	if (!e->key) return 0;
-	__u32 v = ctx->sampled ? (e->cnt > e->err ? (e->cnt - e->err) : 0U) : e->cnt;
+	__u32 v = e->cnt > e->err ? (e->cnt - e->err) : 0U;
 #pragma unroll
 	for (int j = 0; j < 8; j++) {
 		if (v > ctx->top[j]) {
@@ -181,8 +176,6 @@ V4_NO_UNROLL
 		.ep_old = ts->ep_old,
 		.key = key,
 		.bank = ts->ep_old & 1U,
-		.sampled = 0U,
-		.fallback_sf = ts->sketch_factor,
 	};
 	bpf_loop(ncpu, v5_merge_ss_cpu_cb, &ctx, 0);
 	bpf_loop(V4_CAND_N, v5_merge_ss_scan_cb, &ctx, 0);
@@ -223,7 +216,9 @@ V4_GLOBAL_FN int v5_build_cls_obs(struct tstate *ts, struct v4_scratch_buf *sc, 
 	__u32 bank = ts->ep_old & 1U;
 	__u8 x_missing = (sc->window_complete && !ts->generation_changed) ? 0U : 1U;
 	__u8 valid = ts->valid ? 1U : 0U;
-	__u64 dt_ns = ts->dt_ns ? ts->dt_ns : sc->window_ns;
+	__u64 dt_ns = ts->dt_ns;
+	if (dt_ns < sc->window_ns / 2U || dt_ns > sc->window_ns * 2U)
+		dt_ns = 0;
 
 	L_ZERO_OBJ(&sc->obs);
 	sc->obs.cls = k;

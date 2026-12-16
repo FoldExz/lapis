@@ -85,8 +85,8 @@ static __always_inline int acl_remark_dscp_dp(const struct bpf_dynptr *dp, struc
 			__u16 new_csum = acl_csum_fold(sum);
 			ip[10] = (__u8)(new_csum >> 8);
 			ip[11] = (__u8)(new_csum & 0xFFU);
-			if (ip == x->acl_dyn_buf)
-				(void)bpf_dynptr_write(dp, m->l3_off, x->acl_dyn_buf, 20, 0);
+			if (ip == x->acl_dyn_buf && bpf_dynptr_write(dp, m->l3_off, x->acl_dyn_buf, 20, 0))
+				return -1;
 			m->dscp_ecn = new_tos;
 		}
 		return 0;
@@ -101,8 +101,8 @@ static __always_inline int acl_remark_dscp_dp(const struct bpf_dynptr *dp, struc
 		if (new_tc != old_tc) {
 			ip6[0] = (__u8)((ip6[0] & 0xF0U) | (new_tc >> 4));
 			ip6[1] = (__u8)((ip6[1] & 0x0FU) | ((new_tc & 0x0FU) << 4));
-			if (ip6 == x->acl_dyn_buf)
-				(void)bpf_dynptr_write(dp, m->l3_off, x->acl_dyn_buf, 4, 0);
+			if (ip6 == x->acl_dyn_buf && bpf_dynptr_write(dp, m->l3_off, x->acl_dyn_buf, 4, 0))
+				return -1;
 			m->dscp_ecn = new_tc;
 		}
 		return 0;

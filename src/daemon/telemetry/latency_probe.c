@@ -610,7 +610,9 @@ static void probe_save_persisted(int enabled, unsigned interval_ms, unsigned tim
 		}
 		off += (size_t)wn;
 	}
-	if (fsync(fd) != 0 || close(fd) != 0) {
+	int sync_rc = fsync(fd);
+	int close_rc = close(fd);
+	if (sync_rc || close_rc) {
 		(void)unlink(tmp);
 		return;
 	}

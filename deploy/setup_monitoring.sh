@@ -38,18 +38,53 @@ if [[ ! -f "${DASH_SRC}" ]]; then
   exit 1
 fi
 
+# Only write under directories that unprivileged service accounts cannot replace.
+trusted_dir() {
+  local dir="$1" owner mode
+  [ "${dir}" = / ] && return
+  trusted_dir "$(dirname -- "${dir}")"
+  if [[ -L "${dir}" ]]; then
+    echo "Refusing symlink directory: ${dir}" >&2
+    exit 1
+  fi
+  [ -d "${dir}" ] || mkdir -m 0755 -- "${dir}"
+  read -r owner mode < <(stat -c '%u %a' -- "${dir}")
+  if [[ "${owner}" != 0 ]] || (( 8#${mode} & 022 )); then
+    echo "Refusing untrusted provisioning directory: ${dir}" >&2
+    exit 1
+  fi
+}
+
+write_provision_file() (
+  local target="$1" dir tmp
+  dir="$(dirname -- "${target}")"
+  trusted_dir "${dir}"
+  tmp="$(mktemp -- "${dir}/.lapis.XXXXXXXX")"
+  trap 'rm -f -- "${tmp}"' EXIT
+  cat > "${tmp}"
+  chmod 0644 -- "${tmp}"
+  mv -fT -- "${tmp}" "${target}"
+)
+
 export DEBIAN_FRONTEND=noninteractive
 
 # Expected Grafana Labs APT signing key fingerprint (override via env if rotated).
 GRAFANA_GPG_FINGERPRINT="${GRAFANA_GPG_FINGERPRINT:-B53AE77BADB630A683046005963FA27710458545}"
 GRAFANA_GPG_KEY_SHA256="${GRAFANA_GPG_KEY_SHA256:-}"
 
+write_provision_file /etc/systemd/system/prometheus.service.d/90-lapis-listen.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=/usr/bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/var/lib/prometheus/metrics2 --web.listen-address=127.0.0.1:9090
+EOF
+systemctl daemon-reload
+
 echo "[1/5] Installing Prometheus and Grafana OSS..."
 apt-get update -qq
 apt-get install -y -qq prometheus apt-transport-https wget gpg
 
 if ! dpkg -s grafana >/dev/null 2>&1; then
-  install -d -m 0755 /etc/apt/keyrings
+  trusted_dir /etc/apt/keyrings
   tmp_key="$(mktemp)"
   trap 'rm -f -- "${tmp_key}"' EXIT
   wget -q -O "${tmp_key}" https://apt.grafana.com/gpg.key
@@ -62,17 +97,21 @@ if ! dpkg -s grafana >/dev/null 2>&1; then
     fi
   fi
 
-  actual_fprs="$(gpg --show-keys --with-colons --with-fingerprint "${tmp_key}" 2>/dev/null | awk -F: '$1 == "fpr" {print toupper($10)}')"
-  if ! grep -Fxq "${GRAFANA_GPG_FINGERPRINT^^}" <<< "${actual_fprs}"; then
+  # Count primary keys, excluding signing subkeys belonging to the same key.
+  actual_fprs="$(gpg --show-keys --with-colons --with-fingerprint "${tmp_key}" 2>/dev/null |
+    awk -F: '$1 == "pub" {count++; primary=1} $1 == "sub" {primary=0}
+             $1 == "fpr" && primary {print toupper($10); primary=0}
+             END {if (count != 1) exit 1}')" || actual_fprs=""
+  if [[ ! "${actual_fprs}" =~ ^([A-F0-9]{40}|[A-F0-9]{64})$ ||
+        "${actual_fprs}" != "${GRAFANA_GPG_FINGERPRINT^^}" ]]; then
     echo "Grafana GPG key fingerprint verification failed (expected ${GRAFANA_GPG_FINGERPRINT})" >&2
     exit 1
   fi
 
-  gpg --dearmor --yes -o /etc/apt/keyrings/grafana.gpg "${tmp_key}"
-  chmod 0644 /etc/apt/keyrings/grafana.gpg
+  gpg --dearmor < "${tmp_key}" | write_provision_file /etc/apt/keyrings/grafana.gpg
   rm -f -- "${tmp_key}"
   trap - EXIT
-  echo "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main" > /etc/apt/sources.list.d/grafana.list
+  echo "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main" | write_provision_file /etc/apt/sources.list.d/grafana.list
   apt-get update -qq
   apt-get install -y -qq grafana
 fi
@@ -94,12 +133,13 @@ EOF
 for target in "${exporter_targets[@]}"; do
   printf '          - "%s"\n' "$target"
 done
-} > /etc/prometheus/prometheus.yml
+} | write_provision_file /etc/prometheus/prometheus.yml
+
 
 echo "[3/5] Provisioning Grafana datasource & LAPIS dashboard..."
-mkdir -p /etc/grafana/provisioning/datasources /etc/grafana/provisioning/dashboards /var/lib/grafana/dashboards/lapis
+trusted_dir /etc/grafana
 
-cat > /etc/grafana/provisioning/datasources/lapis.yaml <<'EOF'
+write_provision_file /etc/grafana/provisioning/datasources/lapis.yaml <<'EOF'
 apiVersion: 1
 datasources:
   - name: Prometheus
@@ -113,10 +153,9 @@ datasources:
       timeInterval: "2s"
 EOF
 
-cp "${DASH_SRC}" /var/lib/grafana/dashboards/lapis/grafana-lapis-dashboard.json
-chown -R grafana:grafana /var/lib/grafana/dashboards/lapis
+write_provision_file /etc/grafana/lapis-dashboards/grafana-lapis-dashboard.json < "${DASH_SRC}"
 
-cat > /etc/grafana/provisioning/dashboards/lapis.yaml <<'EOF'
+write_provision_file /etc/grafana/provisioning/dashboards/lapis.yaml <<'EOF'
 apiVersion: 1
 providers:
   - name: LAPIS
@@ -127,7 +166,7 @@ providers:
     updateIntervalSeconds: 10
     allowUiUpdates: true
     options:
-      path: /var/lib/grafana/dashboards/lapis
+      path: /etc/grafana/lapis-dashboards
 EOF
 
 echo "[4/5] Hardening Grafana settings (loopback bind, auth required, no iframe embedding)..."
@@ -135,9 +174,15 @@ python3 - <<'PY'
 import os
 import re
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+import stat
 
 ini_path = Path("/etc/grafana/grafana.ini")
-text = ini_path.read_text(encoding="utf-8")
+with os.fdopen(os.open(ini_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), encoding="utf-8") as stream:
+    info = os.fstat(stream.fileno())
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise OSError("Unsafe Grafana configuration file")
+    text = stream.read()
 
 
 def set_ini(src: str, section: str, key: str, value: str) -> str:
@@ -164,8 +209,17 @@ text = set_ini(text, "server", "http_addr", http_addr)
 text = set_ini(text, "server", "http_port", http_port)
 text = set_ini(text, "security", "allow_embedding", "false")
 text = set_ini(text, "auth.anonymous", "enabled", "false")
-text = set_ini(text, "dashboards", "default_home_dashboard_path", "/var/lib/grafana/dashboards/lapis/grafana-lapis-dashboard.json")
-ini_path.write_text(text, encoding="utf-8")
+text = set_ini(text, "dashboards", "default_home_dashboard_path", "/etc/grafana/lapis-dashboards/grafana-lapis-dashboard.json")
+with NamedTemporaryFile(mode="w", encoding="utf-8", dir=ini_path.parent, delete=False) as stream:
+    temporary = Path(stream.name)
+    try:
+        stream.write(text)
+        stream.flush()
+        os.fchown(stream.fileno(), info.st_uid, info.st_gid)
+        os.fchmod(stream.fileno(), stat.S_IMODE(info.st_mode))
+        temporary.replace(ini_path)
+    finally:
+        temporary.unlink(missing_ok=True)
 PY
 
 echo "[5/5] Starting Prometheus and Grafana services..."

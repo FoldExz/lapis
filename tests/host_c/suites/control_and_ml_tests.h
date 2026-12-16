@@ -322,6 +322,8 @@ static void timer_tests(void)
  CHECK(tag->ep[1]==1 && pcb_get(1)->off_total==1);
  window->active[1]=0;
  tick_hh(ts,c,T0);
+ CHECK(tag->ep[1]==1 && pcb_get(1)->off_total==1);
+ prepare_old_bank(ts,c);
  CHECK(tag->ep[1]==3 && !pcb_get(1)->off_total);
 }
 /* Deterministic delayed-writer test: no scheduler luck or settle-time assumption. */

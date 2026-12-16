@@ -47,10 +47,10 @@ static void jb_str_escaped(struct jbuf *b, const char *s)
 	jb_fmt(b, "\"");
 }
 
-static __u64 enc_mono_ns(void)
+static __u64 enc_boot_ns(void)
 {
 	struct timespec ts;
-	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0 || ts.tv_sec < 0 || ts.tv_nsec < 0)
+	if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0 || ts.tv_sec < 0 || ts.tv_nsec < 0)
 		return 0ULL;
 	return (__u64)ts.tv_sec * 1000000000ULL + (__u64)ts.tv_nsec;
 }
@@ -100,7 +100,7 @@ static void format_hex(const __u8 *src, unsigned n, char *out)
 }
 
 int acl_policy_to_json_at(const struct lapis_acl_policy *pol, char *out, size_t out_sz,
-                          __u64 now_mono, __u64 now_wall)
+                          __u64 now_boot, __u64 now_wall)
 {
 	if (!pol || !out || out_sz < 64) return -EINVAL;
 	struct jbuf b = { .p = out, .cap = out_sz };
@@ -306,6 +306,11 @@ int acl_policy_to_json_at(const struct lapis_acl_policy *pol, char *out, size_t 
 	for (unsigned i = 0; i < LAPIS_ACL_MAX_SETS; i++) {
 		const struct lapis_acl_pfx_set_def *ps = &pol->pfx_sets[i];
 		if (!ps->used) continue;
+		int fqdn_owned = 0;
+		for (unsigned f = 0; f < LAPIS_ACL_MAX_FQDNS; f++)
+			fqdn_owned |= pol->fqdns[f].used && pol->fqdns[f].is_v6 == 0 &&
+			              pol->fqdns[f].pfx_set_idx == i;
+		if (fqdn_owned) continue; /* Resolver results are runtime state. */
 		jb_fmt(&b, "%s{\"idx\":%u,\"cidrs\":[", first_ps ? "" : ",", i);
 		first_ps = 0;
 		for (unsigned j = 0; j < ps->count && j < 32; j++) {
@@ -320,6 +325,11 @@ int acl_policy_to_json_at(const struct lapis_acl_policy *pol, char *out, size_t 
 	for (unsigned i = 0; i < LAPIS_ACL_MAX_SETS; i++) {
 		const struct lapis_acl_pfx6_set_def *ps = &pol->pfx6_sets[i];
 		if (!ps->used) continue;
+		int fqdn_owned = 0;
+		for (unsigned f = 0; f < LAPIS_ACL_MAX_FQDNS; f++)
+			fqdn_owned |= pol->fqdns[f].used && pol->fqdns[f].is_v6 == 1 &&
+			              pol->fqdns[f].pfx_set_idx == i;
+		if (fqdn_owned) continue; /* Resolver results are runtime state. */
 		jb_fmt(&b, "%s{\"idx\":%u,\"cidrs\":[", first_p6 ? "" : ",", i);
 		first_p6 = 0;
 		for (unsigned j = 0; j < ps->count && j < 32; j++) {
@@ -351,7 +361,7 @@ int acl_policy_to_json_at(const struct lapis_acl_policy *pol, char *out, size_t 
 			jb_fmt(&b, "%s%u", j ? "," : "", (unsigned)ps->protos[j]);
 		jb_fmt(&b, "]}");
 	}
-	/* A17-1: Serialize remaining TTL (ttl_rem_ns) instead of raw CLOCK_MONOTONIC exp_ns. */
+	/* A17-1: Serialize remaining TTL (ttl_rem_ns) instead of raw CLOCK_BOOTTIME exp_ns. */
 	jb_fmt(&b, "],\"ep_v4\":[");
 	int first_e4 = 1;
 	for (unsigned i = 0; i < LAPIS_ACL_MAX_SETS; i++) {
@@ -359,8 +369,8 @@ int acl_policy_to_json_at(const struct lapis_acl_policy *pol, char *out, size_t 
 		if (!ep->used) continue;
 		__u64 ttl_rem_ns = 0ULL;
 		if (ep->val.exp_ns) {
-			if (!now_mono || ep->val.exp_ns <= now_mono) continue;
-			ttl_rem_ns = ep->val.exp_ns - now_mono;
+			if (!now_boot || ep->val.exp_ns <= now_boot) continue;
+			ttl_rem_ns = ep->val.exp_ns - now_boot;
 		}
 		char ip[INET_ADDRSTRLEN];
 		inet_ntop(AF_INET, &ep->cidr.ip, ip, sizeof(ip));
@@ -378,8 +388,8 @@ int acl_policy_to_json_at(const struct lapis_acl_policy *pol, char *out, size_t 
 		if (!ep->used) continue;
 		__u64 ttl_rem_ns = 0ULL;
 		if (ep->val.exp_ns) {
-			if (!now_mono || ep->val.exp_ns <= now_mono) continue;
-			ttl_rem_ns = ep->val.exp_ns - now_mono;
+			if (!now_boot || ep->val.exp_ns <= now_boot) continue;
+			ttl_rem_ns = ep->val.exp_ns - now_boot;
 		}
 		char ip[INET6_ADDRSTRLEN];
 		inet_ntop(AF_INET6, ep->cidr.ip, ip, sizeof(ip));
@@ -397,8 +407,8 @@ int acl_policy_to_json_at(const struct lapis_acl_policy *pol, char *out, size_t 
 		if (!ax->used) continue;
 		__u64 ttl_rem_ns = 0ULL;
 		if (ax->val.exp_ns) {
-			if (!now_mono || ax->val.exp_ns <= now_mono) continue;
-			ttl_rem_ns = ax->val.exp_ns - now_mono;
+			if (!now_boot || ax->val.exp_ns <= now_boot) continue;
+			ttl_rem_ns = ax->val.exp_ns - now_boot;
 		}
 		char dh[33];
 		format_hex(ax->key.data, 16, dh);
@@ -416,5 +426,5 @@ int acl_policy_to_json_at(const struct lapis_acl_policy *pol, char *out, size_t 
 
 int acl_policy_to_json(const struct lapis_acl_policy *pol, char *out, size_t out_sz)
 {
-	return acl_policy_to_json_at(pol, out, out_sz, enc_mono_ns(), enc_wall_ns());
+	return acl_policy_to_json_at(pol, out, out_sz, enc_boot_ns(), enc_wall_ns());
 }

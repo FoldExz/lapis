@@ -53,16 +53,28 @@ verify_perms() {
 	local fail=0
 	check_mode() {
 		local path="$1" expected="$2"
+		if [ -L "${path}" ]; then
+			echo "UNSAFE SYMLINK: ${path}" >&2
+			fail=1
+			return
+		fi
 		if [ ! -e "${path}" ]; then
 			echo "MISSING: ${path}" >&2
 			fail=1
 			return
 		fi
-		local actual
+		local actual actual_uid
 		actual="$(stat -c '%a' "${path}")"
 		if [ "${actual}" != "${expected}" ]; then
 			echo "BAD MODE: ${path} has ${actual}, expected ${expected}" >&2
 			fail=1
+		fi
+		if [ -z "${DESTDIR}" ]; then
+			actual_uid="$(stat -c '%u' "${path}")"
+			if [ "${actual_uid}" != "0" ]; then
+				echo "BAD OWNER: ${path} has uid ${actual_uid}, expected 0" >&2
+				fail=1
+			fi
 		fi
 	}
 
@@ -71,15 +83,25 @@ verify_perms() {
 	check_mode "${root}/etc/lapis/lapisd.env" "640"
 	check_mode "${root}/var/lib/lapis" "750"
 	check_mode "${root}/var/log/lapis" "750"
-	if [ "${phase}" != persistent ]; then
+	if [ "${phase}" != persistent ] && [ "${phase}" != rollback-legacy ]; then
 		check_mode "${root}/run/lapis" "755"
 	fi
 	check_mode "${root}${PREFIX}/sbin/lapis_run" "755"
 	check_mode "${root}${PREFIX}/sbin/lapisctl" "755"
+	check_mode "${root}${PREFIX}/lib/lapis/restore-timed-blocks" "755"
+	check_mode "${root}${PREFIX}/share/lapis/lapis_exporter.py" "755"
+	check_mode "${root}${PREFIX}/share/lapis/lapis_ui/startup_topology.py" "644"
 	check_mode "${root}${PREFIX}/lib/lapis/lapis.bpf.o" "644"
 	check_mode "${root}${PREFIX}/share/lapis/lapis_webui.py" "755"
 	check_mode "${root}/etc/systemd/system/lapisd.service" "644"
 	check_mode "${root}/etc/systemd/system/lapis-webui.service" "644"
+	check_mode "${root}/etc/systemd/system/lapis-exporter.service" "644"
+	if [ "${phase}" != rollback-legacy ] || [ -e "${root}/etc/systemd/system/lapis-topology.socket" ] || [ -L "${root}/etc/systemd/system/lapis-topology.socket" ]; then
+		check_mode "${root}/etc/systemd/system/lapis-topology.socket" "644"
+	fi
+	if [ "${phase}" != rollback-legacy ] || [ -e "${root}/etc/systemd/system/lapis-topology@.service" ] || [ -L "${root}/etc/systemd/system/lapis-topology@.service" ]; then
+		check_mode "${root}/etc/systemd/system/lapis-topology@.service" "644"
+	fi
 	check_mode "${root}/etc/sysusers.d/lapis.conf" "644"
 	check_mode "${root}/etc/logrotate.d/lapis" "644"
 
@@ -212,16 +234,30 @@ do_install() {
 }
 
 do_upgrade() {
-	local prior_path=
+	local prior_path= topology_was_active=0
 	[ -n "${DESTDIR}" ] || require_no_pending_rollback
 	if systemd_live && systemctl is-active --quiet lapisd.service; then
 		prior_path="$(read_packet_path capture)" ||
 			rollback_error "Cannot capture the active packet path. Upgrade was not started."
 	fi
 	snapshot_current "" "${prior_path}"
-	make -C "${REPO_ROOT}" ${OUT:+"OUT=${OUT}"} PROFILE="${PROFILE}" PREFIX="${PREFIX}" DESTDIR="${DESTDIR}" all install
+	make -C "${REPO_ROOT}" ${OUT:+"OUT=${OUT}"} PROFILE="${PROFILE}" PREFIX="${PREFIX}" DESTDIR="${DESTDIR}" all
+	if systemd_live && systemctl is-active --quiet lapis-topology.socket; then
+		topology_was_active=1
+		systemctl stop lapis-topology.socket
+		systemctl stop 'lapis-topology@*.service'
+	fi
+	if ! make -C "${REPO_ROOT}" ${OUT:+"OUT=${OUT}"} PROFILE="${PROFILE}" PREFIX="${PREFIX}" DESTDIR="${DESTDIR}" install; then
+		if systemd_live && [ "${topology_was_active}" = 1 ]; then
+			systemctl start lapis-topology.socket || true
+		fi
+		exit 1
+	fi
 	run_systemctl daemon-reload
 	if systemd_live; then
+		if [ "${topology_was_active}" = 1 ]; then
+			systemctl start lapis-topology.socket
+		fi
 		if [ -n "${prior_path}" ]; then
 			systemctl is-active --quiet lapisd.service ||
 				rollback_error "The daemon stopped during the upgrade. Verify its current state before starting it."
@@ -605,6 +641,10 @@ prepare_live_rollback() {
 	if systemctl is-active --quiet lapis-exporter.service; then
 		systemctl stop lapis-exporter.service || rollback_error "Could not stop lapis-exporter.service."
 	fi
+	if systemctl is-active --quiet lapis-topology.socket; then
+		systemctl stop lapis-topology.socket || rollback_error "Could not stop lapis-topology.socket."
+	fi
+	systemctl stop 'lapis-topology@*.service' || rollback_error "Could not stop active topology requests."
 	systemctl stop lapis-webui.service || rollback_error "Could not stop lapis-webui.service."
 	systemctl stop lapisd.service || rollback_error "Could not stop lapisd.service."
 	[ "$(systemctl show --property=MainPID --value lapisd.service)" = 0 ] &&
@@ -806,7 +846,7 @@ do_rollback() {
 	run_systemctl daemon-reload
 	if systemd_live; then
 		# An explicit systemctl stop removes RuntimeDirectory until the next start.
-		verify_perms persistent
+		verify_perms rollback-legacy
 		[ -z "${pin_fd:-}" ] || exec {pin_fd}<&-
 		exec {config_fd}>&-
 		if [ "${start_daemon}" = 1 ]; then
@@ -822,6 +862,10 @@ do_rollback() {
 		fi
 		clear_rollback_recovery
 		[ -z "${source_fd:-}" ] || exec {source_fd}<&-
+		if [ -f "${DESTDIR}/etc/systemd/system/lapis-topology.socket" ] &&
+		   { [ "${start_webui}" = 1 ] || systemctl is-enabled --quiet lapis-topology.socket; }; then
+			systemctl start lapis-topology.socket
+		fi
 		if [ "${start_webui}" = 1 ]; then
 			systemctl start lapis-webui.service
 		fi

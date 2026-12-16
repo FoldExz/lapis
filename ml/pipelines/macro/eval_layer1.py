@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """LAPIS v4 Layer 1 Comprehensive ML & Long-Term Stability Benchmark (6 Engines).
 
-Evaluates all 6 in-kernel engines via compiled Host C (src/include/macro_detector.h, bit-exact
+Evaluates all 6 in-kernel engines via compiled Host C (include/lapis/ml/macro_detector.h, bit-exact
 0-mismatch verified against Linux 6.8 eBPF t_v4_step across 384,192 steps):
   0: LAPIS-R+  (Rule-Based baseline on 10 v4 features)
   1: v4-DT     (Supervised Decision Tree, trained on train+val only)
@@ -14,8 +14,8 @@ Suites:
   1A. In-Distribution Holdout (seen attack strata, Precision/Recall/F1/FPR/ROC-AUC/PR-AUC/TTD)
   1B. Unseen Attack Strata (subtle_multi_feat_10g, pulsing_rt3, multi_dport_rt1) + Stress Audit
   1C. Cross-Scale Sweep (100 pps .. 10 Mpps, 6 orders of magnitude, zero retrain)
-  1D. Cross-Network / Zero-Dataset Real Testbed PCAPs (13 bidirectional PCAP pairs, zero retrain)
-  1E. Long-Term Stability (1-10 Year Simulation): permanent benign shift, ultra-slow boiling-frog,
+  1D. Bidirectional PCAP replay (captured traces and labeled synthetic fixtures, zero retrain)
+  1E. Simulated Drift and Stability: permanent benign shift, ultra-slow boiling-frog,
       adversarial pre-attack shape-staging (strict gate vs auto-rebaseline ablation), and
       HST axis-aligned vs LODA oblique blind-spot probes.
 """
@@ -48,6 +48,7 @@ from workload_corpus import (  # type: ignore
     PcapV3Extractor,
     STRATUM_CLASSES,
     build_split_episodes,
+    discover_pcap_pairs,
     generate_episode,
 )
 from observation_spec import (  # type: ignore
@@ -155,6 +156,10 @@ def compute_binary_metrics(
     n_atk_ep = len(ttd_atk)
 
     return {
+        "tp": int(np.count_nonzero(p_atk[atk])),
+        "tn": int(np.count_nonzero(p_atk[ben] == 0)),
+        "fp": int(np.count_nonzero(p_atk[ben])),
+        "fn": int(np.count_nonzero(p_atk[atk] == 0)),
         "n_benign": int(ben.sum()),
         "n_attack": int(atk.sum()),
         "precision_atk_pct": round(prec_atk, 3),
@@ -188,6 +193,7 @@ def eval_episode_set(
         y_all: List[int] = []
         m_all: List[int] = []
         s_all: List[int] = []
+        holdoff: List[bool] = []
         ttd_sus: List[Optional[int]] = []
         ttd_atk: List[Optional[int]] = []
         by_sc: Dict[str, Dict[str, List[int]]] = defaultdict(lambda: {"y": [], "m": [], "s": []})
@@ -203,8 +209,6 @@ def eval_episode_set(
             det_a: Optional[int] = None
             first = True
             for w_idx, (obs, lbl, meta) in enumerate(ep):
-                if not obs.valid:
-                    continue
                 od = obs_dict_from_v3(obs)
                 m, fused, r_sc, a_sc = step_host_c(lib, c_st, c_obs, od, eng, first)
                 first = False
@@ -213,6 +217,7 @@ def eval_episode_set(
                     y_all.append(int(lbl))
                     m_all.append(m)
                     s_all.append(fused)
+                    holdoff.append(bool(meta.get("is_hysteresis_holdoff")))
                     by_sc[sc]["y"].append(int(lbl))
                     by_sc[sc]["m"].append(m)
                     by_sc[sc]["s"].append(fused)
@@ -228,6 +233,13 @@ def eval_episode_set(
                 ttd_atk.append(det_a)
 
         summary = compute_binary_metrics(y_all, m_all, s_all, ttd_sus, ttd_atk)
+        episode_benign = (np.asarray(y_all) == 0) & ~np.asarray(holdoff, dtype=bool)
+        attacks = np.asarray(m_all) == M_ATTACK
+        summary["window_strict_fpr_pct"] = summary["fpr_atk_pct"]
+        summary["episode_hysteresis_fpr_pct"] = (
+            round(float(attacks[episode_benign].mean()) * 100, 4) if episode_benign.any() else None
+        )
+        summary["hysteresis_holdoff_windows"] = sum(holdoff)
         per_sc = {}
         for sc, d in sorted(by_sc.items()):
             yy = np.asarray(d["y"])
@@ -331,16 +343,14 @@ def eval_cross_scale_suite(lib: ctypes.CDLL) -> Dict[str, Dict[str, Any]]:
     return out
 
 
-def eval_real_pcap_suite(lib: ctypes.CDLL) -> Dict[str, Any]:
-    """Suite 1D: Cross-Network / Zero-Dataset Real Testbed PCAPs (no retrain)."""
-    pcap_base = ROOT / "experiments" / "results" / "pcap_calibration_fixtures"
-    pcap_runs = sorted(p for p in pcap_base.glob("*-none") if (p / "calibrate" / "ingress.pcap").exists())
-    pcap_windows = []
-    for run in pcap_runs:
-        sc = run.name.replace("lapis-4004-", "").replace("-none", "")
-        cap = run / "calibrate"
-        wins = PcapV3Extractor().replay_timed_pair(cap / "ingress.pcap", cap / "egress.pcap")
-        pcap_windows.append((sc, wins))
+def eval_real_pcap_suite(lib: ctypes.CDLL, directory: pathlib.Path, allow_no_pcap: bool = False) -> Dict[str, Any]:
+    """Replay paired PCAPs with the frozen model and report trace provenance."""
+    pcap_windows = [
+        (sc, origin, PcapV3Extractor().replay_timed_pair(ingress, egress))
+        for sc, origin, ingress, egress in discover_pcap_pairs(directory, allow_no_pcap)
+    ]
+    if not any(wins for _, _, wins in pcap_windows) and not allow_no_pcap:
+        raise RuntimeError(f"No complete PCAP windows in {directory}")
 
     c_st = CV4ClsState()
     c_obs = CV4Obs()
@@ -352,7 +362,7 @@ def eval_real_pcap_suite(lib: ctypes.CDLL) -> Dict[str, Any]:
         atk_scenarios_total = atk_scenarios_det_atk = atk_scenarios_det_sus = 0
         sc_details: Dict[str, Any] = {}
 
-        for sc, wins in pcap_windows:
+        for sc, origin, wins in pcap_windows:
             is_benign = sc in BENIGN_PCAP_SCENARIOS or sc.startswith("benign") or sc == "control"
             target_cls = None
             for k_prefix, cid in PCAP_TARGET_CLASS.items():
@@ -373,11 +383,13 @@ def eval_real_pcap_suite(lib: ctypes.CDLL) -> Dict[str, Any]:
                 atk_c = sus_c = tot_c = 0
                 for w_idx, (_s, _e, classes) in enumerate(wins):
                     obs = classes.get(cls)
-                    if obs is None or not obs.valid or obs.off_pkts < 4:
+                    if obs is None:
                         continue
                     od = obs_dict_from_v3(obs)
                     m, _f, _r, _a = step_host_c(lib, c_st, c_obs, od, eng, first)
                     first = False
+                    if not obs.valid or obs.off_pkts < 4:
+                        continue
                     tot_c += 1
                     if m > max_m:
                         max_m = m
@@ -411,6 +423,7 @@ def eval_real_pcap_suite(lib: ctypes.CDLL) -> Dict[str, Any]:
                     atk_scenarios_det_sus += 1
 
             sc_details[sc] = {
+                "trace_origin": origin,
                 "is_benign": is_benign,
                 "max_mode_by_cls": per_cls_max,
                 "atk_windows_by_cls": per_cls_atk_cnt,
@@ -614,7 +627,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
     lines = [
         "# LAPIS v4 Layer 1 Evaluation Report (6 Engines, Apples-to-Apples)",
         "",
-        "All 6 engines evaluated via bit-exact Host C (`src/include/macro_detector.h`, 0/384,192 mismatch vs Linux 6.8 eBPF `t_v4_step`).",
+        "All six engines evaluated with the production C controller (`include/lapis/ml/macro_detector.h`).",
         "",
         "## Suite 1A: In-Distribution Holdout (Seen Attack Families)",
         "",
@@ -646,7 +659,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
 
     lines += [
         "",
-        "## Suite 1D: Cross-Network / Zero-Dataset Real Testbed PCAPs (13 Pairs, Zero Retrain)",
+        "## Suite 1D: Bidirectional PCAP Replay Without Retraining",
         "",
         "| Engine | Benign Windows | Benign ATK FP | Benign ATK FPR% | Benign >=SUS FPR% | Attack Scenarios Det (ATK) | Attack Scenarios Det (>=SUS) |",
         "|---|---:|---:|---:|---:|---:|---:|",
@@ -661,7 +674,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
 
     lines += [
         "",
-        "## Suite 1E: Long-Term Stability (1-10 Years) & Stability-Plasticity Ablation",
+        "## Suite 1E: Simulated Drift and Stability",
         "",
         "### Permanent Benign Shift (3,600s) & Ultra-Slow Verified UDP (1,800s)",
         "",
@@ -682,6 +695,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", type=pathlib.Path, default=ROOT / "experiments" / "results" / "macro_eval" / "layer1_6engines")
     ap.add_argument("--gate0-dir", type=pathlib.Path, default=DEFAULT_GATE0_DIR)
+    ap.add_argument("--pcap-dir", type=pathlib.Path, default=ROOT / "experiments/results/pcap_calibration_fixtures")
+    ap.add_argument("--allow-no-pcap", action="store_true")
     args = ap.parse_args()
 
     tmp_root = pathlib.Path(tempfile.mkdtemp(prefix="lapis_v4_layer1_"))
@@ -701,10 +716,10 @@ def main() -> int:
         print("[Layer1] Running Suite 1C (Cross-Scale 100 pps .. 10 Mpps)...")
         s1c = eval_cross_scale_suite(lib)
 
-        print("[Layer1] Running Suite 1D (13 Real Testbed PCAPs, Zero Retrain)...")
-        s1d = eval_real_pcap_suite(lib)
+        print("[Layer1] Running Suite 1D (PCAP Replay, Zero Retrain)...")
+        s1d = eval_real_pcap_suite(lib, args.pcap_dir, args.allow_no_pcap)
 
-        print(f"[Layer1] Running Suite 1E (Long-Term 1-10 Year Stability & Ablation [{stress_source}])...")
+        print(f"[Layer1] Running Suite 1E (Simulated Drift & Stability [{stress_source}])...")
         s1e = eval_long_term_stability_suite(lib, s_mod)
 
         report = {

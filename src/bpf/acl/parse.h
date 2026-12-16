@@ -539,6 +539,7 @@ static __always_inline int acl_parse_dynptr_common(const struct bpf_dynptr *dptr
 	/* MPLS (0x8847 unicast / 0x8848 multicast, max 4 LSEs). */
 	if (eth == 0x8847U || eth == 0x8848U) {
 		int bos_seen = 0;
+		__u32 label = 0;
 #pragma unroll
 		for (int i = 0; i < 4; i++) {
 			const unsigned char *mh = bpf_dynptr_slice(dptr, off, x->acl_dyn_buf, 4);
@@ -552,45 +553,19 @@ static __always_inline int acl_parse_dynptr_common(const struct bpf_dynptr *dptr
 			off += 4U;
 			if (lse & 0x00000100U) {
 				bos_seen = 1;
+				label = lse >> 12;
 				break;
 			}
 		}
 		if (!bos_seen)
 			return -1; /* Reject >4 stacked MPLS labels (fail-closed anti-evasion) */
-		/* A11-8 (RFC 4928): avoid EoMPLS false positives from first-nibble-only check
-		 * by verifying IPv4/IPv6 header length & payload bounds before classifying as IP. */
-		const unsigned char *nib = bpf_dynptr_slice(dptr, off, x->acl_dyn_buf, 1);
-		if (!nib)
-			return -1;
-		__u8 ver = nib[0] >> 4;
-		__u32 mpls_rem = wire_len > off ? (wire_len - off) : 0U;
-		int is_mpls_ip = 0;
-		if (ver == 4 && mpls_rem >= 20U) {
-			const unsigned char *ip4h = bpf_dynptr_slice(dptr, off, x->acl_dyn_buf, 20);
-			if (ip4h) {
-				__u32 m_ihl = (__u32)(ip4h[0] & 0x0FU) * 4U;
-				__u32 m_tot = rd16(ip4h + 2);
-				int tot_ok = (m_tot >= m_ihl && m_tot <= mpls_rem) ||
-				             (m_tot == 0U && dir == LAPIS_ACL_DIR_EGRESS && (m->meta_flags & LAPIS_META_F_GSO));
-				if (m_ihl >= 20U && m_ihl <= mpls_rem && tot_ok) {
-					inner_eth = 0x0800U;
-					is_mpls_ip = 1;
-				}
-			}
-		} else if (ver == 6 && mpls_rem >= 40U) {
-			const unsigned char *ip6h = bpf_dynptr_slice(dptr, off, x->acl_dyn_buf, 40);
-			if (ip6h) {
-				__u32 m_pay = rd16(ip6h + 4);
-				__u8 m_nh = ip6h[6];
-				int pay_ok = ((m_pay > 0U || m_nh == 59U) && m_pay <= mpls_rem - 40U) ||
-				             (m_pay == 0U && dir == LAPIS_ACL_DIR_EGRESS && (m->meta_flags & LAPIS_META_F_GSO));
-				if (pay_ok) {
-					inner_eth = 0x86DDU;
-					is_mpls_ip = 1;
-				}
-			}
-		}
-		if (!is_mpls_ip) {
+		const unsigned char *payload = bpf_dynptr_slice(dptr, off, x->acl_dyn_buf, 14);
+		if (!payload || wire_len < off) return -1;
+		int inner = lapis_mpls_payload(payload, wire_len - off, label,
+		                               dir == LAPIS_ACL_DIR_EGRESS && (m->meta_flags & LAPIS_META_F_GSO));
+		if (inner < 0) return -1;
+		if (inner) inner_eth = (__u16)inner;
+		else {
 			m->l2_len = (__u16)off;
 			m->l3_off = (__u16)off;
 			m->l3_proto = LAPIS_L3_OTHER;

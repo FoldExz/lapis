@@ -4,9 +4,11 @@ from contextlib import contextmanager
 import inspect
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -115,16 +117,17 @@ def _render_nftables_family(family):
     suffix = "_v6" if family == "ip6" else ""
     addr_type = "ipv6_addr" if suffix else "ipv4_addr"
     icmp = "icmpv6" if suffix else "icmp"
-    fragment = "frag frag-off != 0" if suffix else "ip frag-off & 0x1fff != 0"
+    fragment = "exthdr frag exists" if suffix else "ip frag-off & 0x3fff != 0"
     icmp_types = "echo-request, echo-reply, destination-unreachable, time-exceeded"
     if suffix:
-        icmp_types += ", packet-too-big, parameter-problem, nd-neighbor-solicit, nd-neighbor-advert"
+        icmp_types += ", packet-too-big, parameter-problem, nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, nd-router-advert, nd-redirect"
     sets = "\n".join(
-        f"    set flood_{name}{suffix} {{ type {addr_type}; size 65535; flags dynamic,timeout; timeout 10s; }}"
-        for name in ("syn", "rst", "tcp_other", "udp", "icmp", "dns_amp", "dns_qry")
+        f"    set flood_{name}{suffix} {{ type {addr_type}; size 262144; flags dynamic,timeout; timeout 10s; }}"
+        for name in ("frag", "syn", "rst", "tcp_fin", "udp", "icmp", "dns_amp", "dns_qry")
     )
     return sets, f"""
-        {fragment} counter drop comment "drop_frag{suffix}"
+        {fragment} add @flood_frag{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_frag{suffix}"
+        {fragment} notrack accept
         tcp flags & (fin|syn|rst|psh|ack|urg) == 0 counter drop comment "drop_tcp_null{suffix}"
         tcp flags & (fin|syn) == (fin|syn) counter drop comment "drop_tcp_synfin{suffix}"
         tcp flags & (syn|rst) == (syn|rst) counter drop comment "drop_tcp_synrst{suffix}"
@@ -132,7 +135,7 @@ def _render_nftables_family(family):
 
         tcp flags & (fin|syn|rst|ack) == syn add @flood_syn{suffix} {{ {family} saddr limit rate over 50/second burst 100 packets }} counter drop comment "drop_syn{suffix}"
         tcp flags & rst == rst add @flood_rst{suffix} {{ {family} saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_rst{suffix}"
-        tcp flags & (syn|rst) == 0 add @flood_tcp_other{suffix} {{ {family} saddr limit rate over 200/second burst 400 packets }} counter drop comment "drop_tcp_other{suffix}"
+        tcp flags == fin add @flood_tcp_fin{suffix} {{ {family} saddr limit rate over 200/second burst 400 packets }} counter drop comment "drop_tcp_fin{suffix}"
 
         udp sport 53 add @flood_dns_amp{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_dns_amp{suffix}"
         udp dport 53 add @flood_dns_qry{suffix} {{ {family} saddr limit rate over 60/second burst 100 packets }} counter drop comment "drop_dns_qry{suffix}"
@@ -185,37 +188,45 @@ def render_nftables_ruleset(outside_if, inside_if=None, protected_ip=BENCH_VIP_V
 
 
 def render_nfq_queue_ruleset(outside_if, queue_num=0, hook="forward", protected_ip=None,
-                             queue_count=2, fail_open=False, *, protected_ip6=None):
-    """Generate an isolated nftables table (`inet lapis_nfq`) forwarding outside-ingress L3 packets via multi-queue NFQ."""
+                             queue_count=2, fail_open=False, *, protected_ip6=None, inside_if=None):
+    """Queue both legs of VIP flows and bypass conntrack in the benchmark namespace."""
     _validate_hook(hook)
-    if not IFACE_RE.fullmatch(outside_if):
+    if not IFACE_RE.fullmatch(outside_if) or (inside_if and not IFACE_RE.fullmatch(inside_if)):
         raise ValueError("invalid interface name")
     q_start = int(queue_num)
-    q_cnt = max(1, int(queue_count))
-    q_end = q_start + q_cnt - 1
-    if not (0 <= q_start <= 65535 and 0 <= q_end <= 65535):
+    q_end = q_start + max(1, int(queue_count)) - 1
+    if not 0 <= q_start <= q_end <= 65535:
         raise ValueError("queue_num range must be 0..65535")
-    if q_cnt > 1:
-        flags = "fanout,bypass" if fail_open else "fanout"
-        q_expr = f"queue num {q_start}-{q_end} {flags}"
-    else:
-        q_expr = f"queue num {q_start} bypass" if fail_open else f"queue num {q_start}"
+    queue = str(q_start) if q_start == q_end else f"{q_start}-{q_end}"
+    # Preserve kernel flow hashing across RSS queues and directions.
+    q_expr = f'counter queue num {queue}{" bypass" if fail_open else ""} comment "nfq_enqueue"'
     vips = []
     if protected_ip:
-        vips.append(f"ip daddr {ipaddress.IPv4Address(protected_ip)} ")
+        vips.append(("ip", str(ipaddress.IPv4Address(protected_ip))))
     if protected_ip6:
-        vips.append(f"ip6 daddr {ipaddress.IPv6Address(protected_ip6)} ")
-    rules = "\n".join(
-        f'        iifname "{outside_if}" {vip}counter {q_expr} comment "nfq_enqueue"'
-        for vip in vips or [""]
-    )
-    return f"""table inet lapis_nfq {{
-    chain {hook} {{
-        type filter hook {hook} priority filter; policy accept;
-{rules}
-    }}
-}}
-"""
+        vips.append(("ip6", str(ipaddress.IPv6Address(protected_ip6))))
+    incoming = [f'iifname "{outside_if}" {family} daddr {vip}' for family, vip in vips]
+    outgoing_iface = f'iifname "{inside_if}"' if hook == "forward" and inside_if else f'oifname "{outside_if}"'
+    outgoing = [f'{outgoing_iface} {family} saddr {vip}' for family, vip in vips]
+    incoming_raw = incoming or [f'iifname "{outside_if}"']
+    outbound_hook = "output" if hook == "input" else "forward"
+
+    def chain(name, hook_name, priority, matches, verdict):
+        rules = "".join(f"        {match} {verdict}\n" for match in matches)
+        return f"    chain {name} {{\n        type filter hook {hook_name} priority {priority}; policy accept;\n{rules}    }}\n"
+
+    out = ["table inet lapis_nfq {\n"]
+    reverse_raw = []
+    if hook == "forward" and inside_if:
+        reverse_raw = outgoing
+    out.append(chain("raw_ingress", "prerouting", "raw", incoming_raw + reverse_raw, "notrack"))
+    if outgoing and hook == "input":
+        out.append(chain("raw_output", "output", "raw", outgoing, "notrack"))
+    out.append(chain("inspect_ingress", hook, "filter", incoming_raw, q_expr))
+    if outgoing:
+        out.append(chain("inspect_reply", outbound_hook, "filter", outgoing, q_expr))
+    out.append("}\n")
+    return "".join(out)
 
 
 def render_ids_rules(protected_ip=BENCH_VIP_V4, *, protected_ip6=None):
@@ -223,7 +234,7 @@ def render_ids_rules(protected_ip=BENCH_VIP_V4, *, protected_ip6=None):
     return _render_ids_rules(protected_ip, _protected_ipv6(protected_ip, protected_ip6))
 
 
-def _render_ids_rules(protected_ip, protected_ip6):
+def _render_ids_rules(protected_ip, protected_ip6, *, engine="suricata"):
     # Include `ttl:>0;` on stateless UDP rules so Suricata does not downgrade them to IP-only
     # (evaluated once per 5-tuple flow), and use `detection_filter` so every flood packet past the
     # per-source 1s rate cap is dropped cleanly rather than 1-per-N via `threshold:type threshold`.
@@ -235,12 +246,19 @@ drop udp any any -> {dst} any (msg:"LAPIS_BENCH UDP flood"; ttl:>0; detection_fi
 drop udp any 53 -> {dst} any (msg:"LAPIS_BENCH DNS amplification burst"; ttl:>0; detection_filter:track by_src, count 40, seconds 1; sid:9100003; rev:1;)
 drop icmp any any -> {protected_ip} any (msg:"LAPIS_BENCH ICMP flood"; itype:8; detection_filter:track by_src, count 20, seconds 1; sid:9100004; rev:1;)
 drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP RST flood"; flags:R; detection_filter:track by_src, count 20, seconds 1; sid:9100005; rev:1;)
-drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP ACK flood"; flags:A,12; detection_filter:track by_src, count 200, seconds 1; sid:9100006; rev:1;)
-drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP malformed flags"; flags:SF; sid:9100007; rev:1;)
+drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP ACK flood"; flags:A,12; flow:not_established; dsize:0; detection_filter:track by_src, count 200, seconds 1; sid:9100006; rev:1;)
+drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP SYN FIN"; flags:SF; sid:9100007; rev:1;)
+drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP NULL"; flags:0; sid:9100010; rev:1;)
+drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP SYN RST"; flags:SR; sid:9100011; rev:1;)
+drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP XMAS"; flags:FPU; sid:9100012; rev:1;)
 drop ip any any -> {protected_ip} any (msg:"LAPIS_BENCH IP fragment flood"; fragbits:M; detection_filter:track by_src, count 40, seconds 1; sid:9100008; rev:1;)
 """
     if protected_ip6:
-        rules += f'drop icmp any any -> {protected_ip6} any (msg:"LAPIS_BENCH ICMPv6 echo flood"; itype:128; detection_filter:track by_src, count 20, seconds 1; sid:9100009; rev:1;)\n'
+        icmp_proto = "icmpv6" if engine == "suricata" else "icmp"
+        rules += f'drop {icmp_proto} any any -> {protected_ip6} any (msg:"LAPIS_BENCH ICMPv6 echo flood"; itype:128; detection_filter:track by_src, count 20, seconds 1; sid:9100009; rev:1;)\n'
+        rules += (f'drop ip any any -> {protected_ip6} any '
+                  '(msg:"LAPIS_BENCH IPv6 fragment limit"; fragbits:M; '
+                  'detection_filter:track by_src, count 40, seconds 1; sid:9100013; rev:1;)\n')
     return rules
 
 
@@ -279,6 +297,8 @@ def render_suricata_yaml(rules_path, log_dir, outside_if, inside_if, ips_mode="n
     return f"""%YAML 1.1
 ---
 default-log-dir: {log_dir}
+# Suricata 7 multiplies max-pending-packets by four for the NFQ queue.
+max-pending-packets: 1024
 outputs:
   - fast:
       enabled: no
@@ -296,10 +316,10 @@ rule-files:
 stream:
   inline: yes
   checksum-validation: no
-  midstream: false
+  midstream: true
 host:
-  hash-size: 4096
-  prealloc: 1000
+  hash-size: 65536
+  prealloc: 16384
 """
 
 
@@ -378,6 +398,66 @@ ips = {{
     include = '{rules_path}'
 }}
 """
+
+
+ACL_SCALE_TABLE = "lapis_acl_scale"
+
+
+def acl_scale_matches(count):
+    """Return the shared LAPIS and nftables ACL scale rule identities."""
+    if type(count) is not int or count not in (0, 100, 512, 1024):
+        raise ValueError("unsupported ACL scale")
+    for index in range(count):
+        group, position = divmod(index, 128)
+        yield group + 1, (position + 1) * 10, f"198.19.{group + 1}.0/24", 100 + position
+
+
+def render_nft_acl_scale(outside_if, count):
+    if not IFACE_RE.fullmatch(outside_if):
+        raise ValueError("invalid interface name")
+    rules = [f'table netdev {ACL_SCALE_TABLE} {{', '    chain ingress {',
+             f'        type filter hook ingress device "{outside_if}" priority 0; policy accept;']
+    for acl_id, seq, source, vlan in acl_scale_matches(count):
+        rules.append(f'        vlan id {vlan} ip saddr {source} udp dport 9001 '
+                     f'counter drop comment "acl-scale-{acl_id}-{seq}"')
+    return "\n".join([*rules, "    }", "}", ""])
+
+
+@contextmanager
+def activate_nft_acl_scale(runner, outside_if, count, work_dir):
+    """Install an ingress ACL with the same VLAN, source and UDP keys as LAPIS."""
+    ruleset = work_dir / "lapis_acl_scale.nft"
+    ruleset.write_text(render_nft_acl_scale(outside_if, count), encoding="utf-8")
+    command = ["sudo", "-n", "nft"]
+    loaded = runner.run([*command, "-f", str(ruleset)], timeout=15)
+    if loaded.returncode != 0:
+        raise RuntimeError(f"nftables ACL scale load failed: {loaded.stderr.strip()}")
+    try:
+        yield
+    finally:
+        removed = runner.run([*command, "delete", "table", "netdev", ACL_SCALE_TABLE], timeout=15)
+        if removed.returncode != 0:
+            raise RuntimeError(f"nftables ACL scale teardown failed: {removed.stderr.strip()}")
+
+
+def read_nft_acl_scale(runner, count):
+    snapshot = runner.run(["sudo", "-n", "nft", "-j", "list", "table", "netdev", ACL_SCALE_TABLE], timeout=10)
+    if snapshot.returncode != 0:
+        raise RuntimeError(f"nftables ACL scale listing failed: {snapshot.stderr.strip()}")
+    ruleset = json.loads(snapshot.stdout)
+    items = ruleset["nftables"]
+    chains = [entry["chain"] for entry in items if "chain" in entry]
+    if len(chains) != 1 or chains[0].get("hook") != "ingress" or chains[0].get("policy") != "accept":
+        raise RuntimeError("missing nftables ACL scale ingress chain")
+    rules = [entry["rule"] for entry in items if "rule" in entry]
+    expected = {f"acl-scale-{acl_id}-{seq}" for acl_id, seq, _, _ in acl_scale_matches(count)}
+    actual = {rule.get("comment") for rule in rules}
+    if len(rules) != len(expected) or actual != expected:
+        raise RuntimeError("installed nftables ACL rules differ from the scale plan")
+    stats = parse_nftables_table_counters(ruleset)
+    if set(stats["by_comment"]) != expected or not all(rule["drop"] for rule in stats["by_comment"].values()):
+        raise RuntimeError("installed nftables ACL rules lack drop counters")
+    return len(rules), stats
 
 
 def parse_nftables_table_counters(nft_obj):
@@ -580,15 +660,45 @@ def _popen_runner(runner, cmd, cwd=None, stderr_path=None, stdout_path=None):
     return runner.popen(cmd, **kwargs)
 
 
+def effective_queue_count(engine, requested):
+    if requested is not None:
+        count = int(requested)
+        if count < 1:
+            raise ValueError("queue count must be positive")
+        return count
+    return 2 if engine in ("suricata", "snort3") else 1
+
+
+def detect_nic_rx_queues(iface):
+    if not IFACE_RE.fullmatch(iface):
+        raise ValueError("invalid interface name")
+    queues = len(list((Path("/sys/class/net") / iface / "queues").glob("rx-*")))
+    cpus = len(os.sched_getaffinity(0))
+    return max(1, min(queues, cpus))
+
+
+def read_xdp_attach_mode(runner, iface):
+    result = runner.run(["ip", "-j", "link", "show", "dev", iface], timeout=10)
+    if result.returncode:
+        raise RuntimeError(f"cannot inspect XDP attachment on {iface}: {result.stderr}")
+    links = json.loads(result.stdout or "[]")
+    if not links:
+        return None
+    if len(links) != 1:
+        raise RuntimeError(f"expected one link for {iface}")
+    mode = (links[0].get("xdp") or {}).get("attached")
+    return {1: "native", 2: "generic", 3: "offload", 4: "multi"}.get(mode, mode)
+
+
 def write_baseline_configs(engine, work_dir, outside_if, inside_if=None, protected_ip=BENCH_VIP_V4,
                            ips_mode="nfq", queue_num=0, hook="forward", queue_count=None, fail_open=False,
-                           *, protected_ip6=None):
+                           *, protected_ip6=None, require_native=False):
     """Materialize configuration files for the chosen baseline engine in `work_dir`."""
     _validate_hook(hook)
     vip6 = _protected_ipv6(protected_ip, protected_ip6) if engine != "snort" else None
     d = Path(work_dir)
     d.mkdir(parents=True, exist_ok=True)
-    eff_qcount = int(queue_count) if queue_count is not None else (2 if engine in ("suricata", "snort3") else 1)
+    eff_qcount = effective_queue_count(engine, queue_count)
     if engine == "none":
         return {}
     if engine == "xdp-filter":
@@ -598,7 +708,7 @@ def write_baseline_configs(engine, work_dir, outside_if, inside_if=None, protect
     if engine == "ebpf-firewall":
         cfg_path = d / "firewall.config"
         cfg_content = f"""dev = {outside_if}
-attach_mode = native
+attach_mode = {'drv' if require_native else 'skb'}
 black_ip_duration = 30
 syn_threshold = 50
 syn_burst_pkt = 100
@@ -640,7 +750,7 @@ gre_fixed_check_duration = 15
         if vip6:
             vips.append(("dst_ip6", vip6))
         limits = (
-            ("tcp", "ip_pps = 500L"),
+            ("tcp", "flow_pps = 50L, tcp_syn = true, tcp_ack = false"),
             ("udp", "ip_pps = 100L"),
             ("icmp", "ip_pps = 80L"),
         )
@@ -658,14 +768,14 @@ gre_fixed_check_duration = 15
         )
         cfg_path.write_text(f"""interface = "{outside_if}";
 update_time = 10;
-no_stats = true;
+no_stats = false;
 verbose = 0;
 filters = (
 {filters}
 );
 """)
         return {"config": cfg_path}
-    nfq_daddr = protected_ip if hook == "input" or vip6 else None
+    nfq_daddr = protected_ip
     if engine == "nftables":
         cfg_path = d / "lapis_bench.nft"
         cfg_path.write_text(render_nftables_ruleset(
@@ -684,7 +794,7 @@ filters = (
         if ips_mode == "nfq":
             nfq_path.write_text(render_nfq_queue_ruleset(
                 outside_if, queue_num, hook=hook, protected_ip=nfq_daddr,
-                queue_count=eff_qcount, fail_open=fail_open, protected_ip6=vip6,
+                queue_count=eff_qcount, fail_open=fail_open, protected_ip6=vip6, inside_if=inside_if,
             ))
         return {"rules": rules, "yaml": yaml_path, "nfq_nft": nfq_path if ips_mode == "nfq" else None}
     if engine == "snort":
@@ -699,12 +809,12 @@ filters = (
         if ips_mode == "nfq":
             nfq_path.write_text(render_nfq_queue_ruleset(
                 outside_if, queue_num, hook=hook, protected_ip=nfq_daddr,
-                queue_count=1, fail_open=fail_open,
+                queue_count=1, fail_open=fail_open, inside_if=inside_if,
             ))
         return {"rules": rules, "conf": conf_path, "nfq_nft": nfq_path if ips_mode == "nfq" else None}
     if engine == "snort3":
         rules = d / "lapis_bench.rules"
-        rules.write_text(_render_ids_rules(protected_ip, vip6))
+        rules.write_text(_render_ids_rules(protected_ip, vip6, engine="snort3"))
         lua_path = d / "snort_lapis.lua"
         lua_path.write_text(render_snort3_lua(
             rules, d, outside_if, inside_if, ips_mode, queue_num,
@@ -714,7 +824,7 @@ filters = (
         if ips_mode == "nfq":
             nfq_path.write_text(render_nfq_queue_ruleset(
                 outside_if, queue_num, hook=hook, protected_ip=nfq_daddr,
-                queue_count=eff_qcount, fail_open=fail_open, protected_ip6=vip6,
+                queue_count=eff_qcount, fail_open=fail_open, protected_ip6=vip6, inside_if=inside_if,
             ))
         return {"rules": rules, "lua": lua_path, "nfq_nft": nfq_path if ips_mode == "nfq" else None}
     raise ValueError(f"unsupported baseline engine: {engine}")
@@ -732,16 +842,17 @@ def _read_stderr_tail(path, max_bytes=800):
 def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected_ip=BENCH_VIP_V4,
                       ips_mode="nfq", queue_num=0, dry_run=False, hook="forward", duration_s=None,
                       xdp_filter_mode="oracle", queue_count=None, fail_open=False,
-                      *, protected_ip6=None, attacker_source_ips=()):
+                      *, protected_ip6=None, attacker_source_ips=(), require_native=False):
     """Start an inline/host baseline and clean it up on exit.
 
     For xdp-filter, attacker_source_ips supplies the run's exact source blacklist.
     An empty list leaves the default allow policy with no blacklist entries.
     """
-    eff_qcount = int(queue_count) if queue_count is not None else (2 if engine in ("suricata", "snort3") else 1)
+    eff_qcount = effective_queue_count(engine, queue_count)
     files = {} if dry_run else write_baseline_configs(
         engine, work_dir, outside_if, inside_if, protected_ip, ips_mode, queue_num,
         hook=hook, queue_count=eff_qcount, fail_open=fail_open, protected_ip6=protected_ip6,
+        require_native=require_native,
     )
     d = Path(work_dir)
     proc = None
@@ -752,7 +863,7 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
         if engine == "none":
             pass
         elif engine == "xdp-filter":
-            if xdp_filter_mode not in ("oracle", "static_ports"):
+            if xdp_filter_mode != "oracle":
                 raise ValueError(f"unsupported xdp_filter_mode: {xdp_filter_mode}")
             vips = {ipaddress.IPv4Address(protected_ip), ipaddress.IPv4Address(BENCH_VIP_V4),
                     ipaddress.IPv6Address(BENCH_VIP_V6)}
@@ -797,7 +908,7 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                 raise RuntimeError("ebpf-firewall is not built in third_party/ebpf_firewall")
             bin_path = tools["ebpf-firewall"]["path"] or "ebpf_firewall_userspace"
             bpf_obj = Path(__file__).resolve().parents[2] / "third_party" / "ebpf_firewall" / "build" / "ebpf_firewall_kernel.o"
-            if not (d / "ebpf_firewall_kernel.o").is_file():
+            if not dry_run and not (d / "ebpf_firewall_kernel.o").is_file():
                 shutil.copy(bpf_obj, d / "ebpf_firewall_kernel.o")
             if files.get("config") and Path(files["config"]).resolve() != (d / "firewall.config").resolve():
                 shutil.copy(files["config"], d / "firewall.config")
@@ -871,23 +982,24 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
             stderr_path = d / f"{engine}-stderr.txt"
             stdout_path = (d / "snort3-stdout.txt") if engine == "snort3" else None
             if duration_s is not None and not dry_run:
-                cmd = ["/usr/bin/timeout", "-s", "TERM", str(max(1, int(round(duration_s)))), *cmd]
+                cmd = [*cmd[:2], "/usr/bin/timeout", "-s", "TERM", str(max(1, int(round(duration_s)))), *cmd[2:]]
             proc = _popen_runner(runner, cmd, stderr_path=stderr_path, stdout_path=stdout_path)
-            if proc is not None:
-                # Allow IPS engine to bind AF_PACKET / NFQ before loading NFQ redirect rule
-                deadline = time.monotonic() + 10.0
-                while time.monotonic() < deadline:
-                    if proc.poll() is not None:
-                        tail = _read_stderr_tail(stderr_path)
-                        raise RuntimeError(f"{engine} exited prematurely with code {proc.returncode}: {tail}")
-                    if ips_mode == "nfq":
-                        break
-                    time.sleep(0.25)
+            if not dry_run and proc is not None:
                 if ips_mode == "nfq":
-                    time.sleep(1.5)
-                    if proc.poll() is not None:
-                        tail = _read_stderr_tail(stderr_path)
-                        raise RuntimeError(f"{engine} exited prematurely with code {proc.returncode}: {tail}")
+                    expected = set(range(queue_num, queue_num + eff_qcount))
+                    deadline = time.monotonic() + 10.0
+                    while True:
+                        if proc.poll() is not None:
+                            tail = _read_stderr_tail(stderr_path)
+                            raise RuntimeError(f"{engine} exited prematurely with code {proc.returncode}: {tail}")
+                        bound = {q["queue_num"] for q in read_nfnetlink_queue_stats()["queues"]}
+                        if expected <= bound:
+                            break
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError(f"{engine}: unbound NFQ queues {sorted(expected - bound)}")
+                        time.sleep(0.1)
+                elif proc.poll() is not None:
+                    raise RuntimeError(f"{engine} exited prematurely: {_read_stderr_tail(stderr_path)}")
             if ips_mode == "nfq":
                 nfq_file = files.get("nfq_nft", d / "lapis_nfq.nft")
                 res = runner.run(["sudo", "-n", "nft", "-f", str(nfq_file)], timeout=15)
@@ -896,6 +1008,8 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                 nfq_loaded = True
         else:
             raise ValueError(f"unsupported baseline engine: {engine}")
+        if xdp_loaded and not dry_run and require_native and read_xdp_attach_mode(runner, outside_if) != "native":
+            raise RuntimeError(f"{engine} requires native XDP on {outside_if}")
         yield files
     finally:
         if nfq_loaded:
@@ -915,13 +1029,18 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                 pstats = read_proc_tree_stats(pid)
                 if pstats:
                     save(d / "engine-proc.json", pstats)
+            terminating_signal = signal.SIGINT if engine == "ebpf-firewall" else signal.SIGTERM
             try:
-                proc.terminate()
+                if terminating_signal == signal.SIGINT:
+                    proc.send_signal(terminating_signal)
+                else:
+                    proc.terminate()
             except PermissionError:
-                if (duration_s is None or engine not in ("suricata", "snort", "snort3")) and isinstance(pid, int) and pid > 0:
-                    runner.run(["sudo", "-n", "pkill", "-TERM", "-P", str(pid)], timeout=10)
-                    runner.run(["sudo", "-n", "kill", "-TERM", str(pid)], timeout=10)
-            wait_s = max(15, int(duration_s or 0) + 5) if engine in ("suricata", "snort", "snort3") else 15
+                if isinstance(pid, int) and pid > 0:
+                    name = f"-{terminating_signal.name.removeprefix('SIG')}"
+                    runner.run(["sudo", "-n", "pkill", name, "-P", str(pid)], timeout=10)
+                    runner.run(["sudo", "-n", "kill", name, str(pid)], timeout=10)
+            wait_s = 15
             try:
                 proc.wait(timeout=wait_s)
             except subprocess.TimeoutExpired:

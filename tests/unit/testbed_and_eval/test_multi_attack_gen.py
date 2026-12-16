@@ -82,8 +82,8 @@ class MultiAttackGenTests(unittest.TestCase):
             self.assertEqual(socket.inet_ntoa(tcp_pkt[30:34]), frames.VICTIM_IP)
             self.assertEqual(frames.checksum(tcp_pkt[14:34]), 0)
             ip_total = struct.unpack_from("!H", tcp_pkt, 16)[0]
-            self.assertEqual(len(tcp_pkt), 14 + ip_total)
-            pseudo_tcp = tcp_pkt[26:34] + struct.pack("!BBH", 0, 6, ip_total - 20) + tcp_pkt[34:]
+            self.assertGreaterEqual(len(tcp_pkt), max(60, 14 + ip_total))
+            pseudo_tcp = tcp_pkt[26:34] + struct.pack("!BBH", 0, 6, ip_total - 20) + tcp_pkt[34:14 + ip_total]
             self.assertEqual(frames.checksum(pseudo_tcp), 0)
             tcp_flags.add(tcp_pkt[47])
             tcp_ttls.add(tcp_pkt[22])
@@ -238,6 +238,35 @@ class MultiAttackGenTests(unittest.TestCase):
             else:
                 src = socket.inet_ntoa(pkt[26:30])
                 self.assertTrue(src.startswith("198.19.") and not src.startswith("198.19.0."))
+
+    def test_cgnat_shared24_pool_and_pure_syn_min_60b_padding(self):
+        # CGNAT attack pool 100.64.24.100..254 is accepted and disjoint from benign .10..41
+        self.assertEqual(
+            mag.validate_lab_ip_pool(["100.64.24.100", "100.64.24.254"]),
+            ("100.64.24.100", "100.64.24.254"),
+        )
+        for benign_cgnat in ("100.64.24.10", "100.64.24.25", "100.64.24.41"):
+            with self.assertRaises(ValueError):
+                mag.validate_lab_ip_pool([benign_cgnat])
+
+        # Force pure SYN with zero payload: must be padded to 60 B L2 while keeping ip->tot_len == 40
+        rng = random.Random(7)
+        prof = mag.sample_morph_profile(rng, mag.CGNAT_SHARED24_IPS, epoch_idx=0)
+        prof["tcp_flags"] = (0x02,)
+        prof["tcp_anom_prob"] = 0.0
+        prof["tcp_evasion_prob"] = 0.0
+        saw_pure_syn = False
+        for _ in range(30):
+            pkt = mag.build_tcp_frame(rng, SRC_MAC, DST_MAC, "100.64.24.100", prof)
+            self.assertGreaterEqual(len(pkt), 60)
+            ip_total = struct.unpack_from("!H", pkt, 16)[0]
+            self.assertEqual(frames.checksum(pkt[14:34]), 0)
+            pseudo = pkt[26:34] + struct.pack("!BBH", 0, 6, ip_total - 20) + pkt[34:14 + ip_total]
+            self.assertEqual(frames.checksum(pseudo), 0)
+            if ip_total == 40:
+                self.assertEqual(len(pkt), 60)
+                saw_pure_syn = True
+        self.assertTrue(saw_pure_syn)
 
 
 if __name__ == "__main__":

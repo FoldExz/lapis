@@ -291,6 +291,31 @@ int pinned_map_matches(const struct bpf_map *map, const struct bpf_map_info *inf
 	return info->max_entries == max && info->map_flags == flags;
 }
 
+/* ABI 15 retains these key/value layouts. Older builds used per-CPU
+ * eviction lists for two maps written by the timer. Replace those maps
+ * on upgrade while retaining the rest of the pinned namespace. */
+static unsigned timer_lru_map_bit(const char *name)
+{
+	if (!strcmp(name, "v5_src_policy")) return 1U;
+	if (!strcmp(name, "v5_src_state")) return 2U;
+	return 0U;
+}
+
+static unsigned replace_timer_lru;
+
+static int legacy_timer_lru(const struct bpf_map *map, const struct bpf_map_info *info)
+{
+	if (!timer_lru_map_bit(bpf_map__name(map)) || bpf_map__map_flags(map) ||
+	    bpf_map__type(map) != BPF_MAP_TYPE_LRU_HASH || info->type != BPF_MAP_TYPE_LRU_HASH ||
+	    info->map_flags != BPF_F_NO_COMMON_LRU || info->key_size != bpf_map__key_size(map) ||
+	    info->value_size != bpf_map__value_size(map)) return 0;
+	int cpus = libbpf_num_possible_cpus();
+	if (cpus <= 0 || cpus > LAPIS_MAXCPU) return 0;
+	unsigned count = bpf_map__max_entries(map);
+	unsigned ncpu = (unsigned)cpus;
+	return info->max_entries == (count + ncpu - 1U) / ncpu * ncpu;
+}
+
 int pinned_meta_matches(const struct lapis_abi_meta *meta)
 {
 	static const __u8 zero[16];
@@ -303,6 +328,7 @@ int pinned_meta_matches(const struct lapis_abi_meta *meta)
  * before any of the pinned maps are handed back to libbpf. */
 int reuse_pinned_maps(struct bpf_object *obj)
 {
+	replace_timer_lru = 0;
 	if (!pin_dir[0]) return 0;
 	char path[PATH_MAX];
 	if (snprintf(path, sizeof(path), "%s/maps/abi_meta", pin_dir) >= (int)sizeof(path)) return -1;
@@ -330,9 +356,11 @@ int reuse_pinned_maps(struct bpf_object *obj)
 		if (fd >= 0) {
 			struct bpf_map_info info = {};
 			__u32 len = sizeof(info);
-			int rc = !has_meta || bpf_obj_get_info_by_fd(fd, &info, &len) ||
-			         !pinned_map_matches(map, &info) ||
-			         bpf_map__reuse_fd(map, fd);
+			int rc = !has_meta || bpf_obj_get_info_by_fd(fd, &info, &len);
+			if (!rc && legacy_timer_lru(map, &info))
+				replace_timer_lru |= timer_lru_map_bit(name);
+			else if (!rc)
+				rc = !pinned_map_matches(map, &info) || bpf_map__reuse_fd(map, fd);
 			close(fd);
 			if (rc) { fprintf(stderr, "cannot reuse pinned map %s\n", name); return -1; }
 		} else if (errno != ENOENT || has_meta) {
@@ -362,6 +390,38 @@ static int discard_unpublished_maps(struct bpf_object *obj, int pin_fd, const ch
 	return unlinkat(pin_fd, staging_name, AT_REMOVEDIR) && errno != ENOENT ? -1 : 0;
 }
 
+static int publish_timer_lru_maps(struct bpf_object *obj, int pin_fd)
+{
+	if (!replace_timer_lru) return 0;
+	if (mkdirat(pin_fd, "maps_staging", 0700)) return -1;
+	int rc = 0;
+	struct bpf_map *map;
+	bpf_object__for_each_map(map, obj) {
+		const char *name = bpf_map__name(map);
+		if (!(timer_lru_map_bit(name) & replace_timer_lru)) continue;
+		char path[PATH_MAX];
+		int len = snprintf(path, sizeof(path), "%s/maps_staging/%s", pin_dir, name);
+		if (len < 0 || len >= (int)sizeof(path) || bpf_obj_pin(bpf_map__fd(map), path)) {
+			rc = -1;
+			break;
+		}
+	}
+	if (!rc) {
+		bpf_object__for_each_map(map, obj) {
+			const char *name = bpf_map__name(map);
+			if (!(timer_lru_map_bit(name) & replace_timer_lru)) continue;
+			char from[64], to[64];
+			snprintf(from, sizeof(from), "maps_staging/%s", name);
+			snprintf(to, sizeof(to), "maps/%s", name);
+			if (renameat(pin_fd, from, pin_fd, to)) { rc = -1; break; }
+		}
+	}
+	int saved = errno;
+	int cleaned = discard_unpublished_maps(obj, pin_fd, "maps_staging");
+	if (rc) errno = saved;
+	return rc ? rc : cleaned;
+}
+
 static int pin_maps(struct bpf_object *obj, int pin_fd)
 {
 	char staging[PATH_MAX], path[PATH_MAX];
@@ -376,7 +436,7 @@ static int pin_maps(struct bpf_object *obj, int pin_fd)
 		int exists = faccessat(maps_fd, "abi_meta", F_OK, AT_SYMLINK_NOFOLLOW);
 		int saved = errno;
 		close(maps_fd);
-		if (exists == 0) return 0; /* already validated and reused */
+		if (exists == 0) return publish_timer_lru_maps(obj, pin_fd);
 		if (saved != ENOENT) { errno = saved; return -1; }
 	} else if (errno != ENOENT) {
 		return -1;
@@ -967,7 +1027,7 @@ static int recover_inline_links(const char *const names[2], const unsigned ifs[2
 	struct stat st;
 	if (lstat(dir, &st)) return errno == ENOENT ? 0 : -errno;
 	if (!S_ISDIR(st.st_mode)) return -EINVAL;
-	int links[2] = {-1, -1}, old[2] = {-1, -1}, old_tx[2] = {-1, -1}, updated[2] = {0, 0};
+	int links[2] = {-1, -1}, old[2] = {-1, -1}, old_tx[2] = {-1, -1}, updated[2] = {0, 0}, pinned_tx[2] = {0, 0};
 	struct bpf_link_info info[2] = {};
 	unsigned flags[2] = {};
 	for (int i = 0; i < 2; i++) {
@@ -1014,15 +1074,25 @@ static int recover_inline_links(const char *const names[2], const unsigned ifs[2
 		struct stat tx_st;
 		if (!lstat(tx_paths[0], &tx_st))
 			rc = egress_adopt_slot(0, tx_paths[0], ifs[0], &old_tx[0]);
-		else if (errno == ENOENT)
+		else if (errno == ENOENT) {
 			rc = egress_attach_slot(0, ifs[0]);
+			if (!rc && egress_link_fd_slot(0) >= 0) {
+				rc = bpf_obj_pin(egress_link_fd_slot(0), tx_paths[0]);
+				pinned_tx[0] = !rc;
+			}
+		}
 		else
 			rc = -errno;
 		if (rc) goto restore;
 		if (!lstat(tx_paths[1], &tx_st))
 			rc = egress_adopt_slot(1, tx_paths[1], ifs[1], &old_tx[1]);
-		else if (errno == ENOENT)
+		else if (errno == ENOENT) {
 			rc = egress_attach_slot(1, ifs[1]);
+			if (!rc && egress_link_fd_slot(1) >= 0) {
+				rc = bpf_obj_pin(egress_link_fd_slot(1), tx_paths[1]);
+				pinned_tx[1] = !rc;
+			}
+		}
 		else
 			rc = -errno;
 		if (rc) goto restore;
@@ -1042,6 +1112,8 @@ static int recover_inline_links(const char *const names[2], const unsigned ifs[2
 	return 1;
 restore:
 	for (unsigned s = 0; s < 2; s++) {
+		if (pinned_tx[s] && unlink(tx_paths[s]))
+			fprintf(stderr, "cannot unpin recovered Inline TCX link %u: %s\n", s, strerror(errno));
 		if (old_tx[s] >= 0) {
 			int restored = egress_restore_slot(s, old_tx[s]);
 			if (restored)
@@ -1097,7 +1169,7 @@ static int recover_host_links(const char *ifname, unsigned ifindex, enum attach_
 	unsigned flags = query.attach_mode == XDP_ATTACHED_DRV ? XDP_FLAGS_DRV_MODE : XDP_FLAGS_SKB_MODE;
 	if (!rc && (query.prog_id != info.prog_id || (mode == ATTACH_NATIVE && flags != XDP_FLAGS_DRV_MODE) ||
 	            (mode == ATTACH_GENERIC && flags != XDP_FLAGS_SKB_MODE))) rc = -EBUSY;
-	int old_rx = -1, old_tx = -1, rx_updated = 0;
+	int old_rx = -1, old_tx = -1, rx_updated = 0, pinned_tx = 0;
 	if (!rc) {
 		old_rx = bpf_prog_get_fd_by_id(info.prog_id);
 		if (old_rx < 0) rc = old_rx;
@@ -1106,7 +1178,13 @@ static int recover_host_links(const char *ifname, unsigned ifindex, enum attach_
 	if (!rc) {
 		struct stat pin;
 		if (!lstat(tx, &pin)) rc = egress_adopt(tx, ifindex, &old_tx);
-		else if (errno == ENOENT) rc = egress_attach(ifindex);
+		else if (errno == ENOENT) {
+			rc = egress_attach(ifindex);
+			if (!rc && egress_link_fd_slot(0) >= 0) {
+				rc = bpf_obj_pin(egress_link_fd_slot(0), tx);
+				pinned_tx = !rc;
+			}
+		}
 		else rc = -errno;
 	}
 	int new_rx = bpf_program__fd(g_in_prog);
@@ -1120,6 +1198,8 @@ static int recover_host_links(const char *ifname, unsigned ifindex, enum attach_
 		rc = activate_recovered_host_bundle(ifindex);
 	}
 	if (rc) {
+		if (pinned_tx && unlink(tx))
+			fprintf(stderr, "cannot unpin recovered Host TCX link: %s\n", strerror(errno));
 		if (rx_updated) {
 			LIBBPF_OPTS(bpf_link_update_opts, update, .flags = BPF_F_REPLACE, .old_prog_fd = new_rx);
 			int restored = bpf_link_update(link, old_rx, &update);
@@ -1206,7 +1286,24 @@ int recover_startup_attachment(const char *outside, const char *inside, enum att
 		return -ESTALE;
 	if (host && !(running_cfg->flags & F_HOST_DNAT) && !host_forwarding_disabled())
 		return -EPERM;
-	return host ? recover_host_links(names[0], ifs[0], mode) : recover_inline_links(names, ifs, mode);
+	rc = host ? recover_host_links(names[0], ifs[0], mode) : recover_inline_links(names, ifs, mode);
+	if (!rc) {
+		g_strict_offload_active = 0;
+		__u64 now = mono_ns();
+		__atomic_store_n(&g_last_switch_mono_ns, now, __ATOMIC_RELEASE);
+		g_counter_epoch++;
+		g_counter_reset_mono_ns = now;
+	}
+	return rc;
+}
+
+static void record_attachment_epoch(int strict_offload)
+{
+	g_strict_offload_active = !!strict_offload;
+	__u64 now = mono_ns();
+	__atomic_store_n(&g_last_switch_mono_ns, now, __ATOMIC_RELEASE);
+	g_counter_epoch++;
+	g_counter_reset_mono_ns = now;
 }
 
 int attach_pair(const char *out_name, const char *in_name, enum attach_mode mode,
@@ -1259,13 +1356,13 @@ int attach_pair_strict(const char *out_name, const char *in_name, enum attach_mo
 	if (g_force_generic) mode = ATTACH_GENERIC;
 	if (host) {
 		int rc = recover_host_links(out_name, ifo, mode);
-		if (rc > 0) return 0;
+		if (rc > 0) { record_attachment_epoch(strict_offload); return 0; }
 		if (rc < 0) { snprintf(why, why_len, "cannot recover pinned Host links: %s", strerror(-rc)); return -1; }
 	} else {
 		const unsigned ifs[2] = {ifo, ifi};
 		const char *names[2] = {out_name, in_name};
 		int rc = recover_inline_links(names, ifs, mode);
-		if (rc > 0) return 0;
+		if (rc > 0) { record_attachment_epoch(strict_offload); return 0; }
 		if (rc < 0) { snprintf(why, why_len, "cannot recover pinned Inline links: %s", strerror(-rc)); return -1; }
 	}
 	unsigned ifs[2] = { ifo, ifi }, attached[2] = { 0, 0 };
@@ -1367,11 +1464,7 @@ int attach_pair_strict(const char *out_name, const char *in_name, enum attach_mo
 	if (rollback_cfg) { rollback_cfg->outside_if = ifo; rollback_cfg->inside_if = ifi; }
 	if (persist_generation(0)) audit("attach", "persistence-pending");
 	remember_attachment(ifs, names, attached, link_fds, fallback);
-	g_strict_offload_active = strict_offload ? 1 : 0;
-	__u64 switch_ns = mono_ns();
-	__atomic_store_n(&g_last_switch_mono_ns, switch_ns, __ATOMIC_RELEASE);
-	g_counter_epoch++;
-	g_counter_reset_mono_ns = switch_ns;
+	record_attachment_epoch(strict_offload);
 	attached_at = mono();
 	return 0;
 

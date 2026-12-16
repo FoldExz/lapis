@@ -271,7 +271,7 @@ L_GLOBAL int pk_s2(struct pctx *x, const struct lapis_cfg *c)
 		struct v5_src_policy_ent *pol = bpf_map_lookup_elem(&v5_src_policy, &p->src);
 		if (pol && now < L_READ_ONCE(pol->exp_ns)) {
 			L_BARRIER(pol->exp_ns);
-			__u8 act = L_READ_ONCE(pol->action);
+			__u8 act = L_READ_ONCE(pol->pad) ? L_READ_ONCE(pol->action) : V5_ACT_PASS;
 			x->v5_ml_act = act;
 			if (act == V5_ACT_BLOCK)
 				return W_DROP_ML_BLOCK;

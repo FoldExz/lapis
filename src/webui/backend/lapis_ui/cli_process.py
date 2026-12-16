@@ -17,11 +17,13 @@ class CliProcessError(Exception):
 
 
 def run_lapisctl(socket_path, args, *, binary=LAPISCTL, actor="", dry_run=False,
-                 output_format="text", topology_socket=None, restart=False):
+                 output_format="text", topology_socket=None, restart=False, redact=False):
     """Run fixed CLI argv supplied by a validated WebUI command plan."""
     argv = [binary, "--socket", socket_path, "--format", output_format]
     if actor:
         argv.extend(("--actor", actor))
+    if redact:
+        argv.append("--redact")
     if dry_run:
         argv.append("--dry-run")
     argv.extend(args)

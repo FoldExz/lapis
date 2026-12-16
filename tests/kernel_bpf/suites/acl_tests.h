@@ -410,6 +410,68 @@ static void f_ipv6_raw(struct frame *f, const unsigned char smac[6], const char 
 		f->n = 60;
 }
 
+static void t_acl_xdp_buffer_parity(void)
+{
+	struct env *e = env_new(OBJ, F_ENFORCE, 0);
+	struct lapis_acl_bind_key key = {
+		.dir = LAPIS_ACL_DIR_INGRESS, .hook = LAPIS_ACL_HOOK_XDP,
+		.stage = LAPIS_ACL_STAGE_PRE_DDOS, .ifindex = OUT_IF,
+	};
+	struct lapis_acl_bind bind = {
+		.acl_id = 1, .ncomplex = 1,
+		.def_act = LAPIS_ACL_ACT_PERMIT_BYPASS, .flags = LAPIS_ACL_BIND_F_ACTIVE,
+	};
+	struct lapis_ace rule = {
+		.acl_id = 1, .rule_idx = 0, .seq = 10, .ext_idx = LAPIS_ACL_EXT_NONE,
+		.action = LAPIS_ACL_ACT_DROP, .ddos_stage = LAPIS_ACL_STAGE_PRE_DDOS,
+		.remark_dscp = LAPIS_ACL_DSCP_NONE, .l4_proto = 6,
+		.dport_min = 5201, .dport_max = 5201,
+		.match_flags = LAPIS_ACE_F_L4_PROTO | LAPIS_ACE_F_DPORT_RNG,
+	};
+	CHECK(!bpf_map_update_elem(mapfd(e->o, "acl_bind_map"), &key, &bind, BPF_ANY), "bind XDP buffer parity ACL");
+	CHECK(!bpf_map_update_elem(mapfd(e->o, "acl_complex_rules"), &(__u32){0}, &rule, BPF_ANY), "install buffer parity rule");
+	unsigned char input[4096], output[4096];
+	for (int ipv6 = 0; ipv6 <= 1; ipv6++) {
+		for (int match = 0; match <= 1; match++) {
+			struct frame frame;
+			unsigned port = match ? 5201 : 5202;
+			if (ipv6) {
+				unsigned char tcp[20] = { [12] = 0x50, [13] = 0x10 };
+				p16(tcp, 0, 41234);
+				p16(tcp, 2, port);
+				f_ipv6_raw(&frame, MAC_N1, "2001:db8:1::10", "2001:db8:2::10", 6, tcp, sizeof(tcp));
+			} else {
+				f_tcp(&frame, S(10), PROT, 41234, port, 0x10, 1, 1, MAC_N1);
+			}
+			const __u32 verdict = match ? XDP_DROP_ : XDP_PASS_;
+			for (int paged = 0; paged <= 1; paged++) {
+				const __u32 size = paged ? sizeof(input) : (__u32)frame.n;
+				memset(input, 0, size);
+				memcpy(input, frame.b, frame.n);
+				p16(input, ipv6 ? 18 : 16, size - (ipv6 ? 54 : 14));
+				struct xdp_md ctx = { .data_end = size }, returned = {};
+				LIBBPF_OPTS(bpf_test_run_opts, opts, .data_in = input, .data_size_in = size,
+				            .data_out = output, .data_size_out = sizeof(output),
+				            .ctx_in = &ctx, .ctx_size_in = sizeof(ctx),
+				            .ctx_out = &returned, .ctx_size_out = sizeof(returned), .repeat = 1);
+				struct lapis_test_ctx tc = { .now_ns = T0, .ingress_ifindex = OUT_IF };
+				CHECK(!bpf_map_update_elem(e->m_test_ctx, &(__u32){0}, &tc, BPF_ANY), "set parity ingress");
+				__u64 before = read_acl_stat(e, 0, 0).matched_packets;
+				int rc = bpf_prog_test_run_opts(e->pfd, &opts);
+				CHECK(!rc && opts.data_size_out == size && returned.data_end > 0 &&
+				      (paged ? returned.data_end < size : returned.data_end == size),
+				      "IPv%d port %u expected %s XDP buffer (rc=%d head=%u size=%u)",
+				      ipv6 ? 6 : 4, port, paged ? "paged" : "linear", rc, returned.data_end, size);
+				CHECK(!rc && opts.retval == verdict, "IPv%d port %u XDP verdict = %u expected %u",
+				      ipv6 ? 6 : 4, port, opts.retval, verdict);
+				CHECK(read_acl_stat(e, 0, 0).matched_packets == before + (__u64)match,
+				      "IPv%d port %u XDP rule counter agrees with the ACL predicate", ipv6 ? 6 : 4, port);
+			}
+		}
+	}
+	env_free(e);
+}
+
 static void t_acl_subgate_1b_ipv6(void)
 {
 	/* ---- 1. NULL acl_lpm_v6_slots safety + mixed-eth-ipv4-ipv6 + IPv6 LPM inheritance + min(seq) ---- */

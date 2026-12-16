@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 """JSONL live tailing, checkpoint persistence, and epoch-by-epoch replay workers."""
 
+import errno
 import json
 import os
 import pathlib
@@ -21,17 +22,17 @@ def _open_readonly_nofollow(name, flags=0):
     return os.open(name, open_flags)
 
 
-def _find_latest_jsonl(watch_dir, watch_pattern=DEFAULT_WATCH_PATTERN):
+def _find_latest_jsonl(watch_dir, watch_pattern=DEFAULT_WATCH_PATTERN, on_error=None):
     candidates = []
     root = pathlib.Path(watch_dir)
-    if not root.is_dir():
-        return None
-    for p in _bounded_glob(root, watch_pattern, 2):
+    for path in _bounded_glob(root, watch_pattern, 2, on_error):
         try:
-            if p.is_file() and not p.is_symlink():
-                candidates.append((p.stat().st_mtime_ns, p))
-        except OSError:
-            continue
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode):
+                candidates.append((info.st_mtime_ns, path))
+        except OSError as exc:
+            if on_error is not None:
+                on_error(path, exc)
     return max(candidates)[1] if candidates else None
 
 
@@ -133,6 +134,17 @@ def tail_worker(
     next_checkpoint = 0.0
     next_scan = 0.0
     max_record_bytes = MAX_RECORD_BYTES
+    denied_path = None
+
+    def report_permission_denied(path, exc):
+        nonlocal denied_path
+        if exc.errno != errno.EACCES:
+            return
+        with state.lock:
+            state.tail_permission_denied += 1
+        if denied_path != path:
+            print(f"[exporter] telemetry permission denied on {path}: {exc}", file=sys.stderr)
+            denied_path = path
 
     def save_cursor():
         nonlocal saved
@@ -150,7 +162,7 @@ def tail_worker(
     try:
         while not stop_event.is_set():
             if explicit is None and watch_dir and time.monotonic() >= next_scan:
-                target = _find_latest_jsonl(watch_dir, watch_pattern) or target
+                target = _find_latest_jsonl(watch_dir, watch_pattern, report_permission_denied) or target
                 next_scan = time.monotonic() + 3.0
             reopen = fp is None or target != current_path
             if fp and not reopen:
@@ -161,8 +173,8 @@ def tail_worker(
                         or info.st_size < offset
                         or _tail_anchor(fp, offset) != anchor
                     )
-                except OSError:
-                    pass
+                except OSError as exc:
+                    report_permission_denied(current_path, exc)
             if target and reopen:
                 next_fp = None
                 try:
@@ -210,10 +222,12 @@ def tail_worker(
                             discarding = saved.get("discarding") is True
                     if resume:
                         next_fp.seek(offset)
-                except OSError:
+                except OSError as exc:
+                    report_permission_denied(target, exc)
                     if next_fp:
                         next_fp.close()
                 else:
+                    denied_path = None
                     if fp:
                         try:
                             if _tail_anchor(fp, offset) == anchor:

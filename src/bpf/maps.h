@@ -31,7 +31,7 @@ struct v5_src_live_obs {
 	__u64 last_ts_ns;          /* last forward packet timestamp (atomic CAS) */
 	__u64 prev_iat_ns;         /* previous IAT delta (atomic CAS) */
 	__u64 len_dport_word;      /* packed [len_min:16 | len_max:16 | last_len:16 | last_dport:16] */
-	__u32 sub_state_word;      /* packed [sub_mask_16b:16 | cur_sub_idx:4 | cur_sub_pkts:12] */
+	__u32 sub_state_word;      /* [31:20] packet count, [19:16] bin, [15:0] bin mask */
 	__u32 epoch;               /* epoch this bank entry belongs to (bit31 = reset in progress) */
 	__u32 flags_word;          /* atomic V5_OBS_F_* bits */
 	__u32 pad_obs;
@@ -109,12 +109,12 @@ MAP(v5_macro_state, BPF_MAP_TYPE_ARRAY,        __u32, struct v4_cls_state, V4_EN
 MAP(v5_scratch,     BPF_MAP_TYPE_ARRAY,        __u32, struct v4_scratch_buf, 1);
 
 /* Tier 2B Micro Per-Source In-Kernel ML (v5-PerSrc-LODA). */
-MAPF(v5_src_policy, BPF_MAP_TYPE_LRU_HASH, __u32, struct v5_src_policy_ent, 32768, BPF_F_NO_COMMON_LRU);
+MAP(v5_src_policy, BPF_MAP_TYPE_LRU_HASH, __u32, struct v5_src_policy_ent, 32768);
 MAPF(v5_src_obs_0,   BPF_MAP_TYPE_LRU_HASH, __u32, struct v5_src_live_obs, V5_SRC_OBS_MAX, BPF_F_NO_COMMON_LRU);
 MAPF(v5_src_obs_1,   BPF_MAP_TYPE_LRU_HASH, __u32, struct v5_src_live_obs, V5_SRC_OBS_MAX, BPF_F_NO_COMMON_LRU);
 MAP(v5_src_cand,    BPF_MAP_TYPE_ARRAY,    __u32, struct v5_cand_ring, 2);
 MAP(v5_pop_state,   BPF_MAP_TYPE_ARRAY,    __u32, struct v5_pop_state, 1);
-MAPF(v5_src_state,  BPF_MAP_TYPE_LRU_HASH, __u32, struct v5_src_state, 32768, BPF_F_NO_COMMON_LRU);
+MAP(v5_src_state,  BPF_MAP_TYPE_LRU_HASH, __u32, struct v5_src_state, 32768);
 
 /* admission state */
 MAP(verified,       BPF_MAP_TYPE_LRU_HASH, struct skey, struct verified_ent, 32768);

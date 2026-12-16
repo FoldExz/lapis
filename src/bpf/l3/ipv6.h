@@ -52,6 +52,55 @@ static __always_inline int v6_solicited_node_mcast(const __u8 a[16])
 	       !a[6] && !a[7] && !a[8] && !a[9] && !a[10] && a[11] == 0x01 && a[12] == 0xff;
 }
 
+struct lapis_v6_hbh_ctx {
+	const unsigned char *ext, *end;
+	__u32 pos, len;
+	int alert, malformed;
+};
+
+static long lapis_v6_hbh_opt(__u32 idx, void *opaque)
+{
+	(void)idx;
+	struct lapis_v6_hbh_ctx *ctx = opaque;
+	__u32 pos = ctx->pos;
+	if (pos >= ctx->len) return 1;
+	if (pos >= 2048U) goto bad;
+	const unsigned char *opt = ctx->ext + pos;
+	asm volatile("" : "+r"(opt));
+	if (opt + 1 > ctx->end) goto bad;
+	__u8 type = opt[0];
+	if (!type) {
+		ctx->pos = pos + 1U;
+		return 0;
+	}
+	if (pos + 2U > ctx->len || opt + 2 > ctx->end) goto bad;
+	__u32 len = (__u32)opt[1] + 2U;
+	if (len > ctx->len - pos) goto bad;
+	if (type == 5U && len == 4U && opt + 4 <= ctx->end && !rd16(opt + 2))
+		ctx->alert = 1;
+	ctx->pos = pos + len;
+	return 0;
+bad:
+	ctx->malformed = 1;
+	return 1;
+}
+
+/* RFC 8200 §4.2. Walk the HBH options after the IPv6 parser has
+ * established that the packet carries MLD and HBH is present. */
+L_GLOBAL int v6_mld_router_alert(struct xdp_md *ctx, __u32 offset)
+{
+	const unsigned char *data = (void *)(long)ctx->data;
+	const unsigned char *end = (void *)(long)ctx->data_end;
+	if (offset > 64U) return 0;
+	const unsigned char *ext = data + offset + 40U;
+	if (ext + 8 > end) return 0;
+	__u32 len = ((__u32)ext[1] + 1U) * 8U;
+	if (ext + len > end) return 0;
+	struct lapis_v6_hbh_ctx hbh = { .ext = ext, .end = end, .pos = 2U, .len = len };
+	bpf_loop(128, lapis_v6_hbh_opt, &hbh, 0);
+	return !hbh.malformed && hbh.pos == len && hbh.alert;
+}
+
 static __always_inline int v6_mldv2_report_dst(const __u8 a[16])
 {
 	return a[0] == 0xff && a[1] == 0x02 && !a[2] && !a[3] && !a[4] && !a[5] &&
@@ -197,7 +246,7 @@ L_GLOBAL int observe_ipv6(struct __sk_buff *skb, struct pctx *x)
 {
 	if (!skb || !x) return 0;
 	const unsigned char *data = (void *)(long)skb->data, *end = (void *)(long)skb->data_end;
-	int offset = lapis_v6_offset(data, end);
+	int offset = lapis_v6_offset(data, end, skb->len, skb->gso_size != 0);
 	if (offset <= 0 || offset > 64 || skb->len < (__u32)offset) return 0;
 	struct lapis_v6 *p = &x->v6;
 	void *scope = host_scope();
@@ -244,13 +293,13 @@ L_GLOBAL int observe_ipv6_inline(struct xdp_md *ctx, struct pctx *x)
 {
 	if (!ctx || !x) return 0;
 	const unsigned char *data = (void *)(long)ctx->data, *end = (void *)(long)ctx->data_end;
-	int offset = lapis_v6_offset(data, end);
+	__u32 frame_len = (__u32)bpf_xdp_get_buff_len(ctx);
+	int offset = lapis_v6_offset(data, end, frame_len, 0);
 	if (offset <= 0 || offset > 64) return 0;
 	__u32 off = (__u32)offset;
-	__u32 blen = (__u32)bpf_xdp_get_buff_len(ctx);
-	if (blen < off) return 0;
+	if (frame_len < off) return 0;
 	struct lapis_v6 *p = &x->v6;
-	if (parse_v6_xdp(ctx, off, blen - off, 0, x) || p->fragmented ||
+	if (parse_v6_xdp(ctx, off, frame_len - off, 0, x) || p->fragmented ||
 	    !v6_has_evidence_key(p)) return 0;
 	record_v6_ptb(p, 0, L_NOW());
 	return 0;
@@ -401,7 +450,8 @@ L_GLOBAL int guard_ipv6(struct xdp_md *ctx, struct pctx *x, const struct lapis_c
 {
 	if (!ctx || !x || !c) return 0;
 	const unsigned char *data = (void *)(long)ctx->data, *end = (void *)(long)ctx->data_end;
-	int offset = lapis_v6_offset(data, end);
+	__u32 frame_len = (__u32)bpf_xdp_get_buff_len(ctx);
+	int offset = lapis_v6_offset(data, end, frame_len, 0);
 	if (offset <= 0 || offset > 64) return 0;
 	__u32 z = 0;
 	struct epoch_s *e = bpf_map_lookup_elem(&epoch, &z);
@@ -409,7 +459,7 @@ L_GLOBAL int guard_ipv6(struct xdp_md *ctx, struct pctx *x, const struct lapis_c
 	window_enter(e, x);
 	lazy_reset(x->bank, x->ep, x->gen_id);
 	struct pc_bank *pb = pcb_get(x->bank);
-	int act = guard_ipv6_body(ctx, x, c, pb, (unsigned)offset, bpf_xdp_get_buff_len(ctx));
+	int act = guard_ipv6_body(ctx, x, c, pb, (unsigned)offset, frame_len);
 	window_leave(e, x->bank);
 	return act;
 }
@@ -454,7 +504,10 @@ static __always_inline int guard_ipv6_body(struct xdp_md *ctx, struct pctx *x,
 		}
 	}
 	x->now = L_NOW();
-	if (v6_source_blocked(p->key.src, x->now)) { deny_why = W_DROP_BLOCKED; goto deny; }
+	int link_local_nd = nd && p->key.src[0] == 0xfe && (p->key.src[1] & 0xc0) == 0x80;
+	if (!link_local_nd && v6_source_blocked(p->key.src, x->now)) {
+		deny_why = W_DROP_BLOCKED; goto deny;
+	}
 	x->special = SP_IPV6;
 	/* A01-7: Map IPv6 transport class accurately (TCP->C_TCP, ICMPv6->C_ICMP, else C_UDP). */
 	x->cls = p->key.proto == 6 ? C_TCP : (p->key.proto == 58 ? C_ICMP : C_UDP);
@@ -491,6 +544,8 @@ static __always_inline int guard_ipv6_body(struct xdp_md *ctx, struct pctx *x,
 			}
 		}
 		if (mld) {
+			if ((p->v6_flags & LAPIS_V6_F_HBH_SEEN) && v6_mld_router_alert(ctx, off))
+				p->v6_flags |= LAPIS_V6_F_ROUTER_ALERT;
 			if ((p->icmp_type >= 130 && p->icmp_type <= 132 && p->available < 24) ||
 			    (p->icmp_type == 143 && p->available < 8)) {
 				deny_why = W_DROP_MALFORMED;
@@ -501,7 +556,7 @@ static __always_inline int guard_ipv6_body(struct xdp_md *ctx, struct pctx *x,
 			                     (p->icmp_type == 131 || p->icmp_type == 143);
 			if (!(c->flags & F_IPV6_MULTICAST) || p->hop != 1 || (!mld_src_ll && !mld_src_unspec) ||
 			    (p->icmp_type == 143 && !v6_mldv2_report_dst(p->key.dst)) ||
-			    ((p->v6_flags & LAPIS_V6_F_HBH_SEEN) && !(p->v6_flags & LAPIS_V6_F_ROUTER_ALERT))) {
+			    !(p->v6_flags & LAPIS_V6_F_HBH_SEEN) || !(p->v6_flags & LAPIS_V6_F_ROUTER_ALERT)) {
 				deny_why = W_DROP_ICMPT;
 				goto deny;
 			}

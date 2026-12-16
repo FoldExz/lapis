@@ -18,7 +18,7 @@ LIVE_ENV="${DESTDIR}/etc/lapis/lapisd.env"
 install -d -m 0750 "${DESTDIR}/etc/lapis" "${DESTDIR}/var/lib/lapis"
 install -d -m 0755 "${LIVE_PINS}" "${DESTDIR}/run/lapis" "${DESTDIR}/var/log/lapis" "${DESTDIR}/etc/systemd/system" \
 	"${DESTDIR}/etc/sysusers.d" "${DESTDIR}/etc/logrotate.d" \
-	"${DESTDIR}${PREFIX}/sbin" "${DESTDIR}${PREFIX}/lib/lapis" "${DESTDIR}${PREFIX}/share/lapis"
+	"${DESTDIR}${PREFIX}/sbin" "${DESTDIR}${PREFIX}/lib/lapis" "${DESTDIR}${PREFIX}/share/lapis/lapis_ui"
 chmod 0750 "${DESTDIR}/var/log/lapis"
 sed -e 's|/sys/fs/bpf/lapis/abi15|/sys/fs/bpf/lapis|' \
     -e 's|/var/lib/lapis/config|/var/lib/lapis/config-abi15|' \
@@ -26,14 +26,18 @@ sed -e 's|/sys/fs/bpf/lapis/abi15|/sys/fs/bpf/lapis|' \
 chmod 0644 "${LIVE_DAEMON_UNIT}"
 install -m 0640 "${root}/deploy/systemd/lapisd.env.example" "${LIVE_ENV}"
 install -m 0640 "${LIVE_ENV}" "${LIVE_ENV}.example"
-for file in etc/systemd/system/lapis-webui.service etc/sysusers.d/lapis.conf etc/logrotate.d/lapis; do
+for file in etc/systemd/system/lapis-webui.service etc/systemd/system/lapis-exporter.service \
+	etc/systemd/system/lapis-topology.socket etc/systemd/system/lapis-topology@.service \
+	etc/sysusers.d/lapis.conf etc/logrotate.d/lapis; do
 	install -m 0644 /dev/null "${DESTDIR}/${file}"
 	printf '%s\n' fixture > "${DESTDIR}/${file}"
 done
-for file in sbin/lapis_run sbin/lapisctl share/lapis/lapis_webui.py; do
+for file in sbin/lapis_run sbin/lapisctl lib/lapis/restore-timed-blocks share/lapis/lapis_webui.py share/lapis/lapis_exporter.py; do
 	install -m 0755 /dev/null "${DESTDIR}${PREFIX}/${file}"
 	printf '%s\n' fixture > "${DESTDIR}${PREFIX}/${file}"
 done
+install -m 0644 /dev/null "${DESTDIR}${PREFIX}/share/lapis/lapis_ui/startup_topology.py"
+printf '%s\n' fixture > "${DESTDIR}${PREFIX}/share/lapis/lapis_ui/startup_topology.py"
 install -m 0644 /dev/null "${DESTDIR}${PREFIX}/lib/lapis/lapis.bpf.o"
 printf 'fixture\n' > "${DESTDIR}${PREFIX}/lib/lapis/lapis.bpf.o"
 printf 'version=15\nmode=observe\nrevision=7\ntree_id=tree7\nwindow_ms=1000\nv5_mode=two-tier\nblind_egress=0\nmacro_eval_mask=16\nmacro_active_eng=4\n' > "${LIVE_CONFIG}"
@@ -251,6 +255,7 @@ grep -q 'Could not publish the complete snapshot' "${test_dir}/rejected.log"
 			'show --property=MainPID --value lapisd.service') printf '0\n' ;;
 			'is-enabled --quiet '*) [ ! -e "${test_dir}/unit-stopped" ] ;;
 			'is-active --quiet '*) return 1 ;;
+			'stop lapis-topology@*.service') : ;;
 			'stop lapis-webui.service') : ;;
 			'stop lapisd.service')
 				rm -rf -- "${LIVE_SOCKET%/*}"
@@ -263,6 +268,7 @@ grep -q 'Could not publish the complete snapshot' "${test_dir}/rejected.log"
 			'start lapisd.service')
 				install -d -m 0755 "${LIVE_SOCKET%/*}" "${LIVE_PINS}/maps"
 				printf '%s\n' 'OK running=yes attached=no health=standby' > "${test_dir}/path.status" ;;
+			'start lapis-topology.socket') touch "${test_dir}/topology-started" ;;
 			'start lapis-webui.service') touch "${test_dir}/webui-started" ;;
 			'start lapis-exporter.service') touch "${test_dir}/exporter-started" ;;
 			*) printf 'Unexpected systemctl call %s\n' "$*" >&2; return 2 ;;

@@ -5374,6 +5374,11 @@ static int run_shell_repl(const struct cli_opts *opts)
 		char expanded_topology_args[96][48] = {{0}};
 		if (eff_argc >= 4 && !strcmp(eff_argv[0], "net") &&
 		    !strcmp(eff_argv[1], "topology") && !strcmp(eff_argv[2], "set")) {
+			if (eff_argc > (int)(sizeof(expanded_topology_args) / sizeof(expanded_topology_args[0]))) {
+				fprintf(stderr, "too many topology arguments\n");
+				linenoiseFree(line);
+				continue;
+			}
 			int expanded = repl_expand_choice_prefix("standby|host|inline", eff_argv[3],
 			                                         expanded_topology_args[3],
 			                                         sizeof(expanded_topology_args[3]),
@@ -5400,7 +5405,7 @@ static int run_shell_repl(const struct cli_opts *opts)
 					if (expanded > 0) eff_argv[i] = expanded_topology_args[i];
 				}
 				if (!strcmp(eff_argv[i], "--xdp-mode")) {
-					if (i + 1 < eff_argc) {
+					if (i + 1 < eff_argc && i + 1 < 96) {
 						expanded = repl_expand_choice_prefix("auto|native|generic", eff_argv[i + 1],
 						                                     expanded_topology_args[i + 1],
 						                                     sizeof(expanded_topology_args[i + 1]),

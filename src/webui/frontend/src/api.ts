@@ -446,6 +446,27 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+const LOGOUT_STORAGE_KEY = "lapis-last-logout";
+
+function clearBrowserSessionState() {
+  try {
+    localStorage.removeItem("lapis-recent-operation");
+    localStorage.removeItem("lapis-cli-history");
+  } catch { /* Storage can be disabled. */ }
+}
+
+export function endBrowserSession() {
+  clearBrowserSessionState();
+  try { localStorage.setItem(LOGOUT_STORAGE_KEY, String(Date.now())); } catch { /* Optional cross-tab signal. */ }
+  location.replace("/");
+}
+
+export function syncBrowserLogout(event: StorageEvent) {
+  if (event.key !== LOGOUT_STORAGE_KEY || !event.newValue) return;
+  clearBrowserSessionState();
+  location.replace("/");
+}
+
 async function pollOperationLocation(
   locationUrl: string,
   operationId: string | undefined,
@@ -453,16 +474,29 @@ async function pollOperationLocation(
   signal: AbortSignal | undefined,
   maxWaitMs: number,
 ) {
+  const url = new URL(locationUrl, location.origin);
+  if (url.origin !== location.origin || !/^\/api\/v1\/operations\/[0-9a-f]{32}$/.test(url.pathname)) {
+    throw new ApiError("Invalid operation location.", [], 202, "outcome_unknown", operationId, journalUnavailable);
+  }
+  const timeout = AbortSignal.timeout(maxWaitMs);
+  const pollSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const deadline = performance.now() + maxWaitMs;
   let delay = 350;
   while (performance.now() < deadline) {
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    await abortableSleep(delay, signal);
+    await abortableSleep(Math.min(delay, deadline - performance.now()), signal);
     delay = Math.min(1200, Math.round(delay * 1.35));
     try {
-      const resp = await fetch(locationUrl, { cache: "no-store", signal });
+      const resp = await fetch(url.pathname, { cache: "no-store", signal: AbortSignal.any([pollSignal, AbortSignal.timeout(6000)]) });
+      if (resp.status === 429 || resp.status === 503) {
+        const value = resp.headers.get("Retry-After");
+        const seconds = value ? Number(value) : NaN;
+        const retryMs = Number.isFinite(seconds) ? seconds * 1000 : (value ? Date.parse(value) - Date.now() : NaN);
+        if (Number.isFinite(retryMs)) delay = Math.max(delay, Math.min(retryMs, deadline - performance.now()));
+        continue;
+      }
       if (resp.status === 401) {
-        location.reload();
+        endBrowserSession();
         return new Promise<never>(() => {});
       }
       const body = await resp.json();
@@ -529,7 +563,7 @@ export async function requestWithMeta<T>(path: string, options: {
       }),
     });
     if (response.status === 401) {
-      location.reload();
+      endBrowserSession();
       return new Promise<never>(() => {});
     }
     data = await response.json();
@@ -607,7 +641,7 @@ export async function executeCli(req: CliExecuteRequest, signal?: AbortSignal): 
     body: JSON.stringify(req),
   });
   if (response.status === 401) {
-    location.reload();
+    endBrowserSession();
     return new Promise<never>(() => {});
   }
   let data: Record<string, unknown> = {};
@@ -725,7 +759,7 @@ export async function postDaemonStartupConfig(payload: StartupConfigSavePayload,
     body: JSON.stringify(payload),
   });
   if (response.status === 401) {
-    location.reload();
+    endBrowserSession();
     return new Promise<never>(() => {});
   }
   let data: Record<string, unknown> = {};
@@ -765,7 +799,7 @@ export async function postDaemonLifecycle(action: "start" | "stop" | "restart", 
     body: JSON.stringify({ action }),
   });
   if (response.status === 401) {
-    location.reload();
+    endBrowserSession();
     return new Promise<never>(() => {});
   }
   let data: Record<string, unknown> = {};
@@ -800,18 +834,24 @@ export async function patchCandidate<T = { ok: boolean; generation?: string; com
   if (!etag) {
     throw new ApiError("Candidate ETag unavailable. Reloading policy review.", [], 412, "etag_mismatch");
   }
-  const response = await fetch("/api/v1/config/candidate", {
-    method: "PATCH",
-    cache: "no-store",
-    headers: {
-      "Content-Type": mediaType,
-      "If-Match": etag,
-      "X-Requested-With": "lapis-webui",
-    },
-    body: JSON.stringify(patch),
-  });
+  let response: Response;
+  try {
+    response = await fetch("/api/v1/config/candidate", {
+      signal: AbortSignal.timeout(10000),
+      method: "PATCH",
+      cache: "no-store",
+      headers: {
+        "Content-Type": mediaType,
+        "If-Match": etag,
+        "X-Requested-With": "lapis-webui",
+      },
+      body: JSON.stringify(patch),
+    });
+  } catch {
+    throw new ApiError("The candidate change could not be verified. Reloading policy review.", [], undefined, "outcome_unknown");
+  }
   if (response.status === 401) {
-    location.reload();
+    endBrowserSession();
     return new Promise<never>(() => {});
   }
   let data: Record<string, unknown> = {};

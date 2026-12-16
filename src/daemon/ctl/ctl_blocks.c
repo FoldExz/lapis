@@ -1,5 +1,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ctl_internal.h"
@@ -206,7 +208,7 @@ static void format_manual_blocks(char *out, size_t size, size_t *used, int *trun
 	struct lapis_ops_block_key key = {}, next = {};
 	int have = 0;
 	while (!bpf_map_get_next_key(ops_blocks_fd, have ? &key : NULL, &next)) {
-		if (mono_ns() >= deadline) { *truncated = 1; return; }
+		if (boot_ns() >= deadline) { *truncated = 1; return; }
 		key = next;
 		have = 1;
 		if (key.kind != LAPIS_OPS_KIND_MANUAL) continue;
@@ -257,7 +259,7 @@ static void source_block_command(char *args, int add)
 		}
 	}
 	int last = all ? C_DNS : cls;
-	__u64 now = mono_ns();
+	__u64 now = boot_ns();
 	__u64 expires = add ? now + (__u64)ttl * L_NS : 0;
 	if ((!add && remove_auto_blocks(ip, cls, last)) || change_manual_block(ip, cls, last, now, expires)) {
 		audit(add ? "block" : "unblock", "map-update-failed");
@@ -296,7 +298,7 @@ static int scan_blocks(int fd, enum block_kind kind, __u64 now, __u64 rejected,
 	void *input = NULL;
 	unsigned max_batches = LAPIS_BLOCK_MAX / BATCH + 2;
 	for (unsigned batch = 0; batch < max_batches; batch++) {
-		if (deadline_ns && mono_ns() >= deadline_ns) {
+		if (deadline_ns && boot_ns() >= deadline_ns) {
 			errno = ETIMEDOUT;
 			return -1;
 		}
@@ -331,7 +333,7 @@ static int scan_ops_blocks(__u64 now, unsigned *total, __u64 *l_man, __u64 *l_in
 	void *input = NULL;
 	unsigned max_batches = LAPIS_OPS_BLOCK_MAX / BATCH + 2;
 	for (unsigned batch = 0; batch < max_batches; batch++) {
-		if (deadline_ns && mono_ns() >= deadline_ns) {
+		if (deadline_ns && boot_ns() >= deadline_ns) {
 			errno = ETIMEDOUT;
 			return -1;
 		}
@@ -389,14 +391,14 @@ int ctl_count_ops_blocks_entries(unsigned *entries_out)
 	if (!entries_out) return -1;
 	*entries_out = 0;
 	if (ops_blocks_fd < 0) return 0;
-	__u64 now = mono_ns(), deadline = now + 20ULL * 1000000ULL;
+	__u64 now = boot_ns(), deadline = now + 20ULL * 1000000ULL;
 	enum { BATCH = 128 };
 	struct lapis_ops_block_key keys[BATCH], cursor = {};
 	struct lapis_ops_block_val vals[BATCH];
 	void *input = NULL;
 	unsigned max_batches = LAPIS_OPS_BLOCK_MAX / BATCH + 2;
 	for (unsigned batch = 0; batch < max_batches; batch++) {
-		if (mono_ns() >= deadline) { errno = ETIMEDOUT; return -1; }
+		if (boot_ns() >= deadline) { errno = ETIMEDOUT; return -1; }
 		__u32 count = BATCH;
 		int rc = bpf_map_lookup_batch(ops_blocks_fd, input, &cursor, keys, vals, &count, NULL);
 		if (rc && errno != ENOENT) return -1;
@@ -418,7 +420,7 @@ int ctl_count_multi_blocks_entries(unsigned *entries_out)
 	if (!entries_out) return -1;
 	*entries_out = 0;
 	if (multi_blocks_fd < 0) return 0;
-	__u64 now = mono_ns(), deadline = now + 20ULL * 1000000ULL, latest = 0;
+	__u64 now = boot_ns(), deadline = now + 20ULL * 1000000ULL, latest = 0;
 	return scan_blocks(multi_blocks_fd, MULTI_BLOCK, now, 0, entries_out, &latest, deadline);
 }
 
@@ -427,7 +429,7 @@ int ctl_count_prefix_blocks_entries(unsigned *entries_out)
 	if (!entries_out) return -1;
 	*entries_out = 0;
 	if (ops_block_ctrl_fd < 0) return 0;
-	return scan_prefix_ctrl(mono_ns(), entries_out, NULL, NULL);
+	return scan_prefix_ctrl(boot_ns(), entries_out, NULL, NULL);
 }
 
 int ctl_count_auto_blocks_entries(unsigned *entries_out)
@@ -436,25 +438,30 @@ int ctl_count_auto_blocks_entries(unsigned *entries_out)
 	*entries_out = 0;
 	struct lapis_tx_ctrl tx;
 	if (ctl_read_operational_tx(&tx) || policy_maps.blocks < 0) return -1;
-	__u64 now = mono_ns(), deadline = now + 20ULL * 1000000ULL, latest = 0;
+	__u64 now = boot_ns(), deadline = now + 20ULL * 1000000ULL, latest = 0;
 	__u64 rejected = tx.state == TX_EXPIRED ? tx.active_gen_id : 0;
 	return scan_blocks(policy_maps.blocks, AUTO_BLOCK, now, rejected, entries_out, &latest, deadline);
 }
 
+static int lock_ops_maps(void);
+
 void init_block_gate(int fd)
 {
 	ops_block_ctrl_fd = fd;
-	__u64 now = mono_ns();
+	int lock = pin_dir[0] ? lock_ops_maps() : -1;
+	if (pin_dir[0] && lock < 0 && errno != ENOENT) return;
+	__u64 now = boot_ns();
 	refresh_prefix_block_gate(now);
 	refresh_multi_block_gate(now);
 	refresh_block_gate();
+	if (lock >= 0) close(lock);
 }
 
 void refresh_block_gate(void)
 {
 	if (ops_block_ctrl_fd < 0) return;
 	__u32 gkey = LAPIS_OPS_CTRL_GATE;
-	__u64 now = mono_ns(), latest = 1;
+	__u64 now = boot_ns(), latest = 1;
 	__u64 l_man = 0, l_ing = 0, l_pfx = 0, l_mul = 0, l_v6 = 0, bank_bit = 0;
 	unsigned total = 0, mask = 0;
 	/* A zero payload means unknown and keeps all checks enabled. */
@@ -503,7 +510,7 @@ int ctl_count_blocks(unsigned *total)
 	struct lapis_tx_ctrl tx;
 	if (ctl_read_operational_tx(&tx)) return -1;
 	if (policy_maps.blocks < 0) return -1;
-	__u64 now = mono_ns(), deadline = now + 20ULL * 1000000ULL, latest = 0;
+	__u64 now = boot_ns(), deadline = now + 20ULL * 1000000ULL, latest = 0;
 	__u64 rejected = tx.state == TX_EXPIRED ? tx.active_gen_id : 0;
 	const struct lapis_cfg *cfg = rejected && confirm_pending ? rollback_cfg : running_cfg;
 	*total = cfg ? cfg->acl_count : 0;
@@ -526,7 +533,7 @@ void ctl_format_blocked_reply(char *why, size_t why_sz)
 		ctl_reply("ERR active block policy unavailable\n"); return;
 	}
 	if (policy_maps.blocks < 0) { ctl_reply("ERR blocked map unavailable\n"); return; }
-	__u64 now = mono_ns(), deadline = now + 5 * 1000000ULL;
+	__u64 now = boot_ns(), deadline = now + 5 * 1000000ULL;
 	/* Reserve trailing room for "(truncated)\n" / "(none)\n" so replies never overflow or split mid-line. */
 	if (!why || why_sz <= sizeof("(truncated)\n")) return;
 	size_t cap = why_sz - sizeof("(truncated)\n");
@@ -542,7 +549,7 @@ void ctl_format_blocked_reply(char *why, size_t why_sz)
 	int have_acl = 0;
 	while (multi_blocks_fd >= 0 && !truncated &&
 	       !bpf_map_get_next_key(multi_blocks_fd, have_acl ? &acl_key : NULL, &acl_next)) {
-		if (mono_ns() >= deadline) { truncated = 1; break; }
+		if (boot_ns() >= deadline) { truncated = 1; break; }
 		acl_key = acl_next;
 		have_acl = 1;
 		__u64 expires;
@@ -559,7 +566,7 @@ void ctl_format_blocked_reply(char *why, size_t why_sz)
 	__u32 cursor = 0;
 	void *input = NULL;
 	for (unsigned batch = 0; !truncated; batch++) {
-		if (batch >= LAPIS_BLOCK_MAX / BLOCK_BATCH + 2 || mono_ns() >= deadline) {
+		if (batch >= LAPIS_BLOCK_MAX / BLOCK_BATCH + 2 || boot_ns() >= deadline) {
 			truncated = 1;
 			break;
 		}
@@ -567,7 +574,7 @@ void ctl_format_blocked_reply(char *why, size_t why_sz)
 		int rc = bpf_map_lookup_batch(policy_maps.blocks, input, &cursor, keys, entries, &count, NULL);
 		if (rc && errno != ENOENT) { truncated = 1; break; }
 		for (unsigned row = 0; row < count && !truncated; row++) {
-			if (mono_ns() >= deadline) { truncated = 1; break; }
+			if (boot_ns() >= deadline) { truncated = 1; break; }
 			struct skey key = keys[row];
 			struct blocked_ent be = entries[row];
 			if (tx.state == TX_EXPIRED && be.created_gen_id == tx.active_gen_id) continue;
@@ -602,21 +609,20 @@ static int guard_ingress_block_add(const char *args)
 {
 	char copy[128];
 	int sn = snprintf(copy, sizeof(copy), "%s", args);
-	if (sn < 0 || (size_t)sn >= sizeof(copy))
-		return 0; /* Let change_ingress_block report syntax error. */
-	char *save = NULL;
-	char *tok = strtok_r(copy, " \t", &save);
-	if (!tok) return 0;
-	char *sl = strchr(tok, '/');
-	__u32 plen = 32;
-	if (sl) {
-		*sl++ = '\0';
-		if (parse_u32_decimal(sl, 0, 32, &plen))
-			return 0;
+	if (sn < 0 || (size_t)sn >= sizeof(copy)) {
+		ctl_reply("ERR ingress block arguments too long\n"); return 1;
 	}
-	__u32 ip = 0;
-	if (parse_ip(tok, &ip))
-		return 0;
+	char *save = NULL;
+	const char *tok = strtok_r(copy, " \t", &save);
+	__u32 ip = 0, mask = 0;
+	if (!tok || (strcmp(tok, "any") && parse_block_network(tok, &ip, &mask))) {
+		ctl_reply("ERR invalid ingress block source\n"); return 1;
+	}
+	if (!mask) {
+		if (ctl_peer_is_admin()) return 0;
+		ctl_reply("ERR root privileges required for a wildcard source\n"); return 1;
+	}
+	unsigned plen = (unsigned)__builtin_popcount(mask);
 	char why[256] = "";
 	if (ctl_ip_prefix_conflicts_mgmt_or_probe(ip, plen, why, sizeof(why))) {
 		char msg[320];
@@ -649,7 +655,24 @@ static int guard_multi_block_add(const char *args)
 	return 0;
 }
 
-int ctl_dispatch_blocks(char *line)
+/* Use the same directory inode as restore-timed-blocks. */
+static int lock_ops_maps(void)
+{
+	char path[PATH_MAX];
+	int n = snprintf(path, sizeof(path), "%s/maps", pin_dir);
+	if (n < 0 || (size_t)n >= sizeof(path)) { errno = ENAMETOOLONG; return -1; }
+	int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0) return -1;
+	if (flock(fd, LOCK_EX | LOCK_NB)) {
+		int saved = errno;
+		close(fd);
+		errno = saved;
+		return -1;
+	}
+	return fd;
+}
+
+static int dispatch_locked_block(char *line)
 {
 	/* Runtime dynamic blocklist ACL (MikroTik address-list / Palo Alto EDL / RFC 8782 DOTS-style
 	 * L7-to-XDP mitigation hook): operates directly on the operational `blocked` map without
@@ -671,4 +694,21 @@ int ctl_dispatch_blocks(char *line)
 	if (!strncmp(line, "BLOCK ", 6)) { source_block_command(line + 6, 1); return 1; }
 	if (!strncmp(line, "UNBLOCK ", 8)) { source_block_command(line + 8, 0); return 1; }
 	return 0;
+}
+
+int ctl_dispatch_blocks(char *line)
+{
+	if (strncmp(line, "BLOCK ", 6) && strncmp(line, "UNBLOCK ", 8) &&
+	    strncmp(line, "BLOCK-IPV4 ", 11) && strncmp(line, "UNBLOCK-IPV4 ", 13) &&
+	    strncmp(line, "BLOCK-IPV6 ", 11) && strncmp(line, "UNBLOCK-IPV6 ", 13) &&
+	    strncmp(line, "BLOCK-MULTI ", 12) && strncmp(line, "UNBLOCK-MULTI ", 14))
+		return 0;
+	int fd = pin_dir[0] ? lock_ops_maps() : -1;
+	if (pin_dir[0] && fd < 0) {
+		ctl_reply("ERR timed-block maps busy or unavailable\n");
+		return 1;
+	}
+	int rc = dispatch_locked_block(line);
+	if (fd >= 0) close(fd);
+	return rc;
 }

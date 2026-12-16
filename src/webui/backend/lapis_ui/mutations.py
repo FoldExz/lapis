@@ -5,6 +5,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import sqlite3
 import time
 import traceback
@@ -188,7 +189,7 @@ def _command_requires_admin(cmd: str) -> bool:
     parts = cmd.strip().split()
     if len(parts) < 2 or parts[0] != "SET":
         return False
-    if parts[1] in ("management", "restore"):
+    if parts[1] in ("management", "restore") or parts[1:] == ["mode", "observe"]:
         return True
     if parts[1] == "ip" and len(parts) >= 3 and parts[2] in ("protected", "gateway"):
         return True
@@ -644,7 +645,9 @@ class MutationMixin:
             elif key in _SCALAR_SET_MAP:
                 if key == "restore" and not is_admin:
                     return (403, "admin_required", "Admin privileges are required for restore.")
-                if key in ("protected_ip", "gateway_ip") and not is_admin:
+                if key == "mode" and value == "observe" and not is_admin:
+                    return (403, "admin_required", "Admin privileges are required to switch to observe mode.")
+                if key in ("protected", "gateway") and not is_admin:
                     return (403, "admin_required", f"Admin privileges are required to modify {key}.")
                 wire_key, validator = _SCALAR_SET_MAP[key]
                 if not validator(value):
@@ -700,7 +703,9 @@ class MutationMixin:
                     return (403, "admin_required", "Admin privileges are required for restore.")
                 wire_key, validator = _SCALAR_SET_MAP[root]
                 val = item.get("value")
-                if root in ("protected_ip", "gateway_ip") and not is_admin:
+                if root == "mode" and val == "observe" and not is_admin:
+                    return (403, "admin_required", "Admin privileges are required to switch to observe mode.")
+                if root in ("protected", "gateway") and not is_admin:
                     return (403, "admin_required", f"Admin privileges are required to modify {root}.")
                 if not validator(val):
                     return (422, "invalid_value", f"Invalid value for {root}.")
@@ -777,13 +782,14 @@ class MutationMixin:
             body.get("topology", ""), body.get("out_if", ""), body.get("in_if", ""),
             body.get("xdp_mode", "auto"), sock_path=self.SOCK_PATH, restart=restart,
         )
-        if restart:
-            self._invalidate_samples()
         if code >= 400:
             self._problem(code, res["code"], res["error"])
             return
-        self._send_json({"ok": True, "saved": True, "restarting": res["restarting"],
-                         "startup_config": res}, 202 if restart else 200)
+        restarted = res["restarting"]
+        if restarted:
+            self._invalidate_samples()
+        self._send_json({"ok": True, "saved": True, "restarting": restarted,
+                         "startup_config": res}, 202 if restarted else 200)
 
     def _post_operation(self, lapis, actor, role, body, *, scopes=frozenset()):
         from . import daemon_manager as _dm
@@ -845,6 +851,10 @@ class MutationMixin:
             return self._problem(422, "unknown_field", f"Unexpected argument(s) for {action}: {', '.join(sorted(unknown_args))}.")
 
         # Enforce 3-tier RBAC before reserving/journal writes (P0-02).
+        if action == "lock":
+            return self._post_lock(lapis, args)
+        if action == "discard" and not self._require_admin(role, scopes, "discard"):
+            return
         if action == "detach" and not self._require_admin(role, scopes, "detach"):
             return
         if action == "revision-delete" and not self._require_admin(role, scopes, "revision-delete"):
@@ -857,7 +867,7 @@ class MutationMixin:
             return
         if action == "block" and args.get("permanent") is True and not self._require_admin(role, scopes, "permanent block"):
             return
-        if action == "mode" and args.get("mode") == "observe" and not self._require_admin(role, scopes, "observe mode"):
+        if action == "mode" and str(args.get("mode", "")).strip().lower() == "observe" and not self._require_admin(role, scopes, "observe mode"):
             return
         if action in ("stage", "acl/stage"):
             cmds = args.get("commands")
@@ -975,7 +985,7 @@ class MutationMixin:
                 if auth_role not in ("operator", "admin"):
                     self._problem(403, "operator_required", "Operator role required.")
                     return
-                if body.get("mode") == "observe" and not is_admin:
+                if str(body.get("mode", "")).strip().lower() == "observe" and not is_admin:
                     self._problem(403, "admin_required", "Admin role is required to switch to observe mode.")
                     return
                 with attachment_operation() as available:
@@ -1114,16 +1124,7 @@ class MutationMixin:
         self._send_json(reply, 200 if reply["ok"] else 400)
 
     def _post_lock(self, lapis: LapisSocket, body: dict):
-        ttl_s = body.get("ttl_s")
-        if ttl_s is not None:
-            if type(ttl_s) is not int or not 1 <= ttl_s <= 3600:
-                self._problem(400, "invalid_ttl", "ttl_s must be an integer between 1 and 3600.")
-                return
-            cmd = f"LOCK ttl={ttl_s}"
-        else:
-            cmd = "LOCK"
-        reply = lapis.ok(cmd, include_actor=True)
-        self._send_json(reply, 200 if reply["ok"] else 409)
+        self._problem(501, "lock_unavailable", "WebUI changes use candidate generation checks and persistent confirmation tokens.")
 
     def _post_unlock(self, lapis: LapisSocket, body: dict, *, is_admin: bool = False):
         discard_dirty = body.get("discard_dirty", False)
@@ -1346,7 +1347,12 @@ class MutationMixin:
                      else "Change mode in Policy and use Commit to verify the TCP confirmation probe.")
             return {"ok": False, "code": "confirm_probe_required", "error": error}, 409
 
-        commit_res = lapis.ok(f"COMMIT MODE {mode}", include_actor=True)
+        generation = req_gen if req_gen is not None else status.get("candidate_generation")
+        if not self._valid_generation(generation):
+            return {"ok": False, "code": "invalid_generation", "error": "Refresh the running mode and try again."}, 400
+        persist_id = secrets.token_hex(16)
+        lapis.pin_snapshot_peer()
+        commit_res = lapis.ok(f"COMMIT MODE {mode} IF {generation} PERSIST {persist_id}", include_actor=True)
         if not commit_res["ok"]:
             return {"ok": False, "code": "mode_apply_failed", "error": commit_res["data"] or "Failed to apply mode."}, 409
         if commit_res["data"] == "unchanged":
@@ -1359,7 +1365,7 @@ class MutationMixin:
             if not active or active.get("pending_confirm") != "1" or active.get("mode") != mode:
                 return {"ok": False, "code": "mode_trial_inactive", "error": "The mode trial did not become active. Check Commit."}, 409
 
-        confirm_res = lapis.ok(f"CONFIRM IF {trial_generation}", include_actor=True)
+        confirm_res = lapis.ok(f"CONFIRM PERSIST {persist_id} IF {trial_generation}", include_actor=True)
         if not confirm_res["ok"]:
             return {"ok": False, "code": "mode_confirm_failed", "error": confirm_res["data"] or "Failed to confirm mode."}, 409
         if _parse_kv(confirm_res["data"]).get("persistence") == "pending":

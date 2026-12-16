@@ -32,8 +32,10 @@ from experiments.benchmarks import baselines, engine_names  # noqa: E402
 class TestConfigEnvDualStack(unittest.TestCase):
     def test_config_env_and_example_are_set_u_safe_and_consistent(self):
         for rel in ("experiments/testbed/config.env", "experiments/testbed/config.env.example"):
+            cfg_path = ROOT / rel
+            if rel.endswith("config.env") and not cfg_path.is_file():
+                continue
             with self.subTest(config=rel):
-                cfg_path = ROOT / rel
                 proc = subprocess.run(
                     [
                         "bash",
@@ -95,6 +97,15 @@ class TestSetupTestbedV2Script(unittest.TestCase):
         self.assertIn("--bind-v4 ${VIP_V4} --bind-v6 ${VIP_V6}", text)
         self.assertIn("MGMT_NODE2_IP", text)
         self.assertIn("MGMT_NODE3_IP", text)
+        # Node 3 Target Plane hardening (RFC 9411 §4.2): raw (-300) notrack, 10GbE sysctls, iperf3 pool
+        self.assertIn("table inet lapis_node3_raw", text)
+        self.assertIn("ct state untracked accept", text)
+        self.assertIn("net.core.somaxconn=65535", text)
+        self.assertIn("net.core.rmem_max=67108864", text)
+        self.assertIn("net.core.netdev_budget=600", text)
+        self.assertIn("lapis-bench-iperf3-${family}@.service", text)
+        self.assertIn("--pin-cpus", text)
+        self.assertIn("lapis_txgen.c", text)
 
     def run_function_fixture(self, commands):
         definitions, dispatch, _ = self.SCRIPT.read_text().partition("\nrequire_local_dut\n")
@@ -148,6 +159,64 @@ if check_offloads ens18; then exit 1; fi
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("rx-vlan-offload is not off", result.stderr)
+
+    def test_configure_nic_10g_ixgbe_uses_sdfn_and_rejects_flag_t(self):
+        result = self.run_function_fixture(r"""
+nproc() { echo 8; }
+ethtool() {
+    case "$1" in
+        -i) echo "driver: ixgbe" ;;
+        -l) printf 'Channel parameters for eth0:\nPre-set maximums:\nCombined:\t16\n' ;;
+        -A|-G|-L) printf 'ethtool %s\n' "$*" ;;
+        -N)
+            case "$5" in
+                *t*) echo "ERR: ixgbe rejects RXH_L3_PROTO flag 't' with -EINVAL" >&2; return 95 ;;
+            esac
+            printf 'ethtool %s\n' "$*"
+            ;;
+        *) return 99 ;;
+    esac
+}
+ip() { printf 'ip %s\n' "$*"; }
+systemctl() { return 1; }
+sudo() { shift; "$@"; }
+configure_nic_10g_ixgbe eth0 4tuple
+configure_nic_10g_ixgbe eth0 2tuple
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ethtool -N eth0 rx-flow-hash tcp4 sdfn", result.stdout)
+        self.assertIn("ethtool -N eth0 rx-flow-hash tcp6 sdfn", result.stdout)
+        self.assertIn("ethtool -N eth0 rx-flow-hash udp4 sdfn", result.stdout)
+        self.assertIn("ethtool -N eth0 rx-flow-hash udp6 sdfn", result.stdout)
+        self.assertIn("ethtool -N eth0 rx-flow-hash udp4 sd", result.stdout)
+        self.assertNotIn("sdft", result.stdout)
+
+    def test_assert_non_management_and_dynamic_iperf_pool_stop(self):
+        result = self.run_function_fixture(r"""
+ip() {
+    case "$*" in
+        "-4 route show default dev eth_lab"|"-6 route show default dev eth_lab") ;;
+        "-o -4 addr show dev eth_lab") echo "2: eth_lab inet 192.168.10.100/24" ;;
+        "-o -6 addr show dev eth_lab") echo "2: eth_lab inet6 2001:2:0:1::1/64" ;;
+        "-4 route show default dev eth_v6mgmt"|"-6 route show default dev eth_v6mgmt") ;;
+        "-o -4 addr show dev eth_v6mgmt") ;;
+        "-o -6 addr show dev eth_v6mgmt") echo "3: eth_v6mgmt inet6 fd00:10::101/64" ;;
+        *) return 99 ;;
+    esac
+}
+LAPIS_MGMT_IFACE=ens19
+assert_non_management eth_lab 10.0.0.101
+if assert_non_management ens19 10.0.0.101; then exit 1; fi
+if assert_non_management eth_v6mgmt 10.0.0.101; then exit 1; fi
+systemctl() { echo loaded; }
+sudo() { printf '%s\n' "$*"; }
+stop_bench_services 5301
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("lapis-bench-iperf3-v4@5302.service", result.stdout)
+        self.assertIn("lapis-bench-iperf3-v6@5304.service", result.stdout)
+        self.assertIn("configured as management interface", result.stderr)
+        self.assertIn("IPv6 management address", result.stderr)
 
     def test_gateway_per_mode_and_iperf_units_stop(self):
         result = self.run_function_fixture(r"""
@@ -257,8 +326,9 @@ class TestBenchmarkEngineContracts(unittest.TestCase):
             rules = cfg["config"].read_text()
             self.assertEqual(rules.count('dst_ip = "198.18.20.10"'), 3)
             self.assertEqual(rules.count('dst_ip6 = "2001:2:0:20::10"'), 3)
-            for pps in (500, 100, 80):
+            for pps in (100, 80):
                 self.assertEqual(rules.count(f"ip_pps = {pps}L"), 2)
+            self.assertEqual(rules.count("flow_pps = 50L, tcp_syn = true, tcp_ack = false"), 2)
             for engine in ("suricata", "snort3"):
                 for hook in ("forward", "input"):
                     with self.subTest(engine=engine, hook=hook):
@@ -269,10 +339,11 @@ class TestBenchmarkEngineContracts(unittest.TestCase):
                         queue = cfg["nfq_nft"].read_text()
                         self.assertIn("drop tcp any any -> [198.18.20.10,2001:2:0:20::10]", rules)
                         self.assertIn("drop udp any any -> [198.18.20.10,2001:2:0:20::10]", rules)
-                        self.assertRegex(rules, r"(?m)^drop icmp .*2001:2:0:20::10 .*itype:128;")
+                        icmp = "icmpv6" if engine == "suricata" else "icmp"
+                        self.assertRegex(rules, rf"(?m)^drop {icmp} .*2001:2:0:20::10 .*itype:128;")
                         self.assertIn(f"hook {hook}", queue)
-                        self.assertIn('iifname "ens18" ip daddr 198.18.20.10 counter queue num 0-1 fanout', queue)
-                        self.assertIn('iifname "ens18" ip6 daddr 2001:2:0:20::10 counter queue num 0-1 fanout', queue)
+                        self.assertIn('iifname "ens18" ip daddr 198.18.20.10 counter queue num 0-1 comment', queue)
+                        self.assertIn('iifname "ens18" ip6 daddr 2001:2:0:20::10 counter queue num 0-1 comment', queue)
                         self.assertNotIn("bypass", queue)
                         if engine == "suricata":
                             self.assertIn("fail-open: no", cfg["yaml"].read_text())
@@ -364,6 +435,8 @@ class TestUdpEchoSrvC(unittest.TestCase):
                     "--ports", f"{p1},{p2},{p3}",
                     "--status-bind", f"127.0.0.1:{status_port}",
                     "--max-pkt", "128",
+                    "--workers", "2",
+                    "--pin-cpus",
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -473,13 +546,160 @@ class TestActiveRunnersAndHelpers(unittest.TestCase):
         self.assertIn("nft", tools)
         self.assertIn("suricata", tools)
 
+        cfg_file = ROOT / "experiments/testbed/config.env"
+        if not cfg_file.is_file():
+            cfg_file = ROOT / "experiments/testbed/config.env.example"
         bb = subprocess.run(
-            [sys.executable, str(ROOT / "tests/live_netns/box_black_3vm.py"), "--dry-run"],
+            [sys.executable, str(ROOT / "tests/live_netns/box_black_3vm.py"),
+             "--config", str(cfg_file), "--dry-run"],
             capture_output=True,
             text=True,
             check=True,
         )
         self.assertIn("BB-1", bb.stdout)
+
+
+class TestNode1SecurityGateAndTxgen(unittest.TestCase):
+    def test_node1_util_dst_allowlist_and_pci_bdf_guard(self):
+        # Allowed RFC 2544 / 5180 / 6598 / lab destinations pass
+        node1_util.assert_lab_dst_ips([
+            "198.18.20.10", "198.18.200.2", "198.19.1.5",
+            "2001:2:0:20::10", "100.64.24.100", "192.168.10.2", "192.168.20.3",
+        ])
+        # Link-local multicast allowed only when explicitly opted in (S5.2)
+        with self.assertRaises(ValueError):
+            node1_util.assert_lab_dst_ips(["ff02::1"])
+        node1_util.assert_lab_dst_ips(["ff02::1"], allow_link_local_multicast=True)
+        # Non-lab / management / IPv4-mapped IPv6 MUST fail closed
+        for bad in ("8.8.8.8", "10.0.0.101", "10.0.0.103", "fd00:10::1", "::ffff:198.18.20.10", "1.1.1.1"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                node1_util.assert_lab_dst_ips([bad])
+        with self.assertRaises(ValueError):
+            node1_util.assert_lab_tx_safe("lo", ["198.18.20.10"], isolated_confirmed=False)
+
+        # PCIe BDF guard must refuse management NIC's PCIe address
+        with tempfile.TemporaryDirectory(prefix="lapis-pci-guard-") as tmp:
+            fake_sys = Path(tmp) / "net"
+            pci_dev = Path(tmp) / "pci" / "0000:03:00.0"
+            pci_dev.mkdir(parents=True)
+            (fake_sys / "mgmt0").mkdir(parents=True)
+            (fake_sys / "mgmt0" / "device").symlink_to(pci_dev)
+            with self.assertRaisesRegex(ValueError, "management"):
+                node1_util.assert_non_mgmt_pci_bdf(
+                    "0000:03:00.0", mgmt_iface="mgmt0", sysfs_net=fake_sys, proc_route=Path(tmp) / "missing",
+                )
+            self.assertEqual(
+                node1_util.assert_non_mgmt_pci_bdf(
+                    "0000:04:00.1", mgmt_iface="mgmt0", sysfs_net=fake_sys, proc_route=Path(tmp) / "missing",
+                ),
+                "0000:04:00.1",
+            )
+            with self.assertRaises(ValueError):
+                node1_util.assert_non_mgmt_pci_bdf("bad-bdf", mgmt_iface="mgmt0", sysfs_net=fake_sys)
+            # IPv6 default-route interface must also be rejected by PCIe BDF guard
+            v6_route = Path(tmp) / "ipv6_route"
+            v6_route.write_text(
+                "00000000000000000000000000000000 00 00000000000000000000000000000000 00 "
+                "fe800000000000000000000000000001 00000100 00000001 00000000 00000003 v6def0\n",
+                encoding="utf-8",
+            )
+            pci_v6 = Path(tmp) / "pci" / "0000:05:00.0"
+            pci_v6.mkdir(parents=True)
+            (fake_sys / "v6def0").mkdir(parents=True)
+            (fake_sys / "v6def0" / "device").symlink_to(pci_v6)
+            with self.assertRaisesRegex(ValueError, "default-route"):
+                node1_util.assert_non_mgmt_pci_bdf(
+                    "0000:05:00.0", mgmt_iface="mgmt0", sysfs_net=fake_sys,
+                    proc_route=Path(tmp) / "missing", proc_ipv6_route=v6_route,
+                )
+
+        # assert_lab_iface must fail CLOSED when `ip -j` returns non-zero rc
+        def _failing_ip(cmd):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="ip failed")
+
+        with self.assertRaisesRegex(ValueError, "failed"):
+            node1_util.assert_lab_iface("lo", runner=_failing_ip)
+
+    def test_lapis_txgen_self_test_and_fail_closed_guards(self):
+        txgen_src = ROOT / "experiments/testbed/node1/lapis_txgen.c"
+        gcc = shutil.which("gcc")
+        if not gcc:
+            self.skipTest("gcc unavailable")
+        with tempfile.TemporaryDirectory(prefix="lapis-txgen-test-") as tmp:
+            bin_path = Path(tmp) / "lapis_txgen"
+            subprocess.run(
+                [gcc, "-std=c11", "-O3", "-pthread", "-Wall", "-Wextra", "-Werror",
+                 str(txgen_src), "-o", str(bin_path)],
+                check=True, capture_output=True, text=True,
+            )
+            st = subprocess.run([str(bin_path), "--self-test"], check=True, capture_output=True, text=True)
+            data = json.loads(st.stdout)
+            self.assertEqual(data["self_test"], "ok")
+            self.assertGreaterEqual(data["checked_frames"], 1000)
+
+            # Reject non-lab dst IP
+            bad_dst = subprocess.run(
+                [str(bin_path), "--dst-ip", "8.8.8.8", "--dump-frames", "1"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(bad_dst.returncode, 2)
+            # Reject TX without --isolated-confirmed
+            no_iso = subprocess.run(
+                [str(bin_path), "--iface", "lo", "--dst-ip", "198.18.20.10"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(no_iso.returncode, 2)
+            # Reject pktgen for non-UDP (syn)
+            bad_pktgen = subprocess.run(
+                [str(bin_path), "--iface", "lo", "--dst-ip", "198.18.20.10",
+                 "--profile", "syn", "--backend", "pktgen", "--isolated-confirmed"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(bad_pktgen.returncode, 2)
+            self.assertIn("UDP only", bad_pktgen.stderr)
+
+            # Reject invalid numeric CLI arg (--pps abc must NOT silently become 0 / wire-max!)
+            bad_pps = subprocess.run(
+                [str(bin_path), "--pps", "abc", "--dump-frames", "1"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(bad_pps.returncode, 2)
+
+            # Reject loopback interface even with --isolated-confirmed (getifaddrs IFF_LOOPBACK guard)
+            bad_lo = subprocess.run(
+                [str(bin_path), "--iface", "lo", "--dst-ip", "198.18.20.10",
+                 "--seconds", "0.1", "--isolated-confirmed"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(bad_lo.returncode, 2)
+            self.assertIn("loopback", bad_lo.stderr)
+
+            # Verify IPv6 DNS emits real RFC 1035 DNS query (NOT 'VVVV...') and IPv4/IPv6 SYN has no excess L2 pad
+            v6_dns = subprocess.run(
+                [str(bin_path), "--family", "ipv6", "--profile", "dns", "--frame-size", "128", "--dump-frames", "1"],
+                check=True, capture_output=True, text=True,
+            )
+            raw_v6_dns = bytes.fromhex(v6_dns.stdout.strip())
+            self.assertIn(b"\x03lab\x05lapis\x08internal\x00", raw_v6_dns)
+            self.assertNotIn(b"VVVV", raw_v6_dns)
+
+            v4_syn = subprocess.run(
+                [str(bin_path), "--family", "ipv4", "--profile", "syn", "--frame-size", "512", "--dump-frames", "1"],
+                check=True, capture_output=True, text=True,
+            )
+            raw_v4_syn = bytes.fromhex(v4_syn.stdout.strip())
+            self.assertEqual(len(raw_v4_syn), 508)
+            ip_tot = struct.unpack_from("!H", raw_v4_syn, 16)[0]
+            self.assertEqual(14 + ip_tot, len(raw_v4_syn))
+
+            v6_syn = subprocess.run(
+                [str(bin_path), "--family", "ipv6", "--profile", "syn", "--frame-size", "128", "--dump-frames", "1"],
+                check=True, capture_output=True, text=True,
+            )
+            raw_v6_syn = bytes.fromhex(v6_syn.stdout.strip())
+            self.assertEqual(len(raw_v6_syn), 124)
+            v6_plen = struct.unpack_from("!H", raw_v6_syn, 18)[0]
+            self.assertEqual(54 + v6_plen, len(raw_v6_syn))
 
 
 if __name__ == "__main__":

@@ -407,24 +407,25 @@ def v5_loda_score_py(l: LodaPop, z6: Sequence[int]) -> int:
     eff_warmup = min(V5_WARMUP_MIN, V5_LODA_WIN_SIZE)
     if l.total_ref < eff_warmup:
         return 0
-    total_eff = l.total_ref + (l.total_base if l.has_base else 0)
-    log_denom = v5_log2_q10(total_eff + V5_LODA_BINS - 1)
-    nll_sum = 0
+    score_sum = 0
     for j in range(V5_LODA_PROJS):
         b = v5_loda_bin_py(j, z6)
-        cnt = l.ref_hist[j][b] + (l.base_hist[j][b] if l.has_base else 0)
+        total = l.total_ref
+        cnt = l.ref_hist[j][b]
+        if l.has_base:
+            cnt += l.base_hist[j][b]
+            total += sum(l.base_hist[j])
+        log_denom = v5_log2_q10(total + V5_LODA_BINS - 1)
         log_num = v5_log2_q10(cnt)
-        if log_denom > log_num:
-            nll_sum += log_denom - log_num
-    avg_nll = nll_sum // V5_LODA_PROJS
-    ref_floor = (total_eff * 35) // 100
-    log_floor = v5_log2_q10(ref_floor)
-    nll_floor = (log_denom - log_floor) if log_denom > log_floor else 0
-    if avg_nll <= nll_floor:
-        return 0
-    span = (log_denom - nll_floor) if log_denom > nll_floor else 1
-    sc = ((avg_nll - nll_floor) * 1000) // span
-    return 1000 if sc > 1000 else sc
+        log_floor = v5_log2_q10((total * 35) // 100)
+        nll = (log_denom - log_num) if log_denom > log_num else 0
+        floor = (log_denom - log_floor) if log_denom > log_floor else 0
+        span = (log_denom - floor) if log_denom > floor else 1
+        if nll >= floor:
+            score_sum += ((nll - floor) * 1000) // span
+        else:
+            score_sum -= ((floor - nll) * 1000) // span
+    return (score_sum // V5_LODA_PROJS) if score_sum > 0 else 0
 
 
 def v5_loda_update_py(l: LodaPop, z6: Sequence[int]) -> None:
@@ -449,14 +450,13 @@ def v5_loda_update_py(l: LodaPop, z6: Sequence[int]) -> None:
             for b in range(V5_LODA_BINS):
                 cv = l.cur_hist[j][b]
                 if l.has_base:
-                    nb = ((l.base_hist[j][b] * 7 + cv + 4) >> 3) & 0xFFFF
+                    nb = ((l.base_hist[j][b] * 7 + cv + (4 if cv else 0)) >> 3) & 0xFFFF
                     l.base_hist[j][b] = nb
-                    if j == 0:
-                        new_base_tot += nb
+                    new_base_tot += nb
                 l.ref_hist[j][b] = cv
                 l.cur_hist[j][b] = 0
-        if l.has_base and new_base_tot > 0:
-            l.total_base = min(65535, new_base_tot)
+        if l.has_base:
+            l.total_base = (new_base_tot // V5_LODA_PROJS) & 0xFFFF
         l.total_ref = l.seen_cur
         l.seen_cur = 0
 
@@ -557,10 +557,11 @@ def v5_persrc_step_py(
 class BaselineLapisRPlusMacro:
     """Faithful macro per-class LAPIS-R+ engine (exact include/lapis/ml/macro_detector.h R+ math)."""
 
-    def __init__(self, l3_rate: int = 12000, floor_pps: int = 500, cls: int = C_TCP) -> None:
+    def __init__(self, l3_rate: int = 12000, floor_pps: int = 500, cls: int = C_TCP, *, tcp_cohort_floor_tn: int = 16) -> None:
         self.l3_rate = l3_rate
         self.floor_pps = floor_pps
         self.cls = cls
+        self.tcp_cohort_floor_tn = tcp_cohort_floor_tn
         self.mu = [0] * 5
         self.mad = [512] * 5
         self.sz_hist = [0] * 8
@@ -584,7 +585,7 @@ class BaselineLapisRPlusMacro:
             return 4
         if avg_len <= 1024:
             return 5
-        if avg_len <= 1280:
+        if avg_len <= 1400:
             return 6
         return 7
 
@@ -608,7 +609,7 @@ class BaselineLapisRPlusMacro:
         # Handshake failures only if opener > reply across class
         tot_op = sum(o.opener_pkts for o in source_obs if o.valid)
         tot_rep = sum(o.reply_pkts for o in source_obs if o.valid)
-        hs_fail = v5_q_div(tot_op - tot_rep, tot_op) if (tot_op >= 16 and off_unv >= 16 and tot_op > tot_rep) else 0
+        hs_fail = v5_q_div(tot_op - tot_rep, tot_op) if (tot_op >= self.tcp_cohort_floor_tn and off_unv >= self.tcp_cohort_floor_tn and tot_op > tot_rep) else 0
 
         szh = [0] * 8
         for o in source_obs:
@@ -723,11 +724,18 @@ class BaselineLapisRPlusMacro:
                     self.mu[idx] += st
                     ae = abs(d)
                     mstep = v5_sar_sym(ae - self.mad[idx], sh)
+                    if mstep < -max_step_down:
+                        mstep = -max_step_down
                     if mstep > max_step_up:
                         mstep = max_step_up
                     self.mad[idx] = max(256, min(4096, self.mad[idx] + mstep))
                 for i in range(8):
-                    hnew = self.sz_hist[i] + v5_sar_sym(sz_q14[i] - self.sz_hist[i], sh)
+                    step = v5_sar_sym(sz_q14[i] - self.sz_hist[i], sh)
+                    if step < -max_step_down:
+                        step = -max_step_down
+                    if step > max_step_up:
+                        step = max_step_up
+                    hnew = self.sz_hist[i] + step
                     self.sz_hist[i] = max(0, min(V5_Q14_ONE, hnew))
         return self.mode
 
@@ -1191,11 +1199,12 @@ def build_warm_population(seed: int = 1001) -> Tuple[PopState, Dict[str, Any]]:
     b2_prob_pps = int(max_power_pps * 0.90)
 
     # Optimal zero-FP B3 threshold: smallest max_z threshold that achieves 0.0% Block FPR
-    # across ALL benign calibration strata (Normal + Intermittent + Power + NAT + Cron)!
+    # across the ordinary benign calibration strata. Cron traces are held out for shift tests.
     # We find exact minimum threshold via simulation on 20 hosts x 25 windows per stratum.
     cal_eval_rng = random.Random(seed + 99)
     cal_traces: Dict[str, List[List[SrcObs]]] = {}
-    for name, fn in cal_gens.items():
+    for name in ("normal", "intermittent", "power_user", "nat_gw"):
+        fn = cal_gens[name]
         cal_traces[name] = [[fn(cal_eval_rng) for _ in range(25)] for _ in range(20)]
 
     b3_opt_block_z = V5_Z_CAP
@@ -1310,16 +1319,16 @@ def run_test1(base_pop: PopState, cal: Dict[str, Any], seed: int = 2002) -> Tupl
 
             for idx, obs in enumerate(w_obs):
                 is_bot = idx < n_bots
-                act_v5, diag_v5 = v5_persrc_step_py(pop, v5_states[idx], obs, allow_pop_update=1)
+                act_v5, diag_v5 = v5_persrc_step_py(pop, v5_states[idx], obs, allow_pop_update=(macro_mode == 0))
                 act_b2 = b2.step(obs)
                 act_b3, _ = b3.step(pop.norm, b3_states[idx], obs)
-                # Macro LAPIS-R+ acts uniformly on all sources in the class when M_ATTACK
-                # Macro mode 2 rate-limits/probates verified cohort rather than hard-blocking 100% of verified benign hosts
-                act_b1 = (V5_ACT_BLOCK if (macro_mode == 2 and is_bot) else (V5_ACT_PROBATION if macro_mode >= 1 else V5_ACT_PASS))
+                # These sources have prior proof. The class-wide budget does
+                # not supply a per-source block decision.
+                act_b1 = V5_ACT_PROBATION if macro_mode >= 1 else V5_ACT_PASS
 
                 # Record a slice of trace for Host C / Kernel parity
                 if idx in (0, n_bots) and w < 20:
-                    parity_samples.append((1 if (w == 0 and idx == 0) else 0, 1 if w == 0 else 0, obs))
+                    parity_samples.append((1 if (w == 0 and idx == 0) else 0, int(macro_mode == 0), obs))
 
                 if is_atk_phase:
                     if is_bot:
@@ -1419,16 +1428,19 @@ def run_test1(base_pop: PopState, cal: Dict[str, Any], seed: int = 2002) -> Tupl
                     obs = gen_benign_power_user(rng)
             w_obs.append(obs)
 
-        # In Scenario C, macro sees the entire /24 class aggregate; even if macro triggers M_ATTACK
-        # (e.g. from partial unverified pressure 0.35), macro /24 mitigation applies equally to all 100 hosts.
-        macro_mode = macro_c.step_window(w_obs, verified_fraction=0.65 if is_atk else 1.0)
+        # Infer the share with prior proof from the workload evidence. Ground
+        # truth identifies the cohort for evaluation only.
+        packets = sum(obs.pkts for obs in w_obs)
+        openers = sum(min(obs.opener_pkts, obs.pkts) for obs in w_obs)
+        verified_fraction = 1 - openers / max(1, packets)
+        macro_mode = macro_c.step_window(w_obs, verified_fraction=verified_fraction)
 
         for idx, obs in enumerate(w_obs):
             is_bot = idx < n_bots_c
-            act_v5, _ = v5_persrc_step_py(pop_c, v5_c[idx], obs, allow_pop_update=1)
+            act_v5, _ = v5_persrc_step_py(pop_c, v5_c[idx], obs, allow_pop_update=(macro_mode == 0))
             act_b2 = b2.step(obs)
             act_b3, _ = b3.step(pop_c.norm, b3_c[idx], obs)
-            act_b1 = V5_ACT_BLOCK if macro_mode == 2 else (V5_ACT_PROBATION if macro_mode == 1 else V5_ACT_PASS)
+            act_b1 = V5_ACT_PROBATION if macro_mode >= 1 else V5_ACT_PASS
 
             if is_atk:
                 if is_bot:
@@ -1753,7 +1765,13 @@ def build_edge_vectors() -> List[Tuple[int, int, SrcObs]]:
 
 
 def inspect_bpf_obj(bpf_obj: pathlib.Path) -> Dict[str, Any]:
-    out = subprocess.check_output(["llvm-objdump", "-d", str(bpf_obj)], text=True)
+    objdump = (
+        shutil.which("llvm-objdump")
+        or shutil.which("llvm-objdump-18")
+        or shutil.which("llvm-objdump-17")
+        or "llvm-objdump"
+    )
+    out = subprocess.check_output([objdump, "-d", str(bpf_obj)], text=True)
     # Check 0 float instructions / soft-float helpers
     float_pat = re.compile(
         r"\b(__adddf3|__subdf3|__muldf3|__divdf3|__addsf3|__mulsf3|__floatsidf|__fixdfsi|"

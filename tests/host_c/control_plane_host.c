@@ -1445,11 +1445,14 @@ static void gcra_config_test(void)
 	cfg.l3_rate[C_TCP] = 1003;
 	gcra_set(&cfg.l3[C_TCP], 1003, 2000);
 	assert(!validate_config(&cfg, why, sizeof(why)));
+	struct gcra_p saved_l3 = cfg.l3[C_TCP];
 	cfg.l3_rate[C_TCP] = 0;
-	assert(validate_config(&cfg, why, sizeof(why)) && strstr(why, "inconsistent"));
+	assert(validate_config(&cfg, why, sizeof(why)) && strstr(why, "L3 rate must be positive"));
 	gcra_set(&cfg.l3[C_TCP], 0, 0);
-	assert(validate_config(&cfg, why, sizeof(why)) && strstr(why, "insufficient reserve"));
 	cfg.reserve_rate[C_TCP] = 0;
+	assert(validate_config(&cfg, why, sizeof(why)) && strstr(why, "L3 rate must be positive"));
+	cfg.l3_rate[C_TCP] = 1003;
+	cfg.l3[C_TCP] = saved_l3;
 	assert(!validate_config(&cfg, why, sizeof(why)));
 	/* Distinct nominal rates can encode the same 10 ns interval. */
 	cfg.l3_rate[C_TCP] = 92000000;

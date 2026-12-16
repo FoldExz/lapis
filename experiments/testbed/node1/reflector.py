@@ -29,7 +29,7 @@ VICTIM = _env.get_env('LAPIS_PROTECTED_IP', '192.168.20.3')
 ZONE = b'\x03amp\x03lab\x04test\0'
 REFLECTORS = tuple(_env.get_env_list(
     'LAPIS_REFLECTOR_IPS',
-    ('198.18.0.2', '198.18.0.6', '198.18.0.10', '198.18.0.14'),
+    ('198.18.200.2', '198.18.200.6', '198.18.200.10', '198.18.200.14'),
 ))
 PROBE_SPECS = (
     ('web', 1),
@@ -181,11 +181,11 @@ def routes(node):
     if node == 'node2':
         argv = ['ip', 'route', 'add', ref_cidr,
                 'via', _env.get_env('LAPIS_NODE1_OUTBOUND_IP', '192.168.10.100'),
-                'dev', _env.get_env('LAPIS_NODE2_OUTSIDE_IF', 'ens18')]
+                'dev', _env.get_env('LAPIS_NODE2_OUTSIDE_IF', '')]
     else:
         argv = ['ip', 'route', 'add', ref_cidr,
                 'via', _env.get_env('LAPIS_NODE2_INSIDE_IP', '192.168.20.2'),
-                'dev', _env.get_env('LAPIS_NODE3_IFACE', 'ens18')]
+                'dev', _env.get_env('LAPIS_NODE3_IFACE', '')]
     run(argv)
 
 

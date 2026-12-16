@@ -583,6 +583,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.plan:
         print(format_plan(cfg))
 
+    if args.execute and cfg.get("status") == "archived":
+        ap.error("the v1 protocol is archived; use experiments.benchmarks.campaign_v2.orchestrator")
+
     if args.stage:
         cmds = build_stage_commands(
             cfg, args.stage, config_path=args.config, resume=args.resume, dry_run=args.dry_run

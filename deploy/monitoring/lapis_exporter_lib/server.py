@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 import pathlib
+import re
 import socket
 import socketserver
 import ssl
@@ -18,7 +19,7 @@ import threading
 _MAX_STATIC_JSON_BYTES = 16 * 1024 * 1024
 
 
-def _read_regular_file_bounded(path, max_bytes=_MAX_STATIC_JSON_BYTES):
+def _read_regular_file_bounded(path, max_bytes=_MAX_STATIC_JSON_BYTES, *, max_age=None):
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
     try:
         fd = os.open(str(path), flags)
@@ -27,6 +28,8 @@ def _read_regular_file_bounded(path, max_bytes=_MAX_STATIC_JSON_BYTES):
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+            return None
+        if max_age is not None and not 0 <= time.time() - st.st_mtime <= max_age:
             return None
         chunks = []
         total = 0
@@ -102,6 +105,44 @@ def _build_mtls_context(tls_cert, tls_key, tls_client_ca, tls_crl=None):
     return tls_context
 
 
+_LATENCY_BUCKET_METRIC = rb"lapis_daemon_latency_seconds_bucket"
+_LATENCY_BUCKET = re.compile(
+    _LATENCY_BUCKET_METRIC + rb'\{source="(passive|active)",le="(\d+(?:\.\d+)?|\+Inf)"\} (\d{1,24})'
+)
+
+
+def _valid_latency_metrics(data):
+    """Accept the Prometheus text counter family emitted by the WebUI archive."""
+    if not data or not data.endswith(b"\n"):
+        return False
+    headers = set()
+    last = {}
+    for line in data[:-1].split(b"\n"):
+        if line.startswith(b"# HELP " + _LATENCY_BUCKET_METRIC + b" "):
+            kind = b"HELP"
+            if any(byte < 32 or byte > 126 for byte in line):
+                return False
+        elif line == b"# TYPE " + _LATENCY_BUCKET_METRIC + b" counter":
+            kind = b"TYPE"
+        else:
+            match = _LATENCY_BUCKET.fullmatch(line)
+            if match is None:
+                return False
+            source, raw_bound, raw_count = match.groups()
+            bound = float(raw_bound)
+            if bound == float("inf") and raw_bound != b"+Inf":
+                return False
+            count = int(raw_count)
+            if source in last and (bound <= last[source][0] or count < last[source][1]):
+                return False
+            last[source] = (bound, count)
+            continue
+        if kind in headers or last:
+            return False
+        headers.add(kind)
+    return all(bound == float("inf") for bound, _ in last.values())
+
+
 def make_handler(state, latency_metrics_file=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         timeout = 15
@@ -127,13 +168,9 @@ def make_handler(state, latency_metrics_file=None):
             if req_path == "/metrics":
                 body = state.render_prometheus().encode("utf-8")
                 if latency_metrics_file:
-                    try:
-                        if time.time() - os.stat(latency_metrics_file).st_mtime <= 60:
-                            latency = _read_regular_file_bounded(latency_metrics_file, 16 * 1024)
-                            if latency:
-                                body = body.rstrip(b"\n") + b"\n" + latency
-                    except OSError:
-                        pass
+                    latency = _read_regular_file_bounded(latency_metrics_file, 16 * 1024, max_age=60)
+                    if _valid_latency_metrics(latency):
+                        body = body.rstrip(b"\n") + b"\n" + latency
                 self._send_bytes(200, "text/plain; version=0.0.4; charset=utf-8", body)
             elif req_path == "/healthz":
                 with state.lock:

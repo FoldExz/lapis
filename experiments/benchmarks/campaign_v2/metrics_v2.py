@@ -36,21 +36,29 @@ def latency_summary(samples):
 
 
 def packet_reconciliation(*, offered, rx, forwarded, dut_dropped, nic_delta,
-                          seconds, byte_deltas=None):
+                          seconds, byte_deltas=None, dut_overload_loss=None, dut_tx=0, target_rx=None):
     counts = dict(offered=offered, rx=rx, forwarded=forwarded, dut_dropped=dut_dropped)
-    if seconds <= 0 or not math.isfinite(seconds) or min(*counts.values(), nic_delta) < 0:
+    if seconds <= 0 or not math.isfinite(seconds) or min(*counts.values(), nic_delta, dut_tx) < 0:
         raise ValueError("packet reconciliation requires positive time and nonnegative counters")
+    overload = max(0, rx - forwarded - dut_dropped - dut_tx) if dut_overload_loss is None else dut_overload_loss
+    if overload < 0 or (target_rx is not None and target_rx < 0):
+        raise ValueError("invalid overload loss or target counter")
     result = {
         "packets": counts,
+        "dut_dropped_explicit": dut_dropped,
+        "dut_overload_loss": overload,
+        "dut_tx": dut_tx,
+        "target_rx": target_rx,
+        "post_dut_difference": forwarded - target_rx if target_rx is not None else None,
         "pps": {key: value / seconds for key, value in counts.items()},
         "nic_delta": nic_delta,
-        "offered_residual": offered - forwarded - dut_dropped - nic_delta,
+        "offered_residual": offered - forwarded - dut_dropped - dut_tx - overload - nic_delta,
         "pre_dut_difference": offered - rx,
-        "dut_difference": rx - forwarded - dut_dropped,
+        "dut_difference": rx - forwarded - dut_dropped - dut_tx,
     }
     if byte_deltas is not None:
-        if byte_deltas.keys() != counts.keys() or min(byte_deltas.values()) < 0:
-            raise ValueError("byte counters must accompany all packet counters")
+        if byte_deltas.keys() - counts.keys() or any(value < 0 for value in byte_deltas.values()):
+            raise ValueError("invalid byte counters")
         result["mbps"] = {key: value * 8 / seconds / 1e6 for key, value in byte_deltas.items()}
     return result
 
@@ -131,9 +139,16 @@ def iperf_metrics(report):
         raise ValueError(f"iperf3 failed: {report['error']}")
     sent = report["end"]["sum_sent"]
     received = report["end"]["sum_received"]
+    retransmits = sent["retransmits"]
+    tx_bytes = sent.get("bytes")
+    segments = sent.get("segments_sent")
+    mss = report.get("start", {}).get("tcp_mss_default")
+    if not segments and tx_bytes and mss and mss > 0:
+        segments = math.ceil(tx_bytes / mss)
     return {"goodput_mbps": received["bits_per_second"] / 1e6,
-            "retransmits": sent["retransmits"],
-            "retransmit_pct": ratio(sent["retransmits"], sent.get("segments_sent"), 100)}
+            "retransmits": retransmits,
+            "retransmits_per_mb": ratio(retransmits, tx_bytes, 1e6),
+            "retransmit_pct": ratio(retransmits, segments, 100)}
 
 
 def security_rates(*, pure_benign, cgnat_benign, attack, collateral):
@@ -159,7 +174,7 @@ def security_timing(samples, *, attack_onset_s, attack_stop_s):
         "ttd_s": first_after(attack_onset_s, attack_stop_s,
                              lambda r: r["state"] in {"SUSPECT", "ATTACK"}),
         "ttm_s": first_after(attack_onset_s, attack_stop_s,
-                             lambda r: r["adr_pct"] >= 90 and r["bsr_pct"] >= 95),
+                             lambda r: r["adr_pct"] is not None and r["adr_pct"] >= 90 and r["bsr_pct"] >= 95),
         "ttr_s": first_after(attack_stop_s, None,
                              lambda r: r["state"] == "NORMAL" and r["bsr_pct"] >= 98),
     }
@@ -216,12 +231,22 @@ def process_resources(samples):
             "rss_mib_per_hour": slope_per_hour(rss), "fd_per_hour": slope_per_hour(fds)}
 
 
-def map_health(*, entries, max_entries, evictions, seconds, occupancy_samples=()):
+def map_health(*, entries, max_entries, evictions, seconds, occupancy_samples=(), per_map=None):
     if not 0 <= entries <= max_entries or max_entries <= 0 or seconds <= 0 or evictions < 0:
         raise ValueError("invalid map usage or interval")
-    return {"occupancy_pct": ratio(entries, max_entries, 100), "evictions_per_s": evictions / seconds,
-            "occupancy_pct_per_hour": slope_per_hour(
-                (t, ratio(count, max_entries, 100)) for t, count in occupancy_samples)}
+    result = {"occupancy_pct": ratio(entries, max_entries, 100), "evictions_per_s": evictions / seconds,
+              "occupancy_pct_per_hour": slope_per_hour(
+                  (t, ratio(count, max_entries, 100)) for t, count in occupancy_samples)}
+    if per_map:
+        fractions = {}
+        for name, sample in per_map.items():
+            used, capacity = sample["entries"], sample["max_entries"]
+            if not 0 <= used <= capacity or capacity <= 0:
+                raise ValueError(f"invalid occupancy for map {name}")
+            fractions[name] = ratio(used, capacity, 100)
+        result["per_map_occupancy_pct"] = fractions
+        result["max_map_occupancy_pct"] = max(fractions.values())
+    return result
 
 
 def oob_latency(samples_ms, *, timeouts=0):
@@ -253,7 +278,6 @@ def ranking_areas(labels, scores):
     for label, score in zip(labels, scores):
         score_buckets[score][label] += 1
     tp = fp = previous_tpr = previous_fpr = roc = pr = 0.0
-    previous_precision = 1.0
     for score in sorted(score_buckets, reverse=True):
         false_count, true_count = score_buckets[score]
         tp += true_count
@@ -261,8 +285,8 @@ def ranking_areas(labels, scores):
         tpr, fpr = tp / positives, fp / negatives
         precision = tp / (tp + fp)
         roc += (fpr - previous_fpr) * (tpr + previous_tpr) / 2
-        pr += (tpr - previous_tpr) * (precision + previous_precision) / 2
-        previous_tpr, previous_fpr, previous_precision = tpr, fpr, precision
+        pr += (tpr - previous_tpr) * precision
+        previous_tpr, previous_fpr = tpr, fpr
     return {"roc_auc": roc, "pr_auc": pr}
 
 
@@ -324,7 +348,7 @@ def paired_comparisons(rows, *, ref_engine, metric, protocol):
     for row in rows:
         if row["status"] != "valid":
             continue
-        key = (row["profile"], row["scenario"], row["variant"])
+        key = (row["profile"], row["scenario"], row["variant"], row.get("family"))
         value = row
         for field in metric.split("."):
             value = value.get(field) if isinstance(value, dict) else None
@@ -338,7 +362,7 @@ def paired_comparisons(rows, *, ref_engine, metric, protocol):
         bucket[seed] = (row, value)
 
     result = []
-    for key, engines in sorted(families.items()):
+    for key, engines in sorted(families.items(), key=lambda item: tuple(str(part) for part in item[0])):
         reference = engines.get(ref_engine, {})
         qualifying = {
             engine: sorted(reference.keys() & values.keys()) for engine, values in engines.items()
@@ -356,5 +380,5 @@ def paired_comparisons(rows, *, ref_engine, metric, protocol):
                 samples = [values[seed][1] for seed in qualifying[engine]]
                 row[f"{label}_median"] = median(samples)
                 row[f"{label}_iqr"] = percentile(samples, 75) - percentile(samples, 25)
-            result.append({"holm_family": [*key, metric, ref_engine], **row})
+            result.append({"holm_family": [*(part for part in key if part is not None), metric, ref_engine], **row})
     return result

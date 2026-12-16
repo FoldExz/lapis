@@ -11,10 +11,10 @@
 
 #include "acl_compiler_internal.h"
 
-static __u64 acl_comp_mono_ns(void)
+static __u64 acl_comp_boot_ns(void)
 {
 	struct timespec ts;
-	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+	if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0)
 		return 0ULL;
 	return (__u64)ts.tv_sec * 1000000000ULL + (__u64)ts.tv_nsec;
 }
@@ -610,35 +610,36 @@ static int compile_chain(struct lapis_acl_compiled *out, struct inline_alloc *ia
 	return 0;
 }
 
+/* One map value has one deadline. Keep permanent bits intact on a mixed
+ * collision and keep the shorter deadline for distinct temporary bits. */
+static void merge_ep_val(struct lapis_acl_ep_val *dst, const struct lapis_acl_ep_val *src)
+{
+	if (!dst->exp_ns && src->exp_ns) return;
+	if (dst->exp_ns && !src->exp_ns) { *dst = *src; return; }
+	__u64 added_u = src->user_grp_mask & ~dst->user_grp_mask;
+	__u64 added_d = src->dev_grp_mask & ~dst->dev_grp_mask;
+	if (src->exp_ns && (added_u || added_d) && src->exp_ns < dst->exp_ns)
+		dst->exp_ns = src->exp_ns;
+	else if (src->exp_ns > dst->exp_ns &&
+	         !(dst->user_grp_mask & ~src->user_grp_mask) &&
+	         !(dst->dev_grp_mask & ~src->dev_grp_mask))
+		dst->exp_ns = src->exp_ns;
+	dst->user_grp_mask |= src->user_grp_mask;
+	dst->dev_grp_mask |= src->dev_grp_mask;
+}
+
 int acl_compiled_merge_ep4(struct lapis_acl_compiled *out,
                                const struct lapis_acl_lpm_v4_key *key,
                                const struct lapis_acl_ep_val *val)
 {
-	if (!out || !key || !val) return -EINVAL;
+	if (!out || !key || !val || (val->exp_ns && key->prefixlen != 32U)) return -EINVAL;
 	struct lapis_acl_lpm_v4_key norm = *key;
 	if (norm.prefixlen > 32) norm.prefixlen = 32;
 	norm.ip4 &= acl_int_mask_from_plen((__u8)norm.prefixlen);
 	for (__u32 i = 0; i < out->ep_v4_count; i++) {
 		if (out->ep_v4[i].key.prefixlen == norm.prefixlen &&
 		    out->ep_v4[i].key.ip4 == norm.ip4) {
-			__u64 added_u = val->user_grp_mask & ~out->ep_v4[i].val.user_grp_mask;
-			__u64 added_d = val->dev_grp_mask & ~out->ep_v4[i].val.dev_grp_mask;
-			out->ep_v4[i].val.user_grp_mask |= val->user_grp_mask;
-			out->ep_v4[i].val.dev_grp_mask |= val->dev_grp_mask;
-			if (val->exp_ns && (added_u || added_d)) {
-				if (!out->ep_v4[i].val.exp_ns || val->exp_ns < out->ep_v4[i].val.exp_ns)
-					out->ep_v4[i].val.exp_ns = val->exp_ns;
-			} else if (!val->exp_ns && (val->user_grp_mask || val->dev_grp_mask) &&
-			           !(out->ep_v4[i].val.user_grp_mask & ~val->user_grp_mask) &&
-			           !(out->ep_v4[i].val.dev_grp_mask & ~val->dev_grp_mask)) {
-				out->ep_v4[i].val.exp_ns = 0;
-			} else if (val->exp_ns && out->ep_v4[i].val.exp_ns &&
-			           val->exp_ns > out->ep_v4[i].val.exp_ns &&
-			           (val->user_grp_mask || val->dev_grp_mask) &&
-			           !(out->ep_v4[i].val.user_grp_mask & ~val->user_grp_mask) &&
-			           !(out->ep_v4[i].val.dev_grp_mask & ~val->dev_grp_mask)) {
-				out->ep_v4[i].val.exp_ns = val->exp_ns;
-			}
+			merge_ep_val(&out->ep_v4[i].val, val);
 			return 0;
 		}
 	}
@@ -659,6 +660,7 @@ static int add_ep_v6_entry(struct lapis_acl_compiled *out,
                            const struct lapis_acl_cidr6 *cidr,
                            const struct lapis_acl_ep_val *val)
 {
+	if (val->exp_ns && cidr->prefixlen != 128U) return -EINVAL;
 	struct lapis_acl_lpm_v6_key norm;
 	memset(&norm, 0, sizeof(norm));
 	norm.prefixlen = cidr->prefixlen > 128 ? 128 : cidr->prefixlen;
@@ -666,24 +668,7 @@ static int add_ep_v6_entry(struct lapis_acl_compiled *out,
 	for (__u32 i = 0; i < out->ep_v6_count; i++) {
 		if (out->ep_v6[i].key.prefixlen == norm.prefixlen &&
 		    memcmp(out->ep_v6[i].key.ip6, norm.ip6, 16) == 0) {
-			__u64 added_u = val->user_grp_mask & ~out->ep_v6[i].val.user_grp_mask;
-			__u64 added_d = val->dev_grp_mask & ~out->ep_v6[i].val.dev_grp_mask;
-			out->ep_v6[i].val.user_grp_mask |= val->user_grp_mask;
-			out->ep_v6[i].val.dev_grp_mask |= val->dev_grp_mask;
-			if (val->exp_ns && (added_u || added_d)) {
-				if (!out->ep_v6[i].val.exp_ns || val->exp_ns < out->ep_v6[i].val.exp_ns)
-					out->ep_v6[i].val.exp_ns = val->exp_ns;
-			} else if (!val->exp_ns && (val->user_grp_mask || val->dev_grp_mask) &&
-			           !(out->ep_v6[i].val.user_grp_mask & ~val->user_grp_mask) &&
-			           !(out->ep_v6[i].val.dev_grp_mask & ~val->dev_grp_mask)) {
-				out->ep_v6[i].val.exp_ns = 0;
-			} else if (val->exp_ns && out->ep_v6[i].val.exp_ns &&
-			           val->exp_ns > out->ep_v6[i].val.exp_ns &&
-			           (val->user_grp_mask || val->dev_grp_mask) &&
-			           !(out->ep_v6[i].val.user_grp_mask & ~val->user_grp_mask) &&
-			           !(out->ep_v6[i].val.dev_grp_mask & ~val->dev_grp_mask)) {
-				out->ep_v6[i].val.exp_ns = val->exp_ns;
-			}
+			merge_ep_val(&out->ep_v6[i].val, val);
 			return 0;
 		}
 	}
@@ -708,12 +693,13 @@ static int add_aux_entry(struct lapis_acl_compiled *out,
 	norm.slot = 0;
 	for (__u32 i = 0; i < out->aux_count; i++) {
 		if (memcmp(&out->aux[i].key, &norm, sizeof(norm)) == 0) {
-			out->aux[i].val.mask0 |= val->mask0;
-			out->aux[i].val.mask1 |= val->mask1;
-			if (!out->aux[i].val.exp_ns || !val->exp_ns)
-				out->aux[i].val.exp_ns = 0;
-			else if (val->exp_ns > out->aux[i].val.exp_ns)
-				out->aux[i].val.exp_ns = val->exp_ns;
+			struct lapis_acl_aux_val *old = &out->aux[i].val;
+			if (!old->exp_ns && val->exp_ns) return 0;
+			if (old->exp_ns && !val->exp_ns) { *old = *val; return 0; }
+			if (val->exp_ns < old->exp_ns)
+				old->exp_ns = val->exp_ns;
+			old->mask0 |= val->mask0;
+			old->mask1 |= val->mask1;
 			return 0;
 		}
 	}
@@ -735,20 +721,19 @@ static int add_aux_entry(struct lapis_acl_compiled *out,
 static void ep_apply_parent_val(struct lapis_acl_ep_val *child,
                                 const struct lapis_acl_ep_val *parent)
 {
+	if (!child->exp_ns && parent->exp_ns) return;
 	__u64 added_u = parent->user_grp_mask & ~child->user_grp_mask;
 	__u64 added_d = parent->dev_grp_mask & ~child->dev_grp_mask;
 	child->user_grp_mask |= parent->user_grp_mask;
 	child->dev_grp_mask  |= parent->dev_grp_mask;
-	if (parent->exp_ns != 0 && (added_u || added_d)) {
-		if (child->exp_ns == 0 || parent->exp_ns < child->exp_ns)
-			child->exp_ns = parent->exp_ns;
-	}
+	if (child->exp_ns && parent->exp_ns && parent->exp_ns < child->exp_ns && (added_u || added_d))
+		child->exp_ns = parent->exp_ns;
 }
 
 void acl_compiled_propagate_ep_v4(struct lapis_acl_compiled *out)
 {
 	if (!out) return;
-	__u64 now = acl_comp_mono_ns();
+	__u64 now = acl_comp_boot_ns();
 	/* Remove already-expired entries first so they never shadow active parent prefixes. */
 	__u32 kept = 0;
 	for (__u32 i = 0; i < out->ep_v4_count; i++) {
@@ -787,7 +772,7 @@ static void propagate_ep_v4_inheritance(struct lapis_acl_compiled *out)
 static void propagate_ep_v6_inheritance(struct lapis_acl_compiled *out)
 {
 	if (!out) return;
-	__u64 now = acl_comp_mono_ns();
+	__u64 now = acl_comp_boot_ns();
 	__u32 kept = 0;
 	for (__u32 i = 0; i < out->ep_v6_count; i++) {
 		if (out->ep_v6[i].val.exp_ns != 0 && now != 0 && out->ep_v6[i].val.exp_ns <= now)
@@ -877,7 +862,7 @@ int acl_compile(const struct lapis_cfg *cfg,
 					out->bmp_bank[LAPIS_ACL_BMP_PROTO_OFF + pr] |= (1ULL << s);
 				}
 			}
-			__u64 now_ep = acl_comp_mono_ns();
+			__u64 now_ep = acl_comp_boot_ns();
 			if (policy->ep_v4[s].used &&
 			    (!policy->ep_v4[s].val.exp_ns || !now_ep || policy->ep_v4[s].val.exp_ns > now_ep)) {
 				struct lapis_acl_lpm_v4_key ek = {
@@ -1005,7 +990,7 @@ int acl_compile(const struct lapis_cfg *cfg,
 		for (int pass = 0; pass < 2; pass++) {
 			const struct lapis_acl_attach_def *att = order[pass];
 			if (!att) continue;
-			if (att->def_act) att_def_override = att->def_act;
+			if (!att_def_override && att->def_act) att_def_override = att->def_act;
 			for (unsigned ci = 0; ci < att->acl_count && ci < LAPIS_ACL_MAX_CHAIN_ACLS; ci++) {
 				const struct lapis_acl_def *def = acl_int_find_acl_def(policy, att->acl_ids[ci]);
 				if (!def) continue;

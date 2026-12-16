@@ -148,6 +148,28 @@ class LifecycleTests(unittest.TestCase):
         with life.locked(self.root):
             with self.assertRaises(BlockingIOError):self.remove()
 
+    def test_reflector_ip_disjoint_slash30_validation(self):
+        pairs = life.validate_reflector_ips(("198.18.200.2", "198.18.200.6", "198.18.200.10", "198.18.200.14"))
+        self.assertEqual(
+            [(r, h) for r, h, _ in pairs],
+            [
+                ("198.18.200.2", "198.18.200.1"),
+                ("198.18.200.6", "198.18.200.5"),
+                ("198.18.200.10", "198.18.200.9"),
+                ("198.18.200.14", "198.18.200.13"),
+            ],
+        )
+        # Overlapping /30 (.1 and .2 share .0/30) and broadcast/network (.3, .4) MUST be rejected
+        for bad in (
+            ("198.18.200.1", "198.18.200.2", "198.18.200.3", "198.18.200.4"),
+            ("198.18.200.2", "198.18.200.1"),
+            ("198.18.200.0",),
+            ("198.18.200.3",),
+            ("198.18.200.4",),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                life.validate_reflector_ips(bad)
+
 
 class EvidenceTests(unittest.TestCase):
     def test_source_overlap_rejected(self):

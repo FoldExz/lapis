@@ -205,6 +205,24 @@ static int prepare_bundle(struct lapis_gen_bundle *b, __u64 gen, const struct la
 
 int generation_command(enum lapis_admin_cmd cmd, const struct lapis_admin_tx *req)
 {
+	if (cmd == ADMIN_ARM_TX && v5_src_policy_fd >= 0 && running_cfg &&
+	    running_cfg->v5_mode == V5_MODE_SHADOW) {
+		struct lapis_gen_bundle next;
+		if (lapis_bundle_read(bundle_fd, req->slot, &next)) return -errno;
+		if (next.cfg.v5_mode == V5_MODE_TWOTIER) {
+			/* Each deletion restarts at the first key. The dataplane also
+			 * ignores shadow entries published by an in-flight timer. */
+			for (unsigned i = 0; i < 32768U; i++) {
+				__u32 ip;
+				if (bpf_map_get_next_key(v5_src_policy_fd, NULL, &ip)) {
+					if (errno != ENOENT) return -errno;
+					break;
+				}
+				if (bpf_map_delete_elem(v5_src_policy_fd, &ip) && errno != ENOENT)
+					return -errno;
+			}
+		}
+	}
 	return lapis_tx_command(bpf_program__fd(g_adm_prog), cmd, req);
 }
 
@@ -263,7 +281,7 @@ static int stage_acl_for_slot(const struct lapis_cfg *cfg,
 	pthread_mutex_unlock(&acl_sched_lock);
 
 	/* Replay live RADIUS / dynamic EP sessions into target_slot under acl_ep_lock. */
-	__u64 now = mono_ns();
+	__u64 now = boot_ns();
 	pthread_mutex_lock(&acl_ep_lock);
 	__u32 kept = 0;
 	for (__u32 i = 0; i < acl_dyn_ep4_count && i < LAPIS_ACL_DYN_EP_MAX; i++) {
@@ -271,13 +289,14 @@ static int stage_acl_for_slot(const struct lapis_cfg *cfg,
 			continue;
 		if (kept != i) acl_dyn_ep4[kept] = acl_dyn_ep4[i];
 		kept++;
-		(void)acl_compiled_merge_ep4(comp, &acl_dyn_ep4[kept - 1].key, &acl_dyn_ep4[kept - 1].val);
+		if (!rc)
+			rc = acl_compiled_merge_ep4(comp, &acl_dyn_ep4[kept - 1].key, &acl_dyn_ep4[kept - 1].val);
 	}
 	acl_dyn_ep4_count = kept;
 	/* Re-propagate parent CIDR endpoint masks so dynamic /32 entries inherit static /24 parents. */
 	acl_compiled_propagate_ep_v4(comp);
 	unsigned ncpu = policy_maps.ncpu ? policy_maps.ncpu : (g_ncpu > 0 ? (unsigned)g_ncpu : 1U);
-	rc = acl_writer_stage_slot(&acl_map_fds, target_slot, comp, ncpu);
+	if (!rc) rc = acl_writer_stage_slot(&acl_map_fds, target_slot, comp, ncpu);
 	pthread_mutex_unlock(&acl_ep_lock);
 
 	/* Re-apply live schedule mask after bmp_pool memcpy so concurrent SET acl sched-mask cannot be clobbered. */
@@ -748,6 +767,44 @@ int stop_confirmation_writer(unsigned timeout_ms)
 	return -1;
 }
 
+static int recover_acl_ep4(__u32 slot, const struct lapis_acl_compiled *compiled)
+{
+	if (acl_map_fds.ep_v4_slots_fd < 0) return 0;
+	__u32 id;
+	if (bpf_map_lookup_elem(acl_map_fds.ep_v4_slots_fd, &slot, &id)) return -1;
+	int fd = bpf_map_get_fd_by_id(id);
+	if (fd < 0) return -1;
+	struct lapis_acl_lpm_v4_key key, next;
+	__u64 now = boot_ns();
+	int have = 0, rc = 0;
+	unsigned scanned = 0;
+	acl_dyn_ep4_count = 0;
+	while (!bpf_map_get_next_key(fd, have ? &key : NULL, &next)) {
+		if (++scanned > LAPIS_ACL_MAX_EP_V4) { errno = EAGAIN; rc = -1; break; }
+		key = next;
+		have = 1;
+		if (key.prefixlen != 32U) continue;
+		struct lapis_acl_ep_val val;
+		if (bpf_map_lookup_elem(fd, &key, &val) || !val.exp_ns || val.exp_ns <= now) continue;
+		for (unsigned i = 0; i < compiled->ep_v4_count; i++) {
+			const struct lapis_acl_ep4_ent *static_ep = &compiled->ep_v4[i];
+			__u32 bits = static_ep->key.prefixlen;
+			__u32 mask = bits ? htonl(~0U << (32U - bits)) : 0U;
+			if ((key.ip4 & mask) != static_ep->key.ip4) continue;
+			val.user_grp_mask &= ~static_ep->val.user_grp_mask;
+			val.dev_grp_mask &= ~static_ep->val.dev_grp_mask;
+		}
+		if (!val.user_grp_mask && !val.dev_grp_mask) continue;
+		if (acl_dyn_ep4_count >= LAPIS_ACL_DYN_EP_MAX) { errno = ENOSPC; rc = -1; break; }
+		acl_dyn_ep4[acl_dyn_ep4_count++] = (struct lapis_acl_ep4_ent){ .key = key, .val = val };
+	}
+	if (!rc && errno != ENOENT) rc = -1;
+	int saved = errno;
+	close(fd);
+	errno = saved;
+	return rc;
+}
+
 int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 {
 	struct lapis_tx_ctrl tx;
@@ -860,8 +917,13 @@ int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 				if (running_acl_rule_count)
 					memcpy(running_acl_origins, dry->origins,
 					       running_acl_rule_count * sizeof(running_acl_origins[0]));
+				acl_map_fds.slot_redirect_count[slot] = dry->redirect_count;
+				memcpy(acl_map_fds.slot_redirect_targets[slot], dry->redirect_targets,
+				       dry->redirect_count * sizeof(__u32));
+				int recovered = recover_acl_ep4(slot, dry);
 				acl_compiled_free(dry);
-			}
+				if (recovered) { free(dry); return -1; }
+			} else { free(dry); return -1; }
 			free(dry);
 		}
 	}

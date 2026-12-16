@@ -5,9 +5,10 @@ After=lapisd.service
 [Service]
 Type=simple
 # Run as a dedicated unprivileged user with read-only access to telemetry JSONL;
-# separated from both the control socket group (lapis-ctl) and audit log group (lapis-audit).
+# The audit group permits telemetry access. The audit files are masked below.
 User=lapis-exporter
 Group=lapis-exporter
+SupplementaryGroups=lapis-audit
 Environment="LAPIS_EXPORTER_ARGS="
 EnvironmentFile=-/etc/lapis/lapis-exporter.env
 ExecStart=/usr/bin/python3 /usr/local/share/lapis/lapis_exporter.py --jsonl /var/log/lapis/lapis.jsonl --state-file /var/lib/lapis-exporter/tail.json $LAPIS_EXPORTER_ARGS

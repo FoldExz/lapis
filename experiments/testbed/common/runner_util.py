@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from pathlib import Path
 import re
 import shlex
@@ -116,21 +117,41 @@ BENCH_SYSTEMD_UNITS = (
 )
 
 
+def _conntrack_cleanup(cfg: dict) -> list[list[str]]:
+    """Delete only entries whose endpoint belongs to a configured lab prefix."""
+    ranges = (cfg.get("bench_v4_prefix", "198.18.0.0/15"),
+              cfg.get("bench_v6_prefix", "2001:2::/48"))
+    commands = []
+    for prefix in ranges:
+        network = ipaddress.ip_network(prefix)
+        if not network.subnet_of(ipaddress.ip_network(
+            "198.18.0.0/15" if network.version == 4 else "2001:2::/48"
+        )):
+            raise ValueError(f"conntrack cleanup prefix outside the benchmark range: {network}")
+        commands.extend(
+            ["sudo", "-n", "conntrack", "-D", "-f", f"ipv{network.version}", direction, str(network)]
+            for direction in ("-s", "-d")
+        )
+    return commands
+
+
 def recover_between_passes(cfg: dict, runner: Runner, cooldown_s=None) -> None:
     """Reset inter-run IP/MAC/conntrack/offload/generator/service state across all 3 VMs and cool down."""
     wait_s = float(cfg.get("cooldown_s", 5.0) if cooldown_s is None else cooldown_s)
     if not isinstance(runner, DryRunner):
+        cleanup = _conntrack_cleanup(cfg)
         if runner.run(["sudo", "-n", "true"], timeout=5).returncode == 0:
-            runner.run(["sudo", "-n", "conntrack", "-F"], timeout=10)
+            for command in cleanup:
+                runner.run(command, timeout=10)
             for iface in (cfg.get("outside"), cfg.get("inside")):
                 if iface:
                     for nud in ("failed", "incomplete", "stale"):
                         runner.run(["sudo", "-n", "ip", "neigh", "flush", "dev", str(iface), "nud", nud], timeout=10)
                     runner.run(["sudo", "-n", "ethtool", "-K", str(iface), "gro", "off", "tso", "off", "gso", "off"], timeout=10)
         node1_ssh = cfg.get("node1")
-        node1_if = cfg.get("node1_if")
+        node1_if = cfg.get("node1_if") or cfg.get("node1_iface")
         if node1_ssh and node1_if:
-            n1_if_q = str(node1_if)
+            n1_if_q = shlex.quote(str(node1_if))
             n1_reset_cmd = (
                 "for p in '[b]urst_sender.py' '[p]aced_gen.py' '[m]ulti_attack_gen.py' '[a]blation_gen.py'; do "
                 'sudo -n pkill -TERM -f "$p" 2>/dev/null || true; done; '
@@ -153,11 +174,11 @@ def recover_between_passes(cfg: dict, runner: Runner, cooldown_s=None) -> None:
         if topology == "host":
             runner.run(["bash", "-lc", recover_units_cmd], timeout=20)
         elif node3_ssh:
-            n3_extra = "sudo -n conntrack -F 2>/dev/null || true; "
+            n3_extra = "".join(f"{shlex.join(command)} 2>/dev/null || true; " for command in cleanup)
             if node3_if:
                 n3_extra += (
                     f"for nud in failed incomplete stale; do "
-                    f"sudo -n ip neigh flush dev {node3_if} nud \"$nud\" 2>/dev/null || true; done; "
+                    f"sudo -n ip neigh flush dev {shlex.quote(str(node3_if))} nud \"$nud\" 2>/dev/null || true; done; "
                 )
             runner.ssh(node3_ssh, ["bash", "-lc", n3_extra + recover_units_cmd], timeout=20)
     if wait_s > 0:

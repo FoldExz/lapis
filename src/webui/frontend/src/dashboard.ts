@@ -1,3 +1,4 @@
+import { endBrowserSession } from "./api";
 import type { Topology } from "./topology";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
@@ -392,7 +393,7 @@ export function useEventStream(enabled: boolean, onSyncChange: () => void) {
           closeSource();
           setConnected(false);
           setReconnecting(false);
-          location.reload();
+          endBrowserSession();
           return;
         }
       } catch {
@@ -502,7 +503,6 @@ export function useEventStream(enabled: boolean, onSyncChange: () => void) {
         consecutiveCloses = 0;
         setLastChangeReason("visibility_resync");
         setLastEventAt(Date.now());
-        onChangeRef.current();
         connect();
       }
     }

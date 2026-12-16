@@ -272,6 +272,33 @@ int ctl_dispatch_set(char *line)
 			audit("acl-policy-memfd", "validate-failed");
 			ctl_reply(msg); return 1;
 		}
+		if (!ctl_peer_is_admin()) {
+			int had_attach = 0, had_acl = 0;
+			for (unsigned i = 0; i < LAPIS_ACL_MAX_ATTACH && !had_attach; i++)
+				had_attach = running_acl_policy.attaches[i].used || candidate_acl_policy.attaches[i].used;
+			had_acl = had_attach;
+			for (unsigned i = 0; i < LAPIS_ACL_MAX_ACLS && !had_acl; i++)
+				had_acl = running_acl_policy.acls[i].used || candidate_acl_policy.acls[i].used;
+			int has_effective_bind = 0;
+			for (unsigned i = 0; i < dry->bind_count && !has_effective_bind; i++) {
+				const struct lapis_acl_bind *b = &dry->binds[i].val;
+				has_effective_bind = (b->ntuples > 0U || b->ncomplex > 0U ||
+				                      b->def_act == LAPIS_ACL_ACT_DROP ||
+				                      b->def_act == LAPIS_ACL_ACT_REJECT);
+			}
+			int has_acl = has_effective_bind;
+			for (unsigned i = 0; i < LAPIS_ACL_MAX_ACLS && !has_acl; i++)
+				has_acl = parsed->acls[i].used && (parsed->acls[i].rule_count ||
+				          parsed->acls[i].def_act == LAPIS_ACL_ACT_DROP ||
+				          parsed->acls[i].def_act == LAPIS_ACL_ACT_REJECT);
+			if ((had_attach && !has_effective_bind) || (had_acl && !has_acl)) {
+				acl_compiled_free(dry);
+				free(dry);
+				free(parsed);
+				audit("control-access", "denied");
+				ctl_reply("ERR root privileges required to clear ACL policy\n"); return 1;
+			}
+		}
 		acl_compiled_free(dry);
 		free(dry);
 		candidate_acl_policy = *parsed;

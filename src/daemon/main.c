@@ -318,6 +318,10 @@ int main(int argc, char **argv)
 			if (snprintf(pin_dir, sizeof(pin_dir), "%s", path) >= (int)sizeof(pin_dir)) { fprintf(stderr, "pin dir path too long\n"); return 2; }
 		} else { fprintf(stderr, "unknown/incomplete option: %s\n", argv[i]); return 2; }
 	}
+	if (require_native && force_generic) {
+		fprintf(stderr, "--require-native and --generic are mutually exclusive\n");
+		return 2;
+	}
 	if (saw_supervised_engine && !allow_supervised) {
 		fprintf(stderr, "invalid --macro-engine (expected r-plus|hst|loda)\n");
 		return 2;
@@ -637,7 +641,7 @@ int main(int argc, char **argv)
 			              "\"counter_scope\":\"attachment_all_ingress\",\"xdp\":[\"%s\",\"%s\"],"
 			              "\"v5_mode\":\"%s\",\"macro_engine\":\"%s\",\"blind_egress\":%u}\n",
 			        LAPIS_ABI, mono(), daemon_boot_id, qout, qin, !!(running_cfg->flags & F_ENFORCE), ncpu,
-			        g_attached_flags[0] == XDP_FLAGS_DRV_MODE ? "native" : "generic", g_attached_flags[1] == XDP_FLAGS_DRV_MODE ? "native" : "generic",
+			        g_attached_flags[0] == XDP_FLAGS_DRV_MODE ? "native" : "generic", !g_ifs[1] ? "none" : (g_attached_flags[1] == XDP_FLAGS_DRV_MODE ? "native" : "generic"),
 			        v5_mode_name(running_cfg->v5_mode), v5_macro_engine_name(running_cfg->macro_active_eng), (unsigned)running_cfg->blind_egress);
 		} else {
 			fprintf(log_file, "{\"abi\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"standby\":true,\"enforce\":%d,\"cpus\":%d,"

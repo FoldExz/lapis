@@ -21,6 +21,7 @@ def _expand_shell_value(val, expansion_env):
 TESTBED_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = TESTBED_DIR.parents[1]
 DEFAULT_ENV_FILE = TESTBED_DIR / "config.env"
+DEFAULT_ENV_EXAMPLE = TESTBED_DIR / "config.env.example"
 
 
 def setup_paths():
@@ -33,7 +34,11 @@ def setup_paths():
 
 def load_env(env_path=None, override=False):
     """Parse KEY=VALUE lines from testbed/config.env (or LAPIS_ENV) into a dict and os.environ."""
-    target = Path(env_path or os.environ.get("LAPIS_ENV") or DEFAULT_ENV_FILE)
+    explicit = env_path or os.environ.get("LAPIS_ENV")
+    if explicit:
+        target = Path(explicit)
+    else:
+        target = DEFAULT_ENV_FILE if DEFAULT_ENV_FILE.is_file() else DEFAULT_ENV_EXAMPLE
     loaded = {}
     if not target.is_file():
         return loaded

@@ -1303,6 +1303,7 @@ export function ThreatsPage({
           rowClassName={row => row.id === selectedId ? "data-table-row-selected" : ""}
           compact
           searchable
+          initialQuery={currentSearch().get("q") ?? ""}
           searchPlaceholder="Search IP, CIDR or protocol"
           searchKeys={[
             row => row.source,

@@ -142,6 +142,7 @@ int main(int argc, char **argv)
 	if (argc > 2 && !strcmp(argv[2], "--acl-only")) {
 		t_acl_subgate_1a();
 		t_acl_subgate_1b_ipv6();
+		t_acl_xdp_buffer_parity();
 		t_acl_subgate_2_1();
 		t_acl_subgate_2_2();
 		t_acl_subgate_2_3();
@@ -153,7 +154,7 @@ int main(int argc, char **argv)
 		t_timer_rearm, t_generation, t_bundle_integrity, t_manual_block,
 		t_gateway_change, t_policy_debt, t_admission, t_parser, t_s1, t_budget,
 		t_tcp, t_dns, t_udp, t_udp_server_admission, t_icmp, t_arp, t_block,
-		t_acl_ports, t_acl_subgate_1a, t_acl_subgate_1b_ipv6, t_acl_subgate_2_1,
+		t_acl_ports, t_acl_subgate_1a, t_acl_subgate_1b_ipv6, t_acl_xdp_buffer_parity, t_acl_subgate_2_1,
 		t_acl_subgate_2_2, t_acl_subgate_2_3, t_acl_audit_r1_regressions,
 		t_acl_audit_r2_regressions, t_banks, t_space_saving_class_isolation,
 		t_rebal_multi, t_challenge, t_challenge_prefix, t_contract, t_security_regress,

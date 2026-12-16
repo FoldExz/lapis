@@ -55,7 +55,8 @@ def _topology_broker(handler, path, base_path):
     broker = MockCtlServer(broker_path, reply)
     try:
         with mock.patch.object(daemon_manager, "LAPIS_SOCK_DEFAULT", handler.SOCK_PATH), \
-             mock.patch.object(startup_topology, "SOCKET_PATH", str(broker_path)):
+             mock.patch.object(startup_topology, "SOCKET_PATH", str(broker_path)), \
+             mock.patch.object(startup_topology, "_peer_uid", return_value=0):
             yield restart
     finally:
         broker.close()
@@ -760,10 +761,14 @@ class TestWebUIApi(WebUITestMixin, unittest.TestCase):
         self.assertEqual(status, 202)
         self.assertEqual(json.loads(raw)["persist_id"], "operator-token")
         self.assertTrue(any(c.endswith("COMMIT 60 IF 900 PERSIST operator-token") for c in self.daemon.seen_cmds))
-        for verb in ("confirm", "rollback", "discard"):
+        for verb in ("confirm", "rollback"):
             self.assertEqual(self._op(verb, {}, headers=auth)[0], 400)
             self.assertEqual(self._op(verb, {"generation": "900"}, headers=auth)[0], 200)
             self.assertTrue(any(f"{verb.upper()} IF 900" in c for c in self.daemon.seen_cmds))
+
+        self.assertEqual(self._op("discard", {"generation": "900"}, headers=auth)[0], 403)
+        with mock.patch.object(self.handler_cls, "BEARER_TOKENS", admin_tokens):
+            self.assertEqual(self._op("discard", {"generation": "900"}, headers=admin_auth)[0], 200)
 
     def test_delete_revision_requires_auth_and_guard(self):
         from lapis_ui.auth import hash_bearer_token
@@ -1123,6 +1128,13 @@ class TestWebUIApi(WebUITestMixin, unittest.TestCase):
             res_rst = json.loads(b_rst)
             self.assertTrue(res_rst["saved"])
             self.assertTrue(res_rst["restarting"])
+            restart.assert_called_once_with()
+            unchanged, _, raw = self._req(
+                "POST", "/api/v1/daemon/startup-config", headers=admin_auth,
+                body={"topology": "host", "out_if": "ens18", "xdp_mode": "generic", "restart": True},
+            )
+            self.assertEqual(unchanged, 200, raw)
+            self.assertFalse(json.loads(raw)["restarting"])
             restart.assert_called_once_with()
             written2 = managed.read_text(encoding="utf-8")
             self.assertIn('LAPIS_TOPOLOGY_ARGS="--host ens18"', written2)

@@ -408,7 +408,7 @@ function summarizeOperation(op?: OperationWithCli | null): string {
 }
 
 function csvEscape(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  const safe = /^(?:[\t\r\n]|\s*[=+\-@])/.test(value) ? `'${value}` : value;
   if (/[",\n\r]/.test(safe)) {
     return `"${safe.replaceAll('"', '""')}"`;
   }

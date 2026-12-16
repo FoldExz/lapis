@@ -766,7 +766,15 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 		if (mode_only) {
 			char mode_arg[8], gen_s[32], tail;
 			const char *requested = line + 12;
-			if (sscanf(requested, "%7s IF %31s %c", mode_arg, gen_s, &tail) == 2) {
+			char mode_persist[33];
+			if (sscanf(requested, "%7s IF %31s PERSIST %32s %c", mode_arg, gen_s, mode_persist, &tail) == 3) {
+				if (!valid_persist_id_token(mode_persist) || parse_u64_decimal(gen_s, 0, UINT64_MAX, &expected)) {
+					ctl_reply("ERR invalid mode switch generation or persist-id\n"); return 1;
+				}
+				conditional = persist_requested = 1;
+				requested = mode_arg;
+				memcpy(req_persist_id, mode_persist, strlen(mode_persist) + 1);
+			} else if (sscanf(requested, "%7s IF %31s %c", mode_arg, gen_s, &tail) == 2) {
 				direct_mode = conditional = 1;
 				requested = mode_arg;
 				if (!ctl_console_mode_allowed() || !ctl_operation[0]) {
@@ -778,7 +786,7 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 			}
 			enforce = !strcmp(requested, "enforce");
 			if (lbl_pos || (!enforce && strcmp(requested, "observe"))) {
-				ctl_reply("ERR expected COMMIT MODE observe|enforce [IF generation]\n"); return 1;
+				ctl_reply("ERR expected COMMIT MODE observe|enforce [IF generation [PERSIST id]]\n"); return 1;
 			}
 			if (!enforce && !direct_mode && !ctl_peer_is_admin()) {
 				audit("control-access", "denied");
@@ -897,7 +905,8 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 		if (seconds > 3600) { ctl_reply("ERR confirmation timeout must be <= 3600\n"); return 1; }
 		if (validate_config(proposed, why, why_sz) ||
 		    (!mode_only && acl_validate_policy_rules(&candidate_acl_policy, why, why_sz)) ||
-		    acl_validate_antilockout(proposed, mode_only ? &running_acl_policy : &candidate_acl_policy, why, why_sz)) {
+		    acl_validate_antilockout(proposed, mode_only ? &running_acl_policy : &candidate_acl_policy, why, why_sz) ||
+		    validate_live_ingress_blocks(proposed, why, why_sz)) {
 			audit("commit", "rejected"); snprintf(c, sizeof(c), "ERR %.500s\n", why); ctl_reply(c); return 1;
 		}
 		/* A20-1/A20-2: verify staged permanent block rules do not lock out mgmt or probe. */
@@ -1169,6 +1178,9 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 			ctl_reply("ERR draft or trial changed; reload review\n"); return 1;
 		}
 		if (!confirm_pending) { ctl_reply("ERR no pending confirmed commit\n"); return 1; }
+		if (!pending_persist_required && pending_confirm_session_id != ctl_current_session_id()) {
+			ctl_reply("ERR confirmation requires the session that started the commit\n"); return 1;
+		}
 		if (pending_persist_required && !req_pid[0]) {
 			ctl_reply("ERR persist-id required for pending commit\n"); return 1;
 		}

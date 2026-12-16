@@ -30,14 +30,14 @@ DNS_ZONE = b"\x03amp\x03lab\x04test\0"
 DNS_QUESTION_END_OFFSET = 57 + len(DNS_ZONE)  # relative to L3 start when IHL=20 (8B UDP + 12B DNS + 17B label + zone)
 
 
-def frames(path):
-    for ts_ns, wire, data in read_pcap_frames(path):
+def frames(path, *, header_only=False):
+    for ts_ns, wire, data in read_pcap_frames(path, allow_snaplen=header_only):
         if not 14 <= len(data) <= wire <= 65535:
             raise ValueError("Invalid PCAP lengths or timestamp")
         yield ts_ns, wire, data
 
 
-def fields(frame, profile, allow_frag=False, expected_ip_proto=None):
+def fields(frame, profile, allow_frag=False, expected_ip_proto=None, wire_len=None):
     """Return source and an attack-shape key, or None for unrelated traffic."""
     ethertype, l3 = l3_offset(frame)
     if ethertype is None:
@@ -47,26 +47,58 @@ def fields(frame, profile, allow_frag=False, expected_ip_proto=None):
         if ethertype != 0x0806 or len(frame) < l3 + 28 or frame[l3 + 24:l3 + 28] != gateway_bytes:
             return None
         return socket.inet_ntoa(frame[l3 + 14:l3 + 18]), struct.unpack_from("!H", frame, l3 + 6)[0], None
-    protocol = expected_ip_proto if expected_ip_proto is not None else {"icmp": 1, "udp": 17, "syn": 6, "dns-amp": 17}[profile]
-    if ethertype != 0x0800 or len(frame) < l3 + 20 or (frame[l3] >> 4) != 4:
+    protocol = expected_ip_proto if expected_ip_proto is not None else {
+        "icmp": 1, "icmp6": 58, "udp": 17, "syn": 6, "dns-amp": 17,
+    }[profile]
+    wire = len(frame) if wire_len is None else wire_len
+    if ethertype == 0x0800 and len(frame) >= l3 + 20 and frame[l3] >> 4 == 4:
+        ihl = (frame[l3] & 0x0F) * 4
+        total_len = struct.unpack_from("!H", frame, l3 + 2)[0]
+        if not 20 <= ihl <= total_len or len(frame) < l3 + ihl or wire < l3 + total_len:
+            return None
+        target = _env.get_env("LAPIS_VIP_V4", "192.168.20.3")
+        if frame[l3 + 16:l3 + 20] != socket.inet_aton(target) or frame[l3 + 9] != protocol:
+            return None
+        frag_word = int.from_bytes(frame[l3 + 6:l3 + 8], "big") & 0x3FFF
+        l4 = l3 + ihl
+        source = socket.inet_ntoa(frame[l3 + 12:l3 + 16])
+    elif ethertype == 0x86DD and len(frame) >= l3 + 40 and frame[l3] >> 4 == 6:
+        target = _env.get_env("LAPIS_VIP_V6", "2001:2:0:20::10")
+        end = l3 + 40 + struct.unpack_from("!H", frame, l3 + 4)[0]
+        if end > wire or frame[l3 + 24:l3 + 40] != socket.inet_pton(socket.AF_INET6, target):
+            return None
+        l4, next_header, frag_word = l3 + 40, frame[l3 + 6], 0
+        source = socket.inet_ntop(socket.AF_INET6, frame[l3 + 8:l3 + 24])
+        for _ in range(8):
+            if next_header == 44:
+                if l4 + 8 > min(end, len(frame)):
+                    return None
+                next_header = frame[l4]
+                frag_word = int.from_bytes(frame[l4 + 2:l4 + 4], "big") & 0xFFF9
+                l4 += 8
+                if frag_word & 0xFFF8:
+                    break
+            elif next_header in (0, 43, 51, 60):
+                if l4 + 2 > min(end, len(frame)):
+                    return None
+                units = frame[l4 + 1]
+                advance = (units + 2) * 4 if next_header == 51 else (units + 1) * 8
+                next_header = frame[l4]
+                l4 += advance
+            else:
+                break
+        if l4 > end or next_header != protocol:
+            return None
+        total_len = end - l3
+    else:
         return None
-    ihl = (frame[l3] & 0x0F) * 4
-    if ihl < 20 or len(frame) < l3 + ihl:
-        return None
-    total_len = struct.unpack_from("!H", frame, l3 + 2)[0]
-    if total_len < ihl or len(frame) < l3 + total_len:
-        return None
-    if frame[l3 + 9] != protocol or frame[l3 + 16:l3 + 20] != b"\xc0\xa8\x14\x03":
-        return None
-    frag_word = int.from_bytes(frame[l3 + 6:l3 + 8], "big") & 0x3FFF
+    frame = frame[:l3 + total_len]
     if frag_word and not allow_frag:
         return None
-    source = socket.inet_ntoa(frame[l3 + 12:l3 + 16])
-    if expected_ip_proto is not None and expected_ip_proto not in (1, 6, 17):
+    if expected_ip_proto is not None and expected_ip_proto not in (1, 6, 17, 58):
         return source, expected_ip_proto, None
     if allow_frag and frag_word:
         return source, 9000, None
-    l4 = l3 + ihl
     if profile == "syn":
         if len(frame) < l4 + 20:
             return None
@@ -141,7 +173,7 @@ def verify(capture, profile, schedule, start_ns, capture_drops, grace_ns=0):
     pool = {key[1] for key in expected}
     off_schedule = 0
     for timestamp, wire, frame in capture:
-        parsed = fields(frame, profile, allow_frag=allow_frag, expected_ip_proto=expected_proto)
+        parsed = fields(frame, profile, allow_frag=allow_frag, expected_ip_proto=expected_proto, wire_len=wire)
         if parsed is None or parsed[0] not in pool:
             continue
         _, l3 = l3_offset(frame)
@@ -258,6 +290,7 @@ def main():
     parser.add_argument("capture", type=Path)
     parser.add_argument("client_json", type=Path)
     parser.add_argument("--start-ns", type=int, required=True, help="Sender start or first DNS query in Unix ns on the capture clock")
+    parser.add_argument("--header-only", action="store_true", help="accept snaplen-limited Ethernet captures")
     parser.add_argument("--capture-drops", type=int, required=True)
     parser.add_argument("--dns-grace-ms", type=int, default=0)
     args = parser.parse_args()
@@ -269,8 +302,8 @@ def main():
     if profile == "dns-amp":
         report = verify_reflection(frames(args.capture), client["reflection"], args.start_ns,
                                    args.capture_drops, args.dns_grace_ms * 1_000_000)
-    elif profile in ("arp", "icmp", "udp", "syn") and schedule:
-        report = verify(frames(args.capture), profile, schedule, args.start_ns, args.capture_drops)
+    elif profile in ("arp", "icmp", "icmp6", "udp", "syn") and schedule:
+        report = verify(frames(args.capture, header_only=args.header_only), profile, schedule, args.start_ns, args.capture_drops)
     else:
         parser.error("Expected a supported multi-lab capture with a recorded schedule")
     print(json.dumps(report, indent=2))

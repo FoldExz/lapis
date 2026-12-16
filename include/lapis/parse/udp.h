@@ -39,6 +39,7 @@ LPP int lapis_parse_udp_frag(const unsigned char *l4, const unsigned char *end,
 		o->sport = rd16(l4);
 		o->dport = rd16(l4 + 2);
 		o->udplen = (__u16)ul;
+		if (o->sport == 53) lapis_parse_dns(l4, end, ul < pl ? ul : pl, o);
 	}
 	return 1;
 }

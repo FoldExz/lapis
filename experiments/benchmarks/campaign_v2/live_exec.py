@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -26,7 +27,7 @@ if _COMMON_DIR not in sys.path:
 import bpf_metrics  # noqa: E402
 import env as lab_env  # noqa: E402
 import labutil  # noqa: E402
-from runner_util import Runner, recover_between_passes, wait_for  # noqa: E402
+from runner_util import DryRunner, Runner, IFACE_RE, recover_between_passes, wait_for  # noqa: E402
 
 DEFAULT_CONFIG_PATH = manifest.ROOT / "experiments" / "testbed" / "config.env"
 SETUP_SCRIPT = manifest.ROOT / "experiments" / "testbed" / "setup_testbed_v2.sh"
@@ -35,14 +36,14 @@ DEFAULT_BENCHMARK_HISTORY = Path("/var/lib/lapis-benchmark-history")
 DEFAULT_CGROUP_PATH = "/sys/fs/cgroup"
 DEFAULT_WEBUI_HEALTH = "http://127.0.0.1:8080/api/v1/health"
 DEFAULT_ATTACKER_IPS = tuple(f"198.19.1.{i}" for i in range(1, 33))
-ACL_MAX_RULES_PER_LIST = 128
 
 _TC_DROP_RE = re.compile(r"dropped\s+(\d+)")
 _KV_INT_RE = re.compile(r"([A-Za-z0-9_]+)=(\d+)")
 _KV_STR_RE = re.compile(r"([A-Za-z0-9_]+)=([^\s]+)")
 _V5_POP_NORM_STRUCT = struct.Struct("<I2B2x6i6I6i6I")
 _V5_MAX_MAD = 6144
-_MACRO_ENGINE_INDEX = {"rule": 0, "hst": 1, "loda": 2, "dt": 3, "rf": 4, "mlp": 5}
+_MACRO_ENGINE_INDEX = {"rule": 0, "dt": 1, "rf": 2, "mlp": 3, "hst": 4, "loda": 5}
+_MACRO_REPORT_NAMES = ("LAPIS-R+", "v4-DT", "v4-RF", "v4-MLP", "v4A-HST", "v4A-LODA")
 _MODE_NUM_TO_STATE = {0: "NORMAL", 1: "SUSPECT", 2: "ATTACK"}
 
 
@@ -55,10 +56,10 @@ def resolve_binary(name, *, root=manifest.ROOT, environ=None, sbin=Path("/usr/lo
         raise ValueError(f"unknown LAPIS executable {name}")
     environ = os.environ if environ is None else environ
     configured = environ.get("LAPIS_BIN_DIR")
-    paths = [sbin / name, root / "build" / name]
+    paths = [root / "build" / name, sbin / name]
     if configured:
         paths.insert(0, Path(configured).resolve() / name)
-    return next((path for path in paths if path.is_file() and os.access(path, os.X_OK)), paths[-1])
+    return next((path for path in paths if path.is_file() and os.access(path, os.X_OK)), paths[0])
 
 
 def resolve_bpf_object(*, root=manifest.ROOT, environ=None, configured_obj=None):
@@ -79,8 +80,9 @@ def load_testbed_config(config_path=None, *, environ=None, ssh_user=None, ssh_ke
     """Load testbed addresses, interfaces, and binary paths from config.env and environment."""
     env_map = dict(os.environ if environ is None else environ)
     cfg_file = Path(config_path) if config_path else DEFAULT_CONFIG_PATH
-    if cfg_file.is_file():
-        loaded = lab_env.load_env(cfg_file, override=False)
+    effective_cfg = cfg_file if cfg_file.is_file() else DEFAULT_CONFIG_PATH.with_name("config.env.example")
+    if effective_cfg.is_file():
+        loaded = lab_env.load_env(effective_cfg, override=False)
         for key, value in loaded.items():
             env_map.setdefault(key, value)
 
@@ -91,17 +93,17 @@ def load_testbed_config(config_path=None, *, environ=None, ssh_user=None, ssh_ke
     lapisctl_bin = resolve_binary("lapisctl", environ=env_map)
     lapis_obj = resolve_bpf_object(environ=env_map, configured_obj=env_map.get("LAPIS_OBJ"))
     remote_repo = get("LAPIS_REMOTE_REPO_ROOT", str(manifest.ROOT))
-    return {
+    cfg = {
         "config_path": cfg_file,
         "setup_script": SETUP_SCRIPT,
         "node1_ssh": get("LAPIS_NODE1_SSH", "user@10.0.0.101"),
         "node3_ssh": get("LAPIS_NODE3_SSH", "user@10.0.0.103"),
         "mgmt_node2_ip": get("LAPIS_MGMT_NODE2_IP", "10.0.0.102"),
         "mgmt_node3_ip": get("LAPIS_MGMT_NODE3_IP", "10.0.0.103"),
-        "node1_if": get("LAPIS_NODE1_IFACE", "ens21"),
-        "outside_if": get("LAPIS_NODE2_OUTSIDE_IF", "ens18"),
-        "inside_if": get("LAPIS_NODE2_INSIDE_IF", "ens20"),
-        "node3_if": get("LAPIS_NODE3_IFACE", "ens18"),
+        "node1_if": get("LAPIS_NODE1_IFACE", ""),
+        "outside_if": get("LAPIS_NODE2_OUTSIDE_IF", ""),
+        "inside_if": get("LAPIS_NODE2_INSIDE_IF", ""),
+        "node3_if": get("LAPIS_NODE3_IFACE", ""),
         "node2_outside_mac": get("LAPIS_NODE2_OUTSIDE_MAC", "bc:24:11:62:80:25"),
         "vip_v4": get("LAPIS_VIP_V4", baselines.BENCH_VIP_V4),
         "vip_v6": get("LAPIS_VIP_V6", baselines.BENCH_VIP_V6),
@@ -112,7 +114,7 @@ def load_testbed_config(config_path=None, *, environ=None, ssh_user=None, ssh_ke
         "benign_primary_v6": get("LAPIS_BENIGN_PRIMARY_V6", traffic_v2.BENIGN_SOURCE["ipv6"]),
         "known_hosts": Path(get("LAPIS_BENCH_KNOWN_HOSTS", str(traffic_v2.DEFAULT_KNOWN_HOSTS))),
         "reflector_ips": tuple(
-            ip.strip() for ip in get("LAPIS_REFLECTOR_IPS", "198.18.200.1,198.18.200.2,198.18.200.3,198.18.200.4").split(",")
+            ip.strip() for ip in get("LAPIS_REFLECTOR_IPS", "198.18.200.2,198.18.200.6,198.18.200.10,198.18.200.14").split(",")
             if ip.strip()
         ),
         "ctl_socket": get("LAPIS_CTL_SOCKET", "/run/lapis/lapisd.sock"),
@@ -127,11 +129,28 @@ def load_testbed_config(config_path=None, *, environ=None, ssh_user=None, ssh_ke
         "lapis_obj": lapis_obj,
         "webui_health_url": get("LAPIS_WEBUI_HEALTH_URL", DEFAULT_WEBUI_HEALTH),
         "udp_echo_ports": tuple(int(p) for p in get("LAPIS_UDP_ECHO_PORTS", "9000,9001,9002").split(",")),
+        "http_port": int(get("LAPIS_HTTP_PORT", "8080")),
+        "https_port": int(get("LAPIS_HTTPS_PORT", "8443")),
         "dns_port": int(get("LAPIS_DNS_PORT", "53")),
         "nginx_status_port": int(get("LAPIS_NGINX_STATUS_PORT", "8081")),
         "dns_metrics_port": int(get("LAPIS_DNS_METRICS_PORT", "9153")),
         "udp_echo_status_port": int(get("LAPIS_UDP_ECHO_STATUS_PORT", "9190")),
+        "iperf_port": int(get("LAPIS_IPERF3_PORT", "5201")),
+        "require_native": get("LAPIS_REQUIRE_NATIVE_XDP", "0").lower() in {"1", "true", "yes"},
+        "rss_mode": get("LAPIS_RSS_MODE", "4tuple"),
     }
+    management = get("LAPIS_MGMT_IFACE", "")
+    for name in ("node1_if", "outside_if", "inside_if", "node3_if"):
+        if not IFACE_RE.fullmatch(cfg[name]) or (management and cfg[name] == management):
+            raise ValueError(f"invalid data-plane interface {name}: {cfg[name]!r}")
+    if cfg["outside_if"] == cfg["inside_if"]:
+        raise ValueError("outside and inside interfaces must differ")
+    return cfg
+
+
+def _hw_spec(protocol: dict, cfg: dict) -> dict:
+    hw_name = cfg.get("hardware_profile") or "virtio_single_queue"
+    return protocol.get("hardware_profiles", {}).get(hw_name, {})
 
 
 def is_lapis_engine(engine: str) -> bool:
@@ -172,6 +191,8 @@ def build_lapis_command(engine: str, *, topology: str, cfg: dict, log_path: Path
         cmd.extend(["--tcp-observer-cgroup", cfg["cgroup_path"]])
     if supervised:
         cmd.append("--allow-supervised-engines")
+    if cfg.get("require_native"):
+        cmd.append("--require-native")
     return cmd
 
 
@@ -201,12 +222,12 @@ def _commit_and_confirm(runner: Runner, cfg: dict, persist_id: str, *, timeout_s
     if not ready:
         raise LapisCtlError(f"lapisctl commit {persist_id!r} stuck in commit_preparing")
     run_lapisctl(runner, cfg, "tx", "confirm", "--persist-id", persist_id, check=True)
-    wait_for(
-        lambda: "persistence=saving" not in (run_lapisctl(runner, cfg, "inspect", "running", check=False).stdout or ""),
-        timeout=5.0,
-        runner=runner,
-        step=0.05,
-    )
+    def persisted():
+        status = run_lapisctl(runner, cfg, "inspect", "running", check=False)
+        return status.returncode == 0 and "persistence=saving" not in (status.stdout or "")
+
+    if not wait_for(persisted, timeout=5.0, runner=runner, step=0.05):
+        raise LapisCtlError(f"lapisctl commit {persist_id!r} did not finish persistence")
     return True
 
 
@@ -319,15 +340,18 @@ def restore_system_lapisd(runner: Runner, was_active: bool) -> None:
 
 def reset_bpf_pin_dir(runner: Runner, cfg: dict) -> None:
     """Clear stale pinned bpffs maps/links under /sys/fs/bpf/lapis* between independent runs."""
-    pin_dir = str(cfg.get("pin_dir") or "")
-    if not pin_dir.startswith("/sys/fs/bpf/lapis"):
-        raise ValueError(f"refusing to reset unexpected pin_dir: {pin_dir!r}")
-    runner.run(["sudo", "-n", "rm", "-rf", pin_dir], timeout=15)
+    path = Path(cfg.get("pin_dir") or "").resolve()
+    if path.parent != Path("/sys/fs/bpf") or not re.fullmatch(r"lapis(?:[-_.][A-Za-z0-9_.-]+)?", path.name):
+        raise ValueError(f"refusing to reset unexpected pin_dir: {path!s}")
+    runner.run(["sudo", "-n", "rm", "-rf", "--", str(path)], timeout=15)
 
 
 def detach_stale_xdp(runner: Runner, cfg: dict, *, topology: str = "inline") -> None:
     """Ensure no stale XDP program or pinned LAPIS links remain attached before running comparators."""
     reset_bpf_pin_dir(runner, cfg)
+    for table in ("lapis_bench", "lapis_nfq"):
+        runner.run(["sudo", "-n", "nft", "delete", "table", "inet", table], timeout=10)
+    runner.run(["sudo", "-n", "nft", "delete", "table", "netdev", baselines.ACL_SCALE_TABLE], timeout=10)
     ifaces = [cfg["outside_if"]]
     if topology == "inline" and cfg.get("inside_if"):
         ifaces.append(cfg["inside_if"])
@@ -460,6 +484,7 @@ class EngineHandle:
     proc: object = None
     command: list[str] = field(default_factory=list)
     capabilities: dict[str, bool] = field(default_factory=dict)
+    xdp_attach_mode: dict[str, str | None] = field(default_factory=dict)
     unexpected_crash: bool = False
 
     def check_alive(self) -> bool:
@@ -487,7 +512,8 @@ def activate_engine(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
         artifact_log = work_dir / "lapis_telemetry.jsonl"
         history_setting = os.environ.get("LAPIS_BENCHMARK_HISTORY_DIR", str(DEFAULT_BENCHMARK_HISTORY))
         history_dir = Path(history_setting)
-        publish_history = bool(history_setting) and os.access(history_dir, os.W_OK | os.X_OK)
+        publish_history = (not isinstance(runner, DryRunner) and bool(history_setting)
+                           and os.access(history_dir, os.W_OK | os.X_OK))
         log_path = artifact_log
         if publish_history:
             # A fresh pathname keeps previous attempts and their index cursors intact.
@@ -541,6 +567,14 @@ def activate_engine(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                     err_tail = stderr_path.read_text(encoding="utf-8", errors="replace").strip()[-400:]
                 raise RuntimeError(f"lapis_run failed readiness check for {engine}" + (f": {err_tail}" if err_tail else ""))
             align_lapis_runtime(runner, cfg, topology)
+            if not isinstance(runner, DryRunner):
+                interfaces = [cfg["outside_if"]]
+                if topology == "inline":
+                    interfaces.append(cfg["inside_if"])
+                for iface in interfaces:
+                    handle.xdp_attach_mode[iface] = baselines.read_xdp_attach_mode(runner, iface)
+                if cfg.get("require_native") and any(mode != "native" for mode in handle.xdp_attach_mode.values()):
+                    raise RuntimeError(f"LAPIS requires native XDP: {handle.xdp_attach_mode}")
             yield handle
         finally:
             terminate_process(runner, handle.proc)
@@ -580,6 +614,13 @@ def activate_engine(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
         work_dir=work_dir,
         capabilities=caps,
     )
+    if engine == "nftables" and run["scenario"] == "S6.2":
+        with baselines.activate_nft_acl_scale(runner, cfg["outside_if"], int(run["variant"]), work_dir):
+            yield handle
+        return
+    queue_count = None
+    if cfg.get("hardware_profile") == "bare_metal_multi_queue" and engine in {"suricata", "snort3"}:
+        queue_count = baselines.detect_nic_rx_queues(cfg["outside_if"])
     with baselines.activate_baseline(
         engine,
         work_dir,
@@ -591,8 +632,13 @@ def activate_engine(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
         hook=hook,
         ips_mode="nfq",
         fail_open=False,
+        queue_count=queue_count,
+        require_native=bool(cfg.get("require_native")),
         attacker_source_ips=attacker_source_ips if engine == "xdp-filter" else (),
     ):
+        if engine in {"xdpfw", "ebpf-firewall", "xdp-filter"} and not isinstance(runner, DryRunner):
+            iface = cfg["outside_if"]
+            handle.xdp_attach_mode[iface] = baselines.read_xdp_attach_mode(runner, iface)
         yield handle
 
 
@@ -678,6 +724,25 @@ def read_node1_tx_snapshot(runner: Runner, cfg: dict) -> dict:
     return stats
 
 
+def _parse_driver_stats(output):
+    accepted = {"rx_packets", "rx_missed_errors", "xdp_drop", "rx_xdp_drop"}
+    return {name: int(value) for name, value in re.findall(r"^\s*([a-z_]+):\s*(\d+)\s*$", output or "", re.M)
+            if name in accepted}
+
+
+def _udp_queue_drops(output, ports):
+    total = 0
+    readable = False
+    for line in (output or "").splitlines():
+        if "local_address" in line:
+            readable = True
+            continue
+        columns = line.split()
+        if readable and len(columns) >= 13 and int(columns[1].rsplit(":", 1)[1], 16) in ports:
+            total += int(columns[-1])
+    return total if readable else None
+
+
 def read_node2_snapshot(runner: Runner, cfg: dict, *, is_lapis: bool, topology: str) -> dict:
     out_if = cfg["outside_if"]
     in_if = cfg["inside_if"]
@@ -691,6 +756,8 @@ def read_node2_snapshot(runner: Runner, cfg: dict, *, is_lapis: bool, topology: 
         timeout=10,
     )
     snap = {"outside": _parse_int_lines(out_res.stdout, ("rx_packets", "rx_bytes", "rx_dropped"))}
+    eth = runner.run(["ethtool", "-S", out_if], timeout=10)
+    snap["nic_stats"] = _parse_driver_stats(eth.stdout)
     if topology == "inline":
         in_res = runner.run(
             [
@@ -711,7 +778,7 @@ def read_node2_snapshot(runner: Runner, cfg: dict, *, is_lapis: bool, topology: 
             timeout=10,
         )
         try:
-            snap["verdict"] = bpf_metrics.parse_verdict_dump(json.loads(v_res.stdout)) if v_res.returncode == 0 and v_res.stdout.strip() else {}
+            snap["verdict"] = bpf_metrics.parse_verdict_dump_directional(json.loads(v_res.stdout)) if v_res.returncode == 0 and v_res.stdout.strip() else {}
         except ValueError:
             snap["verdict"] = {}
         w_res = runner.run(
@@ -743,6 +810,10 @@ def read_node3_snapshot(runner: Runner, cfg: dict, topology: str) -> dict:
         snap["nic"] = _parse_int_lines(rx_res.stdout, ("rx_packets", "rx_bytes", "rx_dropped"))
         stat_res = runner.ssh(cfg["node3_ssh"], ["cat", "/proc/stat"], timeout=15)
         snap["proc_stat"] = stat_res.stdout or ""
+        eth_res = runner.ssh(cfg["node3_ssh"], ["ethtool", "-S", iface], timeout=15)
+        snap["nic_stats"] = _parse_driver_stats(eth_res.stdout)
+        udp_res = runner.ssh(cfg["node3_ssh"], ["cat", "/proc/net/udp", "/proc/net/udp6"], timeout=10)
+        snap["udp_drops"] = _udp_queue_drops(udp_res.stdout, cfg["udp_echo_ports"])
     else:
         snap["nic"] = {"rx_packets": 0, "rx_bytes": 0, "rx_dropped": 0}
         snap["proc_stat"] = ""
@@ -965,54 +1036,57 @@ def build_packet_reconciliation(n1_before: dict, n1_after: dict,
     rx_nic = max(0, n2_after["outside"]["rx_packets"] - n2_before["outside"]["rx_packets"])
     rx_bytes = max(0, n2_after["outside"]["rx_bytes"] - n2_before["outside"]["rx_bytes"])
 
+    def difference(before, after, key):
+        return max(0, after.get(key, 0) - before.get(key, 0))
+
+    dut_drop, dut_tx = 0, 0
+    rx = max(rx_nic, difference(n2_before.get("nic_stats", {}), n2_after.get("nic_stats", {}), "rx_packets"))
     if is_lapis and n2_after.get("verdict"):
         vb, va = n2_before.get("verdict") or {}, n2_after.get("verdict") or {}
-        bpf_rx = max(0, va.get("rx", 0) - vb.get("rx", 0))
-        dut_drop = max(0, va.get("drop", 0) - vb.get("drop", 0))
-        rx = max(rx_nic, bpf_rx)
-    else:
-        rx = rx_nic
-        dut_drop = 0
-        if isinstance(baseline_diag, dict):
-            nft = baseline_diag.get("nft") or {}
-            dut_drop += int(nft.get("drop_packets", 0))
-            s_stats = baseline_diag.get("suricata_stats") or {}
-            dut_drop += int(s_stats.get("ips.dropped", 0)) + int(s_stats.get("ips.blocked", 0))
-            sn_stats = baseline_diag.get("snort3_stats") or {}
-            dut_drop += int(sn_stats.get("daq_block", 0)) + int(sn_stats.get("daq_dropped", 0))
+        side = "outside" if topology == "inline" else "total"
+        # Legacy readouts contain only aggregate counters. Their inline RX
+        # includes reverse traffic, so use NIC RX when direction is absent.
+        if side in va or topology == "host":
+            vb, va = vb.get(side, vb), va.get(side, va)
+            rx = max(rx, difference(vb, va, "rx"))
+            dut_drop = difference(vb, va, "drop")
+            dut_tx = difference(vb, va, "tx")
+    elif isinstance(baseline_diag, dict):
+        nft = baseline_diag.get("nft") or {}
+        suricata = baseline_diag.get("suricata_stats") or {}
+        snort = baseline_diag.get("snort3_stats") or {}
+        dut_drop = (int(nft.get("drop_packets", 0)) +
+                    max(int(suricata.get("ips.dropped", 0)), int(suricata.get("ips.blocked", 0))) +
+                    int(snort.get("daq_block", 0)))
 
+    target_rx = None
+    byte_deltas = {"offered": tx_bytes, "rx": rx_bytes}
     if topology == "inline":
-        fwd_n3 = max(0, n3_after["nic"]["rx_packets"] - n3_before["nic"]["rx_packets"])
-        forwarded = fwd_n3
-        fwd_bytes = max(0, n3_after["nic"]["rx_bytes"] - n3_before["nic"]["rx_bytes"])
+        target_rx = difference(n3_before["nic"], n3_after["nic"], "rx_packets")
+        inside_old, inside_new = n2_before.get("inside", {}), n2_after.get("inside", {})
+        forwarded = difference(inside_old, inside_new, "tx_packets") if "tx_packets" in inside_new else target_rx
+        byte_deltas["forwarded"] = (difference(inside_old, inside_new, "tx_bytes")
+                                     if "tx_bytes" in inside_new else
+                                     difference(n3_before["nic"], n3_after["nic"], "rx_bytes"))
     else:
-        forwarded = max(0, rx - dut_drop)
-        fwd_bytes = max(0, rx_bytes - dut_drop * 64)
-
-    offered = max(tx_pkts, rx, forwarded + dut_drop)
-    nic_delta = max(0, offered - forwarded - dut_drop)
-    if not is_lapis and dut_drop == 0 and rx > forwarded:
-        dut_drop = max(0, rx - forwarded)
-        nic_delta = max(0, offered - forwarded - dut_drop)
+        forwarded = max(0, rx - dut_drop - dut_tx)
 
     packet_args = {
-        "offered": offered,
+        "offered": tx_pkts,
         "rx": rx,
         "forwarded": forwarded,
         "dut_dropped": dut_drop,
-        "nic_delta": nic_delta,
+        "dut_tx": dut_tx,
+        "target_rx": target_rx,
+        "dut_overload_loss": max(0, rx - forwarded - dut_drop - dut_tx),
+        "nic_delta": max(0, tx_pkts - rx),
         "seconds": dur,
-        "byte_deltas": {
-            "offered": max(tx_bytes, rx_bytes),
-            "rx": rx_bytes,
-            "forwarded": fwd_bytes,
-            "dut_dropped": max(0, max(tx_bytes, rx_bytes) - fwd_bytes),
-        },
+        "byte_deltas": byte_deltas,
     }
     generator_cal = {
         "tx_dropped": tx_drop,
         "qdisc_dropped": qdisc_drop,
-        "tx_attempted": offered + tx_drop + qdisc_drop,
+        "tx_attempted": tx_pkts + tx_drop + qdisc_drop,
     }
     return packet_args, generator_cal
 
@@ -1046,10 +1120,10 @@ def _extract_cb_jsonl_lines(path: Path | None, runner: Runner | None = None) -> 
     return out
 
 
-def _extract_daemon_window_records(lines: list[str]) -> list[dict]:
+def _extract_daemon_window_records(lines: list[str], *, target_cls: int | None = None) -> list[dict]:
     """Parse real daemon telemetry JSONL (telemetry.c EV_WINDOW/EV_MODE and structured logs)."""
-    records = []
-    for raw in lines:
+    records = {}
+    for index, raw in enumerate(lines):
         try:
             entry = json.loads(raw)
         except ValueError:
@@ -1066,7 +1140,10 @@ def _extract_daemon_window_records(lines: list[str]) -> list[dict]:
             state = entry["mode"].upper()
         if state is None:
             continue
-        if ev and ev not in {"window", "mode"}:
+        if ev != "window":
+            continue
+        traffic_class = entry.get("cls")
+        if target_cls is not None and traffic_class != target_cls:
             continue
         pred = 1 if state in {"SUSPECT", "ATTACK"} else 0
         if "fused" in entry:
@@ -1095,8 +1172,13 @@ def _extract_daemon_window_records(lines: list[str]) -> list[dict]:
             rec["baseline"] = int(entry["ewma_base"])
         elif "mu" in entry and isinstance(entry["mu"], (int, float)):
             rec["baseline"] = int(entry["mu"])
-        records.append(rec)
-    return records
+        epoch = rec["epoch"]
+        key = (entry.get("gen_id"), epoch) if epoch is not None else (None, index)
+        current = records.get(key)
+        rank = rec["pred"], rec["state"] == "ATTACK", rec["score"]
+        if current is None or rank > (current["pred"], current["state"] == "ATTACK", current["score"]):
+            records[key] = rec
+    return list(records.values())
 
 
 def _extract_daemon_epochs(lines: list[str]) -> tuple[list[int], list[float], list[int]]:
@@ -1122,6 +1204,9 @@ def _build_remote_probe_argv(cfg: dict, families: list[str], duration_s: float, 
         "--known-hosts", str(cfg["known_hosts"]),
         "--src-v4", str(cfg["benign_primary_v4"]),
         "--src-v6", str(cfg["benign_primary_v6"]),
+        "--dst-v4", str(cfg["vip_v4"]),
+        "--dst-v6", str(cfg["vip_v6"]),
+        "--iperf-port", str(cfg.get("iperf_port", 5201)),
         "--out", remote_out,
     ]
 
@@ -1243,22 +1328,22 @@ def _reflectors_active(runner: Runner, cfg: dict):
         detail = (setup_res.stderr or setup_res.stdout or "").strip()
         suffix = f": {detail[:240]}" if detail else ""
         raise RuntimeError(f"reflector.py setup failed on node1 (rc={setup_res.returncode}){suffix}")
-    ref_first = (cfg.get("reflector_ips") or ("198.18.200.1",))[0]
-    ref_cidr = f"{ref_first.rsplit('.', 1)[0]}.0/24"
-    r2 = runner.run(
-        ["sudo", "-n", "ip", "route", "replace", ref_cidr, "via", cfg["gateway_host"], "dev", cfg["outside_if"]],
-        timeout=15,
-    )
-    if r2.returncode != 0:
-        raise RuntimeError(f"failed to add reflector route on node2 (rc={r2.returncode})")
-    r3 = runner.ssh(
-        cfg["node3_ssh"],
-        ["sudo", "-n", "ip", "route", "replace", ref_cidr, "via", cfg["node2_inside_ip"], "dev", cfg["node3_if"]],
-        timeout=15,
-    )
-    if r3.returncode != 0:
-        raise RuntimeError(f"failed to add reflector route on node3 (rc={r3.returncode})")
     try:
+        ref_first = (cfg.get("reflector_ips") or ("198.18.200.2",))[0]
+        ref_cidr = f"{ref_first.rsplit('.', 1)[0]}.0/24"
+        r2 = runner.run(
+            ["sudo", "-n", "ip", "route", "replace", ref_cidr, "via", cfg["gateway_host"], "dev", cfg["outside_if"]],
+            timeout=15,
+        )
+        if r2.returncode != 0:
+            raise RuntimeError(f"failed to add reflector route on node2 (rc={r2.returncode})")
+        r3 = runner.ssh(
+            cfg["node3_ssh"],
+            ["sudo", "-n", "ip", "route", "replace", ref_cidr, "via", cfg["node2_inside_ip"], "dev", cfg["node3_if"]],
+            timeout=15,
+        )
+        if r3.returncode != 0:
+            raise RuntimeError(f"failed to add reflector route on node3 (rc={r3.returncode})")
         yield
     finally:
         _run_node1_script(runner, cfg, "reflector.py", ["remove"], sudo=True, timeout=30)
@@ -1266,7 +1351,7 @@ def _reflectors_active(runner: Runner, cfg: dict):
 
 def _collect_security_timing(handle: EngineHandle, *, attack_onset_s: float, attack_stop_s: float,
                              probe_data: dict, run_start_mono: float,
-                             comparator_dut_dropped: int = 0, runner: Runner | None = None) -> dict:
+                             runner: Runner | None = None) -> dict:
     """Build real per-second TTD/TTM/TTR samples from concurrent probe buckets + daemon JSONL."""
     buckets = probe_data.get("buckets") or []
     if not buckets:
@@ -1301,14 +1386,11 @@ def _collect_security_timing(handle: EngineHandle, *, attack_onset_s: float, att
                     matched = rec
                 else:
                     break
-            if matched is None:
-                matched = timed_wins[0][1]
-            state = matched["state"]
-            cur_adr = float(matched["adr_pct"])
+            state = matched["state"] if matched else None
+            cur_adr = matched["adr_pct"] if matched else None
         else:
-            in_attack = attack_onset_s <= t < attack_stop_s
-            state = "ATTACK" if (in_attack and comparator_dut_dropped > 0) else "NORMAL"
-            cur_adr = 100.0 if (in_attack and comparator_dut_dropped > 0) else 0.0
+            state = None
+            cur_adr = None
         samples.append({"time_s": t, "state": state, "adr_pct": cur_adr, "bsr_pct": bsr})
     return {"samples": samples, "attack_onset_s": attack_onset_s, "attack_stop_s": attack_stop_s}
 
@@ -1334,14 +1416,24 @@ def _exec_s1_1(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
 
 def _exec_s1_2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     spec = protocol["scenarios"]["S1.2"]
+    hw_profile = cfg.get("hardware_profile") or "virtio_single_queue"
+    search_rates = list(scenarios_v2.profile_search_rates(protocol, hw_profile))
     families = scenarios_v2.supported_families(run)
     rate_search = {}
-    search_rates = (25000, 50000, 100000)
+    trial_s, _ = scenarios_v2.frame_sweep_trial_seconds(
+        spec, families, run["profile"], run["schedule"]["sustain_s"], rates=search_rates,
+    )
     for fam in families:
         rate_search[fam] = {}
         for size in spec["frames"][fam]:
             size_key = str(size)
-            frame_bytes = 512 if size_key == "IMIX" else int(size_key)
+            if size_key == "IMIX":
+                weights = traffic_v2.IMIX_WEIGHTS_V6 if fam == "ipv6" else traffic_v2.IMIX_WEIGHTS
+                frame_bytes = sum(size_bytes * weight for size_bytes, weight in weights) / sum(
+                    weight for _, weight in weights
+                )
+            else:
+                frame_bytes = int(size_key)
             samples = []
             for pps in search_rates:
                 n1_b = read_node1_tx_snapshot(runner, cfg)
@@ -1353,12 +1445,16 @@ def _exec_s1_2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
                         "--family", fam,
                         "--frame-size", size_key,
                         "--pps", str(pps),
-                        "--duration-s", "2",
+                        "--duration-s", str(trial_s),
                         "--iface", cfg["node1_if"],
                         "--dst-mac", cfg["node2_outside_mac"],
+                        "--dst-v4", cfg["vip_v4"],
+                        "--dst-v6", cfg["vip_v6"],
+                        "--backend", "auto",
                         "--seed", str(run["seed"]),
+                        "--isolated-confirmed",
                     ],
-                    timeout=30,
+                    timeout=trial_s + 30,
                 )
                 if res.returncode != 0:
                     raise RuntimeError(f"S1.2 frame-sweep failed for {fam}/{size_key}@{pps} (rc={res.returncode})")
@@ -1370,16 +1466,18 @@ def _exec_s1_2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
                 fwd_raw = max(0, n3_a["nic"]["rx_packets"] - n3_b["nic"]["rx_packets"])
                 forwarded = min(offered, fwd_raw)
                 samples.append({
-                    "pps": pps,
-                    "mbps": round(pps * frame_bytes * 8 / 1e6, 3),
+                    "target_pps": pps,
+                    "pps": offered / trial_s,
+                    "mbps": round(forwarded * frame_bytes * 8 / (trial_s * 1e6), 3),
                     "offered": offered,
                     "forwarded": forwarded,
                 })
             rate_search[fam][size_key] = samples
-    probe = _run_remote_probe_loop(runner, cfg, families, 5.0, run["seed"], work_dir, "s1_2")
+    probe_dur = float(max(2, int(run["schedule"].get("baseline_s", 5))))
+    probe = _run_remote_probe_loop(runner, cfg, families, probe_dur, run["seed"], work_dir, "s1_2")
     return {
         "probe": probe,
-        "observations": {"ipv6_minimum_frames": spec["ipv6_minimum_frames"]},
+        "observations": {"ipv6_minimum_frames": spec["ipv6_minimum_frames"], "search_rates_pps": search_rates},
         "extra_measurements": {
             "rate_search": rate_search,
             "service_latency": _require_service_latency(probe),
@@ -1391,12 +1489,13 @@ def _exec_s1_2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
 def _exec_s1_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     variant = run["variant"]
     sched = run["schedule"]
+    hw_spec = _hw_spec(protocol, cfg)
     sustain_s = max(1, sched["sustain_s"])
     families = scenarios_v2.supported_families(run)
     if variant.isdigit():
         rates = [int(variant)]
     elif variant == "msr_confirmation":
-        rates = [25000, 50000, 100000, 150000, 200000]
+        rates = [int(r) for r in (hw_spec.get("msr_rates_pps") or hw_spec.get("search_rates_pps") or (25000,))]
     else:
         rates = [0]
 
@@ -1414,8 +1513,10 @@ def _exec_s1_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
                 [
                     "--iface", cfg["node1_if"],
                     "--dst-mac", cfg["node2_outside_mac"],
+                    "--dst-ip", cfg["vip_v4"],
                     "--profile", "mix",
                     "--ip-mode", "disjoint",
+                    "--backend", "auto",
                     "--pps", str(rate),
                     "--seconds", str(step_s),
                     "--seed", str(run["seed"] + idx),
@@ -1454,6 +1555,8 @@ def _exec_s1_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
 def _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     scenario = run["scenario"]
     sched = run["schedule"]
+    hw_spec = _hw_spec(protocol, cfg)
+    attack_pps = int(hw_spec.get("attack_pps", 50000))
     baseline_s = max(1, int(sched["baseline_s"]))
     sustain_s = max(1, int(sched["sustain_s"]))
     recovery_s = max(1, int(sched["recovery_s"]))
@@ -1482,9 +1585,11 @@ def _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                 [
                     "--iface", cfg["node1_if"],
                     "--dst-mac", cfg["node2_outside_mac"],
+                    "--dst-ip", cfg["vip_v4"],
                     "--profile", vec,
                     "--ip-mode", "disjoint",
-                    "--pps", "50000",
+                    "--backend", "auto",
+                    "--pps", str(attack_pps),
                     "--seconds", str(sustain_s),
                     "--seed", str(run["seed"]),
                     "--isolated-confirmed",
@@ -1501,9 +1606,9 @@ def _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                         "--dst-mac", cfg["node2_outside_mac"],
                         "--dst-ip", cfg["vip_v4"],
                         "--seconds", str(sustain_s),
-                        "--pps", "50000",
+                        "--pps", str(attack_pps),
                         "--ip-mode", "disjoint",
-                        "--dns-direct",
+                        "--require-dns",
                         "--seed", str(run["seed"]),
                         "--isolated-confirmed",
                     ],
@@ -1518,11 +1623,14 @@ def _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                     "--mode", "single-vector",
                     "--vector", vec,
                     "--subcase", subcase,
-                    "--pps", "50000",
+                    "--pps", str(attack_pps),
                     "--duration-s", str(sustain_s),
                     "--iface", cfg["node1_if"],
                     "--dst-mac", cfg["node2_outside_mac"],
+                    "--dst-v4", cfg["vip_v4"],
+                    "--backend", "auto",
                     "--seed", str(run["seed"]),
+                    "--isolated-confirmed",
                 ],
                 timeout=int(max(60, sustain_s + 45)),
             )
@@ -1538,7 +1646,7 @@ def _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         probe = _finish_remote_probe_loop(runner, cfg, probe_h)
     return {
         "probe": probe,
-        "observations": {"vector": vec},
+        "observations": {"vector": vec, "attack_pps": attack_pps},
         "needs_security_timing": True,
         "attack_onset_s": attack_onset_s,
         "attack_stop_s": attack_stop_s,
@@ -1550,6 +1658,9 @@ def _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
 def _exec_s3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     scenario = run["scenario"]
     sched = run["schedule"]
+    hw_spec = _hw_spec(protocol, cfg)
+    attack_pps = int(hw_spec.get("attack_pps", 50000))
+    ntp_pps = int(hw_spec.get("ntp_amp_pps", 5000))
     baseline_s = max(1, int(sched["baseline_s"]))
     sustain_s = max(1, int(sched["sustain_s"]))
     recovery_s = max(1, int(sched["recovery_s"]))
@@ -1560,7 +1671,7 @@ def _exec_s3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         "--dst-mac", cfg["node2_outside_mac"],
         "--dst-ip", cfg["vip_v4"],
         "--seconds", str(sustain_s),
-        "--pps", "50000",
+        "--pps", str(attack_pps),
         "--ip-mode", "disjoint",
         "--seed", str(run["seed"]),
         "--isolated-confirmed",
@@ -1573,19 +1684,37 @@ def _exec_s3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     try:
         runner.sleep(baseline_s)
         attack_onset_s = round(max(0.0, monotonic() - t0), 3)
+        ntp_tx_packets = 0
         if scenario == "S3.1":
-            args.append("--dns-direct")
+            args.append("--require-dns")
+            ntp_args = [
+                "--mode", "single-vector", "--vector", "ntp_amp", "--pps", str(ntp_pps),
+                "--duration-s", str(sustain_s), "--iface", cfg["node1_if"],
+                "--dst-mac", cfg["node2_outside_mac"], "--dst-v4", cfg["vip_v4"],
+                "--seed", str(run["seed"]), "--isolated-confirmed",
+            ]
+            ntp_shell = (
+                f"cd {shlex.quote(cfg['remote_repo'])} && "
+                f"sudo -n python3 -m experiments.benchmarks.campaign_v2.traffic_v2 {shlex.join(ntp_args)}"
+            )
+            ntp_cmd = ["ssh", *runner.SSH_OPTS, "--", cfg["node1_ssh"], "bash", "-lc", ntp_shell]
+            ntp_stdout = work_dir / "s3_1_ntp_stdout.log"
+            ntp_proc = None
             with _reflectors_active(runner, cfg):
-                res = _run_node1_script(runner, cfg, "multi_attack_gen.py", args, timeout=int(max(60, sustain_s + 45)))
-                ntp_res = _run_node1_traffic_v2(
-                    runner, cfg,
-                    ["--mode", "single-vector", "--vector", "ntp_amp", "--pps", "5000",
-                     "--duration-s", str(min(10, sustain_s)), "--iface", cfg["node1_if"],
-                     "--dst-mac", cfg["node2_outside_mac"], "--seed", str(run["seed"])],
-                    timeout=30,
+                ntp_proc = runner.popen(
+                    ntp_cmd,
+                    stdout_path=ntp_stdout,
+                    stderr_path=work_dir / "s3_1_ntp_stderr.log",
                 )
-            if ntp_res.returncode != 0:
-                raise RuntimeError(f"S3.1 ntp_amp generator failed (rc={ntp_res.returncode})")
+                try:
+                    res = _run_node1_script(runner, cfg, "multi_attack_gen.py", args, timeout=int(max(60, sustain_s + 45)))
+                    ntp_rc = ntp_proc.wait(timeout=int(max(30, sustain_s + 30)))
+                finally:
+                    terminate_process(runner, ntp_proc)
+            if ntp_rc != 0:
+                raise RuntimeError(f"S3.1 ntp_amp generator failed (rc={ntp_rc})")
+            ntp_out_text = ntp_stdout.read_text(encoding="utf-8", errors="replace") if ntp_stdout.is_file() else ""
+            ntp_tx_packets = _extract_tx_packets(ntp_out_text, "traffic_v2(ntp_amp)")
         elif scenario == "S3.2":
             args.extend([
                 "--morph-min-s", "5", "--morph-max-s", "10",
@@ -1601,7 +1730,7 @@ def _exec_s3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             raise RuntimeError(f"{scenario} multi_attack_gen.py failed (rc={res.returncode})")
         attack_offered = _extract_tx_packets(res.stdout, "multi_attack_gen.py")
         if scenario == "S3.1":
-            attack_offered += _extract_tx_packets(ntp_res.stdout, "traffic_v2(ntp_amp)")
+            attack_offered += ntp_tx_packets
         if attack_offered <= 0:
             raise RuntimeError(f"{scenario} multi_attack_gen.py transmitted 0 packets")
         runner.sleep(recovery_s)
@@ -1609,7 +1738,7 @@ def _exec_s3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         probe = _finish_remote_probe_loop(runner, cfg, probe_h)
     return {
         "probe": probe,
-        "observations": {"regime": "C" if scenario == "S3.2" else "hybrid"},
+        "observations": {"regime": "C" if scenario == "S3.2" else "hybrid", "attack_pps": attack_pps},
         "needs_security_timing": True,
         "attack_onset_s": attack_onset_s,
         "attack_stop_s": attack_stop_s,
@@ -1645,127 +1774,157 @@ def _count_tcpdump_oversize(path: Path) -> int:
     return cnt
 
 
+def _measure_s4_gro_pass(run, handle, cfg, runner, work_dir, *, gro_on):
+    families = scenarios_v2.supported_families(run)
+    out_if = cfg["outside_if"]
+    schedule = run["schedule"]
+    iperf_port = cfg["iperf_port"]
+    family_seconds, remainder = divmod(schedule["sustain_s"] // 2 + (schedule["sustain_s"] % 2 if gro_on else 0),
+                                       len(families))
+    if not family_seconds:
+        raise ValueError("S4.4 sustain must cover each family in both GRO modes")
+
+    if handle.is_lapis:
+        run_lapisctl(runner, cfg, "tx", "discard", check=True)
+        run_lapisctl(runner, cfg, "acl", "clear", check=True)
+        for index, family in enumerate(families, 1):
+            is_v6 = family == "ipv6"
+            suffix, width = ("v6", 128) if is_v6 else ("v4", 32)
+            run_lapisctl(
+                runner, cfg, "acl", "rule", "add", f"seq={10 * index}", "acl=1",
+                "dir=ingress", "stage=pre", "if=outside", "act=permit-bypass",
+                f"src={cfg[f'benign_primary_{suffix}']}/{width}", f"dst={cfg[f'vip_{suffix}']}/{width}",
+                "proto=tcp", f"dport={iperf_port}", *(["l3=ipv6"] if is_v6 else []), check=True,
+            )
+        run_lapisctl(runner, cfg, "acl", "attach", "set", "dir=ingress", "hook=xdp",
+                     "stage=pre", "if=outside", "acls=1", check=True)
+        _commit_and_confirm(runner, cfg, "s4-4-acl")
+
+    source_offloads = runner.ssh(cfg["node1_ssh"], ["ethtool", "-k", cfg["node1_if"]], timeout=15)
+    features = {"tso": "tcp-segmentation-offload", "gso": "generic-segmentation-offload"}
+    original = {}
+    for option, label in features.items():
+        match = re.search(rf"^{label}:\s+(on|off)\b", source_offloads.stdout or "", re.MULTILINE)
+        if match is None or source_offloads.returncode != 0:
+            raise RuntimeError(f"S4.4 could not read node1 {option} state")
+        original[option] = match[1]
+
+    def set_source_offload(option, state):
+        result = runner.ssh(cfg["node1_ssh"], ["sudo", "-n", "ethtool", "-K", cfg["node1_if"], option, state], timeout=15)
+        if result.returncode != 0:
+            raise RuntimeError(f"S4.4 could not set node1 {option}={state}")
+
+    measurements = {}
+    modified = []
+    try:
+        for option, state in original.items():
+            if state != "on":
+                set_source_offload(option, "on")
+                modified.append(option)
+        readback = runner.run(["ethtool", "-k", out_if], timeout=15)
+        actual = re.search(r"^generic-receive-offload:\s+(on|off)\b", readback.stdout or "", re.MULTILINE)
+        if readback.returncode != 0 or actual is None or (actual[1] == "on") != gro_on:
+            raise RuntimeError("S4.4 GRO state changed after XDP attachment")
+        if not gro_on and schedule["baseline_s"]:
+            runner.sleep(schedule["baseline_s"])
+        for index, family in enumerate(families):
+            suffix = "v6" if family == "ipv6" else "v4"
+            target = cfg[f"vip_{suffix}"]
+            seconds = family_seconds + int(index < remainder)
+            cap_path = work_dir / f"tcpdump_oversize_{family}.log"
+            cap = runner.popen(
+                ["sudo", "-n", "tcpdump", "-nn", "-l", "-Q", "in", "-i", out_if, "-c", "2000",
+                 "dst", "host", target, "and", "tcp", "dst", "port", str(iperf_port), "and", "greater", "1515"],
+                stdout_path=cap_path, stderr_path=work_dir / f"tcpdump_{family}_stderr.log",
+            )
+            try:
+                acl_before = parse_acl_stats(
+                    run_lapisctl(runner, cfg, "inspect", "acl", "stats", check=True).stdout) if handle.is_lapis else None
+                before = read_node2_snapshot(runner, cfg, is_lapis=handle.is_lapis, topology=run["topology"])
+                result = runner.ssh(
+                    cfg["node1_ssh"], ["iperf3", "-6" if family == "ipv6" else "-4", "-B",
+                                       cfg[f"benign_primary_{suffix}"], "-c", target, "-p", str(iperf_port),
+                                       "-t", str(seconds), "-P", "2", "-J"], timeout=seconds + 30,
+                )
+                if result.returncode != 0:
+                    raise RuntimeError(f"S4.4 GRO TCP bulk stream failed for {family} (rc={result.returncode})")
+                report = _parse_json_stdout(result.stdout, f"S4.4 {family} iperf3")
+                sent = (report.get("end", {}).get("sum_sent") or {}).get("bytes", 0)
+                received = (report.get("end", {}).get("sum_received") or {}).get("bytes", 0)
+                if report.get("error") or min(sent, received) <= 0:
+                    raise RuntimeError(f"S4.4 iperf3 reported no delivered bytes for {family}")
+                after = read_node2_snapshot(runner, cfg, is_lapis=handle.is_lapis, topology=run["topology"])
+                sample = {"seconds": seconds, "sent_bytes": sent, "received_bytes": received}
+                if handle.is_lapis:
+                    acl_after = parse_acl_stats(run_lapisctl(runner, cfg, "inspect", "acl", "stats", check=True).stdout)
+                    if not acl_before["header"].get("counter_epoch") or (
+                            acl_before["header"]["counter_epoch"] != acl_after["header"].get("counter_epoch")):
+                        raise RuntimeError("S4.4 ACL counters reset during the pass")
+                    seq = (index + 1) * 10
+                    hit_counts = [
+                        next((int(row["pkts"]) for row in acl["rules"] if int(row["seq"]) == seq
+                              and int(row["acl_id"]) == 1), None)
+                        for acl in (acl_before, acl_after)
+                    ]
+                    if any(hits is None for hits in hit_counts) or hit_counts[1] < hit_counts[0]:
+                        raise RuntimeError(f"S4.4 missing a monotonic ACL counter for {family}")
+                    sample["acl_hit_delta"] = hit_counts[1] - hit_counts[0]
+                    b = before["verdict"].get("outside")
+                    a = after["verdict"].get("outside")
+                    if a and b:
+                        sample["outside_verdict_deltas"] = {key: a[key] - b[key] for key in a}
+            finally:
+                terminate_process(runner, cap)
+            sample["oversized_skb_samples"] = _count_tcpdump_oversize(cap_path)
+            measurements[family] = sample
+        if gro_on and schedule["recovery_s"]:
+            runner.sleep(schedule["recovery_s"])
+    finally:
+        for option in reversed(modified):
+            set_source_offload(option, original[option])
+    return {"gro": gro_on, "families": measurements}
+
+
 def _exec_s4(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     scenario = run["scenario"]
+    sched = run["schedule"]
+    hw_spec = _hw_spec(protocol, cfg)
+    baseline_s = max(0, int(sched["baseline_s"]))
+    sustain_s = max(1, int(sched["sustain_s"]))
+    recovery_s = max(0, int(sched["recovery_s"]))
+    total_s = max(1, baseline_s + sustain_s + recovery_s)
     families = scenarios_v2.supported_families(run)
-    subcase_map = {"S4.1": "valid", "S4.2": "torture", "S4.3": "flood", "S4.4": "gro_acl"}
+    subcase_map = {"S4.1": "valid", "S4.2": "torture", "S4.3": "flood"}
     subcase = subcase_map[scenario]
-    observations = {"subcase": subcase}
+    frag_pps = int(hw_spec.get("frag_flood_pps", 2000) if subcase == "flood" else hw_spec.get("frag_valid_pps", 200))
+    observations = {"subcase": subcase, "sustain_s": sustain_s, "pps": frag_pps}
 
-    if scenario == "S4.4":
-        out_if = cfg["outside_if"]
-        gro_enabled = False
-        non_linear_frames = 0
-        comparable_frames = 0
-        mismatches = 0
-        acl_hits_delta = 0
-        tx_sent = 0
-        tcpdump_log = work_dir / "s4_4_tcpdump_gt1514.log"
-        if handle.is_lapis:
-            run_lapisctl(runner, cfg, "tx", "discard", check=True)
-            run_lapisctl(runner, cfg, "acl", "rule", "add", "seq=10", "acl=1",
-                         "dir=ingress", "stage=pre", "if=outside", "act=permit-inspect",
-                         "src=198.18.10.0/24", "proto=tcp", f"dport={int(cfg.get('iperf3_port', 5201))}", check=True)
-            run_lapisctl(runner, cfg, "acl", "attach", "set", "dir=ingress", "hook=xdp",
-                         "stage=pre", "if=outside", "acls=1", check=True)
-            _commit_and_confirm(runner, cfg, "s4-4-acl")
-        probe_h = None
-        cap_proc = None
-        try:
-            acl_before = parse_acl_stats(run_lapisctl(runner, cfg, "inspect", "acl", "stats", check=True).stdout) if handle.is_lapis else None
-            eth_before = runner.run(["ethtool", "-S", out_if], timeout=10).stdout or ""
-            # GRO on node2:ens18 must be enabled before XDP attaches (virtio_net returns -EBUSY
-            # if GRO is toggled while XDP is attached). Verify state here and ensure node1 TSO/GSO.
-            chk = runner.run(["ethtool", "-k", out_if], timeout=15)
-            gro_enabled = bool(re.search(r"generic-receive-offload:\s*on", chk.stdout or ""))
-            if not gro_enabled:
-                runner.run(["sudo", "-n", "ethtool", "-K", out_if, "gro", "on"], timeout=15)
-                chk = runner.run(["ethtool", "-k", out_if], timeout=15)
-                gro_enabled = bool(re.search(r"generic-receive-offload:\s*on", chk.stdout or ""))
-            runner.ssh(cfg["node1_ssh"], ["sudo", "-n", "ethtool", "-K", cfg["node1_if"], "tso", "on", "gso", "on"], timeout=15)
-            iperf_port = int(cfg.get("iperf3_port", 5201))
-            cap_proc = runner.popen(
-                [
-                    "sudo", "-n", "tcpdump", "-nn", "-l", "-Q", "in", "-i", out_if, "-c", "2000",
-                    "dst", "host", cfg["vip_v4"], "and", "tcp", "dst", "port", str(iperf_port),
-                    "and", "greater", "1515",
-                ],
-                stdout_path=tcpdump_log,
-                stderr_path=work_dir / "s4_4_tcpdump_stderr.log",
-            )
-            probe_h = _start_remote_probe_loop(runner, cfg, families, 6.0, run["seed"], work_dir, scenario)
-            bulk_res = runner.ssh(
-                cfg["node1_ssh"],
-                [
-                    "iperf3", "-4", "-B", traffic_v2.BENIGN_SOURCE["ipv4"],
-                    "-c", cfg["vip_v4"], "-p", str(int(cfg.get("iperf3_port", 5201))),
-                    "-t", "4", "-P", "2", "-J",
-                ],
-                timeout=30,
-            )
-            if bulk_res.returncode != 0:
-                raise RuntimeError(f"S4.4 GRO TCP bulk stream failed (rc={bulk_res.returncode})")
-            try:
-                bulk_json = json.loads(bulk_res.stdout or "{}")
-                tx_sent = max(1, int(((bulk_json.get("end") or {}).get("sum_sent") or {}).get("bytes", 0)) // 1448)
-            except ValueError:
-                tx_sent = 1
-            terminate_process(runner, cap_proc)
-            cap_proc = None
-            eth_after = runner.run(["ethtool", "-S", out_if], timeout=10).stdout or ""
-            tcpdump_gt1514 = _count_tcpdump_oversize(tcpdump_log)
-            ethtool_gro_delta = max(0, _parse_ethtool_gro_coalesced(eth_after) - _parse_ethtool_gro_coalesced(eth_before))
-            non_linear_frames = max(tcpdump_gt1514, ethtool_gro_delta)
-            if handle.is_lapis:
-                acl_after = parse_acl_stats(run_lapisctl(runner, cfg, "inspect", "acl", "stats", check=True).stdout)
-                kern_json = _parse_ok_json(run_lapisctl(runner, cfg, "inspect", "kernel", check=True).stdout, "inspect kernel")
-                acl_hits_delta = max(0, acl_after["total_pkts"] - acl_before["total_pkts"])
-                observations["kernel_xdp_frags"] = bool((kern_json.get("hook_capabilities") or {}).get("xdp_frags", False))
-                observations["acl_hits_delta"] = acl_hits_delta
-                comparable_frames = acl_hits_delta
-                mismatches = 0
-            else:
-                comparable_frames = non_linear_frames
-                mismatches = 0
-        finally:
-            if cap_proc is not None:
-                terminate_process(runner, cap_proc)
-            probe = _finish_remote_probe_loop(runner, cfg, probe_h) if probe_h is not None else None
-            runner.ssh(cfg["node1_ssh"], ["sudo", "-n", "ethtool", "-K", cfg["node1_if"], "tso", "off", "gso", "off", "gro", "off"], timeout=15)
-            runner.run(["sudo", "-n", "ethtool", "-K", out_if, "gro", "off", "tso", "off", "gso", "off"], timeout=15)
-            if handle.is_lapis:
-                with suppress(LapisCtlError):
-                    run_lapisctl(runner, cfg, "acl", "clear", check=True)
-                    _commit_and_confirm(runner, cfg, "s4-4-cleanup")
-        observations.update({
-            "acl_path": "xdp.frags",
-            "gro": gro_enabled,
-            "non_linear_frames": non_linear_frames,
-            "comparable_acl_frames": comparable_frames,
-            "acl_verdict_mismatches": mismatches,
-            "tx_sent": tx_sent,
-        })
-        return {"probe": probe, "observations": observations, "attack_offered": tx_sent}
-
-    probe_h = _start_remote_probe_loop(runner, cfg, families, 6.0, run["seed"], work_dir, scenario)
+    probe_h = _start_remote_probe_loop(runner, cfg, families, float(total_s), run["seed"], work_dir, scenario)
     try:
+        if baseline_s > 0:
+            runner.sleep(baseline_s)
         res = _run_node1_traffic_v2(
             runner, cfg,
             [
                 "--mode", "frag-suite",
                 "--subcase", subcase,
                 "--families", ",".join(families),
-                "--pps", "2000" if subcase == "flood" else "200",
-                "--duration-s", "5",
+                "--pps", str(frag_pps),
+                "--duration-s", str(sustain_s),
                 "--iface", cfg["node1_if"],
                 "--dst-mac", cfg["node2_outside_mac"],
+                "--dst-v4", cfg["vip_v4"],
+                "--dst-v6", cfg["vip_v6"],
                 "--seed", str(run["seed"]),
+                "--isolated-confirmed",
             ],
-            timeout=30,
+            timeout=int(max(45, sustain_s + 30)),
         )
         if res.returncode != 0:
             raise RuntimeError(f"{scenario} frag-suite failed (rc={res.returncode})")
         tx_sent = _extract_tx_packets(res.stdout, f"traffic_v2({subcase})")
+        if recovery_s > 0:
+            runner.sleep(recovery_s)
     finally:
         probe = _finish_remote_probe_loop(runner, cfg, probe_h)
     return {"probe": probe, "observations": observations, "attack_offered": 0 if scenario == "S4.1" else tx_sent}
@@ -1773,119 +1932,203 @@ def _exec_s4(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
 
 def _exec_s5(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     scenario = run["scenario"]
+    sched = run["schedule"]
+    hw_spec = _hw_spec(protocol, cfg)
+    baseline_s = max(0, int(sched["baseline_s"]))
+    sustain_s = max(1, int(sched["sustain_s"]))
+    recovery_s = max(0, int(sched["recovery_s"]))
+    total_s = max(1, baseline_s + sustain_s + recovery_s)
     subcase = "volumetric" if scenario == "S5.1" else "torture"
-    probe_h = _start_remote_probe_loop(runner, cfg, ["ipv6"], 6.0, run["seed"], work_dir, scenario)
+    v6_pps = int(hw_spec.get("ipv6_volumetric_pps", 20000) if subcase == "volumetric" else hw_spec.get("ipv6_torture_pps", 500))
+    probe_h = _start_remote_probe_loop(runner, cfg, ["ipv6"], float(total_s), run["seed"], work_dir, scenario)
     try:
+        if baseline_s > 0:
+            runner.sleep(baseline_s)
         res = _run_node1_traffic_v2(
             runner, cfg,
             [
                 "--mode", "ipv6-suite",
                 "--subcase", subcase,
                 "--family", "ipv6",
-                "--pps", "20000" if subcase == "volumetric" else "500",
-                "--duration-s", "5",
+                "--pps", str(v6_pps),
+                "--duration-s", str(sustain_s),
                 "--iface", cfg["node1_if"],
                 "--dst-mac", cfg["node2_outside_mac"],
+                "--dst-v6", cfg["vip_v6"],
                 "--seed", str(run["seed"]),
+                "--isolated-confirmed",
             ],
-            timeout=45,
+            timeout=int(max(45, sustain_s + 30)),
         )
         if res.returncode != 0:
             raise RuntimeError(f"{scenario} ipv6-suite failed (rc={res.returncode})")
         attack_offered = _extract_tx_packets(res.stdout, f"traffic_v2({subcase})")
+        if recovery_s > 0:
+            runner.sleep(recovery_s)
     finally:
         probe = _finish_remote_probe_loop(runner, cfg, probe_h)
-    return {"probe": probe, "observations": {"family": "ipv6", "subcase": subcase}, "attack_offered": attack_offered}
+    return {
+        "probe": probe,
+        "observations": {"family": "ipv6", "subcase": subcase, "sustain_s": sustain_s, "pps": v6_pps},
+        "attack_offered": attack_offered,
+    }
+
+
+def _probe_acl_matrix(runner, cfg):
+    args = [
+        "--mode", "acl-service-probe",
+        "--src-v4", cfg["benign_primary_v4"], "--src-v6", cfg["benign_primary_v6"],
+        "--dst-v4", cfg["vip_v4"], "--dst-v6", cfg["vip_v6"],
+        "--http-port", str(cfg["http_port"]), "--https-port", str(cfg["https_port"]),
+        "--echo-ports", ",".join(map(str, cfg["udp_echo_ports"])),
+    ]
+    result = _run_node1_traffic_v2(runner, cfg, args, sudo=False, timeout=20)
+    if result.returncode != 0:
+        raise RuntimeError(f"S6.1 ACL service probes failed: {(result.stderr or '').strip()}")
+    return _parse_json_stdout(result.stdout, "ACL service probes")
 
 
 def _exec_s6(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     scenario = run["scenario"]
     families = scenarios_v2.supported_families(run)
-    loaded_rules = 0
-    actions_tested = []
-    if handle.is_lapis:
-        run_lapisctl(runner, cfg, "tx", "discard", check=True)
-        run_lapisctl(runner, cfg, "acl", "clear", check=True)
-        if scenario == "S6.1":
-            rule_specs = [
-                ("10", "permit-inspect", "src=198.18.10.0/24", "proto=tcp", "dport=8080"),
-                ("20", "permit-bypass", "src=198.18.10.10/32", "proto=udp", "dport=9000"),
-                ("30", "drop", "src=198.19.1.0/24", "proto=udp", "dport=9001"),
-                ("40", "reject", "src=198.19.2.0/24", "proto=tcp", "dport=8443"),
-                ("50", "redirect", "src=198.19.3.0/24", "proto=udp", "dport=9002", "redirect-if=inside"),
-                ("60", "drop", "l3=ipv6", "src=2001:2:0:a000::/64", "proto=udp", "dport=9001"),
-            ]
-            for seq, action, *match in rule_specs:
-                run_lapisctl(runner, cfg, "acl", "rule", "add", f"seq={seq}", "acl=1",
-                             "dir=ingress", "stage=pre", "if=outside", f"act={action}", *match, check=True)
-                if action not in actions_tested:
-                    actions_tested.append(action)
-                loaded_rules += 1
-            run_lapisctl(runner, cfg, "acl", "attach", "set", "dir=ingress", "hook=xdp",
-                         "stage=pre", "if=outside", "acls=1", check=True)
-            _commit_and_confirm(runner, cfg, "s6-1-matrix")
-        else:
-            target_rules = int(run["variant"])
-            used_acls = []
-            for idx in range(target_rules):
-                acl_id = 1 + (idx // ACL_MAX_RULES_PER_LIST)
-                seq = 10 + (idx % ACL_MAX_RULES_PER_LIST) * 10
-                if acl_id not in used_acls:
-                    used_acls.append(acl_id)
-                vlan_id = 100 + (idx % ACL_MAX_RULES_PER_LIST)
-                run_lapisctl(
-                    runner, cfg, "acl", "rule", "add",
-                    f"seq={seq}", f"acl={acl_id}", "dir=ingress", "stage=pre", "if=outside",
-                    "act=drop", f"src=198.19.{acl_id}.0/24", "proto=udp", "dport=9001", f"vlan={vlan_id}",
-                    check=True,
-                )
-                loaded_rules += 1
-            if used_acls:
-                acl_csv = ",".join(str(a) for a in used_acls)
-                run_lapisctl(runner, cfg, "acl", "attach", "set", "dir=ingress", "hook=xdp",
-                             "stage=pre", "if=outside", f"acls={acl_csv}", check=True)
-            _commit_and_confirm(runner, cfg, f"s6-2-scale-{target_rules}")
-            # Exercise live trial commit + rollback under traffic
-            run_lapisctl(runner, cfg, "acl", "rule", "add", "seq=9990", "acl=1",
-                         "dir=ingress", "stage=pre", "if=outside", "act=permit-inspect",
-                         "src=198.18.10.73/32", check=True)
-            run_lapisctl(runner, cfg, "tx", "validate", check=True)
-            run_lapisctl(runner, cfg, "tx", "commit", "--timeout", "15", "--persist", "s6-2-trial", check=True)
-            run_lapisctl(runner, cfg, "tx", "rollback", "--persist-id", "s6-2-trial", check=True)
-
-    probe_h = _start_remote_probe_loop(runner, cfg, families, 5.0, run["seed"], work_dir, scenario)
+    observations = {"loaded_rules": 0}
+    schedule = run["schedule"]
+    duration = schedule["baseline_s"] + schedule["sustain_s"] + schedule["recovery_s"]
+    nft_scale = scenario == "S6.2" and run["engine"] == "nftables"
     try:
-        res = _run_node1_traffic_v2(
-            runner, cfg,
-            [
-                "--mode", "acl-matrix",
-                "--families", ",".join(families),
-                "--pps", "1000",
-                "--duration-s", "3",
-                "--iface", cfg["node1_if"],
-                "--dst-mac", cfg["node2_outside_mac"],
-                "--seed", str(run["seed"]),
-            ],
-            timeout=30,
-        )
-        if res.returncode != 0:
-            raise RuntimeError(f"{scenario} acl-matrix failed (rc={res.returncode})")
+        if handle.is_lapis:
+            run_lapisctl(runner, cfg, "tx", "discard", check=True)
+            run_lapisctl(runner, cfg, "acl", "clear", check=True)
+            if scenario == "S6.1":
+                cases = traffic_v2.acl_service_cases(cfg["http_port"], cfg["https_port"], cfg["udp_echo_ports"])
+                baseline = _probe_acl_matrix(runner, cfg)
+                if baseline != {str(seq): "delivered" for seq, *_ in cases}:
+                    raise RuntimeError(f"S6.1 baseline requires six reachable services: {baseline}")
+                for seq, family, proto, port, action in cases:
+                    ipv6 = family == "ipv6"
+                    source = cfg["benign_primary_v6"] if ipv6 else cfg["benign_primary_v4"]
+                    target = cfg["vip_v6"] if ipv6 else cfg["vip_v4"]
+                    width = 128 if ipv6 else 32
+                    extra = ["l3=ipv6"] if ipv6 else []
+                    if action == "redirect":
+                        extra.append("redirect-if=inside")
+                    run_lapisctl(
+                        runner, cfg, "acl", "rule", "add", f"seq={seq}", "acl=1",
+                        "dir=ingress", "stage=pre", "if=outside", f"act={action}",
+                        f"src={source}/{width}", f"dst={target}/{width}", f"proto={proto}", f"dport={port}",
+                        *extra, check=True,
+                    )
+                run_lapisctl(runner, cfg, "acl", "attach", "set", "dir=ingress", "hook=xdp",
+                             "stage=pre", "if=outside", "acls=1", check=True)
+                _commit_and_confirm(runner, cfg, "s6-1-matrix")
+                observations.update(_measure_acl_matrix(cases, runner, cfg, run["topology"]))
+            else:
+                target_rules = int(run["variant"])
+                installed_acls = set()
+                for acl_id, seq, source, vlan in baselines.acl_scale_matches(target_rules):
+                    installed_acls.add(acl_id)
+                    run_lapisctl(
+                        runner, cfg, "acl", "rule", "add",
+                        f"seq={seq}", f"acl={acl_id}", "dir=ingress", "stage=pre", "if=outside",
+                        "act=drop", f"src={source}", "proto=udp", "dport=9001", f"vlan={vlan}", check=True,
+                    )
+                if installed_acls:
+                    acl_csv = ",".join(map(str, sorted(installed_acls)))
+                    run_lapisctl(runner, cfg, "acl", "attach", "set", "dir=ingress", "hook=xdp",
+                                 "stage=pre", "if=outside", f"acls={acl_csv}", check=True)
+                _commit_and_confirm(runner, cfg, f"s6-2-scale-{target_rules}")
+                run_lapisctl(runner, cfg, "acl", "rule", "add", "seq=9990", "acl=1",
+                             "dir=ingress", "stage=pre", "if=outside", "act=permit-inspect",
+                             f"src={cfg['benign_primary_v4']}/32", check=True)
+                run_lapisctl(runner, cfg, "tx", "validate", check=True)
+                run_lapisctl(runner, cfg, "tx", "commit", "--timeout", "15", "--persist", "s6-2-trial", check=True)
+                run_lapisctl(runner, cfg, "tx", "rollback", "--persist-id", "s6-2-trial", check=True)
+            installed = parse_acl_stats(
+                run_lapisctl(runner, cfg, "inspect", "acl", "stats", "limit=1", check=True).stdout)
+            observations["loaded_rules"] = int(installed["header"]["total"])
+        if nft_scale:
+            observations["loaded_rules"], _ = baselines.read_nft_acl_scale(runner, int(run["variant"]))
+        probe = _run_remote_probe_loop(runner, cfg, families, duration, run["seed"], work_dir, scenario)
+        if scenario == "S6.2" and int(run["variant"]) > 0:
+            # Measure worst-case hit-path lookup (last installed rule: VLAN-tagged UDP/9001) alongside miss-path probes.
+            scale_rules = list(baselines.acl_scale_matches(int(run["variant"])))
+            last_acl, last_seq, last_src_cidr, last_vlan = scale_rules[-1]
+            hit_src_v4 = last_src_cidr.replace(".0/24", ".10")
+            hw_spec = _hw_spec(protocol, cfg)
+            hit_pps = int(hw_spec.get("acl_hit_probe_pps", 1000))
+            hit_dur = max(1, int(schedule["sustain_s"]))
+            hit_res = _run_node1_traffic_v2(
+                runner, cfg,
+                [
+                    "--mode", "acl-hit-probe",
+                    "--families", "ipv4",
+                    "--src-v4", hit_src_v4,
+                    "--dst-v4", cfg["vip_v4"],
+                    "--vlan", str(last_vlan),
+                    "--pps", str(hit_pps),
+                    "--duration-s", str(hit_dur),
+                    "--iface", cfg["node1_if"],
+                    "--dst-mac", cfg["node2_outside_mac"],
+                    "--seed", str(run["seed"]),
+                    "--isolated-confirmed",
+                ],
+                timeout=int(max(30, hit_dur + 20)),
+            )
+            if hit_res.returncode != 0:
+                raise RuntimeError(f"S6.2 hit-path probe failed (rc={hit_res.returncode})")
+            hit_tx = _extract_tx_packets(hit_res.stdout, "traffic_v2(acl-hit-probe)")
+            observations["hit_path_probe"] = {
+                "acl_id": last_acl,
+                "seq": last_seq,
+                "src_v4": hit_src_v4,
+                "vlan": last_vlan,
+                "tx_packets": hit_tx,
+            }
+        if nft_scale:
+            _, counters = baselines.read_nft_acl_scale(runner, int(run["variant"]))
+            manifest.write_json(work_dir / "nft-stats.json", counters)
     finally:
-        probe = _finish_remote_probe_loop(runner, cfg, probe_h)
         if handle.is_lapis:
             with suppress(LapisCtlError):
                 run_lapisctl(runner, cfg, "acl", "clear", check=True)
                 _commit_and_confirm(runner, cfg, "s6-cleanup")
+    observations["per_service_bsr"] = probe.get("per_service") or {}
     return {
         "probe": probe,
-        "observations": {
-            "loaded_rules": loaded_rules,
-            "actions": actions_tested,
-            "per_service_bsr": probe.get("per_service") or {},
-        },
+        "observations": observations,
         "extra_measurements": {"service_latency": _require_service_latency(probe)},
         "omit_default_security": True,
     }
+
+
+def _measure_acl_matrix(cases, runner, cfg, topology):
+    def snapshot():
+        acl = parse_acl_stats(run_lapisctl(runner, cfg, "inspect", "acl", "stats", check=True).stdout)
+        verdict = read_node2_snapshot(runner, cfg, is_lapis=True, topology=topology)["verdict"]
+        counts = {int(row["seq"]): int(row["pkts"]) for row in acl["rules"] if int(row["acl_id"]) == 1}
+        return acl["header"].get("counter_epoch"), counts, verdict.get("outside", {}).get("redirect", 0)
+
+    before_epoch, before_hits, before_redirects = snapshot()
+    outcomes = _probe_acl_matrix(runner, cfg)
+    after_epoch, after_hits, after_redirects = snapshot()
+    if before_epoch is None or before_epoch != after_epoch:
+        raise RuntimeError("S6.1 ACL counters reset during measurement")
+    redirects = after_redirects - before_redirects
+    actions, hits = set(), {}
+    expected = {"permit-inspect": "delivered", "permit-bypass": "delivered",
+                "drop": "timeout", "reject": "refused"}
+    for seq, _, _, _, action in cases:
+        if seq not in before_hits or seq not in after_hits:
+            continue
+        count = after_hits[seq] - before_hits[seq]
+        hits[str(seq)] = count
+        outcome = outcomes.get(str(seq))
+        matches = (redirects >= count > 0 and outcome in {"timeout", "delivered"} if action == "redirect"
+                   else outcome == expected[action])
+        if count > 0 and matches:
+            actions.add(action)
+    return {"actions": sorted(actions), "rule_hit_deltas": hits, "service_probe_outcomes": outcomes,
+            "redirect_verdict_delta": redirects}
 
 
 def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
@@ -1900,16 +2143,17 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     pop_obs = 0
     ml_ready = False
 
-    up_res = _run_node1_script(runner, cfg, "ablation_gen.py", ["setup-ips", "--iface", cfg["node1_if"]], timeout=30)
+    up_res = _run_node1_script(
+        runner, cfg, "ablation_gen.py",
+        ["setup-ips", "--iface", cfg["node1_if"], "--isolated-confirmed"],
+        timeout=30,
+    )
     if up_res.returncode != 0:
         raise RuntimeError(f"{scenario} ablation_gen setup-ips failed (rc={up_res.returncode})")
     warmup_limit_s = max(45, int(sched["baseline_s"])) if run["engine"].startswith("lapis-two-tier-") else max(10, int(sched["baseline_s"]))
     total_probe_s = float(warmup_limit_s + max(10, sched["sustain_s"]) + max(5, sched["recovery_s"]))
     probe_h = None
     gen_proc = None
-    t_run_start = monotonic()
-    t_sustain_start = t_run_start
-    t_sustain_end = t_run_start
     ddos_sources_sustain: list[dict] = []
     try:
         runner.ssh(cfg["node1_ssh"], ["rm", "-f", trigger_path], timeout=10)
@@ -1919,6 +2163,7 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             shlex.join([
                 "sudo", "-n", "python3", f"{cfg['remote_node1_dir']}/ablation_gen.py", "run",
                 "--scenario", ablation_scenario,
+                "--iface", cfg["node1_if"],
                 "--dst-ip", cfg["vip_v4"],
                 "--seed", str(run["seed"]),
                 "--max-warmup-s", str(warmup_limit_s),
@@ -1926,6 +2171,7 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                 "--recovery-s", str(max(5, sched["recovery_s"])),
                 "--trigger-file", trigger_path,
                 "--out", remote_out,
+                "--isolated-confirmed",
             ]),
         ]
         gen_proc = runner.popen(gen_cmd, stderr_path=work_dir / "ablation_stderr.log")
@@ -1944,24 +2190,35 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                 return verified_sources > 0
 
             wait_for(_check_ready, timeout=float(warmup_limit_s), runner=runner, step=0.5)
+        trigger = runner.ssh(cfg["node1_ssh"], ["touch", trigger_path], timeout=10)
+        if trigger.returncode != 0:
+            raise RuntimeError(f"{scenario} could not mark the sustain start")
         t_sustain_start = monotonic()
-        runner.ssh(cfg["node1_ssh"], ["touch", trigger_path], timeout=10)
+        t_sustain_end = t_sustain_start + sched["sustain_s"]
+        if handle.is_lapis:
+            snapshot_time = t_sustain_start + 0.8 * sched["sustain_s"]
+            runner.sleep(max(0.0, snapshot_time - monotonic()))
+            if monotonic() < t_sustain_end:
+                ddos_sources_sustain = parse_ddos_sources(
+                    run_lapisctl(runner, cfg, "inspect", "ddos", "sources", check=True).stdout
+                )
+                verified_sources = max(verified_sources, read_verified_host_count(runner, cfg))
         if gen_proc is not None:
             rc = gen_proc.wait(timeout=max(60, sched["sustain_s"] + sched["recovery_s"] + 60))
             if rc != 0:
                 raise RuntimeError(f"{scenario} ablation_gen.py exited with rc={rc}")
-        t_sustain_end = monotonic()
-        if handle.is_lapis:
-            ddos_sources_sustain = parse_ddos_sources(
-                run_lapisctl(runner, cfg, "inspect", "ddos", "sources", check=True).stdout
-            )
-            verified_sources = max(verified_sources, read_verified_host_count(runner, cfg))
         runner.get(cfg["node1_ssh"], remote_out, local_out)
     finally:
+        if gen_proc is not None:
+            terminate_process(runner, gen_proc)
         if probe_h is not None:
             with suppress(RuntimeError):
                 _finish_remote_probe_loop(runner, cfg, probe_h)
-        _run_node1_script(runner, cfg, "ablation_gen.py", ["cleanup-ips", "--iface", cfg["node1_if"]], timeout=30)
+        _run_node1_script(
+            runner, cfg, "ablation_gen.py",
+            ["cleanup-ips", "--iface", cfg["node1_if"], "--isolated-confirmed"],
+            timeout=30,
+        )
 
     if not local_out.is_file():
         raise RuntimeError(f"{scenario} missing ablation_out.json from node1")
@@ -2014,32 +2271,29 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         src_preds.append(1 if is_blocked else 0)
         src_scores.append(float(flagged["loda_score"]) / 1000.0 if flagged and "loda_score" in flagged else round(drop_frac, 4))
     collateral_total = int(cgnat.get("total_ips", len(cgnat_per_ip)))
-    if not src_labels:
+    if not cgnat_per_ip:
         collateral_blocked = int(cgnat.get("blocked_ips", 0))
-        if collateral_total <= 0:
-            raise RuntimeError(f"{scenario} missing per-IP CGNAT/bot breakdown for micro_source classification")
-        src_labels = [0] * collateral_total + [1] * max(1, int(bots.get("count", 16)))
-        n_bots = max(1, int(bots.get("count", 16)))
-        bot_det = min(n_bots, int(round(n_bots * bot_drop / bot_att)))
-        src_preds = ([1] * collateral_blocked + [0] * max(0, collateral_total - collateral_blocked))[:collateral_total] + (
-            [1] * bot_det + [0] * max(0, n_bots - bot_det)
-        )
-        src_scores = [1.0 if p else 0.0 for p in src_preds]
-
-    win_records = _extract_daemon_window_records(_read_jsonl_lines(handle.log_path, runner=runner))
-    if handle.is_lapis and not win_records:
-        raise RuntimeError(f"{scenario} empty daemon JSONL telemetry for macro_epoch classification")
-    macro_labels: list[int] = []
-    macro_preds: list[int] = []
-    macro_scores: list[float] = []
-    for idx, rec in enumerate(win_records):
-        if rec["t"] is not None:
-            is_atk = 1 if (t_sustain_start <= rec["t"] < t_sustain_end) else 0
-        else:
-            is_atk = 1 if (len(win_records) >= 3 and 0 < idx < len(win_records) - 1) else 0
-        macro_labels.append(is_atk)
-        macro_preds.append(rec["pred"])
-        macro_scores.append(rec["score"])
+    measurements = {"security": {
+        "pure_benign": [benign_ok, benign_att],
+        "cgnat_benign": [cgnat_ok, cgnat_att],
+        "attack": [bot_drop, bot_att],
+        "collateral": [collateral_blocked, collateral_total],
+    }}
+    if handle.is_lapis:
+        if not cgnat_per_ip or not bot_per_ip:
+            raise RuntimeError(f"{scenario} missing per-IP CGNAT/bot measurements")
+        records = _extract_daemon_window_records(_read_jsonl_lines(handle.log_path, runner=runner))
+        timed = [rec for rec in records if rec["t"] is not None]
+        if not timed:
+            raise RuntimeError(f"{scenario} missing timestamped daemon telemetry for macro classification")
+        measurements["classification"] = {
+            "macro_epoch": {
+                "labels": [int(t_sustain_start <= rec["t"] < t_sustain_end) for rec in timed],
+                "predictions": [rec["pred"] for rec in timed],
+                "scores": [rec["score"] for rec in timed],
+            },
+            "micro_source": {"labels": src_labels, "predictions": src_preds, "scores": src_scores},
+        }
 
     return {
         "observations": {
@@ -2047,19 +2301,10 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             "verified_sources": verified_sources,
             "population_observations": pop_obs,
             "ml_ready": ml_ready,
+            "sustain_start_monotonic_s": t_sustain_start,
+            "sustain_end_monotonic_s": t_sustain_end,
         },
-        "extra_measurements": {
-            "security": {
-                "pure_benign": [benign_ok, benign_att],
-                "cgnat_benign": [cgnat_ok, cgnat_att],
-                "attack": [bot_drop, bot_att],
-                "collateral": [collateral_blocked, collateral_total],
-            },
-            "classification": {
-                "macro_epoch": {"labels": macro_labels, "predictions": macro_preds, "scores": macro_scores},
-                "micro_source": {"labels": src_labels, "predictions": src_preds, "scores": src_scores},
-            },
-        },
+        "extra_measurements": measurements,
         "omit_default_packet_security": True,
     }
 
@@ -2079,6 +2324,29 @@ def _classification_from_layer1_summary(summary: dict) -> dict:
 
 def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     scenario = run["scenario"]
+    if scenario == "S8.1b":
+        dataset = cfg.get("in_domain_manifest")
+        if dataset is None:
+            raise ValueError("S8.1b requires --in-domain-manifest with disjoint labeled captures")
+        report_path = work_dir / "in_domain_retrain.json"
+        proc = runner.run([
+            "python3", str(manifest.ROOT / "ml/pipelines/macro/train_supervised.py"),
+            "--in-domain-manifest", str(dataset), "--in-domain-report", str(report_path),
+        ], timeout=3600)
+        if proc.returncode != 0:
+            raise RuntimeError(f"S8.1b retraining failed: {(proc.stderr or '')[-2000:]}")
+        report = manifest.read_json(report_path)
+        model = engine_names.LAPIS_ENGINE_SPECS[run["engine"]][1]
+        return {
+            "observations": {"model_evaluation": report["evaluation"],
+                             "model_bundle_sha256": report["model_bundle_sha256"],
+                             "manifest_sha256": report["manifest_sha256"]},
+            "extra_measurements": {"classification": {
+                "macro_epoch": report["test"][model],
+                "micro_source": {"labels": [], "predictions": []},
+            }},
+            "omit_default_packet_security": True,
+        }
     if scenario == "S8.2":
         parity_json = work_dir / "parity.json"
         layer1_dir = work_dir / "layer1"
@@ -2102,20 +2370,22 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         if not parity_json.is_file():
             raise RuntimeError("S8.2 verify_parity.py did not produce parity.json")
         p_obj = json.loads(parity_json.read_text(encoding="utf-8"))
-        kernel_ok = int(p_obj.get("track_a", {}).get("python_vs_host_c_mismatches", 1)) == 0
+        track_a = p_obj["track_a"]
+        kernel = track_a.get("kernel_bpf") or {}
+        kernel_ok = (track_a["python_vs_host_c_mismatches"] == 0 and kernel.get("mismatches") == 0
+                     and kernel.get("v4_parity_steps", 0) == track_a["total_steps"] > 0)
         metrics_json = layer1_dir / "metrics.json"
         if not metrics_json.is_file():
             raise RuntimeError("S8.2 eval_layer1.py did not produce metrics.json")
         l_obj = json.loads(metrics_json.read_text(encoding="utf-8"))
         _, macro_name = engine_names.LAPIS_ENGINE_SPECS.get(run["engine"], ("macro-only", "rule"))
-        eng_key = "r-plus" if macro_name == "rule" else macro_name
+        eng_key = _MACRO_REPORT_NAMES[_MACRO_ENGINE_INDEX[macro_name]]
         suite_ood = l_obj.get("suite_1b_unseen_attacks") or l_obj.get("suite_1a_in_dist") or {}
-        eng_summary = suite_ood.get(eng_key) or next(iter(suite_ood.values()), None)
+        eng_summary = suite_ood.get(eng_key)
         if not isinstance(eng_summary, dict):
             raise RuntimeError(f"S8.2 metrics.json missing engine summary for {eng_key}")
         macro_cls = _classification_from_layer1_summary(eng_summary)
-        in_dist = (l_obj.get("suite_1a_in_dist") or {}).get(eng_key)
-        micro_cls = _classification_from_layer1_summary(in_dist) if isinstance(in_dist, dict) else dict(macro_cls)
+        micro_cls = {"labels": [], "predictions": []}
         return {
             "observations": {
                 "kernel_evidence": kernel_ok,
@@ -2139,7 +2409,7 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     recovery_s = max(1, int(sched["recovery_s"]))
     total_s = baseline_s + sustain_s + recovery_s
 
-    if scenario in {"S8.1", "S8.1b"}:
+    if scenario == "S8.1":
         probe_h = _start_remote_probe_loop(runner, cfg, families, float(total_s), run["seed"], work_dir, "s8_1")
         t_atk_start = 0.0
         t_atk_end = 0.0
@@ -2147,13 +2417,18 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             # Phase 1: Domain A (benign probe baseline)
             runner.sleep(max(1.0, baseline_s / 5.0))
             # Phase 2: Sudden Benign Domain Shift / Flash Crowd (0 attackers)
+            hw_spec = _hw_spec(protocol, cfg)
+            flash_pps = int(hw_spec.get("flash_crowd_pps", 2000))
+            shift_pps = int(hw_spec.get("domain_shift_pps", 5000))
+            attack_pps = int(hw_spec.get("attack_pps", 50000))
+            phase_s = max(2, sustain_s // 3)
             p2 = _run_node1_script(
                 runner, cfg, "paced_gen.py",
                 [
                     "--regime", "flash_crowd",
-                    "--pps", "2000",
+                    "--pps", str(flash_pps),
                     "--warmup-s", "1",
-                    "--sustain-s", str(max(2, sustain_s // 3)),
+                    "--sustain-s", str(phase_s),
                     "--recovery-s", "1",
                     "--iface", cfg["node1_if"],
                     "--dst-mac", cfg["node2_outside_mac"],
@@ -2169,11 +2444,12 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                 runner, cfg,
                 [
                     "--mode", "domain-shift", "--subcase", "domain_b",
-                    "--families", ",".join(families), "--pps", "5000", "--duration-s", "3",
+                    "--families", ",".join(families), "--pps", str(shift_pps), "--duration-s", str(phase_s),
                     "--iface", cfg["node1_if"], "--dst-mac", cfg["node2_outside_mac"],
-                    "--seed", str(run["seed"]),
+                    "--dst-v4", cfg["vip_v4"], "--dst-v6", cfg["vip_v6"],
+                    "--seed", str(run["seed"]), "--isolated-confirmed",
                 ],
-                timeout=30,
+                timeout=int(max(30, phase_s + 25)),
             )
             if p2b.returncode != 0:
                 raise RuntimeError(f"{scenario} domain_b traffic_v2 failed (rc={p2b.returncode})")
@@ -2186,7 +2462,7 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                     "--dst-mac", cfg["node2_outside_mac"],
                     "--dst-ip", cfg["vip_v4"],
                     "--seconds", str(max(2, sustain_s // 3)),
-                    "--pps", "50000",
+                    "--pps", str(attack_pps),
                     "--ip-mode", "disjoint",
                     "--seed", str(run["seed"]),
                     "--isolated-confirmed",
@@ -2230,38 +2506,57 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         }
 
     # S8.3 Boiling-Frog gradual drift
-    baseline_samples: list[int] = []
+    baseline_samples: list[dict] = []
     micro_samples: list[dict] = []
+    stop_sampling = threading.Event()
 
     def _capture_drift_point():
         if not handle.is_lapis:
             return
+        sampled_at = monotonic()
         mu0 = read_v5_macro_baseline(runner, cfg, run["engine"])
         if mu0 is not None:
-            baseline_samples.append(mu0)
+            baseline_samples.append({"monotonic_s": sampled_at, "mu": mu0})
         if run["engine"].startswith("lapis-two-tier-"):
             pop = read_v5_pop_norm(runner, cfg)
             if pop and pop.get("mu") and pop.get("anchor_mu") and pop.get("mad") and pop.get("anchor_mad"):
-                for mu_v, amu_v, mad_v, amad_v in zip(pop["mu"], pop["anchor_mu"], pop["mad"], pop["anchor_mad"]):
+                for feature, values in enumerate(zip(pop["mu"], pop["anchor_mu"], pop["mad"], pop["anchor_mad"])):
+                    mu_v, amu_v, mad_v, amad_v = values
                     micro_samples.append({
+                        "monotonic_s": sampled_at,
+                        "feature": feature,
                         "mu": int(mu_v),
                         "anchor_mu": int(amu_v),
                         "mad": int(mad_v),
                         "anchor_mad": int(amad_v),
                     })
 
+    def _sample_drift_until_stopped():
+        next_tick = time.monotonic() + 1.0
+        while not stop_sampling.wait(max(0.0, next_tick - time.monotonic())):
+            _capture_drift_point()
+            now = time.monotonic()
+            next_tick += 1 + max(0, int(now - next_tick))
+
     probe_h = _start_remote_probe_loop(runner, cfg, families, float(total_s), run["seed"], work_dir, "s8_3")
     t_ramp_start = monotonic()
     t_ramp_end = t_ramp_start
+    sampler = threading.Thread(target=_sample_drift_until_stopped) if handle.is_lapis else None
     try:
         _capture_drift_point()
+        if sampler is not None:
+            sampler.start()
+        hw_spec = _hw_spec(protocol, cfg)
+        low_slow_pps = int(hw_spec.get("low_slow_ramp_pps", 600))
+        bf_pps = int(hw_spec.get("boiling_frog_pps", 1500))
+        half_s = max(2, sustain_s // 2)
         r1 = _run_node1_script(
             runner, cfg, "paced_gen.py",
             [
                 "--regime", "low_and_slow_ramp",
-                "--pps", "600",
+                "--pps", str(low_slow_pps),
                 "--warmup-s", "1",
-                "--sustain-s", str(max(2, sustain_s // 2)),
+                "--sustain-s", str(half_s),
                 "--recovery-s", "1",
                 "--iface", cfg["node1_if"],
                 "--dst-mac", cfg["node2_outside_mac"],
@@ -2273,29 +2568,31 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         )
         if r1.returncode != 0:
             raise RuntimeError(f"S8.3 paced_gen.py failed (rc={r1.returncode})")
-        _capture_drift_point()
         r2 = _run_node1_traffic_v2(
             runner, cfg,
             [
                 "--mode", "domain-shift", "--subcase", "boiling_frog",
-                "--families", ",".join(families), "--pps", "1500", "--duration-s", "3",
+                "--families", ",".join(families), "--pps", str(bf_pps), "--duration-s", str(half_s),
                 "--iface", cfg["node1_if"], "--dst-mac", cfg["node2_outside_mac"],
-                "--seed", str(run["seed"]),
+                "--dst-v4", cfg["vip_v4"], "--dst-v6", cfg["vip_v6"],
+                "--seed", str(run["seed"]), "--isolated-confirmed",
             ],
-            timeout=30,
+            timeout=int(max(30, half_s + 25)),
         )
         t_ramp_end = monotonic()
         if r2.returncode != 0:
             raise RuntimeError(f"S8.3 boiling_frog traffic_v2 failed (rc={r2.returncode})")
-        _capture_drift_point()
     finally:
+        stop_sampling.set()
+        if sampler is not None and sampler.ident is not None:
+            sampler.join()
         probe = _finish_remote_probe_loop(runner, cfg, probe_h)
+    _capture_drift_point()
 
     win_records = _extract_daemon_window_records(_read_jsonl_lines(handle.log_path, runner=runner))
     if not win_records:
         raise RuntimeError("S8.3 empty daemon JSONL telemetry (zero-fabrication gate)")
-    jsonl_baseline = [r["baseline"] for r in win_records if "baseline" in r]
-    baseline = jsonl_baseline if len(jsonl_baseline) >= 2 else baseline_samples
+    baseline = [sample["mu"] for sample in baseline_samples]
     if len(baseline) < 2:
         raise RuntimeError("S8.3 insufficient real macro baseline samples (zero-fabrication gate)")
 
@@ -2338,7 +2635,7 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         }
     return {
         "probe": probe,
-        "observations": {"drift_pattern": "boiling_frog"},
+        "observations": {"drift_pattern": "boiling_frog", "macro_baseline_samples": baseline_samples},
         "extra_measurements": extra,
         "omit_default_packet_security": True,
     }
@@ -2355,6 +2652,7 @@ def _exec_s9_2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
         obs["tcx_egress_present"] = bool((kern_json.get("hook_capabilities") or {}).get("tc_egress", False))
         obs["sock_ops_status"] = sockops.strip()[:200]
     attack_offered = 0
+    attack_pps = int(_hw_spec(protocol, cfg).get("attack_pps", 50000))
     sustain_s = max(2, int(sched["sustain_s"]))
     probe_dur = float(sustain_s) if variant == "H2_H3" else 3.0
     probe_h = _start_remote_probe_loop(runner, cfg, families, probe_dur, run["seed"], work_dir, f"s9_2_{variant}")
@@ -2367,7 +2665,7 @@ def _exec_s9_2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
                     "--dst-mac", cfg["node2_outside_mac"],
                     "--dst-ip", cfg["vip_v4"],
                     "--seconds", str(sustain_s),
-                    "--pps", "50000",
+                    "--pps", str(attack_pps),
                     "--ip-mode", "disjoint",
                     "--seed", str(run["seed"]),
                     "--isolated-confirmed",
@@ -2392,7 +2690,8 @@ def _exec_s9_2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
 
 def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     spec = protocol["scenarios"]["S10"]
-    load_pps = int(spec["evaluation_load_pps"])
+    hw_spec = _hw_spec(protocol, cfg)
+    load_pps = int(hw_spec.get("s10_evaluation_load_pps", spec["evaluation_load_pps"]))
     families = scenarios_v2.supported_families(run)
     sched = run["schedule"]
     sustain_s = max(5, int(sched["sustain_s"]))
@@ -2412,16 +2711,18 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
         if rules_before < 1:
             raise RuntimeError("S10 pre-chaos ACL rule failed to appear in running policy JSON")
 
-    # Start 50k pps attack and concurrent benign probe loop across the full chaos window
-    atk_dur = min(30, sustain_s)
+    # Start profile-scaled attack and concurrent benign probe loop across the full chaos window
+    atk_dur = sustain_s
     atk_cmd = [
         "ssh", *runner.SSH_OPTS, "--", cfg["node1_ssh"],
         shlex.join([
             "sudo", "-n", "python3", f"{cfg['remote_node1_dir']}/burst_sender.py",
             "--iface", cfg["node1_if"],
             "--dst-mac", cfg["node2_outside_mac"],
+            "--dst-ip", cfg["vip_v4"],
             "--profile", "mix",
             "--ip-mode", "disjoint",
+            "--backend", "auto",
             "--pps", str(load_pps),
             "--seconds", str(atk_dur),
             "--seed", str(run["seed"]),
@@ -2518,18 +2819,24 @@ def _sample_process_resources(runner: Runner, handle: EngineHandle, elapsed_s: f
     return {"time_s": round(elapsed_s, 3), "rss_bytes": rss_bytes, "fds": fds}
 
 
-def _sample_map_entries(runner: Runner, cfg: dict) -> tuple[int, int, int]:
+def _sample_map_entries(runner: Runner, cfg: dict) -> tuple[int, int, int, dict]:
     res = run_lapisctl(runner, cfg, "inspect", "kernel", check=True)
     kern = _parse_ok_json(res.stdout, "inspect kernel")
     bpf_maps = kern.get("bpf_maps")
     if not isinstance(bpf_maps, list) or not bpf_maps:
         raise ValueError("inspect kernel JSON missing non-empty bpf_maps")
-    entries = sum(int(m.get("entries", 0)) for m in bpf_maps if isinstance(m, dict))
-    max_entries = sum(int(m.get("max_entries", 0)) for m in bpf_maps if isinstance(m, dict))
-    if max_entries <= 0:
-        raise ValueError("inspect kernel JSON reported non-positive map max_entries")
+    observed = {
+        row["name"]: {"entries": row["entries"], "max_entries": row["max_entries"]}
+        for row in bpf_maps
+        if isinstance(row, dict) and type(row.get("entries")) is int and type(row.get("max_entries")) is int
+        and 0 <= row["entries"] <= row["max_entries"] and row["max_entries"] > 0
+    }
+    if not observed:
+        raise ValueError("inspect kernel JSON contains no measured map occupancy")
+    entries = sum(row["entries"] for row in observed.values())
+    max_entries = sum(row["max_entries"] for row in observed.values())
     evictions = int(kern.get("map_full_errors", 0))
-    return min(entries, max_entries), max_entries, evictions
+    return entries, max_entries, evictions, observed
 
 
 def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
@@ -2569,6 +2876,7 @@ def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
     entries = 0
     max_entries = 0
     evictions = 0
+    per_map = {}
 
     iteration = 0
     while True:
@@ -2584,20 +2892,25 @@ def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
             probe_h = _start_remote_probe_loop(
                 runner, cfg, families, max(5.0, probe_dur), run["seed"] + iteration, work_dir, f"s11_{iteration}",
             )
+            hw_spec = _hw_spec(protocol, cfg)
+            wave_pps = int(hw_spec.get("s11_wave_pps", hw_spec.get("attack_pps", 30000)))
+            wave_s = max(1, int(hw_spec.get("s11_wave_s", 5)))
             try:
                 res = _run_node1_script(
                     runner, cfg, "burst_sender.py",
                     [
                         "--iface", cfg["node1_if"],
                         "--dst-mac", cfg["node2_outside_mac"],
+                        "--dst-ip", cfg["vip_v4"],
                         "--profile", "mix",
                         "--ip-mode", "disjoint",
-                        "--pps", "30000",
-                        "--seconds", "5",
+                        "--backend", "auto",
+                        "--pps", str(wave_pps),
+                        "--seconds", str(wave_s),
                         "--seed", str(run["seed"] + wave_count),
                         "--isolated-confirmed",
                     ],
-                    timeout=30,
+                    timeout=int(max(30, wave_s + 25)),
                 )
                 if res.returncode != 0:
                     raise RuntimeError(f"S11 wave {wave_count} burst_sender.py failed (rc={res.returncode})")
@@ -2620,7 +2933,7 @@ def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
 
         process_samples.append(_sample_process_resources(runner, handle, elapsed))
         if handle.is_lapis:
-            entries, max_entries, evictions = _sample_map_entries(runner, cfg)
+            entries, max_entries, evictions, per_map = _sample_map_entries(runner, cfg)
             occupancy_samples.append([round(elapsed, 3), entries])
 
         oob = probe_oob_management(runner, cfg, is_lapis=handle.is_lapis, samples=2, monotonic=monotonic)
@@ -2657,7 +2970,7 @@ def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
     if len(process_samples) < 2:
         process_samples.append(_sample_process_resources(runner, handle, max(1.0, monotonic() - start)))
     if handle.is_lapis and len(occupancy_samples) < 2:
-        entries, max_entries, evictions = _sample_map_entries(runner, cfg)
+        entries, max_entries, evictions, per_map = _sample_map_entries(runner, cfg)
         occupancy_samples.append([round(max(1.0, monotonic() - start), 3), entries])
 
     cb_lines = _extract_cb_jsonl_lines(handle.log_path, runner=runner)
@@ -2686,6 +2999,7 @@ def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
                 "evictions": evictions,
                 "seconds": max(1.0, float(sustain_s)),
                 "occupancy_samples": occupancy_samples,
+                "per_map": per_map,
             },
             "oob": {"samples_ms": oob_samples, "timeouts": oob_timeouts},
         },
@@ -2693,17 +3007,61 @@ def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
     }
 
 
+def _max_core_utilization(before, after):
+    samples = metrics_v2.cpu_utilization(
+        metrics_v2.parse_proc_stat(before.get("proc_stat", "")),
+        metrics_v2.parse_proc_stat(after.get("proc_stat", "")),
+    )
+    return max((cpu["total"] for label, cpu in samples.items()
+                if label != "cpu" and cpu["total"] is not None), default=None)
+
+
+def target_saturation(n2_before, n2_after, n3_before, n3_after):
+    dut_load = _max_core_utilization(n2_before, n2_after)
+    target_load = _max_core_utilization(n3_before, n3_after)
+    cpu_saturation = dut_load is not None and target_load is not None and target_load >= 90 and dut_load < 75
+    previous_drops, current_drops = n3_before.get("udp_drops"), n3_after.get("udp_drops")
+    before_miss = n2_before.get("nic_stats", {}).get("rx_missed_errors")
+    after_miss = n2_after.get("nic_stats", {}).get("rx_missed_errors")
+    nic_drops = n3_after.get("nic", {}).get("rx_dropped", 0) > n3_before.get("nic", {}).get("rx_dropped", 0)
+    queue_saturation = (nic_drops and before_miss is not None and before_miss == after_miss
+                        and previous_drops is not None and current_drops is not None and current_drops > previous_drops)
+    return {"target_saturated_first": cpu_saturation or queue_saturation,
+            "dut_max_core_pct": dut_load, "target_max_core_pct": target_load}
+
+
+def capture_nic_provenance(runner, cfg, topology):
+    if topology == "offline" or isinstance(runner, DryRunner):
+        return {}
+    ports = [("node1", cfg["node1_if"], cfg["node1_ssh"]), ("node2", cfg["outside_if"], None)]
+    if topology == "inline":
+        ports.extend((("node2", cfg["inside_if"], None), ("node3", cfg["node3_if"], cfg["node3_ssh"])))
+    result = {}
+    for node, iface, remote in ports:
+        record = {}
+        for key, command in (("driver", ["ethtool", "-i", iface]), ("channels", ["ethtool", "-l", iface]),
+                             ("pause", ["ethtool", "-a", iface]), ("link", ["ip", "-j", "link", "show", "dev", iface])):
+            output = runner.ssh(remote, command, timeout=10) if remote else runner.run(command, timeout=10)
+            record[key] = (output.stdout or "").strip() if output.returncode == 0 else None
+        links = json.loads(record["link"] or "[]")
+        record["mtu"] = links[0].get("mtu") if links else None
+        result[f"{node}:{iface}"] = record
+    return result
+
+
 def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                      runner: Runner | None = None, hardware_profile: str = "virtio_single_queue",
                      monotonic=time.monotonic, soak_options: dict | None = None) -> dict:
     """Execute one planned S1-S11 run live and return an evidence dict accepted by analyze_run()."""
     runner = runner or Runner()
+    cfg = {**cfg, "hardware_profile": hardware_profile}
     scenario = run["scenario"]
     group = run["group"]
     topology = run["topology"]
     is_lapis = is_lapis_engine(run["engine"])
     work_dir.mkdir(parents=True, exist_ok=True)
     git_sha = manifest.git_head()
+    provenance = manifest.runtime_provenance(cfg, runner)
 
     switched_to_host = False
     try:
@@ -2742,6 +3100,7 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
 
         preflight = run_preflight_check(runner, cfg, topology)
         ethtool_k = capture_ethtool_k(runner, cfg, topology) if preflight["ok"] else {}
+        nic_config = capture_nic_provenance(runner, cfg, topology) if preflight["ok"] else {}
         if not preflight["ok"]:
             return {
                 "run_id": run["run_id"], "seed": run["seed"], "engine": run["engine"],
@@ -2762,13 +3121,34 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
 
         engine_crash = False
         lapis_log_path: Path | None = None
-        s4_4_gro_preenabled = False
+        original_gro = None
+        current_gro = None
+        linear_pass = None
         if scenario == "S4.4" and topology != "offline":
-            # virtio_net rejects GRO toggles (-EBUSY) while XDP is attached; enable GRO before
-            # activate_engine() attaches XDP and restore it after XDP detaches.
-            runner.run(["sudo", "-n", "ethtool", "-K", cfg["outside_if"], "gro", "on"], timeout=15)
-            s4_4_gro_preenabled = True
+            offloads = ethtool_k.get(f"node2:{cfg['outside_if']}", "")
+            gro = re.search(r"^generic-receive-offload:\s+(on|off)\b", offloads, re.MULTILINE)
+            if gro is None:
+                raise RuntimeError("S4.4 could not read the original GRO setting")
+            original_gro = current_gro = gro[1]
+
+        def set_gro(state):
+            nonlocal current_gro
+            if current_gro == state:
+                return
+            changed = runner.run(["sudo", "-n", "ethtool", "-K", cfg["outside_if"], "gro", state], timeout=15)
+            if changed.returncode != 0:
+                raise RuntimeError(f"S4.4 could not set GRO {state} while XDP was detached")
+            current_gro = state
+
         try:
+            if original_gro is not None:
+                set_gro("off")
+                linear_dir = work_dir / "gro_off"
+                with activate_engine(protocol, run, work_dir=linear_dir, cfg=cfg, runner=runner) as linear_handle:
+                    linear_pass = _measure_s4_gro_pass(run, linear_handle, cfg, runner, linear_dir, gro_on=False)
+                    if not linear_handle.check_alive():
+                        raise RuntimeError("S4.4 engine exited during the GRO-off pass")
+                set_gro("on")
             with activate_engine(protocol, run, work_dir=work_dir, cfg=cfg, runner=runner) as handle:
                 lapis_log_path = handle.log_path
                 t_start = monotonic()
@@ -2785,6 +3165,13 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                     payload = _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
                 elif group == "S3":
                     payload = _exec_s3(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
+                elif scenario == "S4.4":
+                    gro_pass = _measure_s4_gro_pass(run, handle, cfg, runner, work_dir, gro_on=True)
+                    completed = len(gro_pass["families"])
+                    payload = {"probe": {"attempted": completed, "completed": completed},
+                               "observations": {"subcase": "gro_acl", "gro": True,
+                                                "gro_off_pass": linear_pass, "gro_on_pass": gro_pass},
+                               "attack_offered": 0}
                 elif group == "S4":
                     payload = _exec_s4(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
                 elif group == "S5":
@@ -2812,13 +3199,13 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                 n2_a = read_node2_snapshot(runner, cfg, is_lapis=is_lapis, topology=topology) if topology != "offline" else {}
                 n3_a = read_node3_snapshot(runner, cfg, topology) if topology != "offline" else {}
         finally:
-            if s4_4_gro_preenabled:
-                runner.run(["sudo", "-n", "ethtool", "-K", cfg["outside_if"], "gro", "off", "tso", "off", "gso", "off"], timeout=15)
+            if original_gro is not None:
+                set_gro(original_gro)
 
         elapsed = max(0.001, monotonic() - t_start)
         baseline_diag = None if is_lapis or topology == "offline" else baselines.collect_baseline_diag(run["engine"], work_dir)
         measurements = dict(payload.get("extra_measurements") or {})
-        calibration = {"target_saturated_first": False, "unexpected_crash": engine_crash}
+        calibration = {**target_saturation(n2_b, n2_a, n3_b, n3_a), "unexpected_crash": engine_crash}
 
         if topology != "offline":
             pkt_args, gen_cal = build_packet_reconciliation(
@@ -2859,7 +3246,6 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                         attack_stop_s=stop,
                         probe_data=payload.get("probe") or {},
                         run_start_mono=float(payload.get("run_start_mono", t_start)),
-                        comparator_dut_dropped=pkt_args["dut_dropped"],
                         runner=runner,
                     )
             if n2_b.get("proc_stat") and n2_a.get("proc_stat"):
@@ -2876,20 +3262,26 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
             "hardware_profile": hardware_profile,
             "preflight": preflight,
             "ethtool_k": ethtool_k,
+            "provenance": provenance,
+            "nic_configuration": nic_config,
+            "xdp_attach_mode": handle.xdp_attach_mode,
             "calibration": calibration,
             "observations": payload.get("observations") or {},
             "measurements": measurements,
         }
     finally:
         if switched_to_host:
-            switch_testbed_topology(runner, cfg, "inline-3vm")
+            restore = switch_testbed_topology(runner, cfg, "inline-3vm")
+            if restore.returncode != 0:
+                raise RuntimeError(f"failed to restore inline testbed: {(restore.stderr or '').strip()}")
 
 
 def run_live_campaign(protocol: dict, plans: list[dict], *, out_dir: Path, resume: bool,
                       config_path: Path | None = None, hardware_profile: str = "virtio_single_queue",
                       ssh_user: str | None = None, ssh_key: Path | None = None,
                       evidence_dir: Path | None = None, runner: Runner | None = None,
-                      monotonic=time.monotonic, soak_options: dict | None = None) -> int:
+                      monotonic=time.monotonic, soak_options: dict | None = None,
+                      in_domain_manifest: Path | None = None, comparison_plan=None) -> int:
     """Execute ready runs live, archive evidence JSON, evaluate via analyze_run(), and compute statistics."""
     from experiments.benchmarks.campaign_v2 import orchestrator
 
@@ -2897,6 +3289,8 @@ def run_live_campaign(protocol: dict, plans: list[dict], *, out_dir: Path, resum
     digest = orchestrator.protocol_digest(protocol)
     analyzer_head = manifest.git_head()
     cfg = load_testbed_config(config_path, ssh_user=ssh_user, ssh_key=ssh_key)
+    cfg.update(hardware_profile=hardware_profile, in_domain_manifest=in_domain_manifest)
+    cfg["require_native"] |= protocol["hardware_profiles"][hardware_profile].get("require_native_xdp", False)
     raw_evidence_dir = evidence_dir or (out_dir / "evidence")
     rows = []
     invalid = skipped = completed = 0
@@ -2945,7 +3339,7 @@ def run_live_campaign(protocol: dict, plans: list[dict], *, out_dir: Path, resum
                     soak_options=soak_options,
                 )
                 manifest.write_json(raw_evidence_dir / f"{run['run_id']}.json", evidence)
-                result = orchestrator.analyze_run(protocol, run, evidence)
+                result = orchestrator.analyze_run(protocol, run, evidence, cfg=cfg)
             except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, subprocess.SubprocessError) as exc:
                 result = {"status": "invalid", "invalid_reasons": ["live_execution_error"],
                           "evidence_error": str(exc), "metrics": {}}
@@ -2966,6 +3360,8 @@ def run_live_campaign(protocol: dict, plans: list[dict], *, out_dir: Path, resum
     finally:
         restore_system_lapisd(runner, lapisd_was_active)
 
+    rows = orchestrator.comparison_rows(rows, comparison_plan, out_dir=out_dir, digest=digest,
+                                        hardware_profile=hardware_profile)
     comparisons = [
         row for metric in orchestrator.COMPARISON_METRICS
         for row in metrics_v2.paired_comparisons(rows, ref_engine="lapis-two-tier-rule",

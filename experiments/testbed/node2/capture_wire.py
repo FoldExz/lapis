@@ -33,8 +33,9 @@ def bpf_filter_for(profile, target_ip=None, gateway_ip=None, include_benign=Fals
         return f'host {target_ip} or (arp and host {gateway_ip})'
     if profile == 'arp':
         return f'arp and host {gateway_ip}'
-    if profile == 'icmp':
-        return f'icmp and host {target_ip}'
+    if profile in ('icmp', 'icmp6'):
+        protocol = 'icmp6' if profile == 'icmp6' or ':' in target_ip else 'icmp'
+        return f'{protocol} and host {target_ip}'
     if profile in ('syn', 'tcp', 'tcpack', 'synjitter', 'tcpflow_long'):
         return f'tcp and host {target_ip}'
     if profile == 'udp':
@@ -46,24 +47,29 @@ def bpf_filter_for(profile, target_ip=None, gateway_ip=None, include_benign=Fals
     return f'host {target_ip} or (arp and host {gateway_ip})'
 
 
-def start(iface, out_path, bpf='udp', buffer_kib=32768, ready_timeout=5.0, extra_args=(), packet_buffered=False):
+def start(iface, out_path, bpf='udp', buffer_kib=32768, ready_timeout=5.0, extra_args=(),
+          packet_buffered=False, snaplen=0):
     if not iface or type(buffer_kib) is not int or buffer_kib <= 0:
         raise ValueError('iface and a positive integer capture buffer are required')
+    if type(snaplen) is not int or not 0 <= snaplen <= 262144:
+        raise ValueError('invalid capture snaplen')
     os.makedirs(os.path.dirname(out_path) or '.', exist_ok=True)
-    cmd = ['tcpdump', '-i', iface, '-n', '-s', '0', '-B', str(buffer_kib), '-w', out_path]
+    cmd = ['tcpdump', '-i', iface, '-n', '-s', str(snaplen), '-B', str(buffer_kib), '-w', out_path]
     if packet_buffered:
         cmd.insert(4, '-U')
     cmd[1:1] = [str(a) for a in extra_args]
     if bpf:
         cmd.append(bpf)
     env = dict(os.environ, LC_ALL='C')
-    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=env)
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env)
     deadline = time.monotonic() + ready_timeout
     captured = b''
     try:
         while time.monotonic() < deadline:
             if proc.poll() is not None:
-                err = proc.stderr.read() if proc.stderr else ''
+                err = proc.stderr.read() if proc.stderr else b''
+                if isinstance(err, bytes):
+                    err = err.decode(errors='replace')
                 proc.wait()
                 raise RuntimeError(f'tcpdump failed to start on {iface}: {(captured.decode(errors="replace") + err)[-400:]}')
             ready, _, _ = select.select([proc.stderr], [], [], max(0, min(.1, deadline - time.monotonic())))
@@ -130,6 +136,8 @@ def stop_with_stats(handle):
         proc.send_signal(signal.SIGINT)
     try:
         _, err = proc.communicate(timeout=20)
+        if isinstance(err, bytes):
+            err = err.decode(errors='replace')
         err = getattr(proc, '_lapis_start_stderr', '') + err
     except subprocess.TimeoutExpired:
         proc.kill()

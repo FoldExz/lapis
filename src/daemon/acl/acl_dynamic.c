@@ -73,7 +73,8 @@ static int ep4_prefix_covers(const struct lapis_acl_cidr4 *parent,
 /* Compute effective static endpoint-group value for `key` at time `now`,
  * skipping expired static entries and preserving the earliest active TTL
  * so TTL-bearing static entries are never restored as permanent (exp_ns == 0). */
-static void compute_static_ep4_effective(const struct lapis_acl_lpm_v4_key *key,
+static void compute_static_ep4_effective(const struct lapis_acl_policy *policy,
+                                         const struct lapis_acl_lpm_v4_key *key,
                                          __u64 now, int *has_exact_live,
                                          struct lapis_acl_ep_val *out)
 {
@@ -82,7 +83,7 @@ static void compute_static_ep4_effective(const struct lapis_acl_lpm_v4_key *key,
 	__u64 min_ttl_exp = 0;
 
 	for (unsigned i = 0; i < LAPIS_ACL_MAX_SETS; i++) {
-		const struct lapis_acl_ep4_def *sp = &running_acl_policy.ep_v4[i];
+		const struct lapis_acl_ep4_def *sp = &policy->ep_v4[i];
 		if (!sp->used) continue;
 		if (sp->val.exp_ns && now >= sp->val.exp_ns) continue;
 		if (sp->cidr.prefixlen == key->prefixlen && sp->cidr.ip == key->ip4)
@@ -147,49 +148,15 @@ __u64 acl_eval_schedules_utc(const struct lapis_acl_policy *pol, time_t now_utc)
 
 int acl_dynamic_sync_schedules(const struct lapis_acl_policy *pol, struct lapis_acl_map_fds *fds)
 {
-	static int had_sched;
-	static int sched_dirty;
+	static int initialized;
 	if (!pol) return 0;
-	int any_sched = 0;
-	for (unsigned i = 0; i < LAPIS_ACL_MAX_SCHEDULES; i++)
-		if (pol->schedules[i].used) { any_sched = 1; break; }
-	if (!any_sched) {
-		pthread_mutex_lock(&acl_sched_lock);
-		if (!had_sched && !sched_dirty) {
-			pthread_mutex_unlock(&acl_sched_lock);
-			return 0;
-		}
-		int rc = 0;
-		if (acl_active_sched_mask != 0ULL || sched_dirty) {
-			rc = acl_writer_set_sched_mask(fds, 0ULL);
-			if (rc == 0) {
-				acl_active_sched_mask = 0ULL;
-				had_sched = 0;
-				sched_dirty = 0;
-			} else {
-				sched_dirty = 1;
-			}
-		} else {
-			had_sched = 0;
-		}
-		pthread_mutex_unlock(&acl_sched_lock);
-		return rc;
-	}
-
 	__u64 mask = acl_eval_schedules_utc(pol, time(NULL));
 	pthread_mutex_lock(&acl_sched_lock);
 	int rc = 0;
-	if (acl_active_sched_mask != mask || sched_dirty) {
+	if (!initialized || acl_active_sched_mask != mask) {
 		rc = acl_writer_set_sched_mask(fds, mask);
-		if (rc == 0) {
-			acl_active_sched_mask = mask;
-			had_sched = 1;
-			sched_dirty = 0;
-		} else {
-			sched_dirty = 1;
-		}
-	} else {
-		had_sched = 1;
+		initialized = rc == 0;
+		if (!rc) acl_active_sched_mask = mask;
 	}
 	pthread_mutex_unlock(&acl_sched_lock);
 	return rc;
@@ -391,7 +358,7 @@ int acl_dynamic_ep4_upsert(struct lapis_acl_map_fds *fds, __u32 active_slot, int
 	if (!key || active_slot >= LAPIS_BUNDLE_SLOTS) return -EINVAL;
 	struct lapis_acl_lpm_v4_key norm = ep4_norm_key(key);
 	key = &norm;
-	__u64 now = mono_ns();
+	__u64 now = boot_ns();
 	struct lapis_acl_ep_val val = {
 		.user_grp_mask = user_grp_mask,
 		.dev_grp_mask = dev_grp_mask,
@@ -414,10 +381,11 @@ int acl_dynamic_ep4_upsert(struct lapis_acl_map_fds *fds, __u32 active_slot, int
 	/* Inherit encompassing live static parent CIDR endpoint group masks & expiry. */
 	int has_exact_static = 0;
 	struct lapis_acl_ep_val static_eff = {};
-	compute_static_ep4_effective(key, now, &has_exact_static, &static_eff);
+	compute_static_ep4_effective(&running_acl_policy, key, now, &has_exact_static, &static_eff);
 
 	struct lapis_acl_ep_val eff = val;
-	merge_ep_val_with_static(&eff, &static_eff);
+	if (has_exact_static && !static_eff.exp_ns) eff = static_eff;
+	else merge_ep_val_with_static(&eff, &static_eff);
 
 	/* Snapshot prior effective BPF value so slot 1 can be rolled back if slot 2 fails. */
 	int had_prev = 0;
@@ -439,7 +407,12 @@ int acl_dynamic_ep4_upsert(struct lapis_acl_map_fds *fds, __u32 active_slot, int
 			return rc;
 		}
 		if (dual_slot) {
-			int rc2 = acl_writer_upsert_ep_v4(fds, active_slot ^ 1U, key, &eff);
+			struct lapis_acl_ep_val rollback_static = {}, rollback_eff = val;
+			int rollback_exact;
+			compute_static_ep4_effective(&rollback_acl_policy, key, now, &rollback_exact, &rollback_static);
+			if (rollback_exact && !rollback_static.exp_ns) rollback_eff = rollback_static;
+			else merge_ep_val_with_static(&rollback_eff, &rollback_static);
+			int rc2 = acl_writer_upsert_ep_v4(fds, active_slot ^ 1U, key, &rollback_eff);
 			if (rc2 != 0) {
 				if (had_prev)
 					(void)acl_writer_upsert_ep_v4(fds, active_slot, key, &prev_eff);
@@ -466,7 +439,7 @@ int acl_dynamic_ep4_evict(struct lapis_acl_map_fds *fds, __u32 active_slot, int 
 	if (!key || active_slot >= LAPIS_BUNDLE_SLOTS) return -EINVAL;
 	struct lapis_acl_lpm_v4_key norm = ep4_norm_key(key);
 	key = &norm;
-	__u64 now = mono_ns();
+	__u64 now = boot_ns();
 	pthread_mutex_lock(&acl_ep_lock);
 	int found = -1;
 	for (__u32 i = 0; i < acl_dyn_ep4_count && i < LAPIS_ACL_DYN_EP_MAX; i++) {
@@ -479,7 +452,7 @@ int acl_dynamic_ep4_evict(struct lapis_acl_map_fds *fds, __u32 active_slot, int 
 	/* If a live static policy entry has this exact prefix, restore it (with static parents & TTL). */
 	int has_exact_static = 0;
 	struct lapis_acl_ep_val static_eff = {};
-	compute_static_ep4_effective(key, now, &has_exact_static, &static_eff);
+	compute_static_ep4_effective(&running_acl_policy, key, now, &has_exact_static, &static_eff);
 
 	int had_prev = 0;
 	struct lapis_acl_ep_val prev_eff = {};
@@ -491,36 +464,19 @@ int acl_dynamic_ep4_evict(struct lapis_acl_map_fds *fds, __u32 active_slot, int 
 
 	int rc = 0;
 	if (fds && fds->ep_v4_slots_fd >= 0) {
-		if (has_exact_static) {
-			rc = acl_writer_upsert_ep_v4(fds, active_slot, key, &static_eff);
-			if (rc != 0) {
-				pthread_mutex_unlock(&acl_ep_lock);
-				return rc;
-			}
-			if (dual_slot) {
-				int rc2 = acl_writer_upsert_ep_v4(fds, active_slot ^ 1U, key, &static_eff);
-				if (rc2 != 0) {
-					if (had_prev)
-						(void)acl_writer_upsert_ep_v4(fds, active_slot, key, &prev_eff);
-					pthread_mutex_unlock(&acl_ep_lock);
-					return rc2;
-				}
-			}
-		} else {
-			rc = acl_writer_evict_ep_v4(fds, active_slot, key);
-			if (rc != 0) {
-				pthread_mutex_unlock(&acl_ep_lock);
-				return rc;
-			}
-			if (dual_slot) {
-				int rc2 = acl_writer_evict_ep_v4(fds, active_slot ^ 1U, key);
-				if (rc2 != 0) {
-					if (had_prev)
-						(void)acl_writer_upsert_ep_v4(fds, active_slot, key, &prev_eff);
-					pthread_mutex_unlock(&acl_ep_lock);
-					return rc2;
-				}
-			}
+		rc = has_exact_static ? acl_writer_upsert_ep_v4(fds, active_slot, key, &static_eff)
+		                      : acl_writer_evict_ep_v4(fds, active_slot, key);
+		if (!rc && dual_slot) {
+			struct lapis_acl_ep_val fallback_static = {};
+			int fallback_exact;
+			compute_static_ep4_effective(&rollback_acl_policy, key, now, &fallback_exact, &fallback_static);
+			rc = fallback_exact ? acl_writer_upsert_ep_v4(fds, active_slot ^ 1U, key, &fallback_static)
+			                    : acl_writer_evict_ep_v4(fds, active_slot ^ 1U, key);
+			if (rc && had_prev) (void)acl_writer_upsert_ep_v4(fds, active_slot, key, &prev_eff);
+		}
+		if (rc) {
+			pthread_mutex_unlock(&acl_ep_lock);
+			return rc;
 		}
 	}
 
@@ -684,7 +640,7 @@ int acl_dynamic_shutdown(unsigned timeout_ms)
 void acl_dynamic_tick(void)
 {
 	static __u64 last_tick_ns;
-	__u64 now = mono_ns();
+	__u64 now = boot_ns();
 	if (last_tick_ns && now - last_tick_ns < L_NS) return;
 	last_tick_ns = now;
 
@@ -754,16 +710,18 @@ void acl_dynamic_tick(void)
 		if (acl_dyn_ep4[i].val.exp_ns && now >= acl_dyn_ep4[i].val.exp_ns) {
 			int evict_ok = 1;
 			if (acl_map_fds.ep_v4_slots_fd >= 0) {
-				int has_exact_static = 0;
-				struct lapis_acl_ep_val static_eff = {};
-				compute_static_ep4_effective(&acl_dyn_ep4[i].key, now,
-				                             &has_exact_static, &static_eff);
 				for (__u32 slot = 0; slot < LAPIS_BUNDLE_SLOTS; slot++) {
-					int erc = has_exact_static
-						? acl_writer_upsert_ep_v4(&acl_map_fds, slot, &acl_dyn_ep4[i].key, &static_eff)
-						: acl_writer_evict_ep_v4(&acl_map_fds, slot, &acl_dyn_ep4[i].key);
-					if (erc != 0 && !(have_active && slot != active_slot && erc == -ENOENT)) evict_ok = 0;
+					if (!have_active || (slot != active_slot && ep_tx.state != TX_PENDING)) continue;
+					const struct lapis_acl_policy *policy = slot == active_slot ?
+					    &running_acl_policy : &rollback_acl_policy;
+					int exact = 0;
+					struct lapis_acl_ep_val effective = {};
+					compute_static_ep4_effective(policy, &acl_dyn_ep4[i].key, now, &exact, &effective);
+					int rc = exact ? acl_writer_upsert_ep_v4(&acl_map_fds, slot, &acl_dyn_ep4[i].key, &effective)
+					               : acl_writer_evict_ep_v4(&acl_map_fds, slot, &acl_dyn_ep4[i].key);
+					if (rc && rc != -ENOENT) evict_ok = 0;
 				}
+				if (!have_active) evict_ok = 0;
 			}
 			if (evict_ok)
 				continue;
@@ -775,7 +733,7 @@ void acl_dynamic_tick(void)
 	acl_dyn_ep4_count = kept;
 
 	/* Sweep expired static ep_v4 entries that are not shadowed by a live dynamic entry. */
-	if (acl_map_fds.ep_v4_slots_fd >= 0) {
+	if (have_active && acl_map_fds.ep_v4_slots_fd >= 0) {
 		for (unsigned si = 0; si < LAPIS_ACL_MAX_SETS; si++) {
 			struct lapis_acl_ep4_def *sp = &running_acl_policy.ep_v4[si];
 			if (!sp->used || !sp->val.exp_ns || now < sp->val.exp_ns)
@@ -799,11 +757,12 @@ void acl_dynamic_tick(void)
 				memset(sp, 0, sizeof(*sp));
 				int has_exact = 0;
 				struct lapis_acl_ep_val static_eff = {};
-				compute_static_ep4_effective(&skey, now, &has_exact, &static_eff);
+				compute_static_ep4_effective(&running_acl_policy, &skey, now, &has_exact, &static_eff);
 				struct lapis_acl_ep_val eff = acl_dyn_ep4[dyn_idx].val;
 				merge_ep_val_with_static(&eff, &static_eff);
 				int upsert_ok = 1;
-				for (__u32 slot = 0; slot < LAPIS_BUNDLE_SLOTS; slot++) {
+				{
+					__u32 slot = active_slot;
 					int urc = acl_writer_upsert_ep_v4(&acl_map_fds, slot, &skey, &eff);
 					if (urc != 0 && !(have_active && slot != active_slot && urc == -ENOENT))
 						upsert_ok = 0;
@@ -812,14 +771,43 @@ void acl_dynamic_tick(void)
 					*sp = saved_sp;
 				continue;
 			}
-			int evict_ok = 1;
-			for (__u32 slot = 0; slot < LAPIS_BUNDLE_SLOTS; slot++) {
-				int erc = acl_writer_evict_ep_v4(&acl_map_fds, slot, &skey);
-				if (erc != 0 && !(have_active && slot != active_slot && erc == -ENOENT))
-					evict_ok = 0;
-			}
-			if (evict_ok)
+			int evict_rc = acl_writer_evict_ep_v4(&acl_map_fds, active_slot, &skey);
+			if (!evict_rc || evict_rc == -ENOENT)
 				memset(sp, 0, sizeof(*sp));
+		}
+	}
+	if (have_active) {
+		for (__u32 slot = 0; slot < LAPIS_BUNDLE_SLOTS; slot++) {
+			if (slot != active_slot && ep_tx.state != TX_PENDING) continue;
+			struct lapis_acl_policy *policy = slot == active_slot ? &running_acl_policy : &rollback_acl_policy;
+			int inner = -1;
+			__u32 id;
+			if (acl_map_fds.ep_v6_slots_fd >= 0 &&
+			    !bpf_map_lookup_elem(acl_map_fds.ep_v6_slots_fd, &slot, &id))
+				inner = bpf_map_get_fd_by_id(id);
+			for (unsigned i = 0; i < LAPIS_ACL_MAX_SETS; i++) {
+				struct lapis_acl_ep6_def *ep = &policy->ep_v6[i];
+				if (inner >= 0 && ep->used && ep->val.exp_ns && now >= ep->val.exp_ns) {
+					struct lapis_acl_lpm_v6_key key = {.prefixlen = ep->cidr.prefixlen};
+					memcpy(key.ip6, ep->cidr.ip, sizeof(key.ip6));
+					struct lapis_acl_ep_val current;
+					errno = 0;
+					if ((!bpf_map_lookup_elem(inner, &key, &current) && current.exp_ns &&
+					     now >= current.exp_ns && !bpf_map_delete_elem(inner, &key)) || errno == ENOENT)
+						memset(ep, 0, sizeof(*ep));
+				}
+				struct lapis_acl_aux_def *aux = &policy->aux[i];
+				if (acl_map_fds.aux_fd >= 0 && aux->used && aux->val.exp_ns && now >= aux->val.exp_ns) {
+					struct lapis_acl_aux_key key = aux->key;
+					key.slot = slot;
+					struct lapis_acl_aux_val current;
+					errno = 0;
+					if ((!bpf_map_lookup_elem(acl_map_fds.aux_fd, &key, &current) && current.exp_ns &&
+					     now >= current.exp_ns && !bpf_map_delete_elem(acl_map_fds.aux_fd, &key)) || errno == ENOENT)
+						memset(aux, 0, sizeof(*aux));
+				}
+			}
+			if (inner >= 0) close(inner);
 		}
 	}
 	pthread_mutex_unlock(&acl_ep_lock);

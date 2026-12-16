@@ -22,7 +22,7 @@ static void check_ops_blocks_watermark(void)
 {
 	if (ops_blocks_fd < 0) return;
 	static __u64 last_check_ns;
-	__u64 now = mono_ns();
+	__u64 now = boot_ns();
 	if (last_check_ns && now >= last_check_ns && (now - last_check_ns) < L_NS)
 		return;
 	last_check_ns = now;
@@ -67,7 +67,7 @@ void reap_ops_blocks(__u64 now)
 		(void)bpf_map_delete_elem(ops_blocks_fd, &expired[i]);
 }
 
-static int parse_block_network(const char *text, __u32 *ip, __u32 *mask)
+int parse_block_network(const char *text, __u32 *ip, __u32 *mask)
 {
 	char addr[INET_ADDRSTRLEN];
 	const char *slash = strchr(text, '/');
@@ -249,12 +249,75 @@ static int block_conflicts_mgmt_or_probe(__u32 src, __u32 src_mask,
 					    cidrs_overlap(src, src_mask, probe->allow_net[i], probe->allow_mask[i]))
 						return 1;
 				}
-			} else if (cfg->mgmt.src && (cfg->mgmt.src & src_mask) == src) {
+			} else if (!cfg->mgmt.src || (cfg->mgmt.src & src_mask) == src) {
 				return 1;
 			}
 		}
 	}
 	return 0;
+}
+
+static int ingress_conflicts(const struct lapis_cfg *cfg, __u32 src, __u32 src_mask,
+                             __u32 dst, __u32 dst_mask, __u8 proto, __u16 port)
+{
+	return cfg && ((cfg->gateway_ip && (cfg->gateway_ip & dst_mask) == dst) ||
+	       (src_mask && ((cfg->protected_ip && (cfg->protected_ip & src_mask) == src) ||
+	                     (cfg->gateway_ip && (cfg->gateway_ip & src_mask) == src))) ||
+	       block_conflicts_mgmt_or_probe(src, src_mask, dst, dst_mask, proto, port, NULL, 0, cfg));
+}
+
+int validate_live_ingress_blocks(const struct lapis_cfg *cfg, char *why, size_t why_sz)
+{
+	__u64 now = boot_ns();
+	if (ops_blocks_fd >= 0) {
+		struct lapis_ops_block_key key, next;
+		int have = 0, rc;
+		unsigned scanned = 0;
+		while (!(rc = bpf_map_get_next_key(ops_blocks_fd, have ? &key : NULL, &next))) {
+			if (++scanned > LAPIS_OPS_BLOCK_MAX) goto unavailable;
+			key = next;
+			have = 1;
+			if (key.kind != LAPIS_OPS_KIND_INGRESS && key.kind != LAPIS_OPS_KIND_MANUAL) continue;
+			struct lapis_ops_block_val val;
+			if (bpf_map_lookup_elem(ops_blocks_fd, &key, &val)) goto unavailable;
+			__u32 src, dst;
+			memcpy(&src, key.addr, sizeof(src));
+			memcpy(&dst, key.addr + 4, sizeof(dst));
+			if (key.kind == LAPIS_OPS_KIND_INGRESS) {
+				if (val.expires[0] > now && ingress_conflicts(cfg, src, src ? ~0U : 0U,
+				                                             dst, ~0U, key.proto, key.dport))
+					goto conflict;
+			} else {
+				int active = 0;
+				for (unsigned i = 0; i < C_N - C_ICMP; i++) active |= val.expires[i] > now;
+				if (active && src && (src == cfg->gateway_ip || src == cfg->protected_ip ||
+				                      src == cfg->mgmt.src || src == cfg->mgmt.dst))
+					goto conflict;
+			}
+		}
+		if (errno != ENOENT) goto unavailable;
+	}
+	if (ops_block_ctrl_fd >= 0) {
+		struct lapis_ops_block_ctrl gate, bank;
+		__u32 index = LAPIS_OPS_CTRL_GATE;
+		if (bpf_map_lookup_elem(ops_block_ctrl_fd, &index, &gate)) goto unavailable;
+		index = (gate.gate >> LAPIS_GATE_BANK_SHIFT) & 1U;
+		if (bpf_map_lookup_elem(ops_block_ctrl_fd, &index, &bank) ||
+		    bank.count > LAPIS_PREFIX_BLOCK_MAX) goto unavailable;
+		for (unsigned i = 0; i < bank.count; i++) {
+			const struct lapis_ops_prefix_ent *ent = &bank.prefixes[i];
+			if (ent->exp_ns > now && ingress_conflicts(cfg, ent->src, ent->src_mask,
+			                                          ent->dst, ent->dst_mask, ent->proto, ent->dport))
+				goto conflict;
+		}
+	}
+	return 0;
+conflict:
+	snprintf(why, why_sz, "active operational block conflicts with proposed management, gateway, or probe access");
+	return -1;
+unavailable:
+	snprintf(why, why_sz, "could not validate active operational blocks");
+	return -1;
 }
 
 void change_ingress_block(char *args, int add)
@@ -296,7 +359,7 @@ void change_ingress_block(char *args, int add)
 		if (ops_blocks_fd < 0) { ctl_reply("ERR ingress block map unavailable\n"); return; }
 	}
 	if (!add) {
-		__u64 now = mono_ns();
+		__u64 now = boot_ns();
 		if (scoped) {
 			__u32 gkey = LAPIS_OPS_CTRL_GATE;
 			struct lapis_ops_block_ctrl g = {}, cur = {}, next = {};
@@ -360,7 +423,10 @@ void change_ingress_block(char *args, int add)
 	                                                   key.proto, key.dport, NULL, 0, fallback_cfg))) {
 		ctl_reply("ERR refusing to block management or confirm-probe access\n"); return;
 	}
-	__u64 now = mono_ns(), expires = now + (__u64)seconds * L_NS;
+	if (ingress_conflicts(candidate_cfg, key.src, rule.src_mask, key.dst, rule.dst_mask, key.proto, key.dport)) {
+		ctl_reply("ERR ingress block conflicts with candidate policy\n"); return;
+	}
+	__u64 now = boot_ns(), expires = now + (__u64)seconds * L_NS;
 	if (scoped) {
 		__u32 gkey = LAPIS_OPS_CTRL_GATE;
 		struct lapis_ops_block_ctrl g = {}, cur = {}, next = {};
@@ -567,7 +633,7 @@ void change_acl(char *args, int add, int permanent)
 		if (bpf_map_delete_elem(fd, &rule) && errno != ENOENT) {
 			ctl_reply("ERR block removal failed\n"); return;
 		}
-		refresh_multi_block_gate(mono_ns());
+		refresh_multi_block_gate(boot_ns());
 		refresh_block_gate();
 		audit("unblock-multi", "accepted");
 		ctl_reply("OK block removed\n");
@@ -576,7 +642,7 @@ void change_acl(char *args, int add, int permanent)
 	struct acl_rule gate = {.proto = PREFIX_BLOCK_GATE_PROTO}, key, next;
 	struct acl_rule expired[LAPIS_ACL_MAX];
 	unsigned count = 0;
-	__u64 now = mono_ns(), expires = now + (__u64)ttl * L_NS, old;
+	__u64 now = boot_ns(), expires = now + (__u64)ttl * L_NS, old;
 	int have = 0;
 	while (!bpf_map_get_next_key(fd, have ? &key : NULL, &next)) {
 		key = next;
@@ -645,7 +711,7 @@ void format_prefix_blocks(char *out, size_t size, size_t *used,
 	if (bpf_map_lookup_elem(ops_block_ctrl_fd, &active, &bank)) return;
 	__u32 cnt = bank.count > LAPIS_PREFIX_BLOCK_MAX ? LAPIS_PREFIX_BLOCK_MAX : bank.count;
 	for (__u32 i = 0; i < cnt; i++) {
-		if (mono_ns() >= deadline) { *truncated = 1; return; }
+		if (boot_ns() >= deadline) { *truncated = 1; return; }
 		const struct lapis_ops_prefix_ent *ent = &bank.prefixes[i];
 		if (ent->exp_ns <= now) continue;
 		char src_text[INET_ADDRSTRLEN + 4], dst_text[INET_ADDRSTRLEN + 4];
@@ -666,7 +732,7 @@ void format_ingress_blocks(char *out, size_t size, size_t *used,
 	struct lapis_ops_block_key key = {}, next = {};
 	int have = 0;
 	while (!bpf_map_get_next_key(ops_blocks_fd, have ? &key : NULL, &next)) {
-		if (mono_ns() >= deadline) { *truncated = 1; return; }
+		if (boot_ns() >= deadline) { *truncated = 1; return; }
 		key = next;
 		have = 1;
 		if (key.kind != LAPIS_OPS_KIND_INGRESS) continue;
@@ -732,6 +798,9 @@ void change_ipv6_block(char *args, int add)
 	int prc = parse_ipv6_block_key(source, &v6);
 	if (prc == -2) { ctl_reply("ERR IPv6 block prefix must be /64 or /128\n"); return; }
 	if (prc != 0) { ctl_reply("ERR choose a unicast IPv6 source address or /64 prefix\n"); return; }
+	if (add && v6.addr[0] == 0xfe && (v6.addr[1] & 0xc0) == 0x80) {
+		ctl_reply("ERR refusing to block IPv6 link-local sources\n"); return;
+	}
 	struct lapis_ops_block_key okey = {
 		.kind = LAPIS_OPS_KIND_V6,
 		.prefix_len = v6.prefix_len,
@@ -748,7 +817,7 @@ void change_ipv6_block(char *args, int add)
 		ctl_reply("OK IPv6 block removed\n");
 		return;
 	}
-	__u64 now = mono_ns(), expires = now + (__u64)ttl * L_NS;
+	__u64 now = boot_ns(), expires = now + (__u64)ttl * L_NS;
 	struct lapis_ops_block_val old_val = {}, val = {};
 	val.expires[0] = expires;
 	int had_old = !bpf_map_lookup_elem(ops_blocks_fd, &okey, &old_val) && old_val.expires[0] > now;
@@ -786,7 +855,7 @@ void format_ipv6_blocks(char *out, size_t size, size_t *used,
 	struct lapis_ops_block_key key = {}, next = {};
 	int have = 0;
 	while (!bpf_map_get_next_key(ops_blocks_fd, have ? &key : NULL, &next)) {
-		if (mono_ns() >= deadline) { *truncated = 1; return; }
+		if (boot_ns() >= deadline) { *truncated = 1; return; }
 		key = next;
 		have = 1;
 		if (key.kind != LAPIS_OPS_KIND_V6) continue;

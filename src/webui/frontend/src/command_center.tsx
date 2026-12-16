@@ -1,3 +1,4 @@
+import { endBrowserSession } from "./api";
 import { tr } from "./language";
 import {
   ChartNoAxesCombined, ChevronDown, ChevronUp, CircleAlert, Cpu, EthernetPort,
@@ -124,7 +125,9 @@ function createEmptyClassTotals(): ClassTotalsMap {
 
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T | null> {
   try {
-    const response = await fetch(url, { credentials: "same-origin", signal });
+    const timeout = AbortSignal.timeout(10000);
+    const response = await fetch(url, { credentials: "same-origin", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    if (response.status === 401) endBrowserSession();
     if (!response.ok) return null;
     return (await response.json()) as T;
   } catch {
@@ -1082,6 +1085,15 @@ export type CommandCenterProps = {
 };
 
 export function CommandCenter({ data, theme, confirmRemainingSec }: CommandCenterProps) {
+  useEffect(() => {
+    function scrollToLatency() {
+      if (location.hash === "#latency" || location.hash === "#overview/latency")
+        document.getElementById("cc-latency-heatmap")?.scrollIntoView({ block: "start" });
+    }
+    scrollToLatency();
+    window.addEventListener("hashchange", scrollToLatency);
+    return () => window.removeEventListener("hashchange", scrollToLatency);
+  }, [Boolean(data)]);
   const extData = data as ExtendedDashboardView;
   const status = data.status;
   const online = status?.running === true && !data.error;

@@ -19,12 +19,12 @@ struct lapis_v6 {
 };
 
 /* A11-1: Use shared L2/L2.5 stripper (VLAN/QinQ, PBB 0x88E7, MPLS 0x8847/0x8848) matching ACL. */
-LPP int lapis_v6_offset(const unsigned char *data, const unsigned char *end)
+LPP int lapis_v6_offset(const unsigned char *data, const unsigned char *end, __u32 wire_len, int gso)
 {
 	if (data + 14 > end) return 0;
 	__u16 ether = 0;
 	const unsigned char *l3 = 0;
-	if (lapis_strip_l2_l25(data, end, &ether, &l3) < 0) return -1;
+	if (lapis_strip_l2_l25(data, end, wire_len, gso, &ether, &l3) < 0) return -1;
 	return ether == 0x86dd ? (int)(l3 - data) : 0;
 }
 
@@ -133,11 +133,7 @@ LPP int lapis_parse_v6_prefix(const unsigned char *ip, const unsigned char *end,
 			if (big_tcp && offset == 40 &&
 			    (ext[1] || ext[2] != 0xc2 || ext[3] != 4 || rd32(ext + 4) != wire_len - 40))
 				return -1;
-			/* RFC 2711 / RFC 3810: detect MLD Router Alert (type 0x05, len 2, val 0) in 8B HBH. */
-			if ((ext[2] == 0x05 && ext[3] == 0x02 && !ext[4] && !ext[5]) ||
-			    (ext[3] == 0x05 && ext[4] == 0x02 && !ext[5] && !ext[6]) ||
-			    (ext[4] == 0x05 && ext[5] == 0x02 && !ext[6] && !ext[7]))
-				out->v6_flags |= LAPIS_V6_F_ROUTER_ALERT;
+
 		} else if (next == 43) {
 			if (seen_mask & 1U) return -1;
 			seen_mask |= 1U;

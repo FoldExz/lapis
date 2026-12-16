@@ -26,6 +26,7 @@ export type DataTableProps<T> = {
   searchKeys?: readonly (keyof T | ((row: T) => string))[];
   filterFn?: (row: T, query: string) => boolean;
   searchPlaceholder?: string;
+  initialQuery?: string;
   searchable?: boolean;
   pageSizeOptions?: readonly number[];
   defaultPageSize?: number;
@@ -103,6 +104,7 @@ export function DataTable<T>({
   searchKeys,
   filterFn,
   searchPlaceholder,
+  initialQuery = "",
   searchable,
   pageSizeOptions = [25, 50, 100],
   defaultPageSize = 25,
@@ -120,7 +122,8 @@ export function DataTable<T>({
   onRowClick,
   className = "",
 }: DataTableProps<T>) {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
+  useEffect(() => setQuery(initialQuery), [initialQuery]);
   const [sortKey, setSortKey] = useState(defaultSortKey);
   const [sortDir, setSortDir] = useState<"asc" | "desc">(defaultSortDir);
   const [page, setPage] = useState(1);

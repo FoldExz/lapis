@@ -22,14 +22,38 @@ import env as _env  # noqa: E402
 from labutil import save  # noqa: E402
 
 sys = _sys
-NODE1_IFACE = _env.get_env('LAPIS_NODE1_IFACE', 'ens21')
+NODE1_IFACE = _env.get_env('LAPIS_NODE1_IFACE', '')
 OUTBOUND_IP = _env.get_env('LAPIS_NODE1_OUTBOUND_IP', '192.168.10.100')
 GATEWAY_IP = _env.get_env('LAPIS_GATEWAY_IP', '192.168.10.2')
 PROTECTED_IP = _env.get_env('LAPIS_PROTECTED_IP', '192.168.20.3')
 REFLECTOR_IPS = tuple(_env.get_env_list(
     'LAPIS_REFLECTOR_IPS',
-    ('198.18.0.2', '198.18.0.6', '198.18.0.10', '198.18.0.14'),
+    ('198.18.200.2', '198.18.200.6', '198.18.200.10', '198.18.200.14'),
 ))
+
+
+def validate_reflector_ips(ips):
+    """Validate that every reflector IP is a usable host on a disjoint /30 within one /24."""
+    if not ips:
+        raise ValueError('REFLECTOR_IPS must not be empty')
+    seen_nets = set()
+    slash24s = set()
+    pairs = []
+    for raw in ips:
+        addr = ipaddress.IPv4Address(raw)
+        net = ipaddress.IPv4Network(f'{addr}/30', strict=False)
+        hosts = list(net.hosts())
+        if addr not in hosts:
+            raise ValueError(f'reflector IP {addr} is network/broadcast address of {net}, not a valid /30 host')
+        if net in seen_nets:
+            raise ValueError(f'reflector IP {addr} overlaps /30 subnet {net}')
+        seen_nets.add(net)
+        slash24s.add(str(ipaddress.IPv4Network(f'{addr}/24', strict=False)))
+        host_ip = str(next(h for h in hosts if h != addr))
+        pairs.append((str(addr), host_ip, net))
+    if len(slash24s) != 1:
+        raise ValueError(f'reflector IPs must share one /24 prefix (got {sorted(slash24s)})')
+    return tuple(pairs)
 
 
 def _cidr24(ip):
@@ -159,6 +183,7 @@ def remove(root, boot_id, run):
 def setup(root, boot_id, run, server_script):
     if os.geteuid() != 0:
         raise PermissionError('Namespace setup needs root on node1')
+    reflector_pairs = validate_reflector_ips(REFLECTOR_IPS)
     with locked(root) as path:
         if path.exists():
             raise ValueError('Setup journal exists; remove or inspect it first')
@@ -187,10 +212,8 @@ def setup(root, boot_id, run, server_script):
             raise InterruptedError('SIGTERM during reflector setup')
         signal.signal(signal.SIGTERM, interrupted)
         try:
-            for i, ref_ip in enumerate(REFLECTOR_IPS):
+            for i, (ref_ip, host_ip, _net) in enumerate(reflector_pairs):
                 ns=f'lapis-ref-{i}'; host=f'ddr{i}h'; peer=f'ddr{i}n'
-                net = ipaddress.ip_network(f'{ref_ip}/30', strict=False)
-                host_ip = str(next(h for h in net.hosts() if str(h) != ref_ip))
                 state['pending'].append(ns); save(path, state)
                 run(['ip', 'netns', 'add', ns])
                 state['namespaces'][ns] = _identity(ns); save(path, state)

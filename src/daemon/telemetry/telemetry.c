@@ -170,7 +170,7 @@ const char *telemetry_problem(const struct tstate *ts)
 {
 	if (ts->ev_drops != telemetry_state.event_drops) {
 		telemetry_state.event_drops = ts->ev_drops;
-		telemetry_state.loss_seen_ns = mono_ns();
+		telemetry_state.loss_seen_ns = boot_ns();
 	}
 	if (telemetry_state.loss_seen_ns && telemetry_state.clean_start_ns < telemetry_state.loss_seen_ns)
 		return "ring buffer events lost";
@@ -1275,7 +1275,7 @@ void health(struct bpf_map *tsmap, int enforce, int degraded_only, double window
 	}
 	fprintf(log_file, "{\"t\":%.3f,\"ev\":\"health\",\"sample_ns\":%llu,\"state\":\"%s\",\"enforce\":%d,\"window_events\":%llu,\"invalid\":%llu,"
 	              "\"blocks\":%llu,\"mode_changes\":%llu,\"last_window_age_s\":%.2f,\"ts_windows\":%u,\"invalid_run\":%u,\"event_drops\":%llu,\"state_update_failures\":%llu,\"confirmed_gen_id\":%llu,\"log_write_errors\":%llu,\"audit_write_errors\":%llu,\"log_dropped_records\":%llu,\"audit_dropped_records\":%llu}\n",
-	        mono(), (unsigned long long)mono_ns(), state, enforce, n_window_events, n_invalid, n_blocks, n_modes, age, ts.windows, ts.invalid_run,
+	        mono(), (unsigned long long)boot_ns(), state, enforce, n_window_events, n_invalid, n_blocks, n_modes, age, ts.windows, ts.invalid_run,
 	        (unsigned long long)ts.ev_drops, update_errors, (unsigned long long)confirmed_gen,
 	        (unsigned long long)logs.storage[LOG_EVENT].write_errors,
 	        (unsigned long long)logs.storage[LOG_AUDIT].write_errors,

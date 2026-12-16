@@ -7,7 +7,7 @@ import {
   Terminal, Timer, User,
 } from "lucide-preact";
 import { AclPage } from "./acl";
-import { policyDiff, request, signOut, useQuery, type Interface, type Source } from "./api";
+import { endBrowserSession, policyDiff, request, signOut, syncBrowserLogout, useQuery, type Interface, type Source } from "./api";
 import { OPEN_WEB_CLI_EVENT, type OpenWebCliDetail } from "./cli_bridge";
 import { CliConsoleDrawer } from "./cli_console";
 import { SshTerminalPane } from "./ssh_terminal";
@@ -679,7 +679,7 @@ function Topbar({
             class="mode-pill"
             data-mode={option}
             aria-pressed={mode === option}
-            disabled={!canSwitch || mode === option}
+            disabled={!canSwitch || mode === option || (option === "observe" && !isAdminRole(snapshot?.auth_role))}
             onClick={() => confirmMode({
               title: option === "enforce" ? "Switch to Enforce mode?" : "Switch to Observe mode?",
               detail: option === "enforce"
@@ -757,7 +757,7 @@ function Topbar({
           onLanguage={onLanguage}
           onToggleShortcuts={onToggleShortcuts}
           onSignOut={() => {
-            void logout.run(signOut).then(result => { if (result) { clearNotificationStorage(); location.replace("/"); } });
+            void logout.run(signOut).then(result => { if (result) { clearNotificationStorage(); endBrowserSession(); } });
           }}
         />
       </div>
@@ -1053,6 +1053,10 @@ function SystemAlertSync({
 }
 
 function App() {
+  useEffect(() => {
+    window.addEventListener("storage", syncBrowserLogout);
+    return () => window.removeEventListener("storage", syncBrowserLogout);
+  }, []);
   const [route, setRoute] = useState(currentRoute);
   const [language, setLanguage] = useState(savedLanguage);
   setLanguageContext(language);

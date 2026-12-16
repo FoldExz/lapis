@@ -241,11 +241,10 @@ class TestWebUIUnificationContracts(WebUITestMixin, unittest.TestCase):
     def test_p1_01_lock_unlock_acl_live_block_ipv6_permanent_and_attach_strict_offload(self):
         tokens, _obs_auth, op_auth, adm_auth = self._make_role_tokens()
         with mock.patch.object(self.handler_cls, "BEARER_TOKENS", tokens):
-            # tx lock (ttl_s) & invalid ttl_s
-            self.assertEqual(self._op("lock", {"ttl_s": 0}, headers=op_auth)[0], 400)
-            s_lk, _, b_lk = self._op("lock", {"ttl_s": 120}, headers=op_auth)
-            self.assertEqual(s_lk, 200, b_lk)
-            self.assertTrue(any(c.endswith("LOCK ttl=120") for c in self.daemon.seen_cmds))
+            # A short-lived HTTP command cannot hold the daemon's session lock.
+            self.assertEqual(self._op("lock", {"ttl_s": 120}, headers=op_auth)[0], 501)
+            self.assertEqual(self._req("POST", "/api/v1/lock", headers=op_auth, body={})[0], 501)
+            self.assertFalse(any(c.endswith("LOCK ttl=120") for c in self.daemon.seen_cmds))
 
             # tx unlock: normal unlock allowed for operator; discard_dirty=True requires admin
             s_ul, _, b_ul = self._op("unlock", {"discard_dirty": False}, headers=op_auth)
@@ -421,6 +420,15 @@ class TestWebUIUnificationContracts(WebUITestMixin, unittest.TestCase):
         self.assertEqual(evt["running_revision"], "15")
         self.assertIs(evt["candidate_locked"], True)
         self.assertEqual(evt["persist_id"], "cli-chg-42")
+        observer_token = "d" * 32
+        with mock.patch.object(self.handler_cls, "OBSERVER_TOKEN", observer_token), \
+             mock.patch.dict(MOCK_RESPONSES, {"GET running\n": running_reply}):
+            code, _, observer_events = self._req("GET", "/api/v1/events?oneshot=1", headers={
+                "X-Lapis-Token": observer_token, "Accept": "text/event-stream", "Last-Event-ID": "1",
+            })
+        self.assertEqual(code, 200)
+        self.assertNotIn(b"cli-chg-42", observer_events)
+
 
         # Stream closes promptly when bearer/session auth expires or logs out
         tok = "lapis_sse_exp_" + "9" * 16

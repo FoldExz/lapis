@@ -88,6 +88,13 @@ _U64_KEYS = frozenset({
     "total_rl_drops",
     "counter_reset_mono_ns",
     "bpf_map_memory_bytes",
+    "src_pfx_set",
+    "dst_pfx_set",
+    "sport_set",
+    "dport_set",
+    "proto_set",
+    "icmp_set",
+    "sched_mask",
     "smac_set",
     "dmac_set",
     "src_ugrp",
@@ -153,7 +160,9 @@ def _redact_config(cfg: dict) -> dict:
     """Return a copy of a parsed config dict with sensitive mgmt_* fields redacted."""
     out = dict(cfg)
     for key in list(out):
-        if key.startswith("mgmt_"):
+        if key == "persist_id":
+            out.pop(key)
+        elif key.startswith("mgmt_"):
             out[key] = "[REDACTED]"
     out["redacted"] = True
     return out
@@ -1176,6 +1185,12 @@ class QueryMixin:
         if path == "/api/v1/cli/banner":
             return self._handle_cli_banner(lapis, role)
         if path == "/api/v1/cli/stream":
+            limiter = getattr(self, "CLI_STREAM_RATE_LIMITER", None)
+            if limiter is not None:
+                allowed, delay = limiter.check(f"{user}:{self._client_ip()}")
+                if not allowed:
+                    return self._problem(429, "rate_limited", "Too many Web CLI stream requests.",
+                                         extra_headers=[("Retry-After", str(max(1, int(delay))))])
             return self._handle_cli_stream(lapis, query)
         if path == "/api/v1/operations":
             return self._send_json({"ok": True, "available": store is not None,
@@ -1194,7 +1209,7 @@ class QueryMixin:
         if path == "/api/v1/audit":
             return self._handle_audit(query, store)
         if path == "/api/v1/events":
-            return self._handle_events(lapis, query)
+            return self._handle_events(lapis, query, role)
         if path == "/api/v1/v5":
             return self._handle_v5(lapis)
         if path == "/api/v1/scaler":
@@ -1268,6 +1283,8 @@ class QueryMixin:
             status = self._sample("status", 1.5, lambda: self._read_v1_status(lapis), epoch=epoch)
             if not status:
                 return self._problem(503, "status_pending", "The daemon status is still being read.")
+            if role == "observer":
+                status = {key: value for key, value in status.items() if key != "persist_id"}
             return self._send_json({"ok": True, "rates": INTERFACE_RATES.sample(status), "status": status})
         if path == "/api/v1/readiness":
             readiness = self._sample("readiness", 10, lambda: {
@@ -1298,6 +1315,12 @@ class QueryMixin:
         if status is None:
             return self._problem(503, "status_pending", "The daemon status is still being read.")
         session = {"auth_user": user, "auth_role": role, "operations_ready": store is not None}
+        if getattr(self, "_auth_scheme", "") == "session":
+            remaining = self.session_remaining_seconds()
+            if remaining is not None:
+                session["session_expires_in_s"] = remaining
+        if role == "observer":
+            status = {key: value for key, value in status.items() if key != "persist_id"}
         if path == "/api/v1/status":
             return self._query_status(status, age_ms, session)
         live = self._sample("live", 1.5, lambda: self._read_v1_live(lapis, status), epoch=epoch)
@@ -1305,15 +1328,19 @@ class QueryMixin:
             return self._problem(503, "live_pending", "The live sample is still being read.")
         if live["status"].get("instance_id") != status.get("instance_id"):
             raise DaemonChanged
+        if role == "observer":
+            live = {key: value for key, value in live.items() if key != "persist_id"}
         if path == "/api/v1/live":
-            return self._send_json({**live, **session})
+            return self._send_json({**live, "status": status, **session})
         overview = self._sample("overview", 10, lambda: collect_dashboard_payload(
             lapis, self.SOCK_PATH, telemetry_log=self.TELEMETRY_LOG, probe_report=self.PROBE_REPORT,
             live=live, include_inventory=False,
         ), epoch=epoch)
         if overview and overview["status"].get("instance_id") != status.get("instance_id"):
             raise DaemonChanged
-        return self._send_json({**overview, **session}) if overview else self._problem(
+        if overview and role == "observer":
+            overview = {key: value for key, value in overview.items() if key != "persist_id"}
+        return self._send_json({**overview, "status": status, **session}) if overview else self._problem(
             503, "overview_pending", "Overview data is still being read.")
 
     def _handle_audit(self, query, store):
@@ -1762,12 +1789,27 @@ class QueryMixin:
         broadcaster = _get_sse_broadcaster(self.SOCK_PATH)
         return broadcaster.publish(payload)
 
-    def _handle_events(self, lapis: LapisSocket, query_str: str):
+    def _handle_events(self, lapis: LapisSocket, query_str: str, role: str):
         qs = urllib.parse.parse_qs(query_str, max_num_fields=64)
         accept = (self.headers.get("Accept", "") or "").lower()
         want_sse = "text/event-stream" in accept or (qs.get("stream") == ["1"]) or (qs.get("format") == ["sse"])
+        redact = role == "observer"
+
+        def safe_frame(frame):
+            if not redact:
+                return frame
+            prefix, marker, data = frame.partition(b"\ndata: ")
+            if not marker:
+                return frame
+            event = json.loads(data)
+            event.pop("persist_id", None)
+            return prefix + marker + json.dumps(event).encode("utf-8") + b"\n\n"
+
         if not want_sse:
-            self._send_json(self._collect_events(lapis), extra_headers=[("Vary", "Accept")])
+            payload = self._collect_events(lapis)
+            if redact:
+                payload.pop("persist_id", None)
+            self._send_json(payload, extra_headers=[("Vary", "Accept")])
             return
 
         # Release main request semaphore slot immediately so SSE never blocks /api/v1/health or rollback.
@@ -1794,7 +1836,7 @@ class QueryMixin:
             oneshot = qs.get("oneshot") == ["1"]
 
             replay_items = broadcaster.replay_since(last_id) if last_id > 0 else []
-            replay_frames = [frame for _, frame in replay_items]
+            replay_frames = [safe_frame(frame) for _, frame in replay_items]
 
             if oneshot:
                 _, initial_frame = broadcaster.publish(self._collect_events(lapis))
@@ -1803,7 +1845,7 @@ class QueryMixin:
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Vary", "Accept")
                 self.send_header("X-Accel-Buffering", "no")
-                out = b"".join(replay_frames) + initial_frame
+                out = b"".join(replay_frames) + safe_frame(initial_frame)
                 self.send_header("Content-Length", str(len(out)))
                 self.end_headers()
                 self._safe_write(out)
@@ -1828,10 +1870,10 @@ class QueryMixin:
             last_sent_seq = last_id
             try:
                 for seq, frame in replay_items:
-                    self.wfile.write(frame)
+                    self.wfile.write(safe_frame(frame))
                     last_sent_seq = max(last_sent_seq, seq)
                 if initial_seq > last_sent_seq:
-                    self.wfile.write(initial_frame)
+                    self.wfile.write(safe_frame(initial_frame))
                     last_sent_seq = initial_seq
                 self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
@@ -1850,13 +1892,15 @@ class QueryMixin:
                 pending = broadcaster.wait_since(last_sent_seq, timeout=poll_interval)
                 if getattr(self.server, "_BaseServer__shutdown_request", False):
                     break
-                if not self._auth_details(touch=False)[0]:
+                authed, _, current_role, _, _ = self._auth_details(touch=False)
+                if not authed:
                     break
+                redact = redact or current_role == "observer"
                 for seq, frame in pending:
                     if max_frames and frames_sent >= max_frames:
                         break
                     try:
-                        self.wfile.write(frame)
+                        self.wfile.write(safe_frame(frame))
                         self.wfile.flush()
                     except (BrokenPipeError, ConnectionResetError, OSError):
                         return
@@ -2171,6 +2215,7 @@ class QueryMixin:
         if interval_ms < 200 or interval_ms > 10000:
             return self._problem(400, "invalid_query", "interval_ms must be between 200 and 10000.")
 
+        interval_ms = max(1000, interval_ms)
         source = (qs.get("source", ["combined"])[0] or "combined").strip().lower()
         if source not in ("combined", "passive", "active"):
             return self._problem(400, "invalid_query", "source must be combined, passive, or active.")

@@ -41,7 +41,7 @@ DEFAULT_GATE0_DIR = pathlib.Path(
 sys.path.insert(0, str(ROOT / "ml" / "pipelines" / "macro"))
 sys.path.insert(0, str(ROOT / "experiments" / "testbed" / "common"))
 
-from workload_corpus import PcapV3Extractor, build_split_episodes  # type: ignore
+from workload_corpus import PcapV3Extractor, build_split_episodes, discover_pcap_pairs  # type: ignore
 from observation_spec import (  # type: ignore
     CLS_NAMES,
     C_ARP,
@@ -113,14 +113,16 @@ def v4_sigmoid_0_1000_int(x_q10: int) -> int:
 def v4_eval_dt_tree_int(tree: Dict[str, Any], z10: List[int]) -> int:
     nodes = tree["nodes"]
     idx = 0
-    for _ in range(7):
+    for _ in range(6):
         if idx >= len(nodes):
             return 0
         n = nodes[idx]
         if n["is_leaf"]:
             return min(1000, int(n["score"]))
-        f = n["feat"] if n["feat"] < 10 else 0
-        nxt = n["left"] if z10[f] <= n["thr"] else n["right"]
+        f = n["feat"]
+        if not 0 <= f < 4:
+            return 0
+        nxt = n["left"] if z10[6 + f] <= n["thr"] else n["right"]
         if nxt <= idx or nxt >= len(nodes):
             return 0
         idx = nxt
@@ -149,8 +151,8 @@ def v4_score_mlp_int(z10: List[int], cls: int) -> int:
     for h in range(len(b1)):
         acc = b1[h] * 1024
         wh = w1[h]
-        for f in range(10):
-            acc += z10[f] * wh[f]
+        for f in range(4):
+            acc += z10[6 + f] * wh[f]
         h_q14 = (acc >> 10) if acc > 0 else 0
         logit_q24 += h_q14 * w2[h]
     return v4_sigmoid_0_1000_int(logit_q24 >> 14)
@@ -347,13 +349,12 @@ class CanonicalNorm:
                 step = -max_step_down
             self.mu[idx] += step
             abs_err = abs(delta)
-            mstep = v4_sar_sym(abs_err - self.mad[idx], shift)
-            if mstep > max_step_up:
-                mstep = max_step_up
+            mstep = max(-max_step_down, min(max_step_up, v4_sar_sym(abs_err - self.mad[idx], shift)))
             mnew = self.mad[idx] + mstep
             self.mad[idx] = max(256, min(4096, mnew))
         for i in range(8):
-            hnew = self.sz_hist[i] + v4_sar_sym(sz_q14[i] - self.sz_hist[i], shift)
+            step = v4_sar_sym(sz_q14[i] - self.sz_hist[i], shift)
+            hnew = self.sz_hist[i] + max(-max_step_down, min(max_step_up, step))
             self.sz_hist[i] = max(0, min(Q14, hnew))
 
 
@@ -497,8 +498,8 @@ class CanonicalV4Controller:
     def step(self, obs: Dict[str, Any]) -> int:
         if not obs["valid"] or obs["x_missing"] > 0:
             z10_abs = [0] * 10
-            if obs["l3_rate"] > 0 and obs["off_pkts"] > 0:
-                dt_ns = (obs["dt_ns"] & U64_MASK) or L_NS
+            if obs["l3_rate"] > 0 and obs["off_pkts"] > 0 and obs["dt_ns"] >= 50_000_000:
+                dt_ns = obs["dt_ns"] & U64_MASK
                 off_pkts = obs["off_pkts"] & U64_MASK
                 r_pps = min(U64_MASK, (off_pkts * L_NS) // dt_ns)
                 off_ver_pre = obs["off_ver_pre"] & U64_MASK
@@ -542,19 +543,15 @@ class CanonicalV4Controller:
         if self.norm.ready_wins >= 3:
             if self.engine == V4_ENG_DT:
                 a_score = v4_score_dt_int(z10, obs["cls"])
-                fused = a_score
             elif self.engine == V4_ENG_RF:
                 a_score = v4_score_rf_int(z10, obs["cls"])
-                fused = a_score
             elif self.engine == V4_ENG_MLP:
                 a_score = v4_score_mlp_int(z10, obs["cls"])
-                fused = a_score
             elif self.engine == V4_ENG_HST:
                 a_score = self.hst.score(z10[6:10])
-                fused = min(1000, r_score + (a_score * 45) // 100)
             elif self.engine == V4_ENG_LODA:
                 a_score = self.loda.score(z10[6:10])
-                fused = min(1000, r_score + (a_score * 45) // 100)
+            fused = min(1000, r_score + (a_score * 45) // 100)
         if ver_overload and fused < 700:
             fused = 700
         if not allow_attack and fused > 520:
@@ -710,7 +707,26 @@ assert struct.calcsize(PARITY_REC_FMT) == 408
 
 HOST_C_WRAPPER = r"""
 #include <string.h>
+#include <linux/types.h>
+
+static _Thread_local __u32 (*candidate_score)(const __u32 z10[10]);
+#define LAPIS_MACRO_CANDIDATE_SCORE candidate_score
 #include "lapis/ml/macro_detector.h"
+
+void v4_host_set_candidate(__u32 (*score)(const __u32 z10[10]))
+{
+    candidate_score = score;
+}
+
+__u32 v4_host_score(const __u32 z10[10], __u32 cls, __u8 engine)
+{
+    struct v4_cls_state st = {};
+    memcpy(st.diag.z10, z10, sizeof(st.diag.z10));
+    if (engine == V4_ENG_DT) return v4_score_dt(&st, cls);
+    if (engine == V4_ENG_RF) return v4_score_rf(&st, cls);
+    if (engine == V4_ENG_MLP) return v4_score_mlp(&st, cls);
+    return 0;
+}
 
 void v4_host_reset(struct v4_cls_state *st)
 {
@@ -724,14 +740,17 @@ __u8 v4_host_step(struct v4_cls_state *st, const struct v4_obs *obs, __u8 use_hs
 """
 
 
-def compile_host_lib(tmpdir: pathlib.Path) -> ctypes.CDLL:
+V4CandidateScore = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32))
+
+
+def compile_host_lib(tmpdir: pathlib.Path, model_dir: pathlib.Path | None = None) -> ctypes.CDLL:
     src = tmpdir / "v4_host_wrap.c"
     so = tmpdir / "libv4_host.so"
     src.write_text(HOST_C_WRAPPER, encoding="utf-8")
     subprocess.run(
         [
             "cc", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unknown-pragmas", "-shared", "-fPIC",
-            f"-I{ROOT / 'include'}", f"-I{ROOT / 'src/models'}", str(src), "-o", str(so),
+            f"-I{ROOT / 'include'}", f"-I{model_dir or ROOT / 'src/models'}", str(src), "-o", str(so),
         ],
         check=True,
     )
@@ -744,6 +763,10 @@ def compile_host_lib(tmpdir: pathlib.Path) -> ctypes.CDLL:
         ctypes.c_uint8,
     ]
     lib.v4_host_step.restype = ctypes.c_uint8
+    lib.v4_host_set_candidate.argtypes = [ctypes.c_void_p]
+    lib.v4_host_set_candidate.restype = None
+    lib.v4_host_score.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32, ctypes.c_uint8]
+    lib.v4_host_score.restype = ctypes.c_uint32
     return lib
 
 
@@ -1195,6 +1218,8 @@ def main() -> int:
     ap.add_argument("--gate0-dir", type=pathlib.Path, default=DEFAULT_GATE0_DIR)
     ap.add_argument("--require-gate0", action="store_true", help="Fail if legacy Gate 0 reference scripts are absent")
     ap.add_argument("--out-json", type=pathlib.Path, default=ROOT / "ml" / "results" / "macro_parity_report.json")
+    ap.add_argument("--pcap-dir", type=pathlib.Path, default=ROOT / "experiments/results/pcap_calibration_fixtures")
+    ap.add_argument("--allow-no-pcap", action="store_true")
     args = ap.parse_args()
 
     import tempfile
@@ -1211,13 +1236,9 @@ def main() -> int:
         holdout_eps = build_split_episodes("holdout", seed_base=3003)
         stress_seqs = build_stress_episodes(s_mod)
 
-        pcap_base = ROOT / "experiments" / "results" / "pcap_calibration_fixtures"
-        pcap_runs = sorted(p for p in pcap_base.glob("*-none") if (p / "calibrate" / "ingress.pcap").exists())
-        pcap_windows: List[Tuple[str, List[Tuple[int, int, Dict[int, V3Observation]]]]] = []
-        for run in pcap_runs:
-            sc = run.name.replace("lapis-4004-", "").replace("-none", "")
-            cap = run / "calibrate"
-            wins = PcapV3Extractor().replay_timed_pair(cap / "ingress.pcap", cap / "egress.pcap")
+        pcap_windows = []
+        for sc, _origin, ingress, egress in discover_pcap_pairs(args.pcap_dir, args.allow_no_pcap):
+            wins = PcapV3Extractor().replay_timed_pair(ingress, egress)
             pcap_windows.append((sc, wins))
 
         bin_path = tmp_root / "v4_parity_vectors.bin"
@@ -1313,6 +1334,9 @@ def main() -> int:
                     "low_slow_pct": 100.0 * s_tp["low_and_slow_ramp"][0] / max(1, s_tp["low_and_slow_ramp"][1]),
                     "subtle10g_pct": 100.0 * s_tp["subtle_multi_feat_10g"][0] / max(1, s_tp["subtle_multi_feat_10g"][1]),
                 }
+
+        if not counts_by_suite["pcap"] and not args.allow_no_pcap:
+            raise RuntimeError(f"No evaluable PCAP windows in {args.pcap_dir}")
 
         print(f"[Track A] Python_int vs Host C: {total_steps} steps verified, 0 mismatches "
               f"(edge={counts_by_suite['edge']}, stress={counts_by_suite['stress']}, "

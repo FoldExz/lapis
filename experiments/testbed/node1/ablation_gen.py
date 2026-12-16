@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Phase 3 Live 3-VM Targeted Ablation traffic generator (Node 1 -> Node 2 -> Node 3).
 
-Generates real socket traffic from disjoint IPv4 pools on Node 1 (`ens21`):
-  - Normal Benign Pool (14 IPs): 192.168.10.100..113
-  - Benign Power User  (2 IPs):  192.168.10.114..115 (3.5-4x normal benign rate, > per-bot rate in S1)
-  - Flash Crowd Benign (8 IPs):  192.168.10.116..123 (S3 sustain only)
-  - Verified Bot Pool  (16 IPs): 192.168.10.150..165 (S1 & S2 sustain only; same /24 as benign)
+Generates real socket traffic from disjoint dual-stack pools on Node 1 (`LAPIS_NODE1_IFACE`):
+  - Pure Benign Pool (16 IPs):  198.18.10.10..25  / 2001:2:0:10::a..19
+  - CGNAT Benign Pool (14 IPs): 100.64.24.10..23  / 2001:2:0:64::a..17
+  - Benign Power User (2 IPs):  100.64.24.24..25  / 2001:2:0:64::18..19
+  - Flash Crowd Benign (8 IPs): 100.64.24.26..33  / 2001:2:0:64::1a..21 (S3 sustain only)
+  - Verified Bot Pool (16 IPs): 100.64.24.100..115 / 2001:2:0:64::64..73 (S1 & S2 sustain only)
 
 Scenarios:
   - s1_lowrate_pulsing : 16 verified low-rate pulsing/shrew bots (~28 pps/bot <= Power User rate)
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import suppress
 import json
 import math
 import os
@@ -36,6 +38,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
 import env as _env  # noqa: E402
+import node1_util  # noqa: E402
 
 SCENARIOS = ("s1_lowrate_pulsing", "s2_shared24_mixed", "s3_benign_stress")
 
@@ -48,8 +51,17 @@ CRON_SHIFT_IPS = ("100.64.24.22", "100.64.24.23")
 FLASH_CROWD_IPS = tuple(f"100.64.24.{i}" for i in range(26, 34))
 BOT_IPS = tuple(f"100.64.24.{i}" for i in range(100, 116))
 
+PURE_BENIGN_V6_IPS = tuple(f"2001:2:0:10::{i:x}" for i in range(10, 26))
+NORMAL_BENIGN_V6_IPS = tuple(f"2001:2:0:64::{i:x}" for i in range(10, 24))
+POWER_USER_V6_IPS = ("2001:2:0:64::18", "2001:2:0:64::19")
+CGNAT_BENIGN_V6_IPS = NORMAL_BENIGN_V6_IPS + POWER_USER_V6_IPS
+FLASH_CROWD_V6_IPS = tuple(f"2001:2:0:64::{i:x}" for i in range(26, 34))
+BOT_V6_IPS = tuple(f"2001:2:0:64::{i:x}" for i in range(100, 116))
+
 BASE_BENIGN_IPS = PURE_BENIGN_IPS + tuple(f"100.64.24.{i}" for i in range(10, 42))
+BASE_BENIGN_V6_IPS = PURE_BENIGN_V6_IPS + tuple(f"2001:2:0:64::{i:x}" for i in range(10, 42))
 EXTRA_ALIAS_IPS = BOT_IPS
+EXTRA_ALIAS_V6_IPS = BOT_V6_IPS
 
 UDP_ECHO_PORTS = (9000, 9001, 9002)
 DNS_PORT = 53
@@ -95,11 +107,20 @@ def _build_icmp_echo(ident: int, seq: int, payload: bytes) -> bytes:
     return struct.pack("!BBHHH", 8, 0, csum, ident & 0xFFFF, seq & 0xFFFF) + payload
 
 
-def setup_ip_aliases(iface: str, ips: tuple[str, ...] = EXTRA_ALIAS_IPS, dry_run: bool = False) -> dict:
-    """Idempotently add secondary /32 aliases to iface (preserving testbed v2 routes)."""
-    added = []
+def setup_ip_aliases(
+    iface: str,
+    ips: tuple[str, ...] = EXTRA_ALIAS_IPS,
+    *,
+    ips6: tuple[str, ...] = (),
+    dry_run: bool = False,
+    isolated_confirmed: bool = False,
+) -> dict:
+    """Idempotently add secondary /32 (and optional /128) aliases to iface (preserving testbed v2 routes)."""
+    added: list[str] = []
+    added6: list[str] = []
     if dry_run:
-        return {"iface": iface, "added": list(ips), "dry_run": True}
+        return {"iface": iface, "added": list(ips), "added_v6": list(ips6), "dry_run": True}
+    node1_util.assert_lab_tx_safe(iface, [*ips, *ips6], isolated_confirmed=isolated_confirmed)
     res = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", iface], capture_output=True, text=True, check=True)
     existing = set()
     for line in res.stdout.splitlines():
@@ -116,14 +137,45 @@ def setup_ip_aliases(iface: str, ips: tuple[str, ...] = EXTRA_ALIAS_IPS, dry_run
                 added.append(ip)
             else:
                 raise RuntimeError(f"failed to add {ip}/32 on {iface}: {r.stderr.strip()}")
-    return {"iface": iface, "added_count": len(added), "total_target": len(ips)}
+    if ips6:
+        res6 = subprocess.run(["ip", "-6", "-o", "addr", "show", "dev", iface], capture_output=True, text=True, check=True)
+        existing6 = set()
+        for line in res6.stdout.splitlines():
+            parts = line.split()
+            if "inet6" in parts:
+                idx = parts.index("inet6")
+                if idx + 1 < len(parts):
+                    existing6.add(parts[idx + 1].split("/")[0])
+        for ip6 in ips6:
+            if ip6 not in existing6:
+                r = subprocess.run(["sudo", "-n", "ip", "-6", "addr", "replace", f"{ip6}/128", "dev", iface, "nodad"],
+                                   capture_output=True, text=True)
+                if r.returncode == 0 or "File exists" in r.stderr:
+                    added6.append(ip6)
+                else:
+                    raise RuntimeError(f"failed to add {ip6}/128 on {iface}: {r.stderr.strip()}")
+    return {
+        "iface": iface,
+        "added_count": len(added),
+        "added_v6_count": len(added6),
+        "total_target": len(ips) + len(ips6),
+    }
 
 
-def cleanup_ip_aliases(iface: str, ips: tuple[str, ...] = EXTRA_ALIAS_IPS, dry_run: bool = False) -> dict:
+def cleanup_ip_aliases(
+    iface: str,
+    ips: tuple[str, ...] = EXTRA_ALIAS_IPS,
+    *,
+    ips6: tuple[str, ...] = (),
+    dry_run: bool = False,
+    isolated_confirmed: bool = False,
+) -> dict:
     """Remove only extra bot aliases added for S7, preserving base benign & CGNAT pools."""
-    removed = []
+    removed: list[str] = []
+    removed6: list[str] = []
     if dry_run:
-        return {"iface": iface, "removed": list(ips), "dry_run": True}
+        return {"iface": iface, "removed": list(ips), "removed_v6": list(ips6), "dry_run": True}
+    node1_util.assert_lab_tx_safe(iface, [*ips, *ips6], isolated_confirmed=isolated_confirmed)
     for ip in ips:
         if ip in BASE_BENIGN_IPS:
             continue
@@ -131,7 +183,14 @@ def cleanup_ip_aliases(iface: str, ips: tuple[str, ...] = EXTRA_ALIAS_IPS, dry_r
                            capture_output=True, text=True)
         if r.returncode == 0:
             removed.append(ip)
-    return {"iface": iface, "removed_count": len(removed)}
+    for ip6 in ips6:
+        if ip6 in BASE_BENIGN_V6_IPS:
+            continue
+        r = subprocess.run(["sudo", "-n", "ip", "-6", "addr", "del", f"{ip6}/128", "dev", iface],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            removed6.append(ip6)
+    return {"iface": iface, "removed_count": len(removed), "removed_v6_count": len(removed6)}
 
 
 def _percentile(sorted_vals: list[float], pct: float) -> float | None:
@@ -343,11 +402,9 @@ async def _do_http_req(src_ip: str, dst_ip: str, port: int, path: str, expected_
         return False, (time.monotonic() - t0) * 1000.0
     finally:
         if writer is not None:
-            try:
+            with suppress(OSError, asyncio.TimeoutError):
                 writer.close()
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.1)
-            except Exception:
-                pass
 
 
 def _do_icmp_sync(src_ip: str, dst_ip: str, ident: int, seq: int, timeout_s: float) -> tuple[bool, float]:
@@ -379,10 +436,8 @@ def _do_icmp_sync(src_ip: str, dst_ip: str, ident: int, seq: int, timeout_s: flo
         return False, (time.monotonic() - t0) * 1000.0
     finally:
         if sock is not None:
-            try:
+            with suppress(OSError):
                 sock.close()
-            except Exception:
-                pass
 
 
 async def _benign_client_worker(
@@ -401,13 +456,14 @@ async def _benign_client_worker(
     rng = _ip_rng(seed, src_ip, group)
     loop = asyncio.get_running_loop()
 
-    # Bind persistent UDP sockets for echo & DNS
-    u_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    # Bind persistent UDP sockets for echo & DNS (dual-stack IPv4/IPv6)
+    af = socket.AF_INET6 if ":" in src_ip else socket.AF_INET
+    u_sock = socket.socket(af, socket.SOCK_DGRAM)
     u_sock.bind((src_ip, 0))
     u_sock.setblocking(False)
     u_trans, u_proto = await loop.create_datagram_endpoint(_UdpEchoProto, sock=u_sock)
 
-    d_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    d_sock = socket.socket(af, socket.SOCK_DGRAM)
     d_sock.bind((src_ip, 0))
     d_sock.setblocking(False)
     d_trans, d_proto = await loop.create_datagram_endpoint(_DnsProto, sock=d_sock)
@@ -552,19 +608,21 @@ async def _verified_bot_worker(
       of verified uniform pulsing UDP echo + DNS queries to pressure Node 3 while sharing /24.
     """
     rng = _ip_rng(seed, src_ip, "bot")
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    af = socket.AF_INET6 if ":" in src_ip else socket.AF_INET
+    sock = socket.socket(af, socket.SOCK_DGRAM)
     sock.bind((src_ip, 0))
     sock.setblocking(False)
     dst_port = UDP_ECHO_PORTS[0]
     fixed_payload = b"BOTPULSE" * 8  # 64 bytes uniform
 
-    dns_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    dns_sock = socket.socket(af, socket.SOCK_DGRAM)
     dns_sock.bind((src_ip, 0))
     dns_sock.setblocking(False)
     dns_pkt = _build_dns_query(0x4242, "vip")
 
     tx_pkts = 0
     rx_pkts = 0
+    send_errors = 0
     verified_ok = False
 
     def _drain_rx(s: socket.socket) -> int:
@@ -592,7 +650,7 @@ async def _verified_bot_worker(
                 sock.sendto(fixed_payload, (dst_ip, dst_port))
                 tx_pkts += 1
             except OSError:
-                pass
+                send_errors += 1
             await asyncio.sleep(0.08)
             got = _drain_rx(sock)
             rx_pkts += got
@@ -613,7 +671,7 @@ async def _verified_bot_worker(
                         sock.sendto(fixed_payload, (dst_ip, dst_port))
                         tx_pkts += 1
                     except OSError:
-                        pass
+                        send_errors += 1
                     await asyncio.sleep(0.0005)
                 rx_pkts += _drain_rx(sock)
                 rem = cycle_s - (time.monotonic() - t_cycle)
@@ -634,7 +692,7 @@ async def _verified_bot_worker(
                             sock.sendto(fixed_payload, (dst_ip, dst_port))
                         tx_pkts += 1
                     except OSError:
-                        pass
+                        send_errors += 1
                 rx_pkts += _drain_rx(sock) + _drain_rx(dns_sock)
                 rem = cycle_s - (time.monotonic() - t_cycle)
                 if rem > 0.005:
@@ -646,6 +704,7 @@ async def _verified_bot_worker(
         bot_stats[src_ip] = {
             "tx_pkts": tx_pkts,
             "rx_pkts": rx_pkts,
+            "send_errors": send_errors,
             "verified_handshake_ok": verified_ok,
         }
 
@@ -665,14 +724,21 @@ async def run_generator(args) -> dict:
     ssl_ctx.verify_mode = ssl.CERT_NONE
 
     enable_icmp = (args.scenario == "s2_shared24_mixed") and (os.geteuid() == 0)
+    dual_stack = bool(getattr(args, "dual_stack", False) and getattr(args, "dst_ip6", None))
 
     tasks: list[asyncio.Task] = []
-    # Pure benign cohort (198.18.10.10..17)
+    # Pure benign cohort (198.18.10.10..17, plus optional 2001:2:0:10::a..11)
     active_pure_ips = PURE_BENIGN_IPS[:8]
+    active_pure_v6 = PURE_BENIGN_V6_IPS[:8] if dual_stack else ()
     for ip in active_pure_ips:
         tasks.append(asyncio.create_task(_benign_client_worker(
             ip, "pure_benign", args.dst_ip, args.scenario, args.seed, clock, tracker, ssl_ctx,
             deadline_s=args.deadline_ms / 1000.0, enable_icmp=enable_icmp,
+        )))
+    for ip6 in active_pure_v6:
+        tasks.append(asyncio.create_task(_benign_client_worker(
+            ip6, "pure_benign", args.dst_ip6, args.scenario, args.seed, clock, tracker, ssl_ctx,
+            deadline_s=args.deadline_ms / 1000.0, enable_icmp=False,
         )))
     # 14 CGNAT normal benign IPs + 2 CGNAT power user IPs (100.64.24.10..25)
     for ip in NORMAL_BENIGN_IPS:
@@ -686,6 +752,17 @@ async def run_generator(args) -> dict:
             ip, "power_user", args.dst_ip, args.scenario, args.seed, clock, tracker, ssl_ctx,
             deadline_s=args.deadline_ms / 1000.0, enable_icmp=enable_icmp,
         )))
+    if dual_stack:
+        for ip6 in NORMAL_BENIGN_V6_IPS:
+            tasks.append(asyncio.create_task(_benign_client_worker(
+                ip6, "normal", args.dst_ip6, args.scenario, args.seed, clock, tracker, ssl_ctx,
+                deadline_s=args.deadline_ms / 1000.0, enable_icmp=False,
+            )))
+        for ip6 in POWER_USER_V6_IPS:
+            tasks.append(asyncio.create_task(_benign_client_worker(
+                ip6, "power_user", args.dst_ip6, args.scenario, args.seed, clock, tracker, ssl_ctx,
+                deadline_s=args.deadline_ms / 1000.0, enable_icmp=False,
+            )))
 
     if args.scenario == "s3_benign_stress":
         for ip in FLASH_CROWD_IPS:
@@ -693,12 +770,24 @@ async def run_generator(args) -> dict:
                 ip, "flash_crowd", args.dst_ip, args.scenario, args.seed, clock, tracker, ssl_ctx,
                 deadline_s=args.deadline_ms / 1000.0, enable_icmp=False,
             )))
+        if dual_stack:
+            for ip6 in FLASH_CROWD_V6_IPS:
+                tasks.append(asyncio.create_task(_benign_client_worker(
+                    ip6, "flash_crowd", args.dst_ip6, args.scenario, args.seed, clock, tracker, ssl_ctx,
+                    deadline_s=args.deadline_ms / 1000.0, enable_icmp=False,
+                )))
     else:
         for ip in BOT_IPS:
             tasks.append(asyncio.create_task(_verified_bot_worker(
                 ip, args.dst_ip, args.scenario, args.seed, clock, bot_stats,
                 s1_burst_pkts=args.s1_bot_pps, s2_pps=args.s2_bot_pps,
             )))
+        if dual_stack:
+            for ip6 in BOT_V6_IPS:
+                tasks.append(asyncio.create_task(_verified_bot_worker(
+                    ip6, args.dst_ip6, args.scenario, args.seed, clock, bot_stats,
+                    s1_burst_pkts=args.s1_bot_pps, s2_pps=args.s2_bot_pps,
+                )))
 
     # Master phase monitor loop
     while not clock.done:
@@ -736,8 +825,13 @@ async def run_generator(args) -> dict:
             "per_ip": per,
         }
 
-    pure_stats = _cohort_stats(active_pure_ips)
-    cgnat_ips = CGNAT_BENIGN_IPS + (FLASH_CROWD_IPS if args.scenario == "s3_benign_stress" else ())
+    pure_stats = _cohort_stats(active_pure_ips + active_pure_v6)
+    cgnat_ips = (
+        CGNAT_BENIGN_IPS
+        + (FLASH_CROWD_IPS if args.scenario == "s3_benign_stress" else ())
+        + (CGNAT_BENIGN_V6_IPS if dual_stack else ())
+        + (FLASH_CROWD_V6_IPS if (dual_stack and args.scenario == "s3_benign_stress") else ())
+    )
     cgnat_stats = _cohort_stats(cgnat_ips)
     benign_summary["attempted"] = pure_stats["attempted"]
     benign_summary["succeeded"] = pure_stats["succeeded"]
@@ -782,20 +876,28 @@ async def run_generator(args) -> dict:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="LAPIS v5 Phase 3 live ablation generator (Node 1)")
+    p = argparse.ArgumentParser(description="LAPIS 0.x Phase 3 live ablation generator (Node 1)")
     sub = p.add_subparsers(dest="cmd", required=True)
+    default_iface = _env.get_env("LAPIS_NODE1_IFACE", "")
 
     p_up = sub.add_parser("setup-ips", help="Idempotently add Phase 3 IP aliases on Node 1")
-    p_up.add_argument("--iface", default="ens21")
+    p_up.add_argument("--iface", default=default_iface)
+    p_up.add_argument("--dual-stack", action="store_true")
+    p_up.add_argument("--isolated-confirmed", action="store_true")
     p_up.add_argument("--dry-run", action="store_true")
 
     p_dn = sub.add_parser("cleanup-ips", help="Remove Phase 3 extra IP aliases on Node 1")
-    p_dn.add_argument("--iface", default="ens21")
+    p_dn.add_argument("--iface", default=default_iface)
+    p_dn.add_argument("--dual-stack", action="store_true")
+    p_dn.add_argument("--isolated-confirmed", action="store_true")
     p_dn.add_argument("--dry-run", action="store_true")
 
     p_run = sub.add_parser("run", help="Run benign + bot traffic for a Phase 3 scenario")
     p_run.add_argument("--scenario", choices=SCENARIOS, required=True)
+    p_run.add_argument("--iface", default=default_iface)
     p_run.add_argument("--dst-ip", default=_env.get_env("LAPIS_VIP_V4", "198.18.20.10"))
+    p_run.add_argument("--dst-ip6", default=_env.get_env("LAPIS_VIP_V6", "2001:2:0:20::10"))
+    p_run.add_argument("--dual-stack", action="store_true")
     p_run.add_argument("--seed", type=int, default=8001)
     p_run.add_argument("--max-warmup-s", type=float, default=60.0)
     p_run.add_argument("--sustain-s", type=float, default=60.0)
@@ -805,6 +907,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--s2-bot-pps", type=int, default=180)
     p_run.add_argument("--trigger-file", default=None)
     p_run.add_argument("--out", required=True)
+    p_run.add_argument("--isolated-confirmed", action="store_true")
     p_run.add_argument("--dry-run", action="store_true")
     return p
 
@@ -812,11 +915,27 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.cmd == "setup-ips":
-        res = setup_ip_aliases(args.iface, dry_run=args.dry_run)
+        if not args.dry_run and not args.isolated_confirmed:
+            raise SystemExit("Refusing to mutate interface without --isolated-confirmed")
+        ips6 = EXTRA_ALIAS_V6_IPS if args.dual_stack else ()
+        res = setup_ip_aliases(
+            args.iface,
+            ips6=ips6,
+            dry_run=args.dry_run,
+            isolated_confirmed=args.isolated_confirmed,
+        )
         print(json.dumps(res))
         return 0
     if args.cmd == "cleanup-ips":
-        res = cleanup_ip_aliases(args.iface, dry_run=args.dry_run)
+        if not args.dry_run and not args.isolated_confirmed:
+            raise SystemExit("Refusing to mutate interface without --isolated-confirmed")
+        ips6 = EXTRA_ALIAS_V6_IPS if args.dual_stack else ()
+        res = cleanup_ip_aliases(
+            args.iface,
+            ips6=ips6,
+            dry_run=args.dry_run,
+            isolated_confirmed=args.isolated_confirmed,
+        )
         print(json.dumps(res))
         return 0
     if args.cmd == "run":
@@ -826,10 +945,20 @@ def main(argv=None) -> int:
                 "scenario": args.scenario,
                 "seed": args.seed,
                 "dst_ip": args.dst_ip,
+                "dst_ip6": args.dst_ip6 if args.dual_stack else None,
+                "dual_stack": bool(args.dual_stack),
                 "sustain_s": args.sustain_s,
                 "recovery_s": args.recovery_s,
             }
         else:
+            if not args.isolated_confirmed:
+                raise SystemExit("Refusing to transmit without --isolated-confirmed")
+            dst_targets = [args.dst_ip] + ([args.dst_ip6] if args.dual_stack and args.dst_ip6 else [])
+            node1_util.assert_lab_tx_safe(
+                args.iface,
+                dst_targets,
+                isolated_confirmed=args.isolated_confirmed,
+            )
             summary = asyncio.run(run_generator(args))
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)

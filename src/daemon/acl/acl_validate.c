@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -459,11 +460,128 @@ static int rule_permits_probe_flow(const struct lapis_acl_policy *pol,
 	                               r->sport_min, r->sport_max, probe_port, 1);
 }
 
+static int ipv4_is_always_forbidden(__u32 ip_be, const struct lapis_cfg *cfg)
+{
+	__u32 h = ntohl(ip_be);
+	if ((h & 0xFF000000U) == 0x00000000U) return 1; /* 0.0.0.0/8 */
+	if ((h & 0xFF000000U) == 0x7F000000U) return 1; /* 127.0.0.0/8 */
+	if ((h & 0xF0000000U) == 0xE0000000U) return 1; /* 224.0.0.0/4 multicast + 240/4 reserved */
+	if (cfg) {
+		if ((cfg->mgmt.src && ip_be == cfg->mgmt.src) ||
+		    (cfg->mgmt.dst && ip_be == cfg->mgmt.dst) ||
+		    (cfg->gateway_ip && ip_be == cfg->gateway_ip) ||
+		    (cfg->protected_ip && ip_be == cfg->protected_ip))
+			return 1;
+	}
+	const struct lapis_acl_confirm_guard *probe = acl_get_confirm_probe_guard();
+	if (probe && probe->enabled) {
+		if (probe->dst_ip && ip_be == probe->dst_ip)
+			return 1;
+		if (probe->has_allowlist) {
+			for (unsigned i = 0; i < probe->allow_count && i < LAPIS_ACL_CONFIRM_ALLOW_MAX; i++) {
+				if (probe->allow_mask[i] &&
+				    (ip_be & probe->allow_mask[i]) == (probe->allow_net[i] & probe->allow_mask[i]))
+					return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+static int ipv4_is_rfc6890_private(__u32 ip_be)
+{
+	__u32 h = ntohl(ip_be);
+	if ((h & 0xFF000000U) == 0x0A000000U) return 1; /* 10.0.0.0/8 */
+	if ((h & 0xFFC00000U) == 0x64400000U) return 1; /* 100.64.0.0/10 */
+	if ((h & 0xFFFF0000U) == 0xA9FE0000U) return 1; /* 169.254.0.0/16 */
+	if ((h & 0xFFF00000U) == 0xAC100000U) return 1; /* 172.16.0.0/12 */
+	if ((h & 0xFFFFFF00U) == 0xC0000000U) return 1; /* 192.0.0.0/24 */
+	if ((h & 0xFFFF0000U) == 0xC0A80000U) return 1; /* 192.168.0.0/16 */
+	return 0;
+}
+
+static int is_ipv4_mapped_v6(const __u8 ip[16], __u8 plen)
+{
+	static const __u8 v4m_prefix[12] = {0,0,0,0, 0,0,0,0, 0,0,0xFF,0xFF};
+	return plen >= 96 && memcmp(ip, v4m_prefix, 12) == 0;
+}
+
+static int ipv6_is_always_forbidden(const __u8 ip[16])
+{
+	static const __u8 zero16[16] = {0};
+	static const __u8 loop16[16] = {0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1};
+	if (memcmp(ip, zero16, 16) == 0) return 1; /* ::/128 */
+	if (memcmp(ip, loop16, 16) == 0) return 1; /* ::1/128 */
+	if (ip[0] == 0xFFU) return 1;              /* ff00::/8 multicast */
+	if (is_ipv4_mapped_v6(ip, 128)) return 1;  /* ::ffff:0:0/96 */
+	return 0;
+}
+
+static int ipv6_is_rfc6890_private(const __u8 ip[16])
+{
+	if ((ip[0] & 0xFEU) == 0xFCU) return 1;                   /* fc00::/7 ULA */
+	if (ip[0] == 0xFEU && (ip[1] & 0xC0U) == 0x80U) return 1; /* fe80::/10 link-local */
+	return 0;
+}
+
+int acl_fqdn_hostname_valid(const char *h)
+{
+	size_t n = h ? strlen(h) : 0;
+	if (n == 0 || n >= 128) return 0;
+	for (size_t i = 0; i < n; i++) {
+		unsigned char c = (unsigned char)h[i];
+		if (!isalnum(c) && c != '.' && c != '-' && c != '_')
+			return 0;
+	}
+	return 1;
+}
+
+static int fqdn_is_local_alias(const char *h)
+{
+	if (!strcasecmp(h, "localhost")) return 1;
+	size_t n = strlen(h);
+	if (n >= 10 && !strcasecmp(h + n - 10, ".localhost")) return 1;
+	if (n >= 6 && !strcasecmp(h + n - 6, ".local")) return 1;
+	return 0;
+}
+
+int acl_validate_fqdn_alias(const char *host_s, int allow_priv,
+                            const struct lapis_cfg *cfg, char *err, size_t err_sz)
+{
+	if (!acl_fqdn_hostname_valid(host_s)) return -EINVAL;
+	{
+		struct in_addr a4;
+		struct in6_addr a6;
+		if ((inet_pton(AF_INET, host_s, &a4) == 1 && ipv4_is_always_forbidden(a4.s_addr, cfg)) ||
+		    (inet_pton(AF_INET6, host_s, &a6) == 1 && ipv6_is_always_forbidden(a6.s6_addr))) {
+			if (err && err_sz)
+				snprintf(err, err_sz, "RFC 6890 forbidden/mgmt address: '%s' cannot be overridden", host_s);
+			return -EACCES;
+		}
+		if (!allow_priv &&
+		    (fqdn_is_local_alias(host_s) ||
+		     (inet_pton(AF_INET, host_s, &a4) == 1 && ipv4_is_rfc6890_private(a4.s_addr)) ||
+		     (inet_pton(AF_INET6, host_s, &a6) == 1 && ipv6_is_rfc6890_private(a6.s6_addr)))) {
+			if (err && err_sz)
+				snprintf(err, err_sz, "RFC 6890 bogon/mgmt guardrail: '%s' rejected (pass --allow-private to override)", host_s);
+			return -EACCES;
+		}
+	}
+	return 0;
+}
+
 int acl_validate_antilockout(const struct lapis_cfg *cfg,
                                  const struct lapis_acl_policy *policy,
                                  char *err, size_t err_sz)
 {
 	if (!cfg || !policy) return 0;
+	for (unsigned i = 0; i < LAPIS_ACL_MAX_FQDNS; i++) {
+		const struct lapis_acl_fqdn_def *fq = &policy->fqdns[i];
+		if (!fq->used) continue;
+		int rc = acl_validate_fqdn_alias(fq->hostname, fq->flags & LAPIS_FQDN_F_ALLOW_PRIVATE, cfg, err, err_sz);
+		if (rc) return rc;
+	}
+
 
 	/* Prepare confirm_probe protected peer list (A20-1). */
 	__u32 probe_nets[LAPIS_ACL_CONFIRM_ALLOW_MAX];
@@ -484,7 +602,9 @@ int acl_validate_antilockout(const struct lapis_cfg *cfg,
 			probe_masks[0] = ~0U;
 			probe_cnt = 1;
 		} else {
-			probe_active = 0;
+			probe_nets[0] = 0;
+			probe_masks[0] = 0;
+			probe_cnt = 1;
 		}
 	}
 
@@ -526,7 +646,7 @@ int acl_validate_antilockout(const struct lapis_cfg *cfg,
 		for (int pass = 0; pass < 2; pass++) {
 			const struct lapis_acl_attach_def *cur = order[pass];
 			if (!cur) continue;
-			if (cur->def_act) att_def_override = cur->def_act;
+			if (!att_def_override && cur->def_act) att_def_override = cur->def_act;
 			for (unsigned ci = 0; ci < cur->acl_count && ci < LAPIS_ACL_MAX_CHAIN_ACLS; ci++) {
 				const struct lapis_acl_def *def = acl_int_find_acl_def(policy, cur->acl_ids[ci]);
 				if (!def) continue;

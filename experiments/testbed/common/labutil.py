@@ -67,25 +67,27 @@ def sha256_file(path):
 
 
 def read_proc_stat():
-    """Read aggregate CPU counters (user, nice, system, idle, iowait, irq, softirq, steal) from /proc/stat."""
-    path = Path("/proc/stat")
-    if not path.is_file():
-        return None
+    """Read aggregate and per-core CPU counters for one coherent procfs snapshot."""
+    cpus = {}
+    keys = ("user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal")
     try:
-        for line in path.read_text().splitlines():
-            if line.startswith("cpu "):
-                vals = [int(x) for x in line.split()[1:9]]
-                if len(vals) < 7:
-                    return None
-                keys = ("user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal")
-                out = {k: v for k, v in zip(keys, vals)}
-                total = sum(vals)
-                out["total"] = total
-                out["active"] = total - out.get("idle", 0) - out.get("iowait", 0)
-                return out
+        for line in Path("/proc/stat").read_text().splitlines():
+            if not line.strip():
+                continue
+            label, *fields = line.split()
+            if label != "cpu" and not (label.startswith("cpu") and label[3:].isdigit()):
+                continue
+            vals = [int(value) for value in fields[:8]]
+            if len(vals) < 7:
+                continue
+            counters = dict(zip(keys, vals))
+            counters["total"] = sum(vals)
+            counters["active"] = counters["total"] - counters["idle"] - counters["iowait"]
+            cpus[label] = counters
     except (OSError, ValueError):
         return None
-    return None
+    aggregate = cpus.pop("cpu", None)
+    return {**aggregate, "per_core": cpus} if aggregate is not None else None
 
 
 def read_proc_meminfo():
@@ -227,6 +229,16 @@ def summarize_host_delta(before, after):
             out["steal_pct"] = round(100.0 * (ca.get("steal", 0) - cb.get("steal", 0)) / dtot, 3)
             out["total_ticks"] = dtot
             out["active_ticks"] = ca.get("active", 0) - cb.get("active", 0)
+        before_cores, after_cores = cb.get("per_core", {}), ca.get("per_core", {})
+        loads = []
+        for core in before_cores.keys() & after_cores.keys():
+            old, new = before_cores[core], after_cores[core]
+            ticks = new["total"] - old["total"]
+            active = new["active"] - old["active"]
+            if ticks > 0 and 0 <= active <= ticks:
+                loads.append(100.0 * active / ticks)
+        if loads:
+            out["max_core_util_pct"] = round(max(loads), 3)
     mb, ma = before.get("mem"), after.get("mem")
     if isinstance(mb, dict) and isinstance(ma, dict):
         tot_kb = ma.get("mem_total_kb") or mb.get("mem_total_kb") or 0
@@ -295,18 +307,27 @@ def read_proc_softnet(path="/proc/net/softnet_stat"):
     }
 
 
-def read_proc_udp_drops(ports, *, default=None, path="/proc/net/udp"):
-    """Sum the kernel receive-queue 'drops' column from /proc/net/udp for bound local port(s)."""
+def read_proc_udp_drops(ports, *, default=None, path=None):
+    """Sum receive queue drops for the requested ports across available families."""
     want = {int(ports)} if isinstance(ports, int) else {int(p) for p in ports}
     total = 0
-    try:
-        for line in Path(path).read_text().splitlines()[1:]:
+    read = False
+    for filename in ("/proc/net/udp", "/proc/net/udp6") if path is None else (path,):
+        try:
+            lines = Path(filename).read_text().splitlines()[1:]
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return default
+        read = True
+        for line in lines:
             cols = line.split()
-            if len(cols) >= 4 and int(cols[1].rsplit(":", 1)[1], 16) in want:
-                total += int(cols[-1])
-    except (OSError, ValueError, IndexError):
-        return default
-    return total
+            try:
+                if len(cols) >= 13 and int(cols[1].rsplit(":", 1)[1], 16) in want:
+                    total += int(cols[-1])
+            except (ValueError, IndexError):
+                return default
+    return total if read else default
 
 
 def read_proc_tcp_mib(wanted=TCP_MIB_FIELDS, snmp_path="/proc/net/snmp", netstat_path="/proc/net/netstat"):

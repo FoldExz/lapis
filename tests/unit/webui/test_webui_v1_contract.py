@@ -206,7 +206,7 @@ class TestWebUIV1Contract(WebUITestMixin, unittest.TestCase):
             jp_hdrs = {**auth, "Content-Type": "application/json-patch+json", "If-Match": etag}
             s, h, b = self._req("PATCH", "/api/v1/config/candidate", headers=jp_hdrs,
                                 body=[{"op": "replace", "path": "/mode", "value": "observe"}])
-            self.assertEqual(s, 200, b)
+            self._assert_problem(s, h, b, 403, "admin_required")
 
             # Exceeding MAX_PATCH_OPS (256) -> 413
             too_many = [{"op": "replace", "path": "/mode", "value": "observe"}] * (MAX_PATCH_OPS + 1)
@@ -413,7 +413,7 @@ class TestWebUIV1Contract(WebUITestMixin, unittest.TestCase):
                 "Authorization": f"Bearer {rw_raw}",
                 "Content-Type": "application/merge-patch+json",
                 "If-Match": '"local:900"',
-            }, body={"mode": "observe"})
+            }, body={"mode": "enforce"})
             self.assertEqual(s, 200, b)
 
             # Invalid Bearer token -> 401
@@ -641,11 +641,11 @@ class TestWebUIV1Contract(WebUITestMixin, unittest.TestCase):
                 s, h, b = self._req("PATCH", "/api/v1/config/candidate", headers={
                     **auth, "Content-Type": "application/merge-patch+json", "If-Match": '"local:900"',
                 }, body={"protected": bad_ip})
-                self._assert_problem(s, h, b, 422, "invalid_value")
+                self._assert_problem(s, h, b, 403, "admin_required")
 
             # F-10: 41 JSON Patch operations succeed when command line fits CONTROL_LINE_BYTES
-            ops_41 = [{"op": "replace", "path": "/mode", "value": "observe"} for _ in range(41)]
-            cmd_41 = "STAGE 900 " + "|".join(["SET mode observe"] * 41) + "\n"
+            ops_41 = [{"op": "replace", "path": "/mode", "value": "enforce"} for _ in range(41)]
+            cmd_41 = "STAGE 900 " + "|".join(["SET mode enforce"] * 41) + "\n"
             with mock.patch.dict(MOCK_RESPONSES, {cmd_41: "OK generation=901\n"}):
                 s, _, b = self._req("PATCH", "/api/v1/config/candidate", headers={
                     **auth, "Content-Type": "application/json-patch+json", "If-Match": '"local:900"',

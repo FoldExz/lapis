@@ -343,7 +343,6 @@ void ctl_reply(const char *s)
 	if (ctl_operation[0]) audit("operation", !strncmp(s, "OK", 2) ? "accepted" : "rejected");
 	if (ctl_client < 0) return;
 	size_t len = strlen(s), off = 0;
-	__u64 deadline_ns = mono_ns() + 500ULL * 1000000ULL;
 	while (off < len) {
 		ssize_t n = send(ctl_client, s + off, len - off, MSG_NOSIGNAL | MSG_DONTWAIT);
 		if (n > 0) {
@@ -352,22 +351,7 @@ void ctl_reply(const char *s)
 		}
 		if (n == 0) break;
 		if (errno == EINTR) continue;
-		if (errno == EAGAIN || errno == EWOULDBLOCK) {
-			__u64 now = mono_ns();
-			if (now >= deadline_ns) break;
-			__u64 rem_ns = deadline_ns - now;
-			int timeout_ms = (int)((rem_ns + 999999ULL) / 1000000ULL);
-			if (timeout_ms < 1) timeout_ms = 1;
-			struct pollfd pfd = { .fd = ctl_client, .events = POLLOUT, .revents = 0 };
-			int prc = poll(&pfd, 1, timeout_ms);
-			if (prc < 0) {
-				if (errno == EINTR) continue;
-				break;
-			}
-			if (prc == 0) break;
-			if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) break;
-			continue;
-		}
+		/* A slow reader cannot block the daemon event loop. */
 		break;
 	}
 	if (off < len) ctl_close_client();

@@ -136,7 +136,7 @@ L_GLOBAL int pk_reverse(struct pctx *x, const struct lapis_cfg *c)
 	__u64 now = x->now;
 	if (p->is_frag) return 0;
 	if (c->v5_mode != V5_MODE_MACRO_ONLY)
-		v5_observe_src_rev(p->dst);
+		v5_observe_src_rev(p->dst, c->ncpu);
 	__u32 vh_ttl = c->v5_ver_host_ttl_s ? c->v5_ver_host_ttl_s : c->ttl_ver_s;
 	if (p->proto == 6)
 		reverse_tcp(p, c, now, vh_ttl);

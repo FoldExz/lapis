@@ -59,6 +59,7 @@ def write_replay(path, replay, *, shared=False):
             stream.flush()
             if shared:
                 os.fchmod(stream.fileno(), 0o640)
+            os.fsync(stream.fileno())
             temp.replace(path)
         finally:
             temp.unlink(missing_ok=True)

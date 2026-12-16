@@ -34,6 +34,11 @@ static __noinline int g_udp(struct pctx *x, const struct lapis_cfg *c)
 			return W_DROP_FRAG;
 		if (!p->first_frag || p->proto != 17) return 0;
 	}
+	if (p->first_frag && p->sport == 53 && p->dns_ok && p->qr && p->qcomplete) {
+		const struct dnsq_ent *dns = bpf_map_lookup_elem(&dns_q, &p->dns_key);
+		if (dns && x->now < L_READ_ONCE(dns->exp_ns))
+			return 0;
+	}
 	if (p->quic_undersized) return W_DROP_GUARD;
 	struct svc_key sk = {};
 	sk.ip = p->dst; sk.port = p->dport; sk.proto = 17;

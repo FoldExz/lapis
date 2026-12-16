@@ -22,9 +22,10 @@ def checksum(data):
     return ~total & 0xFFFF
 
 
-def _ip(proto, total_len, src, ident=0):
-    head = struct.pack("!BBHHHBBH4s4s", 0x45, 0, total_len, ident, 0, 64, proto, 0,
-                       socket.inet_aton(src), socket.inet_aton(VICTIM_IP))
+def _ip(proto, total_len, src, ident=0, dst=None):
+    dst_ip = dst or VICTIM_IP
+    head = struct.pack("!BBHHHBBH4s4s", 0x45, 0, total_len, int(ident) & 0xFFFF, 0, 64, proto, 0,
+                       socket.inet_aton(src), socket.inet_aton(dst_ip))
     return head[:10] + struct.pack("!H", checksum(head)) + head[12:]
 
 
@@ -48,21 +49,28 @@ def make_template(src_mac, dst_mac):
         eth = dst_mac + src_mac + b"\x08\x00"
         if size < 60 or size > 1514:
             raise ValueError("frame size outside 60..1514")
-        src = f"192.168.10.{10 + index}" if profile == "syn" else "192.168.10.9"
+        src = job.get("src_ip") or (f"192.168.10.{10 + index}" if profile == "syn" else "192.168.10.9")
+        dst = job.get("dst_ip") or VICTIM_IP
         if profile == "syn":
-            ip = _ip(6, 40, src, index)
-            tcp = struct.pack("!HHIIBBHHH", 1024, 8080, 0, 0, 5 << 4, 2, 8192, 0, 0)
+            tcp_payload = b"S" * (size - 54) if size > 60 else b""
+            tcp_len = 20 + len(tcp_payload)
+            ip = _ip(6, 20 + tcp_len, src, index, dst=dst)
+            tcp = struct.pack("!HHIIBBHHH", 1024, 8080, 0, 0, 5 << 4, 2, 8192, 0, 0) + tcp_payload
             pseudo = ip[12:20] + struct.pack("!BBH", 0, 6, len(tcp))
             ck = checksum(pseudo + tcp)
             tcp = tcp[:16] + struct.pack("!H", ck) + tcp[18:]
-            return (eth + ip + tcp).ljust(size, b"\0")
+            return (eth + ip + tcp).ljust(60, b"\0")
         if profile == "icmp":
             icmp = struct.pack("!BBHHH", 8, 0, 0, 1, index & 0xFFFF).ljust(size - 34, b"B")
             icmp = icmp[:2] + struct.pack("!H", checksum(icmp)) + icmp[4:]
-            return eth + _ip(1, size - 14, src, index) + icmp
+            return eth + _ip(1, size - 14, src, index, dst=dst) + icmp
         if profile in ("udp", "dns-amp"):
+            ip = _ip(17, size - 14, src, index, dst=dst)
             udp = struct.pack("!HHHH", 40000, 9000, size - 34, 0).ljust(size - 34, b"B")
-            return eth + _ip(17, size - 14, src, index) + udp
+            pseudo = ip[12:20] + struct.pack("!BBH", 0, 17, len(udp))
+            ck = checksum(pseudo + udp) or 0xFFFF
+            udp = udp[:6] + struct.pack("!H", ck) + udp[8:]
+            return eth + ip + udp
         raise ValueError(f"unsupported profile {profile!r}")
 
     return template
