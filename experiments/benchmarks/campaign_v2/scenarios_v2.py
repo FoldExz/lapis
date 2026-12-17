@@ -201,8 +201,21 @@ def evaluate_measurements(protocol, run, evidence):
     spec = protocol["scenarios"][scenario]
     observations = evidence.get("observations", {})
     if scenario == "S4.4":
-        require(observations.get("acl_path") == spec["acl_path"] and observations.get("gro") is True
-                and observations.get("non_linear_frames", 0) > 0, "non-linear ACL evidence is required")
+        require(observations.get("gro") is True, "S4.4 requires GRO-enabled observation")
+        if run["engine"].startswith("lapis-"):
+            require(observations.get("acl_path") == spec["acl_path"]
+                    and observations.get("non_linear_frames", 0) > 0, "non-linear ACL evidence is required")
+        else:
+            supported = {family for family, status in run["family_status"].items() if status == "supported"}
+            for pass_key in ("gro_off_pass", "gro_on_pass"):
+                phase = observations.get(pass_key)
+                require(isinstance(phase, dict) and isinstance(phase.get("families"), dict)
+                        and supported <= phase["families"].keys(),
+                        f"S4.4 comparator missing {pass_key} coverage")
+                for fam in supported:
+                    sample = phase["families"][fam]
+                    require(int(sample.get("sent_bytes", 0)) > 0 and int(sample.get("received_bytes", 0)) > 0,
+                            f"S4.4 comparator reported no delivered bytes in {pass_key}/{fam}")
     if scenario == "S6.1" and run["engine"].startswith("lapis-"):
         hits = observations.get("rule_hit_deltas", {})
         outcomes = observations.get("service_probe_outcomes", {})
@@ -231,16 +244,29 @@ def evaluate_measurements(protocol, run, evidence):
         require(observations.get("topology") == "host-2vm", "host topology evidence is required")
     result = {}
     if scenario == "S4.4":
-        compared = observations.get("comparable_acl_frames")
-        mismatches = observations.get("acl_verdict_mismatches")
-        require(compared is not None and mismatches is not None, "missing paired linear and non-linear ACL verdicts")
-        require(type(compared) is int and type(mismatches) is int and 0 <= mismatches <= compared
-                and compared >= observations["non_linear_frames"], "invalid ACL parity counts")
-        result["acl_parity"] = {
-            "non_linear_frames": observations["non_linear_frames"],
-            "comparable_acl_frames": compared, "mismatches": mismatches,
-            "identical_verdicts": mismatches == 0,
-        }
+        if run["engine"].startswith("lapis-"):
+            compared = observations.get("comparable_acl_frames")
+            mismatches = observations.get("acl_verdict_mismatches")
+            require(compared is not None and mismatches is not None, "missing paired linear and non-linear ACL verdicts")
+            require(type(compared) is int and type(mismatches) is int and 0 <= mismatches <= compared
+                    and compared >= observations["non_linear_frames"], "invalid ACL parity counts")
+            result["acl_parity"] = {
+                "non_linear_frames": observations["non_linear_frames"],
+                "comparable_acl_frames": compared, "mismatches": mismatches,
+                "identical_verdicts": mismatches == 0,
+            }
+        else:
+            supported = sorted(family for family, status in run["family_status"].items() if status == "supported")
+            result["gro_delivery_parity"] = {
+                "families": supported,
+                "gro_off_received_bytes": {
+                    fam: int(observations["gro_off_pass"]["families"][fam]["received_bytes"]) for fam in supported
+                },
+                "gro_on_received_bytes": {
+                    fam: int(observations["gro_on_pass"]["families"][fam]["received_bytes"]) for fam in supported
+                },
+                "delivered_both_passes": True,
+            }
     if scenario == "S10":
         recovery = observations["link_adoption_recovery_s"]
         lost = observations["lost_active_rules"]

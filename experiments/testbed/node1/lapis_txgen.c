@@ -124,6 +124,7 @@ struct txgen_cfg {
 	enum profile_kind profile;
 	enum ip_mode_kind ip_mode;
 	uint32_t frame_wire_len; /* 64..1518, or 0 for IMIX */
+	uint16_t udp_dport;      /* 0 = default 9000..9002 rotation */
 	uint64_t target_pps;     /* 0 = wire max */
 	double seconds;
 	uint32_t threads;
@@ -758,7 +759,8 @@ static void build_one_frame(const struct txgen_cfg *cfg, uint32_t idx, uint64_t 
 		put_be16(ip + 10, rfc1071_csum(ip, 20));
 
 		uint16_t sport = (uint16_t)(40000U + ((idx + (uint32_t)(*rng & 0x3FFFU)) % 20000U));
-		uint16_t dport = (prof == PROF_DNS) ? 53U : (uint16_t)(9000U + (idx % 3U));
+		uint16_t dport = (prof == PROF_DNS) ? 53U
+		               : (cfg->udp_dport ? cfg->udp_dport : (uint16_t)(9000U + (idx % 3U)));
 		put_be16(l4 + 0, sport);
 		put_be16(l4 + 2, dport);
 		put_be16(l4 + 4, udp_len);
@@ -867,7 +869,8 @@ static void build_one_frame(const struct txgen_cfg *cfg, uint32_t idx, uint64_t 
 	memcpy(ip6 + 24, cfg->dst_v6.s6_addr, 16);
 
 	uint16_t sport = (uint16_t)(40000U + ((idx + (uint32_t)(*rng & 0x3FFFU)) % 20000U));
-	uint16_t dport = (prof == PROF_DNS) ? 53U : (uint16_t)(9000U + (idx % 3U));
+	uint16_t dport = (prof == PROF_DNS) ? 53U
+	               : (cfg->udp_dport ? cfg->udp_dport : (uint16_t)(9000U + (idx % 3U)));
 	put_be16(l4 + 0, sport);
 	put_be16(l4 + 2, dport);
 	put_be16(l4 + 4, udp_len);
@@ -1642,6 +1645,7 @@ static void usage(const char *prog)
 	        "  --family <ipv4|ipv6>      IP family (default: ipv4)\n"
 	        "  --profile <p>             syn|udp|icmp|icmpv6|dns|mix|imix (default: syn)\n"
 	        "  --frame-size <N|IMIX>     Wire frame length 64..1518 or IMIX (default: 64)\n"
+	        "  --dport <1..65535>        Override UDP destination port (default: 9000..9002)\n"
 	        "  --ip-mode <m>             disjoint|shared24|benign (default: disjoint)\n"
 	        "  --backend <b>             auto|afxdp|afpacket|pktgen (default: auto)\n"
 	        "  --pps <N>                 Target aggregate PPS (0 = wire max)\n"
@@ -1728,6 +1732,13 @@ int main(int argc, char **argv)
 				frame_size_imix = false;
 				cfg.frame_wire_len = (uint32_t)v;
 			}
+		} else if (strcmp(argv[i], "--dport") == 0 && i + 1 < argc) {
+			uint64_t v = 0;
+			if (!parse_u64_strict(argv[++i], &v) || v < 1 || v > 65535) {
+				fprintf(stderr, "error: --dport must be 1..65535\n");
+				return 2;
+			}
+			cfg.udp_dport = (uint16_t)v;
 		} else if (strcmp(argv[i], "--ip-mode") == 0 && i + 1 < argc) {
 			const char *m = argv[++i];
 			if (strcmp(m, "disjoint") == 0) cfg.ip_mode = IPMODE_DISJOINT;

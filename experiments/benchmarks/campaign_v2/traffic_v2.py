@@ -69,6 +69,10 @@ REFLECTOR_V4_POOL = tuple(f"198.18.200.{2 + 4 * i}" for i in range(16))
 REFLECTOR_V6_POOL = tuple(f"2001:2:0:c800::{i:x}" for i in range(1, 17))
 BOTNET_V4_SAMPLE = tuple(f"198.19.1.{i}" for i in range(1, 65))
 BOTNET_V6_SAMPLE = tuple(f"2001:2:0:a000::{i:x}" for i in range(1, 65))
+# Wide 4096-source pools for RFC 2544/8219 S1.2 clean forwarding sweeps (<=25 pps/src at 100k pps),
+# disjoint from benign probes, VIPs, reflectors, and BOTNET_V4_SAMPLE.
+FRAME_SWEEP_V4_POOL = tuple(f"198.19.{128 + (i // 254)}.{1 + (i % 254)}" for i in range(4096))
+FRAME_SWEEP_V6_POOL = tuple(f"2001:2:0:10::{0x1000 + i:x}" for i in range(4096))
 
 IMIX_WEIGHTS = ((64, 7), (594, 4), (1518, 1))
 IMIX_WEIGHTS_V6 = ((84, 7), (594, 4), (1518, 1))
@@ -148,8 +152,16 @@ def probe_acl_services(cases, src_ips, dst_ips):
                     results[str(seq)] = "delivered"
             except TimeoutError:
                 results[str(seq)] = "timeout"
-            except ConnectionRefusedError:
+            except (ConnectionRefusedError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
                 results[str(seq)] = "refused"
+            except OSError as exc:
+                if exc.errno in (errno.ECONNREFUSED, errno.ECONNRESET, errno.EHOSTUNREACH,
+                                 errno.ENETUNREACH, errno.ECONNABORTED, errno.EPIPE):
+                    results[str(seq)] = "refused"
+                elif exc.errno in (errno.ETIMEDOUT,):
+                    results[str(seq)] = "timeout"
+                else:
+                    raise
     return results
 
 
@@ -181,18 +193,35 @@ def _measure_probe(service, family, seed, command, *, src_ip=None, dst_ip=None,
                 if ok:
                     result.update(ttfb_ms=ttfb_s * 1000, transfer_ms=total_s * 1000)
             elif service == "dns":
-                ok = bool(output.strip())
+                ok = False
+                for line in output.decode("utf-8", errors="replace").splitlines():
+                    tok = line.strip()
+                    if not tok:
+                        continue
+                    try:
+                        ipaddress.ip_address(tok)
+                        ok = True
+                        break
+                    except ValueError:
+                        continue
             elif service == "ssh":
                 ok = output == b"LAPIS-BENCH-OK"
             else:
                 report = json.loads(output)
                 ok = "error" not in report and report["end"]["sum_received"]["bytes"] > 0
-                result["report"] = report
+                if ok:
+                    result["report"] = report
         result["completed"] = int(ok)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
         timed_out = isinstance(exc, (TimeoutError, subprocess.TimeoutExpired))
-        if service in ("http", "https") and isinstance(exc, subprocess.CalledProcessError):
-            timed_out = exc.returncode == 28
+        if isinstance(exc, subprocess.CalledProcessError):
+            if service in ("http", "https"):
+                timed_out = exc.returncode == 28
+            elif service == "dns":
+                timed_out = exc.returncode == 9
+            elif service == "ssh":
+                err_low = (exc.stderr or b"").decode("utf-8", errors="replace").lower()
+                timed_out = exc.returncode == 255 and "timed out" in err_low
         result.update(completed=0, error=type(exc).__name__, timed_out=timed_out)
         if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
             err_txt = exc.stderr.decode("utf-8", errors="replace").strip()
@@ -309,6 +338,7 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
     attempted_total = 0
     completed_total = 0
     latest_iperf = None
+    iperf_reports_by_family: dict[str, dict] = {}
     censored_latency = {svc: [] for svc in SERVICES}
     for step, tick_rows in enumerate(scheduled_rows):
         if probe_fn is probe_once:
@@ -335,7 +365,12 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
             if svc in service_latency and lat is not None:
                 service_latency[svc].append(float(lat))
             if svc == "iperf3" and isinstance(row.get("report"), dict):
-                latest_iperf = row["report"]
+                rep = row["report"]
+                if "end" in rep and "error" not in rep:
+                    latest_iperf = rep
+                    fam = row.get("family")
+                    if fam:
+                        iperf_reports_by_family[str(fam)] = rep
         buckets.append({
             "time_s": round(step * interval_s, 3),
             "wall_s": round(start_wall + step * interval_s, 3),
@@ -365,6 +400,7 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
         "censored_latency_ms": {k: v for k, v in censored_latency.items() if v},
         "http_timings": http_timings,
         "iperf_report": latest_iperf,
+        "iperf_reports_by_family": iperf_reports_by_family,
         "buckets": buckets,
     }
 
@@ -453,7 +489,7 @@ def build_vlan_udp_packet(family, src_mac, dst_mac, vlan_id, seq, *, src_ip=None
 
 
 def build_frame_sweep_packet(family, frame_size, src_mac, dst_mac, seq, *,
-                             src_ip=None, dst_ip=None, seed=0):
+                             src_ip=None, dst_ip=None, seed=0, dport=None):
     """Build deterministic RFC 2544/5180/8219 Ethernet frame (L2 excluding 4B FCS)."""
     smac = lab_frames.mac_bytes(src_mac)
     dmac = lab_frames.mac_bytes(dst_mac)
@@ -466,12 +502,13 @@ def build_frame_sweep_packet(family, frame_size, src_mac, dst_mac, seq, *,
         wire_len = int(frame_size)
     # Ethernet payload on wire without 4-byte FCS
     l2_len = max(60, min(1514, wire_len - 4))
+    udp_dport = (9000 + (seq % 3)) if dport is None else int(dport)
     if family == "ipv4":
         src = src_ip or BENIGN_V4_POOL[seq % len(BENIGN_V4_POOL)]
         dst = dst_ip or VIP["ipv4"]
         udp_len = max(8, l2_len - 14 - 20)
         payload = struct.pack("!QI", seq, seed & 0xFFFFFFFF).ljust(udp_len - 8, b"P")[: udp_len - 8]
-        udp = struct.pack("!HHHH", 40000 + (seq % 10000), 9000 + (seq % 3), 8 + len(payload), 0) + payload
+        udp = struct.pack("!HHHH", 40000 + (seq % 10000), udp_dport, 8 + len(payload), 0) + payload
         ck = _udp_checksum_v4(src, dst, udp)
         udp = udp[:6] + struct.pack("!H", ck) + udp[8:]
         ip = _ipv4_header(17, 20 + len(udp), src, dst, ident=seq & 0xFFFF)
@@ -487,7 +524,7 @@ def build_frame_sweep_packet(family, frame_size, src_mac, dst_mac, seq, *,
         # RFC 8219 §5.1.1 >= 84B carries UDP + 8B frame ID / timestamp
         udp_len = max(26, l2_len - 14 - 40)
         payload = struct.pack("!QQ", seq, seed & 0xFFFFFFFFFFFFFFFF).ljust(udp_len - 8, b"V")[: udp_len - 8]
-        udp = struct.pack("!HHHH", 40000 + (seq % 10000), 9000 + (seq % 3), 8 + len(payload), 0) + payload
+        udp = struct.pack("!HHHH", 40000 + (seq % 10000), udp_dport, 8 + len(payload), 0) + payload
         ck = _l4_checksum_v6(src, dst, 17, udp)
         udp = udp[:6] + struct.pack("!H", ck) + udp[8:]
         ip6 = _ipv6_header(17, len(udp), src, dst)
@@ -682,7 +719,7 @@ def resolve_txgen_binary() -> Path | None:
 
 def _run_lapis_txgen(txgen_bin: Path, *, iface: str, dst_mac: str, dst_ip: str, profile: str,
                      pps: int, duration_s: float, backend: str, seed: int, family: str = "ipv4",
-                     frame_size: str = "64", ip_mode: str = "disjoint") -> dict:
+                     frame_size: str = "64", ip_mode: str = "disjoint", dport: int | None = None) -> dict:
     cmd = [
         str(txgen_bin),
         "--iface", iface,
@@ -698,13 +735,15 @@ def _run_lapis_txgen(txgen_bin: Path, *, iface: str, dst_mac: str, dst_ip: str, 
         "--seed", str(int(seed)),
         "--isolated-confirmed",
     ]
-    mgmt_iface = env.get_env("LAPIS_MGMT_IFACE")
+    if dport is not None:
+        cmd.extend(["--dport", str(int(dport))])
+    mgmt_iface = lab_env.get_env("LAPIS_MGMT_IFACE")
     if mgmt_iface:
         cmd.extend(["--mgmt-iface", mgmt_iface])
     sub_env = dict(os.environ)
     if mgmt_iface:
         sub_env["LAPIS_MGMT_IFACE"] = mgmt_iface
-    mgmt_addrs = env.get_env("LAPIS_MGMT_ADDRS")
+    mgmt_addrs = lab_env.get_env("LAPIS_MGMT_ADDRS")
     if mgmt_addrs:
         sub_env["LAPIS_MGMT_ADDRS"] = mgmt_addrs
     proc = subprocess.run(cmd, capture_output=True, text=True, env=sub_env)
@@ -767,18 +806,18 @@ def run_trex_stl_stream(
 
         src_mac = "02:24:11:aa:bb:01"
         total_pps = max(1, int(pps)) if pps > 0 else 14_880_000
-        # Vary src_ip and UDP sport across RSS queues (4-tuple X540-T scaling)
+        # Vary src_ip across the disjoint FRAME_SWEEP pool and UDP sport across RSS queues (4-tuple X540-T scaling)
         vm_ops = [STLVmFlowVar(name="sport", min_value=40000, max_value=59999, size=2, op="inc")]
         if family == "ipv4":
             vm_ops.extend([
-                STLVmFlowVar(name="ip_src", min_value="198.18.10.10", max_value="198.18.10.73", size=4, op="inc"),
+                STLVmFlowVar(name="ip_src", min_value="198.19.128.1", max_value="198.19.143.254", size=4, op="inc"),
                 STLVmWrFlowVar(fv_name="ip_src", pkt_offset="IP.src"),
                 STLVmWrFlowVar(fv_name="sport", pkt_offset="UDP.sport"),
                 STLVmFixChecksumHw(l3_offset="IP", l4_offset="UDP", l4_type=17),
             ])
         else:
             vm_ops.extend([
-                STLVmFlowVar(name="ip6_lo", min_value=10, max_value=73, size=2, op="inc"),
+                STLVmFlowVar(name="ip6_lo", min_value=0x1000, max_value=0x1FFF, size=2, op="inc"),
                 STLVmWrFlowVar(fv_name="ip6_lo", pkt_offset=36),
                 STLVmWrFlowVar(fv_name="sport", pkt_offset="UDP.sport"),
                 STLVmFixChecksumHw(l3_offset="IPv6", l4_offset="UDP", l4_type=17),
@@ -794,15 +833,15 @@ def run_trex_stl_stream(
             weights = IMIX_WEIGHTS_V6 if family == "ipv6" else IMIX_WEIGHTS
             w_sum = sum(w for _, w in weights)
             for idx, (sz, w) in enumerate(weights):
-                raw_pkt = build_frame_sweep_packet(family, sz, src_mac, dst_mac, idx + 1, dst_ip=dst_ip)
+                raw_pkt = build_frame_sweep_packet(family, sz, src_mac, dst_mac, idx + 1, dst_ip=dst_ip, dport=9999)
                 s_pps = max(1, int(round(total_pps * (w / w_sum))))
                 streams.append(STLStream(
                     packet=STLPktBuilder(pkt=raw_pkt, vm=rss_vm if sz > 64 or family == "ipv4" else None),
                     mode=STLTXCont(pps=s_pps),
                 ))
-            lat_pkt = build_frame_sweep_packet(family, 84 if family == "ipv6" else 64, src_mac, dst_mac, 1, dst_ip=dst_ip)
+            lat_pkt = build_frame_sweep_packet(family, 84 if family == "ipv6" else 64, src_mac, dst_mac, 1, dst_ip=dst_ip, dport=9999)
         else:
-            raw_pkt = build_frame_sweep_packet(family, frame_size, src_mac, dst_mac, 1, dst_ip=dst_ip)
+            raw_pkt = build_frame_sweep_packet(family, frame_size, src_mac, dst_mac, 1, dst_ip=dst_ip, dport=9999)
             use_vm = rss_vm if (family == "ipv4" or int(frame_size) > 64) else None
             streams.append(STLStream(
                 packet=STLPktBuilder(pkt=raw_pkt, vm=use_vm),
@@ -850,7 +889,7 @@ def run_trex_stl_stream(
 
 
 def send_raw_frames(iface, frames_list, *, repeat=1, pps=0, isolated_confirmed=False,
-                    allow_link_local_multicast=False):
+                    allow_link_local_multicast=False, duration_s=None):
     """Send prebuilt L2 frames over AF_PACKET (PACKET_QDISC_BYPASS + sendmmsg) on verified lab iface."""
     if not frames_list or repeat <= 0:
         return {"tx_packets": 0, "tx_bytes": 0, "send_errors": 0}
@@ -881,18 +920,26 @@ def send_raw_frames(iface, frames_list, *, repeat=1, pps=0, isolated_confirmed=F
     total_to_send = n_frames * repeat
     interval_ns = (1_000_000_000.0 / pps) if pps > 0 else 0.0
     t0 = time.monotonic_ns()
+    deadline_ns = (t0 + int(float(duration_s) * 1_000_000_000)) if duration_s and float(duration_s) > 0 else None
     cursor = 0
     msgs = (_Mmsghdr * batch_sz)()
     try:
         while cursor < total_to_send:
+            if deadline_ns is not None and time.monotonic_ns() >= deadline_ns:
+                break
             cur_batch = min(batch_sz, total_to_send - cursor)
             if interval_ns > 0.0:
                 due_ns = t0 + int(cursor * interval_ns)
+                if deadline_ns is not None and due_ns >= deadline_ns:
+                    break
                 rem_ns = due_ns - time.monotonic_ns()
                 if rem_ns > 500_000:
                     time.sleep((rem_ns - 200_000) / 1e9)
                 while time.monotonic_ns() < due_ns:
-                    pass
+                    if deadline_ns is not None and time.monotonic_ns() >= deadline_ns:
+                        break
+                if deadline_ns is not None and time.monotonic_ns() >= deadline_ns:
+                    break
             for k in range(cur_batch):
                 fidx = (cursor + k) % n_frames
                 msgs[k].msg_hdr.msg_name = None
@@ -1012,6 +1059,8 @@ def main(argv=None):
         raise SystemExit("Refusing raw L2 transmission without --isolated-confirmed")
 
     if args.backend == "trex":
+        if args.mode != "frame-sweep":
+            parser.error(f"--backend trex only supports --mode frame-sweep (got {args.mode!r})")
         if not args.pci_bdf:
             parser.error("--backend trex requires --pci-bdf (or LAPIS_TREX_PCI_BDF)")
         stats = run_trex_stl_stream(
@@ -1063,7 +1112,8 @@ def main(argv=None):
             seed=args.seed,
             family=args.family,
             frame_size=args.frame_size,
-            ip_mode="benign",
+            ip_mode="disjoint",
+            dport=9999,
         )
         result = {"mode": "frame-sweep", "family": args.family, "frame_size": args.frame_size,
                   "target_pps": args.pps, "duration_s": args.duration_s, **stats}
@@ -1111,6 +1161,7 @@ def main(argv=None):
             family="ipv6",
             frame_size="128",
             ip_mode="disjoint",
+            dport=9999,
         )
         result = {"mode": "ipv6-suite", "subcase": args.subcase, **stats}
         _write_out(args.out, result)
@@ -1119,18 +1170,28 @@ def main(argv=None):
 
     src_mac = _read_iface_mac(args.iface)
     allow_mcast = False
+
+    def _python_repeat(pool_len: int) -> int:
+        if args.pps <= 0:
+            # Wire-max (pps=0): loop until send_raw_frames hits duration_s deadline.
+            return 1_000_000
+        return max(1, int((args.pps * args.duration_s + max(1, pool_len) - 1) // max(1, pool_len)))
+
     if args.mode == "frame-sweep":
-        count = max(1, int(args.pps * args.duration_s))
+        sweep_pool = FRAME_SWEEP_V6_POOL if args.family == "ipv6" else FRAME_SWEEP_V4_POOL
+        pool_len = len(sweep_pool) if args.pps <= 0 else min(max(1, int(args.pps * args.duration_s)), len(sweep_pool))
         pool = [
             build_frame_sweep_packet(
                 args.family, args.frame_size, src_mac, args.dst_mac, i,
-                dst_ip=dst_ips[args.family], seed=args.seed,
+                src_ip=sweep_pool[i % len(sweep_pool)],
+                dst_ip=dst_ips[args.family], seed=args.seed, dport=9999,
             )
-            for i in range(min(count, 256))
+            for i in range(pool_len)
         ]
-        repeat = max(1, (count + len(pool) - 1) // len(pool))
+        repeat = _python_repeat(len(pool))
         stats = send_raw_frames(args.iface, pool, repeat=repeat, pps=args.pps,
-                                isolated_confirmed=args.isolated_confirmed)
+                                isolated_confirmed=args.isolated_confirmed,
+                                duration_s=args.duration_s)
         result = {"mode": "frame-sweep", "family": args.family, "frame_size": args.frame_size,
                   "target_pps": args.pps, "duration_s": args.duration_s, **stats}
     elif args.mode == "single-vector":
@@ -1140,17 +1201,50 @@ def main(argv=None):
         elif args.vector == "dns_amp":
             pool = [build_dns_amp_frame(src_mac, args.dst_mac, i, dst_ip=dst_ips["ipv4"], spoofed=True) for i in range(64)]
         elif args.vector == "arp":
-            pool = [tpl({"profile": "arp", "size": 60}, i % 8) for i in range(64)]
+            smac_b = lab_frames.mac_bytes(src_mac)
+            bcast_b = b"\xff" * 6
+            tpa_b = socket.inet_aton(dst_ips["ipv4"])
+            pool = []
+            for i in range(64):
+                spa_b = socket.inet_aton(BOTNET_V4_SAMPLE[i % len(BOTNET_V4_SAMPLE)])
+                arp = struct.pack("!HHBBH6s4s6s4s", 1, 0x0800, 6, 4, 1, smac_b, spa_b, b"\x00" * 6, tpa_b)
+                eth = bcast_b + smac_b + struct.pack("!H", 0x0806)
+                pool.append((eth + arp).ljust(60, b"\x00"))
+        elif args.family == "ipv6":
+            eth = lab_frames.mac_bytes(args.dst_mac) + lab_frames.mac_bytes(src_mac) + struct.pack("!H", 0x86DD)
+            pool = []
+            for i in range(64):
+                src6 = BOTNET_V6_SAMPLE[i % len(BOTNET_V6_SAMPLE)]
+                dst6 = dst_ips["ipv6"]
+                if args.vector == "syn":
+                    sport = 1024 + ((i * 257 + args.seed) % 60000)
+                    tcp = struct.pack("!HHIIBBHHH", sport, 8080, (i + 1) * 1000, 0, 5 << 4, 0x02, 8192, 0, 0)
+                    cs = _ipv6_l4_checksum(src6, dst6, 6, tcp)
+                    tcp = tcp[:16] + struct.pack("!H", cs) + tcp[18:]
+                    pool.append(eth + _ipv6_header(6, len(tcp), src6, dst6) + tcp)
+                elif args.vector == "icmp":
+                    pay_len = 1340 if args.subcase == "1400B" else 24
+                    body = b"6" * pay_len
+                    ic = struct.pack("!BBHHH", 128, 0, 0, 0x4C56, i & 0xFFFF) + body
+                    cs = _ipv6_l4_checksum(src6, dst6, 58, ic)
+                    ic = ic[:2] + struct.pack("!H", cs) + ic[4:]
+                    pool.append(eth + _ipv6_header(58, len(ic), src6, dst6) + ic)
+                else:
+                    pool.append(build_frame_sweep_packet(
+                        "ipv6", 128, src_mac, args.dst_mac, i,
+                        src_ip=src6, dst_ip=dst6, seed=args.seed, dport=9000 + (i % 3),
+                    ))
         else:
-            size = 1400 if (args.vector == "icmp" and args.subcase == "1400B") else 64
+            size = 1400 if (args.vector == "icmp" and args.subcase == "1400B") else (60 if args.vector == "syn" else 64)
             pool = []
             for i in range(64):
                 src = BOTNET_V4_SAMPLE[i % len(BOTNET_V4_SAMPLE)]
                 raw = bytearray(tpl({"profile": args.vector, "size": size, "src_ip": src, "dst_ip": dst_ips["ipv4"]}, i % 8))
                 pool.append(bytes(raw))
-        repeat = max(1, int((max(1, args.pps) * args.duration_s) // len(pool)))
+        repeat = _python_repeat(len(pool))
         stats = send_raw_frames(args.iface, pool, repeat=repeat, pps=args.pps,
-                                isolated_confirmed=args.isolated_confirmed)
+                                isolated_confirmed=args.isolated_confirmed,
+                                duration_s=args.duration_s)
         result = {"mode": "single-vector", "vector": args.vector, "subcase": args.subcase, **stats}
     elif args.mode == "frag-suite":
         fams = tuple(args.families.split(",")) if args.families else (args.family,)
@@ -1165,9 +1259,10 @@ def main(argv=None):
                 pool.extend(build_fragment_frames(
                     args.subcase, fam, src_mac, args.dst_mac, seed=args.seed, dst_ip=dst_ips[fam],
                 ))
-        repeat = max(1, int(max(1, args.pps * args.duration_s) // max(1, len(pool))))
+        repeat = _python_repeat(len(pool))
         stats = send_raw_frames(args.iface, pool, repeat=repeat, pps=args.pps,
-                                isolated_confirmed=args.isolated_confirmed)
+                                isolated_confirmed=args.isolated_confirmed,
+                                duration_s=args.duration_s)
         result = {"mode": "frag-suite", "subcase": args.subcase, "families": list(fams), **stats}
     elif args.mode == "ipv6-suite":
         if args.subcase == "torture":
@@ -1175,14 +1270,18 @@ def main(argv=None):
             allow_mcast = True
         else:
             pool = [
-                build_frame_sweep_packet("ipv6", 128, src_mac, args.dst_mac, i,
-                                         dst_ip=dst_ips["ipv6"], seed=args.seed)
-                for i in range(64)
+                build_frame_sweep_packet(
+                    "ipv6", 128, src_mac, args.dst_mac, i,
+                    src_ip=BOTNET_V6_SAMPLE[i % len(BOTNET_V6_SAMPLE)],
+                    dst_ip=dst_ips["ipv6"], seed=args.seed, dport=9999,
+                )
+                for i in range(len(BOTNET_V6_SAMPLE))
             ]
-        repeat = max(1, int(max(1, args.pps * args.duration_s) // max(1, len(pool))))
+        repeat = _python_repeat(len(pool))
         stats = send_raw_frames(args.iface, pool, repeat=repeat, pps=args.pps,
                                 isolated_confirmed=args.isolated_confirmed,
-                                allow_link_local_multicast=allow_mcast)
+                                allow_link_local_multicast=allow_mcast,
+                                duration_s=args.duration_s)
         result = {"mode": "ipv6-suite", "subcase": args.subcase, **stats}
     elif args.mode == "acl-hit-probe":
         fams = tuple(args.families.split(",")) if args.families else (args.family,)
@@ -1193,9 +1292,10 @@ def main(argv=None):
             )
             for fam in fams for idx in range(32)
         ]
-        repeat = max(1, int(max(1, args.pps * args.duration_s) // max(1, len(pool))))
+        repeat = _python_repeat(len(pool))
         stats = send_raw_frames(args.iface, pool, repeat=repeat, pps=args.pps,
-                                isolated_confirmed=args.isolated_confirmed)
+                                isolated_confirmed=args.isolated_confirmed,
+                                duration_s=args.duration_s)
         result = {"mode": "acl-hit-probe", "vlan": args.vlan, "families": list(fams), **stats}
     elif args.mode == "acl-matrix":
         fams = tuple(args.families.split(",")) if args.families else (args.family,)
@@ -1205,22 +1305,29 @@ def main(argv=None):
             )
             for fam in fams for idx in range(len(VALID_ACL_ACTIONS) * 4)
         ]
-        stats = send_raw_frames(args.iface, pool, repeat=max(1, int(args.duration_s)), pps=args.pps,
-                                isolated_confirmed=args.isolated_confirmed)
+        stats = send_raw_frames(args.iface, pool, repeat=_python_repeat(len(pool)), pps=args.pps,
+                                isolated_confirmed=args.isolated_confirmed,
+                                duration_s=args.duration_s)
         result = {"mode": "acl-matrix", "actions": list(VALID_ACL_ACTIONS), "families": list(fams), **stats}
     else:
         # domain-shift / boiling_frog paced ramp
         fams = tuple(args.families.split(",")) if args.families else (args.family,)
+        is_bf = args.subcase == "boiling_frog"
         pool = [
             build_frame_sweep_packet(
-                fam, 512 if args.subcase == "boiling_frog" else 1024, src_mac, args.dst_mac, i,
+                fam, 512 if is_bf else 1024, src_mac, args.dst_mac, i,
+                src_ip=(
+                    (BOTNET_V6_SAMPLE if fam == "ipv6" else BOTNET_V4_SAMPLE)[i % 32]
+                    if is_bf else None
+                ),
                 dst_ip=dst_ips[fam], seed=args.seed,
             )
             for fam in fams for i in range(32)
         ]
-        repeat = max(1, int(max(1, args.pps * args.duration_s) // max(1, len(pool))))
+        repeat = _python_repeat(len(pool))
         stats = send_raw_frames(args.iface, pool, repeat=repeat, pps=args.pps,
-                                isolated_confirmed=args.isolated_confirmed)
+                                isolated_confirmed=args.isolated_confirmed,
+                                duration_s=args.duration_s)
         result = {"mode": "domain-shift", "subcase": args.subcase, "families": list(fams), **stats}
 
     _write_out(args.out, result)

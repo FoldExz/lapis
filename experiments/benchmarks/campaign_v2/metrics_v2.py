@@ -176,7 +176,7 @@ def security_timing(samples, *, attack_onset_s, attack_stop_s):
         "ttm_s": first_after(attack_onset_s, attack_stop_s,
                              lambda r: r["adr_pct"] is not None and r["adr_pct"] >= 90 and r["bsr_pct"] >= 95),
         "ttr_s": first_after(attack_stop_s, None,
-                             lambda r: r["state"] == "NORMAL" and r["bsr_pct"] >= 98),
+                             lambda r: (r["state"] in {None, "NORMAL"}) and r["bsr_pct"] >= 98),
     }
 
 
@@ -263,7 +263,7 @@ def macro_average_recall(labels, predictions):
     for label, prediction in zip(labels, predictions):
         counts[label][0] += label == prediction
         counts[label][1] += 1
-    return fmean(ratio(*pair) for pair in counts.values()) if counts else None
+    return fmean(ratio(*pair) for pair in counts.values()) if len(counts) >= 2 else None
 
 
 def ranking_areas(labels, scores):
@@ -300,7 +300,7 @@ def classification(labels, predictions, scores=None):
     fn = sum(labels) - tp
     f1 = ratio(2 * tp, 2 * tp + fp + fn)
     negative_f1 = ratio(2 * tn, 2 * tn + fp + fn)
-    defined_f1 = [value for value in (f1, negative_f1) if value is not None]
+    macro_f1 = fmean((f1, negative_f1)) if (f1 is not None and negative_f1 is not None) else None
     areas = ranking_areas(labels, list(scores)) if scores is not None else {
         "roc_auc": None, "pr_auc": None,
     }
@@ -310,7 +310,7 @@ def classification(labels, predictions, scores=None):
         "recall": ratio(tp, tp + fn), "specificity": ratio(tn, tn + fp),
         "macro_average_recall": macro_average_recall(labels, predictions),
         "fpr": ratio(fp, fp + tn), "f1": f1,
-        "macro_f1": fmean(defined_f1) if defined_f1 else None, **areas,
+        "macro_f1": macro_f1, **areas,
     }
 
 

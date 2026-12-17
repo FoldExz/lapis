@@ -493,7 +493,7 @@ static __always_inline int guard_ipv6_body(struct xdp_md *ctx, struct pctx *x,
 		deny_why = W_DROP_SPOOF;
 		goto deny;
 	}
-	int local = c->topology == TOPOLOGY_INLINE && !scope;
+	int local = c->topology == TOPOLOGY_INLINE && !multicast;
 	if (!local) local = local_v6(scope, p->key.dst);
 	if (!local && !multicast) return pass_unmetered(x, c);
 	if (multicast) {

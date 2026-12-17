@@ -410,7 +410,7 @@ static void f_ipv6_raw(struct frame *f, const unsigned char smac[6], const char 
 		f->n = 60;
 }
 
-static void t_acl_xdp_buffer_parity(void)
+static void t_acl_xdp_buffer_parity_run(int emit_json)
 {
 	struct env *e = env_new(OBJ, F_ENFORCE, 0);
 	struct lapis_acl_bind_key key = {
@@ -431,6 +431,7 @@ static void t_acl_xdp_buffer_parity(void)
 	CHECK(!bpf_map_update_elem(mapfd(e->o, "acl_bind_map"), &key, &bind, BPF_ANY), "bind XDP buffer parity ACL");
 	CHECK(!bpf_map_update_elem(mapfd(e->o, "acl_complex_rules"), &(__u32){0}, &rule, BPF_ANY), "install buffer parity rule");
 	unsigned char input[4096], output[4096];
+	unsigned int non_linear_frames = 0, comparable_frames = 0, verdict_mismatches = 0;
 	for (int ipv6 = 0; ipv6 <= 1; ipv6++) {
 		for (int match = 0; match <= 1; match++) {
 			struct frame frame;
@@ -444,6 +445,10 @@ static void t_acl_xdp_buffer_parity(void)
 				f_tcp(&frame, S(10), PROT, 41234, port, 0x10, 1, 1, MAC_N1);
 			}
 			const __u32 verdict = match ? XDP_DROP_ : XDP_PASS_;
+			int ok[2] = {0, 0};
+			__u32 ret[2] = {0, 0};
+			__u64 hit[2] = {0, 0};
+			int paged_non_linear = 0;
 			for (int paged = 0; paged <= 1; paged++) {
 				const __u32 size = paged ? sizeof(input) : (__u32)frame.n;
 				memset(input, 0, size);
@@ -458,18 +463,43 @@ static void t_acl_xdp_buffer_parity(void)
 				CHECK(!bpf_map_update_elem(e->m_test_ctx, &(__u32){0}, &tc, BPF_ANY), "set parity ingress");
 				__u64 before = read_acl_stat(e, 0, 0).matched_packets;
 				int rc = bpf_prog_test_run_opts(e->pfd, &opts);
+				__u64 after = read_acl_stat(e, 0, 0).matched_packets;
+				int is_nl = (!rc && opts.data_size_out == size && returned.data_end > 0 && returned.data_end < size);
 				CHECK(!rc && opts.data_size_out == size && returned.data_end > 0 &&
 				      (paged ? returned.data_end < size : returned.data_end == size),
 				      "IPv%d port %u expected %s XDP buffer (rc=%d head=%u size=%u)",
 				      ipv6 ? 6 : 4, port, paged ? "paged" : "linear", rc, returned.data_end, size);
 				CHECK(!rc && opts.retval == verdict, "IPv%d port %u XDP verdict = %u expected %u",
 				      ipv6 ? 6 : 4, port, opts.retval, verdict);
-				CHECK(read_acl_stat(e, 0, 0).matched_packets == before + (__u64)match,
+				CHECK(after == before + (__u64)match,
 				      "IPv%d port %u XDP rule counter agrees with the ACL predicate", ipv6 ? 6 : 4, port);
+				ok[paged] = !rc;
+				ret[paged] = opts.retval;
+				hit[paged] = after - before;
+				if (paged && is_nl)
+					paged_non_linear = 1;
+			}
+			if (paged_non_linear)
+				non_linear_frames++;
+			if (ok[0] && ok[1]) {
+				comparable_frames++;
+				if (ret[0] != ret[1] || hit[0] != hit[1])
+					verdict_mismatches++;
 			}
 		}
 	}
+	if (emit_json) {
+		printf("{\"acl_path\":\"xdp.frags\",\"non_linear_frames\":%u,\"comparable_acl_frames\":%u,"
+		       "\"acl_verdict_mismatches\":%u,\"families\":[\"ipv4\",\"ipv6\"]}\n",
+		       non_linear_frames, comparable_frames, verdict_mismatches);
+		fflush(stdout);
+	}
 	env_free(e);
+}
+
+static void t_acl_xdp_buffer_parity(void)
+{
+	t_acl_xdp_buffer_parity_run(0);
 }
 
 static void t_acl_subgate_1b_ipv6(void)

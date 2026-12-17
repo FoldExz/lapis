@@ -324,6 +324,19 @@ static void ipv6_guard_tests(void)
 	memcpy(f.b + 62, sent.b + 14, 48);
 	CHECK(packet(&f, OUT_IF, T0 + 32) == XDP_PASS);
 
+	/* TOPOLOGY_INLINE IPv6 guard WITH local_scope_map populated must still guard downstream transit VIP. */
+	scope_published = 1;
+	__u8 transit_vip[16] = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0x20, 0, 0, 0, 0, 0, 0, 0, 0x10};
+	__u64 v6_pass_before = why_count(C_N, W_PASS_BUDGET);
+	f_ipv6(&f, remote, transit_vip, 17, 64, 32);
+	p16(f.b, 54, 44444);
+	p16(f.b, 56, 55555);
+	CHECK(packet(&f, OUT_IF, T0 + 32) == XDP_PASS && why_count(C_N, W_PASS_BUDGET) == v6_pass_before + 1);
+	/* Anti-spoof on TOPOLOGY_INLINE still drops packets claiming router's own local IPv6 source. */
+	__u64 v6_spoof_before = why_count(C_N, W_DROP_SPOOF);
+	f_ipv6(&f, local, transit_vip, 17, 64, 32);
+	CHECK(packet(&f, OUT_IF, T0 + 32) == XDP_DROP && why_count(C_N, W_DROP_SPOOF) == v6_spoof_before + 1);
+
 	/* IPv4 QUIC Initial (< 1200 B payload on UDP/443) is dropped with W_DROP_GUARD. */
 	__u64 v4_guards = why_count(C_UDP, W_DROP_GUARD);
 	struct svc_key quic_svc = {.ip = PROT, .port = 443, .proto = 17};

@@ -66,5 +66,6 @@ validation/
 *.zip
 third_party/
 paper/design_refs/
+references/
 ml/datasets/raw_csv_gitignored/
 *.csv

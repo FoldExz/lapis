@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -235,15 +236,15 @@ def render_ids_rules(protected_ip=BENCH_VIP_V4, *, protected_ip6=None):
 
 
 def _render_ids_rules(protected_ip, protected_ip6, *, engine="suricata"):
-    # Include `ttl:>0;` on stateless UDP rules so Suricata does not downgrade them to IP-only
-    # (evaluated once per 5-tuple flow), and use `detection_filter` so every flood packet past the
-    # per-source 1s rate cap is dropped cleanly rather than 1-per-N via `threshold:type threshold`.
+    # Use `dsize:0<>65535;` on stateless UDP and IPv6 fragment rules so Suricata 7 evaluates every
+    # packet (0 IP-only rules) across BOTH IPv4 and IPv6. Do NOT use IPv4-only `ttl:>0;` or
+    # `fragbits:M;` on IPv6 rules (Suricata 7's DetectTtlMatch / DetectFragBitsMatch return 0 on IPv6).
     protected_ip = str(ipaddress.IPv4Address(protected_ip))
     dst = f"[{protected_ip},{protected_ip6}]" if protected_ip6 else protected_ip
     rules = f"""# LAPIS benchmark baseline IPS rules
 drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP SYN flood"; flags:S; detection_filter:track by_src, count 50, seconds 1; sid:9100001; rev:1;)
-drop udp any any -> {dst} any (msg:"LAPIS_BENCH UDP flood"; ttl:>0; detection_filter:track by_src, count 100, seconds 1; sid:9100002; rev:1;)
-drop udp any 53 -> {dst} any (msg:"LAPIS_BENCH DNS amplification burst"; ttl:>0; detection_filter:track by_src, count 40, seconds 1; sid:9100003; rev:1;)
+drop udp any any -> {dst} any (msg:"LAPIS_BENCH UDP flood"; dsize:0<>65535; detection_filter:track by_src, count 100, seconds 1; sid:9100002; rev:1;)
+drop udp any 53 -> {dst} any (msg:"LAPIS_BENCH DNS amplification burst"; dsize:0<>65535; detection_filter:track by_src, count 40, seconds 1; sid:9100003; rev:1;)
 drop icmp any any -> {protected_ip} any (msg:"LAPIS_BENCH ICMP flood"; itype:8; detection_filter:track by_src, count 20, seconds 1; sid:9100004; rev:1;)
 drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP RST flood"; flags:R; detection_filter:track by_src, count 20, seconds 1; sid:9100005; rev:1;)
 drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP ACK flood"; flags:A,12; flow:not_established; dsize:0; detection_filter:track by_src, count 200, seconds 1; sid:9100006; rev:1;)
@@ -257,7 +258,7 @@ drop ip any any -> {protected_ip} any (msg:"LAPIS_BENCH IP fragment flood"; frag
         icmp_proto = "icmpv6" if engine == "suricata" else "icmp"
         rules += f'drop {icmp_proto} any any -> {protected_ip6} any (msg:"LAPIS_BENCH ICMPv6 echo flood"; itype:128; detection_filter:track by_src, count 20, seconds 1; sid:9100009; rev:1;)\n'
         rules += (f'drop ip any any -> {protected_ip6} any '
-                  '(msg:"LAPIS_BENCH IPv6 fragment limit"; fragbits:M; '
+                  '(msg:"LAPIS_BENCH IPv6 fragment limit"; ip_proto:44; dsize:0<>65535; '
                   'detection_filter:track by_src, count 40, seconds 1; sid:9100013; rev:1;)\n')
     return rules
 
@@ -601,6 +602,16 @@ def _parse_snort3_stdout_stats(stdout_path):
     return out
 
 
+def _parse_xdp_filter_status(text):
+    """Parse Aggregate XDP_DROP packet count from `xdp-filter status` output."""
+    out = {}
+    for action in ("XDP_ABORTED", "XDP_DROP", "XDP_PASS"):
+        m = re.search(rf"^\s*{action}\s+(\d+)\s+pkts\b", text or "", re.M)
+        if m:
+            out[action.lower()] = int(m.group(1))
+    return out
+
+
 def collect_baseline_diag(engine, cfg_dir):
     """Collect post-run diagnostic stats (alert log bytes, NFQ overflow/bypass, IPS/nft counters)."""
     d = Path(cfg_dir)
@@ -641,7 +652,83 @@ def collect_baseline_diag(engine, cfg_dir):
         sn_stats = _parse_snort3_stdout_stats(d / "snort3-stdout.txt")
         if sn_stats:
             diag["snort3_stats"] = sn_stats
+    elif engine == "xdp-filter":
+        xf_p = d / "xdp-filter-stats.json"
+        if xf_p.is_file():
+            try:
+                diag["xdp_filter_stats"] = json.loads(xf_p.read_text())
+            except (OSError, json.JSONDecodeError):
+                pass
+    elif engine == "xdpfw":
+        xw_p = d / "xdpfw-stats.json"
+        if xw_p.is_file():
+            try:
+                diag["xdpfw_stats"] = json.loads(xw_p.read_text())
+            except (OSError, json.JSONDecodeError):
+                pass
     return diag
+
+
+def _read_xdpfw_map_stats(runner):
+    """Read xdpfw's pinned per-CPU map_stats (/sys/fs/bpf/xdpfw/map_stats) via bpftool."""
+    res = runner.run(
+        ["sudo", "-n", "bpftool", "-j", "map", "dump", "pinned", "/sys/fs/bpf/xdpfw/map_stats"],
+        timeout=10,
+    )
+    if res.returncode != 0 or not (res.stdout or "").strip():
+        return None
+    try:
+        entries = json.loads(res.stdout)
+    except ValueError:
+        return None
+    if not isinstance(entries, list):
+        return None
+    allowed = dropped = passed = 0
+    found = False
+    for row in entries:
+        values = row.get("values") if isinstance(row, dict) else None
+        if not isinstance(values, list):
+            continue
+        for cpu_entry in values:
+            val = cpu_entry.get("value") if isinstance(cpu_entry, dict) else None
+            if isinstance(val, dict):
+                allowed += int(val.get("allowed", 0))
+                dropped += int(val.get("dropped", 0))
+                passed += int(val.get("passed", 0))
+                found = True
+            elif isinstance(val, list) and len(val) >= 24:
+                raw = bytes(int(b, 16) if isinstance(b, str) else int(b) for b in val[:24])
+                a, dr, pa = struct.unpack("<3Q", raw)
+                allowed += a
+                dropped += dr
+                passed += pa
+                found = True
+    return {"allowed": allowed, "dropped": dropped, "passed": passed} if found else None
+
+
+def _kill_proc_tree(runner, pid, sig_flag):
+    """Recursively signal all descendants of `pid` (handles sudo -> timeout -> daemon)."""
+    if not isinstance(pid, int) or pid <= 0:
+        return
+    descendants = []
+    seen = {pid}
+    frontier = [(pid, 0)]
+    while frontier:
+        cur, depth = frontier.pop(0)
+        if depth >= 8:
+            continue
+        res = runner.run(["pgrep", "-P", str(cur)], timeout=5)
+        if res.returncode != 0:
+            continue
+        for tok in re.findall(r"\d+", res.stdout or ""):
+            cpid = int(tok)
+            if cpid > 0 and cpid not in seen:
+                seen.add(cpid)
+                descendants.append(cpid)
+                frontier.append((cpid, depth + 1))
+    for target in reversed(descendants):
+        runner.run(["sudo", "-n", "kill", sig_flag, str(target)], timeout=10)
+    runner.run(["sudo", "-n", "kill", sig_flag, str(pid)], timeout=10)
 
 
 def _popen_runner(runner, cmd, cwd=None, stderr_path=None, stdout_path=None):
@@ -686,7 +773,19 @@ def read_xdp_attach_mode(runner, iface):
         return None
     if len(links) != 1:
         raise RuntimeError(f"expected one link for {iface}")
-    mode = (links[0].get("xdp") or {}).get("attached")
+    xdp = links[0].get("xdp")
+    if not isinstance(xdp, dict):
+        return None
+    mode = xdp.get("mode")
+    if mode is None:
+        attached = xdp.get("attached")
+        if isinstance(attached, list):
+            first = attached[0] if attached else None
+            mode = first.get("mode") if isinstance(first, dict) else first
+        else:
+            mode = attached
+    if isinstance(mode, (list, dict)):
+        return None
     return {1: "native", 2: "generic", 3: "offload", 4: "multi"}.get(mode, mode)
 
 
@@ -707,8 +806,9 @@ def write_baseline_configs(engine, work_dir, outside_if, inside_if=None, protect
         return {"info": info_path}
     if engine == "ebpf-firewall":
         cfg_path = d / "firewall.config"
+        ebpf_mode = "drv" if require_native else "native"
         cfg_content = f"""dev = {outside_if}
-attach_mode = {'drv' if require_native else 'skb'}
+attach_mode = {ebpf_mode}
 black_ip_duration = 30
 syn_threshold = 50
 syn_burst_pkt = 100
@@ -750,9 +850,13 @@ gre_fixed_check_duration = 15
         if vip6:
             vips.append(("dst_ip6", vip6))
         limits = (
-            ("tcp", "flow_pps = 50L, tcp_syn = true, tcp_ack = false"),
-            ("udp", "ip_pps = 100L"),
-            ("icmp", "ip_pps = 80L"),
+            # Use per-source ip_pps (not 5-tuple flow_pps) for SYN flood so randomized-sport floods
+            # still trigger fairly while staying above the ~180-220 pps 6-service benign probe peak.
+            ("tcp", "ip_pps = 400L, tcp_syn = true, tcp_ack = false"),
+            # xdpfw ip_pps counts all protocols combined per source IP (prog.c:update_ip_stats),
+            # so UDP/ICMP thresholds must sit above the ~180-220 pps 6-service benign probe peak.
+            ("udp", "ip_pps = 400L"),
+            ("icmp", "ip_pps = 300L"),
         )
         filters = ",\n".join(
             f"""    {{
@@ -887,7 +991,8 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                     obj_dir = str(cand)
                     break
             env_prefix = ["env", f"LIBXDP_OBJECT_PATH={obj_dir}"] if obj_dir else []
-            cmd_load = ["sudo", "-n", *env_prefix, bin_path, "load", outside_if, "-m", "native",
+            mode_args = ["-m", "native"] if require_native else []
+            cmd_load = ["sudo", "-n", *env_prefix, bin_path, "load", outside_if, *mode_args,
                         "-p", "allow", "-f", "ipv4,ipv6"]
             res = runner.run(cmd_load, timeout=15)
             if not dry_run and res.returncode != 0:
@@ -998,8 +1103,10 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                         if time.monotonic() >= deadline:
                             raise RuntimeError(f"{engine}: unbound NFQ queues {sorted(expected - bound)}")
                         time.sleep(0.1)
-                elif proc.poll() is not None:
-                    raise RuntimeError(f"{engine} exited prematurely: {_read_stderr_tail(stderr_path)}")
+                else:
+                    time.sleep(0.5)
+                    if proc.poll() is not None:
+                        raise RuntimeError(f"{engine} exited prematurely: {_read_stderr_tail(stderr_path)}")
             if ips_mode == "nfq":
                 nfq_file = files.get("nfq_nft", d / "lapis_nfq.nft")
                 res = runner.run(["sudo", "-n", "nft", "-f", str(nfq_file)], timeout=15)
@@ -1010,8 +1117,14 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
             raise ValueError(f"unsupported baseline engine: {engine}")
         if xdp_loaded and not dry_run and require_native and read_xdp_attach_mode(runner, outside_if) != "native":
             raise RuntimeError(f"{engine} requires native XDP on {outside_if}")
+        if proc is not None:
+            files = {**files, "_proc": proc}
         yield files
     finally:
+        if xdp_loaded and not dry_run and engine == "xdpfw":
+            xw_stats = _read_xdpfw_map_stats(runner)
+            if xw_stats:
+                save(d / "xdpfw-stats.json", xw_stats)
         if nfq_loaded:
             if not dry_run:
                 nfq_snap = read_nfnetlink_queue_stats()
@@ -1038,8 +1151,7 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
             except PermissionError:
                 if isinstance(pid, int) and pid > 0:
                     name = f"-{terminating_signal.name.removeprefix('SIG')}"
-                    runner.run(["sudo", "-n", "pkill", name, "-P", str(pid)], timeout=10)
-                    runner.run(["sudo", "-n", "kill", name, str(pid)], timeout=10)
+                    _kill_proc_tree(runner, pid, name)
             wait_s = 15
             try:
                 proc.wait(timeout=wait_s)
@@ -1048,8 +1160,7 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                     proc.kill()
                 except PermissionError:
                     if isinstance(pid, int) and pid > 0:
-                        runner.run(["sudo", "-n", "pkill", "-KILL", "-P", str(pid)], timeout=10)
-                        runner.run(["sudo", "-n", "kill", "-KILL", str(pid)], timeout=10)
+                        _kill_proc_tree(runner, pid, "-KILL")
         if not dry_run and engine in ("suricata", "snort", "snort3"):
             runner.run(["sudo", "-n", "chmod", "-R", "a+rX", str(d)], timeout=10)
         if nft_loaded:
@@ -1058,12 +1169,19 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
             runner.run(["sudo", "-n", "nft", "delete", "table", "inet", "lapis_bench"], timeout=15)
         if xdp_loaded:
             tools = detect_tools()
+            bin_path = (tools.get("xdp-filter") or {}).get("path") or "xdp-filter"
+            if not dry_run and engine == "xdp-filter":
+                st_res = runner.run(["sudo", "-n", bin_path, "status"], timeout=10)
+                if st_res.returncode == 0 and st_res.stdout:
+                    xf_stats = _parse_xdp_filter_status(st_res.stdout)
+                    if xf_stats:
+                        save(d / "xdp-filter-stats.json", xf_stats)
             xdp_loader = Path(__file__).resolve().parents[2] / "third_party" / "xdp_tools" / "xdp-loader" / "xdp-loader"
             if xdp_loader.is_file():
                 runner.run(["sudo", "-n", str(xdp_loader), "unload", "-a", outside_if], timeout=15)
-            bin_path = (tools.get("xdp-filter") or {}).get("path") or "xdp-filter"
             runner.run(["sudo", "-n", bin_path, "unload", outside_if, "--all"], timeout=15)
             runner.run(["sudo", "-n", "ip", "link", "set", "dev", outside_if, "xdp", "off"], timeout=15)
+            runner.run(["sudo", "-n", "ip", "link", "set", "dev", outside_if, "xdpgeneric", "off"], timeout=15)
 
 
 def main(argv=None):

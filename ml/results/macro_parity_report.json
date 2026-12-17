@@ -1,27 +1,15 @@
 {
   "track_a": {
-    "total_steps": 384222,
+    "total_steps": 384510,
     "suites": {
       "edge": 372,
       "stress": 4500,
-      "pcap": 8310,
+      "pcap": 8598,
       "holdout": 371040
     },
     "stress_generator": "builtin_synthetic",
     "python_vs_host_c_mismatches": 0,
-    "kernel_bpf": {
-      "v4_parity_steps": 384222,
-      "mismatches": 0,
-      "bpf_ns_per_step": 803,
-      "per_engine_ns": {
-        "r_plus": 606,
-        "dt": 618,
-        "rf": 722,
-        "mlp": 849,
-        "hst": 863,
-        "loda": 1160
-      }
-    },
+    "kernel_bpf": null,
     "engine_tracks": {
       "deterministic": {
         "engines": [
@@ -29,15 +17,15 @@
         ],
         "holdout_metrics": {
           "LAPIS-R+": {
-            "ben_fp": 1030,
+            "ben_fp": 2192,
             "ben_w": 20860,
-            "fpr_pct": 4.937679769894535,
-            "flash_fpr_pct": 0.09523809523809523,
-            "atk_tp": 9331,
+            "fpr_pct": 10.508149568552254,
+            "flash_fpr_pct": 0.0,
+            "atk_tp": 9427,
             "atk_w": 10980,
-            "recall_pct": 84.98178506375228,
-            "low_slow_pct": 68.25396825396825,
-            "subtle10g_pct": 86.77777777777777
+            "recall_pct": 85.85610200364299,
+            "low_slow_pct": 71.58730158730158,
+            "subtle10g_pct": 82.11111111111111
           }
         }
       },
@@ -48,26 +36,26 @@
         ],
         "holdout_metrics": {
           "v4A-HST": {
-            "ben_fp": 1050,
+            "ben_fp": 4402,
             "ben_w": 20860,
-            "fpr_pct": 5.033557046979865,
-            "flash_fpr_pct": 0.09523809523809523,
-            "atk_tp": 9808,
+            "fpr_pct": 21.102588686481305,
+            "flash_fpr_pct": 0.0,
+            "atk_tp": 10220,
             "atk_w": 10980,
-            "recall_pct": 89.32604735883424,
-            "low_slow_pct": 82.89682539682539,
-            "subtle10g_pct": 88.33333333333333
+            "recall_pct": 93.0783242258652,
+            "low_slow_pct": 88.2936507936508,
+            "subtle10g_pct": 90.22222222222223
           },
           "v4A-LODA": {
-            "ben_fp": 1064,
+            "ben_fp": 3162,
             "ben_w": 20860,
-            "fpr_pct": 5.100671140939597,
-            "flash_fpr_pct": 0.3333333333333333,
-            "atk_tp": 10024,
+            "fpr_pct": 15.158197507190796,
+            "flash_fpr_pct": 0.0,
+            "atk_tp": 10289,
             "atk_w": 10980,
-            "recall_pct": 91.29326047358835,
-            "low_slow_pct": 89.72222222222223,
-            "subtle10g_pct": 91.33333333333333
+            "recall_pct": 93.70673952641165,
+            "low_slow_pct": 91.23015873015873,
+            "subtle10g_pct": 92.55555555555556
           }
         }
       },
@@ -79,107 +67,107 @@
         ],
         "holdout_metrics": {
           "v4-DT": {
-            "ben_fp": 975,
+            "ben_fp": 2536,
             "ben_w": 20860,
-            "fpr_pct": 4.674017257909876,
+            "fpr_pct": 12.157238734419943,
             "flash_fpr_pct": 0.0,
-            "atk_tp": 9960,
+            "atk_tp": 10179,
             "atk_w": 10980,
-            "recall_pct": 90.7103825136612,
-            "low_slow_pct": 91.54761904761905,
-            "subtle10g_pct": 86.77777777777777
+            "recall_pct": 92.70491803278688,
+            "low_slow_pct": 92.18253968253968,
+            "subtle10g_pct": 92.0
           },
           "v4-RF": {
-            "ben_fp": 1045,
+            "ben_fp": 2564,
             "ben_w": 20860,
-            "fpr_pct": 5.009587727708533,
+            "fpr_pct": 12.291466922339406,
             "flash_fpr_pct": 0.0,
-            "atk_tp": 10045,
+            "atk_tp": 10173,
             "atk_w": 10980,
-            "recall_pct": 91.48451730418944,
-            "low_slow_pct": 91.54761904761905,
-            "subtle10g_pct": 88.44444444444444
+            "recall_pct": 92.65027322404372,
+            "low_slow_pct": 91.94444444444444,
+            "subtle10g_pct": 92.11111111111111
           },
           "v4-MLP": {
-            "ben_fp": 1040,
+            "ben_fp": 2607,
             "ben_w": 20860,
-            "fpr_pct": 4.9856184084372,
+            "fpr_pct": 12.497603068072866,
             "flash_fpr_pct": 0.0,
-            "atk_tp": 10036,
+            "atk_tp": 10146,
             "atk_w": 10980,
-            "recall_pct": 91.40255009107469,
-            "low_slow_pct": 91.54761904761905,
-            "subtle10g_pct": 88.0
+            "recall_pct": 92.40437158469945,
+            "low_slow_pct": 91.26984126984127,
+            "subtle10g_pct": 92.22222222222223
           }
         }
       }
     },
     "holdout_metrics": {
       "LAPIS-R+": {
-        "ben_fp": 1030,
+        "ben_fp": 2192,
         "ben_w": 20860,
-        "fpr_pct": 4.937679769894535,
-        "flash_fpr_pct": 0.09523809523809523,
-        "atk_tp": 9331,
+        "fpr_pct": 10.508149568552254,
+        "flash_fpr_pct": 0.0,
+        "atk_tp": 9427,
         "atk_w": 10980,
-        "recall_pct": 84.98178506375228,
-        "low_slow_pct": 68.25396825396825,
-        "subtle10g_pct": 86.77777777777777
+        "recall_pct": 85.85610200364299,
+        "low_slow_pct": 71.58730158730158,
+        "subtle10g_pct": 82.11111111111111
       },
       "v4-DT": {
-        "ben_fp": 975,
+        "ben_fp": 2536,
         "ben_w": 20860,
-        "fpr_pct": 4.674017257909876,
+        "fpr_pct": 12.157238734419943,
         "flash_fpr_pct": 0.0,
-        "atk_tp": 9960,
+        "atk_tp": 10179,
         "atk_w": 10980,
-        "recall_pct": 90.7103825136612,
-        "low_slow_pct": 91.54761904761905,
-        "subtle10g_pct": 86.77777777777777
+        "recall_pct": 92.70491803278688,
+        "low_slow_pct": 92.18253968253968,
+        "subtle10g_pct": 92.0
       },
       "v4-RF": {
-        "ben_fp": 1045,
+        "ben_fp": 2564,
         "ben_w": 20860,
-        "fpr_pct": 5.009587727708533,
+        "fpr_pct": 12.291466922339406,
         "flash_fpr_pct": 0.0,
-        "atk_tp": 10045,
+        "atk_tp": 10173,
         "atk_w": 10980,
-        "recall_pct": 91.48451730418944,
-        "low_slow_pct": 91.54761904761905,
-        "subtle10g_pct": 88.44444444444444
+        "recall_pct": 92.65027322404372,
+        "low_slow_pct": 91.94444444444444,
+        "subtle10g_pct": 92.11111111111111
       },
       "v4-MLP": {
-        "ben_fp": 1040,
+        "ben_fp": 2607,
         "ben_w": 20860,
-        "fpr_pct": 4.9856184084372,
+        "fpr_pct": 12.497603068072866,
         "flash_fpr_pct": 0.0,
-        "atk_tp": 10036,
+        "atk_tp": 10146,
         "atk_w": 10980,
-        "recall_pct": 91.40255009107469,
-        "low_slow_pct": 91.54761904761905,
-        "subtle10g_pct": 88.0
+        "recall_pct": 92.40437158469945,
+        "low_slow_pct": 91.26984126984127,
+        "subtle10g_pct": 92.22222222222223
       },
       "v4A-HST": {
-        "ben_fp": 1050,
+        "ben_fp": 4402,
         "ben_w": 20860,
-        "fpr_pct": 5.033557046979865,
-        "flash_fpr_pct": 0.09523809523809523,
-        "atk_tp": 9808,
+        "fpr_pct": 21.102588686481305,
+        "flash_fpr_pct": 0.0,
+        "atk_tp": 10220,
         "atk_w": 10980,
-        "recall_pct": 89.32604735883424,
-        "low_slow_pct": 82.89682539682539,
-        "subtle10g_pct": 88.33333333333333
+        "recall_pct": 93.0783242258652,
+        "low_slow_pct": 88.2936507936508,
+        "subtle10g_pct": 90.22222222222223
       },
       "v4A-LODA": {
-        "ben_fp": 1064,
+        "ben_fp": 3162,
         "ben_w": 20860,
-        "fpr_pct": 5.100671140939597,
-        "flash_fpr_pct": 0.3333333333333333,
-        "atk_tp": 10024,
+        "fpr_pct": 15.158197507190796,
+        "flash_fpr_pct": 0.0,
+        "atk_tp": 10289,
         "atk_w": 10980,
-        "recall_pct": 91.29326047358835,
-        "low_slow_pct": 89.72222222222223,
-        "subtle10g_pct": 91.33333333333333
+        "recall_pct": 93.70673952641165,
+        "low_slow_pct": 91.23015873015873,
+        "subtle10g_pct": 92.55555555555556
       }
     }
   },

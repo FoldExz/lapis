@@ -70,7 +70,7 @@ def analyze_run(protocol, run, archived, cfg=None):
     result = {"git_head": evidence_head, "hardware_profile": hardware,
               "hardware_profile_spec": protocol["hardware_profiles"][hardware],
               "ethtool_k": ethtool, "preflight": preflight}
-    for key in ("provenance", "nic_configuration", "xdp_attach_mode"):
+    for key in ("provenance", "nic_configuration", "xdp_attach_mode", "cooldown"):
         if key in archived:
             result[key] = archived[key]
     if not preflight["ok"]:
@@ -310,20 +310,30 @@ def main(argv=None):
         if args.hardware_profile not in protocol["hardware_profiles"]:
             cli.error(f"unknown --hardware-profile {args.hardware_profile!r}")
         repeats = protocol["profiles"][args.profile]["repeats"] if args.repeats is None else args.repeats
-        runs = scenarios_v2.build_plan(
-            protocol, args.profile, groups=args.groups.split(",") if args.groups else None,
+        full_plan = scenarios_v2.build_plan(
+            protocol, args.profile, groups=None if args.resume else (args.groups.split(",") if args.groups else None),
             repeats=repeats, seed=args.seed, allow_supervised_engines=args.allow_supervised_engines,
             finalist_engines=args.finalist_wire_max.split(",") if args.finalist_wire_max else (),
             soak_seconds=args.soak_seconds, in_domain_retrain=args.in_domain_retrain,
             hardware_profile=args.hardware_profile,
         )
+        runs = list(full_plan)
+        if args.groups:
+            wanted_groups = {g.strip() for g in args.groups.split(",") if g.strip()}
+            unknown_groups = sorted(wanted_groups - set(manifest.GROUPS))
+            if unknown_groups:
+                raise ValueError(f"unknown scenario group: {unknown_groups}")
+            runs = [r for r in runs if r["group"] in wanted_groups]
+            if not runs:
+                raise ValueError("profile and group selection has no scheduled runs")
         if args.scenarios:
             wanted_scenarios = {s.strip() for s in args.scenarios.split(",") if s.strip()}
             unknown = sorted(wanted_scenarios - set(protocol["scenarios"]))
             if unknown:
                 raise ValueError(f"unknown scenarios: {unknown}")
             runs = [r for r in runs if r["scenario"] in wanted_scenarios]
-        comparison_plan = runs if args.repeat_indices else None
+        sliced = bool(args.repeat_indices or args.scenarios or (args.groups and args.resume))
+        comparison_plan = full_plan if sliced else None
         if args.repeat_indices:
             max_rep = max((r["repeat"] for r in runs), default=repeats)
             wanted_reps = _parse_repeat_indices(args.repeat_indices, max(max_rep, repeats))

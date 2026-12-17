@@ -139,6 +139,10 @@ int main(int argc, char **argv)
 		t_udp_fragment_admission();
 		return finish_suite();
 	}
+	if (argc > 2 && !strcmp(argv[2], "--xdp-buffer-parity-json")) {
+		t_acl_xdp_buffer_parity_run(1);
+		return finish_suite();
+	}
 	if (argc > 2 && !strcmp(argv[2], "--acl-only")) {
 		t_acl_subgate_1a();
 		t_acl_subgate_1b_ipv6();

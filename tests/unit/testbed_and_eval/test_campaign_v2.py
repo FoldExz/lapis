@@ -493,13 +493,18 @@ class _MockLiveRunner(live_exec.Runner):
 
         if cmd[0] == "pgrep" and "-P" in cmd:
             parent = int(cmd[-1])
+            if parent >= 20000:
+                return self._ok(cmd, "", rc=1)
             child = parent + 10000
             if child in self._child_dead:
                 return self._ok(cmd, "", rc=1)
             return self._ok(cmd, f"{child}\n")
+        if cmd[0] == "pgrep" and "-f" in cmd:
+            return self._ok(cmd, "", rc=1)
         if "pkill" in cmd and "-P" in cmd:
             parent = int(cmd[-1])
-            self._child_dead.add(parent + 10000)
+            if parent < 20000:
+                self._child_dead.add(parent + 10000)
             return self._ok(cmd)
         if "kill" in cmd and "-0" in cmd:
             pid = int(cmd[-1])
@@ -652,7 +657,21 @@ class _MockLiveRunner(live_exec.Runner):
             return self._ok(cmd, json.dumps(self._probe_payload()))
         if "iperf3 -4 -B" in joined or "iperf3 -6 -B" in joined:
             return self._ok(cmd, json.dumps({"end": {"sum_sent": {"bytes": 300_000},
-                                                      "sum_received": {"bytes": 300_000}}}))
+                                                      "sum_received": {"bytes": 300_000}}}, indent=2))
+        if "--xdp-buffer-parity-json" in cmd:
+            nl = 0 if self.zero_non_linear else 4
+            return self._ok(
+                cmd,
+                "Running LAPIS 0.1.0 kernel checks\n"
+                + json.dumps({
+                    "acl_path": "xdp.frags",
+                    "non_linear_frames": nl,
+                    "comparable_acl_frames": 4,
+                    "acl_verdict_mismatches": 0,
+                    "families": ["ipv4", "ipv6"],
+                })
+                + "\n54 checks passed, 0 failed\n",
+            )
         if "--mode acl-service-probe" in joined:
             outcomes = {str(seq): "delivered" for seq in range(10, 61, 10)}
             if self._active_rules == 6:
@@ -903,13 +922,15 @@ class LiveExecutionTests(unittest.TestCase):
             runner=runner, monotonic=runner.clock,
         )
         analyzed = orchestrator.analyze_run(self.protocol, run, ev)
-        self.assertEqual(analyzed["status"], "invalid", analyzed)
+        self.assertEqual(analyzed["status"], "valid", analyzed)
+        self.assertTrue(analyzed["metrics"]["acl_parity"]["identical_verdicts"])
+        self.assertEqual(analyzed["metrics"]["acl_parity"]["non_linear_frames"], 4)
+        self.assertEqual(ev["observations"]["acl_path"], "xdp.frags")
         off, on = (ev["observations"][f"gro_{state}_pass"] for state in ("off", "on"))
         self.assertEqual(set(off["families"]), {"ipv4", "ipv6"})
         self.assertEqual(set(on["families"]), {"ipv4", "ipv6"})
         self.assertEqual(sum(sample["seconds"] for phase in (off, on) for sample in phase["families"].values()),
                          run["schedule"]["sustain_s"])
-        self.assertNotIn("acl_verdict_mismatches", ev["observations"])
         gro_cmds = [" ".join(c) for c in runner.calls if "ethtool" in c and "-K" in c]
         self.assertTrue(any("gro on" in c for c in gro_cmds))
         self.assertTrue(gro_cmds[-1].startswith("sudo -n ethtool -K ens18 gro off"))
@@ -1483,3 +1504,550 @@ class LiveExecutionTests(unittest.TestCase):
             )
         self.assertAlmostEqual(row["schedule_lag_ms"], 50.0, places=2)
         self.assertAlmostEqual(row["ok_latency_ms"], 60.0, places=2)
+
+    def test_campaign_audit_regressions(self):
+        from experiments.benchmarks import baselines
+
+        # 1. iproute2 6.x returns xdp.attached as a list of dicts and xdp.mode as int
+        class _IpLinkRunner(_MockLiveRunner):
+            def __init__(self, payload):
+                super().__init__()
+                self._payload = payload
+
+            def run(self, argv, timeout=60):
+                if argv[:4] == ["ip", "-j", "link", "show"]:
+                    return self._ok(argv, json.dumps(self._payload))
+                return super().run(argv, timeout=timeout)
+
+        modern = [{"ifname": "ens18", "xdp": {"mode": 1, "prog": {"id": 9}, "attached": [{"mode": 1, "prog": {"id": 9}}]}}]
+        legacy = [{"ifname": "ens18", "xdp": {"attached": 2}}]
+        attached_only = [{"ifname": "ens18", "xdp": {"attached": [{"mode": 1, "prog": {"id": 9}}]}}]
+        self.assertEqual(baselines.read_xdp_attach_mode(_IpLinkRunner(modern), "ens18"), "native")
+        self.assertEqual(baselines.read_xdp_attach_mode(_IpLinkRunner(legacy), "ens18"), "generic")
+        self.assertEqual(baselines.read_xdp_attach_mode(_IpLinkRunner(attached_only), "ens18"), "native")
+        self.assertIsNone(baselines.read_xdp_attach_mode(_IpLinkRunner([{"ifname": "ens18"}]), "ens18"))
+
+        # 2. _commit_and_confirm waits through writing -> finishing -> idle (never exits on writing)
+        states = iter([
+            "OK commit_preparing=0 persistence=writing\n",
+            "OK commit_preparing=0 persistence=finishing\n",
+            "OK commit_preparing=0 persistence=idle\n",
+        ])
+
+        class _PersistRunner(_MockLiveRunner):
+            def run(self, argv, timeout=60):
+                if "inspect" in argv and "running" in argv and "acl" not in argv:
+                    self.calls.append([str(a) for a in argv])
+                    return self._ok(argv, next(states, "OK commit_preparing=0 persistence=idle\n"))
+                return super().run(argv, timeout=timeout)
+
+        pr = _PersistRunner()
+        self.assertTrue(live_exec._commit_and_confirm(pr, self.cfg, "test-persist"))
+        running_polls = [c for c in pr.calls if "inspect" in c and "running" in c]
+        self.assertGreaterEqual(len(running_polls), 3)
+
+        # 3. _parse_driver_stats aggregates virtio_net multi-queue counters and attributes XDP baseline drops
+        eth_s = (
+            "NIC statistics:\n"
+            "     rx_queue_0_packets: 12000\n"
+            "     rx_queue_0_xdp_drops: 9500\n"
+            "     rx_queue_0_xdp_tx: 40\n"
+        )
+        parsed = live_exec._parse_driver_stats(eth_s)
+        self.assertEqual(parsed["rx_packets"], 12000)
+        self.assertEqual(parsed["xdp_drop"], 9500)
+        self.assertEqual(parsed["xdp_tx"], 40)
+        pkt_args, _ = live_exec.build_packet_reconciliation(
+            {"tx_packets": 0, "tx_bytes": 0, "tx_dropped": 0, "qdisc_dropped": 0},
+            {"tx_packets": 10000, "tx_bytes": 640000, "tx_dropped": 0, "qdisc_dropped": 0},
+            {"outside": {"rx_packets": 0, "rx_bytes": 0}, "inside": {"tx_packets": 0, "tx_bytes": 0},
+             "nic_stats": {"rx_packets": 0, "xdp_drop": 0, "xdp_tx": 0}},
+            {"outside": {"rx_packets": 10000, "rx_bytes": 640000}, "inside": {"tx_packets": 460, "tx_bytes": 29440},
+             "nic_stats": {"rx_packets": 10000, "xdp_drop": 9500, "xdp_tx": 40}},
+            {"nic": {"rx_packets": 0, "rx_bytes": 0}},
+            {"nic": {"rx_packets": 460, "rx_bytes": 29440}},
+            seconds=1.0, topology="inline", is_lapis=False,
+            baseline_diag={"engine": "xdpfw"},
+        )
+        self.assertEqual(pkt_args["dut_dropped"], 9500)
+        self.assertEqual(pkt_args["dut_tx"], 40)
+        self.assertEqual(pkt_args["dut_overload_loss"], 0)
+
+        # 4. Non-LAPIS OOB management probe checks node2 OOB SSH (not stopped WebUI)
+        oob_runner = _MockLiveRunner()
+        oob = live_exec.probe_oob_management(oob_runner, self.cfg, is_lapis=False, samples=2, monotonic=oob_runner.clock)
+        self.assertEqual(oob["timeouts"], 0)
+        self.assertTrue(all(c[0] == "ssh-keyscan" and self.cfg["mgmt_node2_ip"] in c for c in oob_runner.calls))
+
+        # 5. S6.2 uses port-set 0 (dport-set=0 for TSS placement) and trial rule on acl=9
+        s6_runner = _MockLiveRunner()
+        run_s62 = self._run_spec("S6.2", engine="lapis-two-tier-rule", variant="1024")
+        live_exec.execute_live_run(
+            self.protocol, run_s62, work_dir=self.root / "s62_reg" / "work", cfg=self.cfg,
+            runner=s6_runner, monotonic=s6_runner.clock,
+        )
+        s6_joined = "\n".join(" ".join(c) for c in s6_runner.calls)
+        self.assertIn("acl set port add 0 9001", s6_joined)
+        self.assertIn("dport-set=0", s6_joined)
+        self.assertNotIn("dport=9001", s6_joined)
+        self.assertIn("seq=9990 acl=9", s6_joined)
+
+        # 6. S1.2 runs LAPIS in observe mode and uses wide 4096-source sweep pools
+        s12_runner = _MockLiveRunner()
+        run_s12 = self._run_spec("S1.2", engine="lapis-two-tier-rule")
+        ev_s12 = live_exec.execute_live_run(
+            self.protocol, run_s12, work_dir=self.root / "s12_reg" / "work", cfg=self.cfg,
+            runner=s12_runner, monotonic=s12_runner.clock,
+        )
+        lapis_s12_cmd = next(p for p in s12_runner.popens if any("lapis_run" in t for t in p))
+        self.assertNotIn("--enforce", lapis_s12_cmd)
+        self.assertEqual(ev_s12["observations"].get("lapis_mode"), "observe")
+        self.assertEqual(len(traffic_v2.FRAME_SWEEP_V4_POOL), 4096)
+        self.assertEqual(len(traffic_v2.FRAME_SWEEP_V6_POOL), 4096)
+        self.assertNotIn(traffic_v2.BENIGN_SOURCE["ipv4"], traffic_v2.FRAME_SWEEP_V4_POOL)
+        self.assertNotIn(traffic_v2.BENIGN_SOURCE["ipv6"], traffic_v2.FRAME_SWEEP_V6_POOL)
+
+        # 7. S3.1 quotes remote bash -lc command and avoids ControlMaster=auto on popen SSH
+        s3_runner = _MockLiveRunner()
+        run_s31 = self._run_spec("S3.1", engine="lapis-two-tier-rule")
+        live_exec.execute_live_run(
+            self.protocol, run_s31, work_dir=self.root / "s31_reg" / "work", cfg=self.cfg,
+            runner=s3_runner, monotonic=s3_runner.clock,
+        )
+        ssh_popens = [p for p in s3_runner.popens if p and p[0] == "ssh"]
+        self.assertTrue(ssh_popens)
+        for p in ssh_popens:
+            self.assertIn("ControlMaster=no", p)
+            self.assertNotIn("ControlMaster=auto", p)
+            # Single remote command arg after host
+            self.assertEqual(p.index("--") + 3, len(p))
+
+        # 8. S11 soak extracts directional outside drops (non-zero ADR)
+        s11_runner = _MockLiveRunner()
+        run_s11 = self._run_spec("S11", engine="lapis-two-tier-loda", profile="soak", soak_seconds=12)
+        ev_s11 = live_exec.execute_live_run(
+            self.protocol, run_s11, work_dir=self.root / "s11_reg" / "work", cfg=self.cfg,
+            runner=s11_runner, monotonic=s11_runner.clock,
+            soak_options={"tx_interval_s": 4.0, "wave_interval_s": 4.0, "sample_interval_s": 3.0},
+        )
+        self.assertGreater(ev_s11["measurements"]["security"]["attack"][0], 0)
+
+    def test_cooldown_quiescence_gate_and_step_drain(self):
+        from experiments.testbed.common import runner_util
+
+        # 1. Config loader parses cooldown, quiescence, step drain, and service reset knobs
+        cfg_custom = live_exec.load_testbed_config(environ={
+            "LAPIS_NODE1_SSH": "lab@10.0.0.101",
+            "LAPIS_NODE3_SSH": "lab@10.0.0.103",
+            "LAPIS_INTER_RUN_COOLDOWN_S": "15.5",
+            "LAPIS_QUIESCENCE_TIMEOUT_S": "45",
+            "LAPIS_STEP_DRAIN_S": "1.5",
+            "LAPIS_RESET_BENCH_SERVICES": "0",
+        })
+        self.assertEqual(cfg_custom["inter_run_cooldown_s"], 15.5)
+        self.assertEqual(cfg_custom["quiescence_timeout_s"], 45.0)
+        self.assertEqual(cfg_custom["step_drain_s"], 1.5)
+        self.assertFalse(cfg_custom["reset_bench_services"])
+        with self.assertRaises(ValueError):
+            live_exec.load_testbed_config(environ={
+                "LAPIS_NODE1_SSH": "lab@10.0.0.101",
+                "LAPIS_NODE3_SSH": "lab@10.0.0.103",
+                "LAPIS_INTER_RUN_COOLDOWN_S": "-1",
+            })
+
+        # 2. Quiescence gate polls until link PPS, CPU/softirq/steal, conntrack, and endpoint TIME_WAIT settle
+        class _QuiescenceRunner(runner_util.Runner):
+            def __init__(self, samples, tw_samples=None):
+                self.samples = list(samples)
+                self.tw_samples = list(tw_samples or [])
+                self.cmds = []
+                self.sleeps = []
+
+            def run(self, argv, timeout=120):
+                self.cmds.append(list(argv))
+                joined = " ".join(map(str, argv))
+                if "---NIC---" in joined and self.samples:
+                    return subprocess.CompletedProcess(argv, 0, self.samples.pop(0), "")
+                if "state time-wait" in joined and self.tw_samples:
+                    return subprocess.CompletedProcess(argv, 0, f"{self.tw_samples.pop(0)}\n", "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            def sleep(self, seconds):
+                self.sleeps.append(seconds)
+
+        def _snap(user, idle, softirq, steal, rx_pkts, tx_pkts, ct, ct_proc=12):
+            return (
+                f"cpu {user} 0 0 {idle} 0 0 {softirq} {steal} 0 0\n"
+                "---NIC---\n"
+                f"  ens18: 0 {rx_pkts} 0 0 0 0 0 0 0 {tx_pkts} 0 0 0 0 0 0\n"
+                "---CT---\n"
+                f"{ct}\n"
+                "---CT_PROC---\n"
+                f"{ct_proc}\n"
+            )
+
+        q_runner = _QuiescenceRunner(
+            [
+                _snap(100, 900, 10, 0, 1000, 1000, 5),     # initial
+                _snap(120, 950, 20, 10, 1500, 1500, 3),    # poll 1: busy (skips SSH!)
+                _snap(124, 1044, 21, 11, 1505, 1505, 0),   # poll 2: locally quiet -> checks SSH (tw=45, sr=2)
+                _snap(130, 1050, 21, 11, 1505, 1505, 0),   # re-baseline after SSH (prevents SSH CPU observer bias)
+                _snap(134, 1144, 22, 12, 1510, 1510, 0),   # poll 3: locally quiet -> checks SSH (tw=4, sr=0) -> PASS
+            ],
+            tw_samples=["tw=25 sr=2", "tw=20 sr=0", "tw=2 sr=0", "tw=2 sr=0"],
+        )
+        report = runner_util.recover_between_passes(
+            {
+                "outside": "ens18",
+                "inside": "ens20",
+                "node1": "lab@10.0.0.101",
+                "node1_if": "ens21",
+                "node3": "lab@10.0.0.103",
+                "node3_if": "ens18",
+                "topology": "inline",
+                "hardware_profile": "bare_metal_multi_queue",
+                "quiescence_timeout_s": 5.0,
+            },
+            q_runner,
+        )
+        self.assertEqual(report["cooldown_s"], 20.0)
+        self.assertTrue(report["quiescence_ok"])
+        self.assertEqual(report["polls"], 3)
+        self.assertEqual(report["checks"]["conntrack_entries"], 0)
+        self.assertEqual(report["checks"]["nf_conntrack_count"], 12)
+        self.assertEqual(report["checks"]["tcp_time_wait"], 4)
+        self.assertEqual(report["checks"]["tcp_syn_recv"], 0)
+        self.assertLessEqual(report["checks"]["link_pps"], 50.0)
+        self.assertLessEqual(report["checks"]["cpu_busy_pct"], 20.0)
+        self.assertLessEqual(report["checks"]["softirq_pct"], 5.0)
+        self.assertLessEqual(report["checks"]["steal_pct"], 5.0)
+        self.assertEqual(q_runner.sleeps[0], 20.0)
+        joined_cmds = "\n".join(" ".join(c) for c in q_runner.cmds)
+        self.assertIn("pkill -KILL -f", joined_cmds)
+        self.assertIn("ethtool -K ens18 gro off tso off gso off", joined_cmds)
+        self.assertIn('systemctl reset-failed "$u"', joined_cmds)
+        self.assertIn('sudo -n systemctl restart "$u"', joined_cmds)
+        self.assertIn("lapis-bench-iperf3-*@*.service", joined_cmds)
+        self.assertIn("systemctl list-units --plain --all --no-legend", joined_cmds)
+        # In inline topology, TIME_WAIT + SYN_RECV are sampled on node3 and node1 via SSH ONLY after local quiet (4 SSH calls for 2 polls, not 6)
+        tw_ssh_cmds = [c for c in q_runner.cmds if "state time-wait" in " ".join(c)]
+        self.assertEqual(len(tw_ssh_cmds), 4)
+        self.assertTrue(any("lab@10.0.0.103" in " ".join(c) for c in tw_ssh_cmds))
+        self.assertTrue(any("lab@10.0.0.101" in " ".join(c) for c in tw_ssh_cmds))
+
+        # 3. Timeout when system never settles (e.g. high hypervisor steal / noisy neighbor) reports quiescence_ok=False
+        busy_runner = _QuiescenceRunner(
+            [
+                _snap(100, 900, 10, 0, 1000, 1000, 0),
+                _snap(102, 988, 10, 20, 1000, 1000, 0),   # 16.7% steal > 5%
+                _snap(104, 1076, 10, 40, 1000, 1000, 0),  # 16.7% steal > 5%
+            ],
+            tw_samples=[0, 0],
+        )
+        q_timeout = runner_util.wait_for_quiescence(
+            {"outside": "ens18", "topology": "host"}, busy_runner, timeout_s=2.0, poll_s=1.0,
+        )
+        self.assertFalse(q_timeout["quiescence_ok"])
+        self.assertEqual(q_timeout["polls"], 2)
+        self.assertGreater(q_timeout["checks"]["steal_pct"], 5.0)
+
+        # 4. execute_live_run records cooldown provenance and sleeps step_drain_s in S1.3 multi-rate
+        s13_runner = _MockLiveRunner()
+        sleeps = []
+        orig_sleep = s13_runner.sleep
+
+        def _rec_sleep(sec):
+            sleeps.append(sec)
+            orig_sleep(sec)
+
+        s13_runner.sleep = _rec_sleep
+        run_s13 = self._run_spec("S1.3", engine="lapis-two-tier-rule", variant="msr_confirmation")
+        ev_s13 = live_exec.execute_live_run(
+            self.protocol, run_s13, work_dir=self.root / "s13_drain" / "work", cfg=self.cfg,
+            runner=s13_runner, monotonic=s13_runner.clock,
+        )
+        self.assertIn("cooldown", ev_s13)
+        self.assertEqual(ev_s13["cooldown"]["cooldown_s"], 10.0)
+        self.assertTrue(ev_s13["cooldown"]["quiescence_ok"])
+        self.assertIn(10.0, sleeps)
+        self.assertIn(2.0, sleeps)
+        # analyze_run preserves cooldown provenance in run_manifest.json
+        analyzed_s13 = orchestrator.analyze_run(self.protocol, run_s13, ev_s13, cfg=self.cfg)
+        self.assertEqual(analyzed_s13.get("cooldown"), ev_s13["cooldown"])
+        # execute_live_run also cleans up any orphaned benchmark comparators safely (no self-match on xdpfw)
+        s13_joined = "\n".join(" ".join(c) for c in s13_runner.calls)
+        self.assertIn("[s]uricata.*suricata\\.yaml", s13_joined)
+        self.assertIn("[s]nort.*snort_lapis", s13_joined)
+        self.assertIn("pkill -TERM -x xdpfw", s13_joined)
+        self.assertNotIn("pkill -TERM -f xdpfw", s13_joined)
+
+        # 6. Quiescence probe degrades gracefully on SSH TimeoutExpired without aborting run
+        class _TimeoutRunner(runner_util.Runner):
+            def run(self, argv, timeout=120):
+                if "ssh" in argv[0]:
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                joined = " ".join(map(str, argv))
+                if "---NIC---" in joined:
+                    return subprocess.CompletedProcess(argv, 0, _snap(100, 900, 1, 0, 1000, 1000, 0), "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            def sleep(self, seconds):
+                pass
+
+        q_ssh_to = runner_util.wait_for_quiescence(
+            {"outside": "ens18", "node1": "lab@10.0.0.101", "node3": "lab@10.0.0.103", "topology": "inline"},
+            _TimeoutRunner(), timeout_s=2.0, poll_s=1.0,
+        )
+        self.assertTrue(q_ssh_to["quiescence_ok"])
+        self.assertIsNone(q_ssh_to["checks"]["tcp_time_wait"])
+
+        # 5. S1.2 sleeps step_drain_s AFTER traffic_v2 finishes and BEFORE reading n3_a (RFC 2544 Section 23(d))
+        s12_runner = _MockLiveRunner()
+        s12_events = []
+        orig_run = s12_runner.run
+        orig_s12_sleep = s12_runner.sleep
+
+        def _track_run(argv, timeout=120):
+            joined = " ".join(map(str, argv))
+            if "frame-sweep" in joined:
+                s12_events.append("tx")
+            elif "rx_packets" in joined and "ssh" in argv[0]:
+                s12_events.append("n3_rx")
+            return orig_run(argv, timeout=timeout)
+
+        def _track_sleep(sec):
+            if sec == 2.0:
+                s12_events.append("drain_2s")
+            orig_s12_sleep(sec)
+
+        s12_runner.run = _track_run
+        s12_runner.sleep = _track_sleep
+        run_s12 = self._run_spec("S1.2", engine="lapis-two-tier-rule")
+        live_exec.execute_live_run(
+            self.protocol, run_s12, work_dir=self.root / "s12_rfc2544" / "work", cfg=self.cfg,
+            runner=s12_runner, monotonic=s12_runner.clock,
+        )
+        tx_idx = s12_events.index("tx")
+        self.assertEqual(s12_events[tx_idx:tx_idx + 3], ["tx", "drain_2s", "n3_rx"])
+
+    def test_live_bootstrap_known_hosts_and_sudo_pty_sigkill_regressions(self):
+        # 1. Initial inline-3vm preflight failure auto-bootstraps via setup_testbed_v2.sh --mode inline-3vm
+        class _BootstrapRunner(_MockLiveRunner):
+            def __init__(self):
+                super().__init__()
+                self.inline_ready = False
+
+            def run(self, argv, timeout=120):
+                cmd = [str(x) for x in argv]
+                if any("setup_testbed_v2.sh" in tok for tok in cmd) and "--mode" in cmd:
+                    mode = cmd[cmd.index("--mode") + 1]
+                    if mode == "check":
+                        if not self.inline_ready:
+                            self.calls.append(cmd)
+                            return subprocess.CompletedProcess(
+                                cmd, 1, "", "FAIL: node2 missing CGNAT policy rules at pref 5000\n",
+                            )
+                    elif mode == "inline-3vm":
+                        self.inline_ready = True
+                return super().run(argv, timeout=timeout)
+
+        boot_runner = _BootstrapRunner()
+        run_s1 = self._run_spec("S1.1", engine="lapis-two-tier-rule")
+        out_boot = self.root / "boot_out"
+        with redirect_stdout(io.StringIO()):
+            rc = live_exec.run_live_campaign(
+                self.protocol, [run_s1], out_dir=out_boot, resume=False,
+                runner=boot_runner, monotonic=boot_runner.clock,
+            )
+        self.assertEqual(rc, 0)
+        setup_modes = [
+            c[c.index("--mode") + 1]
+            for c in boot_runner.calls
+            if any("setup_testbed_v2.sh" in tok for tok in c) and "--mode" in c
+        ]
+        self.assertEqual(setup_modes[:3], ["check", "inline-3vm", "check"])
+        # known_hosts scan happens AFTER inline-3vm bootstrap
+        boot_idx = next(
+            i for i, c in enumerate(boot_runner.calls)
+            if any("setup_testbed_v2.sh" in tok for tok in c) and "inline-3vm" in c
+        )
+        kh_idx = next(i for i, c in enumerate(boot_runner.calls) if "ssh-keyscan" in " ".join(c))
+        self.assertGreater(kh_idx, boot_idx)
+
+        # 2. Topology switch to host-2vm and restore to inline-3vm both refresh node1 known_hosts
+        host_runner = _MockLiveRunner()
+        run_s9 = self._run_spec("S9.2", engine="lapis-two-tier-rule")
+        live_exec.execute_live_run(
+            self.protocol, run_s9, work_dir=self.root / "s9_kh" / "work", cfg=self.cfg,
+            runner=host_runner, monotonic=host_runner.clock,
+        )
+        kh_calls = [c for c in host_runner.calls if "ssh-keyscan" in " ".join(c)]
+        self.assertEqual(len(kh_calls), 2)
+
+        # 3. Multi-level sudo -> sudo (pty) -> lapis_run tree is fully killed by _kill_lapis_process_hard
+        pty_runner = _MockLiveRunner()
+        proc = pty_runner.popen(["sudo", "-n", "/home/fxz/lapis/build/lapis_run"])
+        killed = live_exec._kill_lapis_process_hard(
+            pty_runner, proc, ctl_socket="/run/lapis/lapisd.sock",
+        )
+        # Grandchild (pid + 20000) and child (pid + 10000) are both killed, grandchild first
+        self.assertEqual(killed, [proc.pid + 20000, proc.pid + 10000])
+        self.assertIn(proc.pid + 20000, pty_runner._child_dead)
+        self.assertIn(proc.pid + 10000, pty_runner._child_dead)
+
+        # 4. S10 fails loud if the relaunched lapis_run exits early (e.g. EADDRINUSE)
+        class _DeadAdoptRunner(_MockLiveRunner):
+            def __init__(self):
+                super().__init__()
+                self._lapis_launches = 0
+
+            def popen(self, argv, *, stdout_path=None, stderr_path=None):
+                proc = super().popen(argv, stdout_path=stdout_path, stderr_path=stderr_path)
+                if any("lapis_run" in str(tok) for tok in argv):
+                    self._lapis_launches += 1
+                    if self._lapis_launches == 2:
+                        if stderr_path is not None:
+                            Path(stderr_path).write_text(
+                                "control socket /run/lapis/lapisd.sock: Address already in use\n",
+                                encoding="utf-8",
+                            )
+                        proc.returncode = 1
+                return proc
+
+        dead_runner = _DeadAdoptRunner()
+        run_s10 = self._run_spec("S10", engine="lapis-two-tier-rule")
+        with self.assertRaisesRegex(RuntimeError, "Address already in use"):
+            live_exec.execute_live_run(
+                self.protocol, run_s10, work_dir=self.root / "s10_dead" / "work", cfg=self.cfg,
+                runner=dead_runner, monotonic=dead_runner.clock,
+            )
+
+    def test_full_coverage_audit_regressions(self):
+        # 1. _parse_json_stdout handles both multi-line pretty-printed iperf3 -J and mixed stdout + single-line JSON
+        pretty = json.dumps({"end": {"sum_sent": {"bytes": 1234}, "sum_received": {"bytes": 1234}}}, indent=2)
+        self.assertEqual(live_exec._parse_json_stdout(pretty, "iperf3")["end"]["sum_received"]["bytes"], 1234)
+        mixed = "Running checks\n{\"acl_path\":\"xdp.frags\",\"non_linear_frames\":4}\n54 checks passed\n"
+        self.assertEqual(live_exec._parse_json_stdout(mixed, "kern_test")["non_linear_frames"], 4)
+
+        # 2. S4.4 non-LAPIS comparator (nftables) validates honestly via gro_delivery_parity without fabricating xdp.frags
+        runner = _MockLiveRunner()
+        run_s44_nft = self._run_spec("S4.4", engine="nftables")
+        ev_nft = live_exec.execute_live_run(
+            self.protocol, run_s44_nft, work_dir=self.root / "s44_nft" / "work", cfg=self.cfg,
+            runner=runner, monotonic=runner.clock,
+        )
+        an_nft = orchestrator.analyze_run(self.protocol, run_s44_nft, ev_nft)
+        self.assertEqual(an_nft["status"], "valid", an_nft)
+        self.assertNotIn("acl_path", ev_nft["observations"])
+        self.assertTrue(an_nft["metrics"]["gro_delivery_parity"]["delivered_both_passes"])
+
+        # 3. security_timing computes ttr_s for stateless non-LAPIS comparators (state=None)
+        st = m.security_timing([
+            {"time_s": 5, "state": None, "adr_pct": None, "bsr_pct": 100.0},
+            {"time_s": 12, "state": None, "adr_pct": None, "bsr_pct": 60.0},
+            {"time_s": 21, "state": None, "adr_pct": None, "bsr_pct": 95.0},
+            {"time_s": 23, "state": None, "adr_pct": None, "bsr_pct": 99.0},
+        ], attack_onset_s=10, attack_stop_s=20)
+        self.assertIsNone(st["ttd_s"])
+        self.assertIsNone(st["ttm_s"])
+        self.assertEqual(st["ttr_s"], 3)
+
+        # 4. Degenerate single-class labels return None for macro_average_recall and macro_f1 (never fake 1.0)
+        self.assertIsNone(m.macro_average_recall([0, 0, 0], [0, 0, 0]))
+        cls_single = m.classification([0, 0, 0], [0, 0, 0], [0.1, 0.2, 0.3])
+        self.assertIsNone(cls_single["macro_average_recall"])
+        self.assertIsNone(cls_single["macro_f1"])
+
+        # 5. dig rc=9 and ssh rc=255 timed out are marked timed_out=True with censored_latency_ms; non-IP dig output fails
+        def _fake_run(cmd, **kwargs):
+            if cmd[0] == "dig":
+                if "bad" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, b";; connection timed out; no servers could be reached\n", b"")
+                raise subprocess.CalledProcessError(9, cmd, b"", b"")
+            if cmd[0] == "ssh":
+                raise subprocess.CalledProcessError(255, cmd, b"", b"ssh: connect to host 198.18.20.10 port 22: Connection timed out\n")
+            raise AssertionError(cmd)
+
+        with patch.object(traffic_v2.subprocess, "run", side_effect=_fake_run):
+            dns_to = traffic_v2._measure_probe("dns", "ipv4", 1, ["dig", "@198.18.20.10", "example.test"])
+            dns_bad = traffic_v2._measure_probe("dns", "ipv4", 1, ["dig", "bad"])
+            ssh_to = traffic_v2._measure_probe("ssh", "ipv4", 1, ["ssh", "lab@198.18.20.10"])
+        self.assertTrue(dns_to["timed_out"])
+        self.assertEqual(dns_to["censored_latency_ms"], dns_to["deadline_ms"])
+        self.assertEqual(dns_bad["completed"], 0)
+        self.assertTrue(ssh_to["timed_out"])
+        self.assertEqual(ssh_to["censored_latency_ms"], ssh_to["deadline_ms"])
+
+        # 6. _run_lapis_txgen uses lab_env.get_env (no NameError) and forwards --dport 9999
+        seen_cmd = []
+
+        def _fake_txgen(cmd, **kwargs):
+            seen_cmd.extend(cmd)
+            return subprocess.CompletedProcess(cmd, 0, '{"tx_packets": 1000, "achieved_pps": 1000}\n', "")
+
+        with patch.object(traffic_v2.subprocess, "run", side_effect=_fake_txgen):
+            out = traffic_v2._run_lapis_txgen(
+                Path("/tmp/lapis_txgen"), iface="ens18", dst_mac="02:00:00:00:00:01",
+                dst_ip="198.18.20.10", profile="udp", pps=100000, duration_s=1.0,
+                backend="afpacket", seed=1, dport=9999,
+            )
+        self.assertEqual(out["tx_packets"], 1000)
+        self.assertIn("--dport", seen_cmd)
+        self.assertEqual(seen_cmd[seen_cmd.index("--dport") + 1], "9999")
+
+        # 7. baselines.py IPv6 IDS rules, xdpfw ip_pps SYN rule, require_native, and xdp-filter oracle pools
+        suri = baselines.write_baseline_configs(
+            "suricata", self.root / "suri_cfg", "ens18", "ens20", "198.18.20.10", protected_ip6="2001:2:0:20::10",
+        )
+        rules_txt = suri["rules"].read_text(encoding="utf-8")
+        self.assertNotIn("ttl:>0;", rules_txt)
+        self.assertIn("dsize:0<>65535;", rules_txt)
+        self.assertIn("ip_proto:44; dsize:0<>65535;", rules_txt)
+        xdpfw_cfg = baselines.write_baseline_configs(
+            "xdpfw", self.root / "xdpfw_cfg", "ens18", "ens20", "198.18.20.10", protected_ip6="2001:2:0:20::10",
+        )["config"].read_text(encoding="utf-8")
+        self.assertIn("ip_pps = 400L, tcp_syn = true, tcp_ack = false", xdpfw_cfg)
+        self.assertNotIn("flow_pps = 50L", xdpfw_cfg)
+        ebpf_auto = baselines.write_baseline_configs(
+            "ebpf-firewall", self.root / "ebpf_auto", "ens18", "ens20", "198.18.20.10", require_native=False,
+        )["config"].read_text(encoding="utf-8")
+        ebpf_drv = baselines.write_baseline_configs(
+            "ebpf-firewall", self.root / "ebpf_drv", "ens18", "ens20", "198.18.20.10", require_native=True,
+        )["config"].read_text(encoding="utf-8")
+        self.assertIn("attach_mode = native", ebpf_auto)
+        self.assertIn("attach_mode = drv", ebpf_drv)
+        self.assertIn("2001:2:0:a000::1", live_exec._xdp_filter_attacker_ips(self._run_spec("S5.1", engine="xdp-filter"), self.cfg))
+        self.assertIn("100.64.24.100", live_exec._xdp_filter_attacker_ips(self._run_spec("S7.1", engine="xdp-filter"), self.cfg))
+        self.assertIn("198.18.200.2", live_exec._xdp_filter_attacker_ips(self._run_spec("S2.5", engine="xdp-filter"), self.cfg))
+
+        # 8. build_packet_reconciliation reads xdpfw_stats.dropped and host topology rx_dropped overload loss
+        n1_b = {"tx_packets": 0, "tx_bytes": 0, "tx_dropped": 0, "qdisc_dropped": 0}
+        n1_a = {"tx_packets": 1000, "tx_bytes": 64000, "tx_dropped": 0, "qdisc_dropped": 0}
+        n2_b = {"outside": {"rx_packets": 0, "rx_bytes": 0, "rx_dropped": 0}, "inside": {"tx_packets": 0, "tx_bytes": 0}, "nic_stats": {}}
+        n2_a = {"outside": {"rx_packets": 1000, "rx_bytes": 64000, "rx_dropped": 50}, "inside": {"tx_packets": 200, "tx_bytes": 12800}, "nic_stats": {}}
+        n3_b = {"nic": {"rx_packets": 0, "rx_bytes": 0}}
+        n3_a = {"nic": {"rx_packets": 200, "rx_bytes": 12800}}
+        pkt_inline, _ = live_exec.build_packet_reconciliation(
+            n1_b, n1_a, n2_b, n2_a, n3_b, n3_a, seconds=1.0, topology="inline",
+            is_lapis=False, baseline_diag={"engine": "xdpfw", "xdpfw_stats": {"dropped": 800}},
+        )
+        self.assertEqual(pkt_inline["dut_dropped"], 800)
+        pkt_host, _ = live_exec.build_packet_reconciliation(
+            n1_b, n1_a, n2_b, n2_a, n3_b, n3_a, seconds=1.0, topology="host",
+            is_lapis=False, baseline_diag={"engine": "none"},
+        )
+        self.assertEqual(pkt_host["dut_overload_loss"], 50)
+        self.assertEqual(pkt_host["forwarded"], 950)
+
+    def test_extract_daemon_window_records_uses_macro_cusum(self):
+        lines = [
+            json.dumps({"ev": "window", "t": 1.0, "epoch": 1, "cls": 3, "mode": 0, "macro_r_score": 15, "macro_cusum": 0}),
+            json.dumps({"ev": "window", "t": 2.0, "epoch": 2, "cls": 3, "mode": 1, "macro_r_score": 226, "macro_cusum": 440}),
+            json.dumps({"ev": "window", "t": 3.0, "epoch": 3, "cls": 3, "mode": 2, "macro_r_score": 0, "macro_cusum": 2000}),
+        ]
+        recs = live_exec._extract_daemon_window_records(lines)
+        by_ep = {r["epoch"]: r for r in recs}
+        self.assertAlmostEqual(by_ep[1]["score"], 0.015)
+        self.assertAlmostEqual(by_ep[2]["score"], 0.226)
+        self.assertAlmostEqual(by_ep[3]["score"], 1.0)
+        self.assertGreater(by_ep[3]["score"], by_ep[1]["score"])

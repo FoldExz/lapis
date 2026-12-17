@@ -208,7 +208,7 @@ class AuditRegressionTests(unittest.TestCase):
         self.assertIn("target_bank = 1U - dst_cur_bank", rtb)
         self.assertIn("udp dport 53 add @flood_dns_qry", bl)
         self.assertIn("TCP RST flood", bl)
-        self.assertIn("flow_pps = 50L, tcp_syn = true, tcp_ack = false", bl)
+        self.assertIn("ip_pps = 400L, tcp_syn = true, tcp_ack = false", bl)
 
 
     # --- Argon Scope 11 & 12 invariants ---

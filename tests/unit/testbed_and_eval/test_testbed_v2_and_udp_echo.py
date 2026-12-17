@@ -326,9 +326,9 @@ class TestBenchmarkEngineContracts(unittest.TestCase):
             rules = cfg["config"].read_text()
             self.assertEqual(rules.count('dst_ip = "198.18.20.10"'), 3)
             self.assertEqual(rules.count('dst_ip6 = "2001:2:0:20::10"'), 3)
-            for pps in (100, 80):
-                self.assertEqual(rules.count(f"ip_pps = {pps}L"), 2)
-            self.assertEqual(rules.count("flow_pps = 50L, tcp_syn = true, tcp_ack = false"), 2)
+            self.assertEqual(rules.count("ip_pps = 400L, tcp_syn = true, tcp_ack = false"), 2)
+            self.assertEqual(rules.count("ip_pps = 400L"), 4)
+            self.assertEqual(rules.count("ip_pps = 300L"), 2)
             for engine in ("suricata", "snort3"):
                 for hook in ("forward", "input"):
                     with self.subTest(engine=engine, hook=hook):
