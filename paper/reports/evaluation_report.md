@@ -1,6 +1,6 @@
 # LAPIS (`LAPIS_SCHEMA_VERSION 15`) forensic evaluation report
 
-> **Archival provenance:** This document is an archived empirical evaluation report from the prior v1/v4 testbed study, preserved verbatim for historical traceability. Active multi-VM evaluation in LAPIS 0.x uses `experiments.benchmarks.campaign_v2.orchestrator` and `experiments/testbed/config.env.example`; raw `experiments/results/` directories are gitignored and absent in clean checkouts.
+> **Archival provenance:** This document is an archived empirical evaluation report from the prior v1/v4 testbed study, preserved verbatim for historical traceability. Active multi-VM evaluation in LAPIS 0.x uses `experiments.benchmarks.campaign.orchestrator` and `experiments/testbed/config.env.example`; raw `experiments/results/` directories are gitignored and absent in clean checkouts.
 
 **Audit Scope:** Complete pre-remediation and post-remediation live 3-VM evaluation across **261 total runs**:
 - **Pre-Remediation Baseline (`experiments/results/final_eval/`, `189` runs — preserved intact):** Phase 3 Live Ablation (`27/27`), Campaign 4A Matched-Load Multi-Attack (`27/27`, 9 engines), and Campaign 4B Breaking-Point Sweep (`135/135`, 9 engines).

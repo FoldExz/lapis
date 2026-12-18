@@ -1,25 +1,25 @@
 # LAPIS comparative and stress evaluation suite
 
-This guide explains how to run active `campaign_v2` evaluations, inspect engine selectors and external baselines, evaluate `0.x` release gates (`A–F`), and run the read-only shadow profiler under `experiments/benchmarks/`.
+This guide explains how to run active `campaign` evaluations, inspect engine selectors and external baselines, evaluate `0.x` release gates (`A–F`), and run the read-only shadow profiler under `experiments/benchmarks/`.
 
 ## Suite architecture
 
 | Module or script | Role |
 | :--- | :--- |
-| `campaign_v2/orchestrator.py` | Active multi-VM campaign orchestrator driven by [experiments/protocols/eval_protocol_v2.json](../protocols/eval_protocol_v2.json) (`smoke`, `core`, `extended`, `soak` profiles) |
-| `campaign_v2/live_exec.py` | Live 3-VM and 2-VM executor, preflight checks, and telemetry collection |
-| `campaign_v2/scenarios_v2.py` | Scenario definitions (`S1–S11`) and dual-stack workload parameters |
-| `campaign_v2/traffic_v2.py` | Attack and benign traffic launch wrappers for `campaign_v2` |
-| `campaign_v2/metrics_v2.py` | Per-run and aggregate metric computation and acceptance gate evaluation |
-| `campaign_v2/manifest.py` | Campaign manifest, run-state tracking, and `--resume` checkpointing |
-| `campaign_v2/latency_history.py` | Latency percentile history export for WebUI benchmark charts |
+| `campaign/orchestrator.py` | Active multi-VM campaign orchestrator driven by [experiments/protocols/eval_protocol.json](../protocols/eval_protocol.json) (`smoke`, `core`, `extended`, `soak` profiles) |
+| `campaign/live_exec.py` | Live 3-VM and 2-VM executor, preflight checks, and telemetry collection |
+| `campaign/scenarios.py` | Scenario definitions (`S1–S11`) and dual-stack workload parameters |
+| `campaign/traffic.py` | Attack and benign traffic launch wrappers for `campaign` |
+| `campaign/metrics.py` | Per-run and aggregate metric computation and acceptance gate evaluation |
+| `campaign/manifest.py` | Campaign manifest, run-state tracking, and `--resume` checkpointing |
+| `campaign/latency_history.py` | Latency percentile history export for WebUI benchmark charts |
 | `engine_names.py` | Canonical LAPIS `0.x` engine selector registry (13 selectors) and deprecated alias normalizer |
 | `eval_stats.py` | Paired statistical analyzer (two-sided Wilcoxon signed-rank, Holm-Bonferroni, Cliff's delta, 95% bootstrap percentile CI) |
 | `baselines.py` | Dual-stack config/ruleset generators, lifecycle managers, and `--check-tools` detector for external baselines (`nftables`, `suricata`, `snort3`, `xdp-filter`, `ebpf-firewall`, `xdpfw`) |
 | `micro/xdp_bench.c` | Compiled XDP microbenchmark binary (`build/xdp_bench`, built via `Makefile`) |
 | `release_gates.py` | Evaluates preregistered `0.x` release evidence for deployment profiles `A–F` (`V1–V14`) |
 | `shadow_profile.py` | Read-only baseline floor profiler operating on labeled benign intervals from daemon JSONL logs |
-| `eval_protocol.py` | **Archived v1** protocol validator (`--validate`, `--plan`, `--print-commands`) for [experiments/protocols/eval_protocol.json](../protocols/eval_protocol.json); `--execute` aborts and redirects to `campaign_v2.orchestrator` |
+| `eval_protocol.py` | **Archived v1** protocol validator (`--validate`, `--plan`, `--print-commands`) for [experiments/protocols/eval_protocol.json](../protocols/eval_protocol.json); `--execute` aborts and redirects to `campaign.orchestrator` |
 | `deploy/provisioning/install_snort3.sh` | Builds and installs `libdaq` (`v3.0.29`) and Snort 3 (`3.13.2.0`) into `/usr/local/snort` on Node 2 |
 
 ## Canonical engine selectors
@@ -44,7 +44,7 @@ Use the 13 canonical LAPIS selector names defined in `experiments/benchmarks/eng
 
 External baseline selectors are `none`, `nftables`, `suricata`, `snort3`, `xdp-filter`, `ebpf-firewall`, and `xdpfw`.
 
-## Run `campaign_v2` evaluations
+## Run `campaign` evaluations
 
 1. Check external baseline tool readiness on Node 2:
 
@@ -52,26 +52,26 @@ External baseline selectors are `none`, `nftables`, `suricata`, `snort3`, `xdp-f
    python3 experiments/benchmarks/baselines.py --check-tools
    ```
 
-2. Validate `experiments/protocols/eval_protocol_v2.json` and inspect the planned matrix without running live traffic:
+2. Validate `experiments/protocols/eval_protocol.json` and inspect the planned matrix without running live traffic:
 
    ```bash
-   python3 -m experiments.benchmarks.campaign_v2.orchestrator --profile smoke --validate-only
-   python3 -m experiments.benchmarks.campaign_v2.orchestrator --profile core --dry-run
+   python3 -m experiments.benchmarks.campaign.orchestrator --profile smoke --validate-only
+   python3 -m experiments.benchmarks.campaign.orchestrator --profile core --dry-run
    ```
 
 3. Run live preflight and execute a campaign profile (`smoke`, `core`, `extended`, or `soak`) using your testbed `config.env` (`--config` specifies the testbed `config.env` file, defaulting to `experiments/testbed/config.env`):
 
    ```bash
-   python3 -m experiments.benchmarks.campaign_v2.orchestrator \
+   python3 -m experiments.benchmarks.campaign.orchestrator \
      --profile core --run --live --preflight \
      --config experiments/testbed/config.env
    ```
 
-   Useful orchestrator flags (`experiments/benchmarks/campaign_v2/orchestrator.py`):
+   Useful orchestrator flags (`experiments/benchmarks/campaign/orchestrator.py`):
    - `--resume`: Resume an interrupted `--run` from the manifest in `--out-dir` (default `experiments/results/campaign`).
    - `--groups`, `--scenarios`, `--repeats`, `--repeat-indices`, `--seed`: Filter campaign cells or adjust repeat counts.
    - `--allow-supervised-engines`: Include supervised benchmark baselines (`dt`, `rf`, `mlp`).
-   - `--hardware-profile <virtio_single_queue|bare_metal_multi_queue>`: Select rate ladders from `eval_protocol_v2.json`.
+   - `--hardware-profile <virtio_single_queue|bare_metal_multi_queue>`: Select rate ladders from `eval_protocol.json`.
    - `--finalist-wire-max`, `--soak-seconds`: Enable finalist wire-max runs or override soak duration.
 
 4. Compute paired Wilcoxon, Holm-Bonferroni, Cliff's delta, and bootstrap CI comparisons on a campaign summary JSON:

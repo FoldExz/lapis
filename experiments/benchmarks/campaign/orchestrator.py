@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import live_exec, manifest, metrics_v2, scenarios_v2, traffic_v2
+from . import live_exec, manifest, metrics, scenarios, traffic
 
 COMPARISON_METRICS = (
     "security.pure_benign_bsr_pct", "security.cgnat_benign_bsr_pct", "security.adr_pct",
@@ -85,8 +85,8 @@ def analyze_run(protocol, run, archived, cfg=None):
     for flag in ("target_saturated_first", "unexpected_crash"):
         manifest.require(type(calibration[flag]) is bool, f"calibration must state {flag}")
     generator_tx_loss_pct = (None if run["topology"] == "offline"
-                             else metrics_v2.generator_loss_pct(**calibration["generator"]))
-    validity = metrics_v2.validity(
+                             else metrics.generator_loss_pct(**calibration["generator"]))
+    validity = metrics.validity(
         generator_tx_loss_pct=0 if generator_tx_loss_pct is None else generator_tx_loss_pct,
         target_saturated_first=calibration["target_saturated_first"], preflight_ok=True,
         unexpected_crash=calibration["unexpected_crash"],
@@ -94,7 +94,7 @@ def analyze_run(protocol, run, archived, cfg=None):
     result = {**result, **validity, "generator_tx_loss_pct": generator_tx_loss_pct, "metrics": {}}
     if validity["status"] == "valid":
         try:
-            result["metrics"] = scenarios_v2.evaluate_measurements(protocol, run, archived)
+            result["metrics"] = scenarios.evaluate_measurements(protocol, run, archived)
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             result.update(status="invalid", invalid_reasons=["unusable_measurements"],
                           evidence_error=str(exc))
@@ -148,7 +148,7 @@ def run_evidence(protocol, plans, *, evidence_dir, out_dir, resume, cfg=None, co
                            hardware_profile=hardware_profile)
     comparisons = [
         row for metric in COMPARISON_METRICS
-        for row in metrics_v2.paired_comparisons(rows, ref_engine="lapis-two-tier-rule",
+        for row in metrics.paired_comparisons(rows, ref_engine="lapis-two-tier-rule",
                                                 metric=f"metrics.{metric}", protocol=protocol)
     ]
     manifest.write_json(out_dir / "analysis.json", {"completed": completed, "resumed": skipped,
@@ -235,7 +235,7 @@ def run_contract_preflight(protocol, runs, *, hardware_profile, config_path=None
         errors.append(f"lab destination CIDR contract violation: {exc}")
         checks["lab_cidrs"] = {"ok": False, "error": str(exc)}
 
-    txgen_bin = traffic_v2.resolve_txgen_binary()
+    txgen_bin = traffic.resolve_txgen_binary()
     txgen_needed = hardware_profile == "bare_metal_multi_queue"
     checks["txgen"] = {
         "path": str(txgen_bin) if txgen_bin else None,
@@ -310,7 +310,7 @@ def main(argv=None):
         if args.hardware_profile not in protocol["hardware_profiles"]:
             cli.error(f"unknown --hardware-profile {args.hardware_profile!r}")
         repeats = protocol["profiles"][args.profile]["repeats"] if args.repeats is None else args.repeats
-        full_plan = scenarios_v2.build_plan(
+        full_plan = scenarios.build_plan(
             protocol, args.profile, groups=None if args.resume else (args.groups.split(",") if args.groups else None),
             repeats=repeats, seed=args.seed, allow_supervised_engines=args.allow_supervised_engines,
             finalist_engines=args.finalist_wire_max.split(",") if args.finalist_wire_max else (),
@@ -338,7 +338,7 @@ def main(argv=None):
             max_rep = max((r["repeat"] for r in runs), default=repeats)
             wanted_reps = _parse_repeat_indices(args.repeat_indices, max(max_rep, repeats))
             runs = [r for r in runs if r["repeat"] in wanted_reps]
-        budget = scenarios_v2.plan_budget(protocol, args.profile, runs, repeats)
+        budget = scenarios.plan_budget(protocol, args.profile, runs, repeats)
         plan = {"profile": args.profile, "seed": args.seed, "repeats": repeats,
                 "hardware_profile": args.hardware_profile,
                 "hardware_profile_spec": protocol["hardware_profiles"][args.hardware_profile], **budget,

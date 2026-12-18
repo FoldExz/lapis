@@ -219,9 +219,9 @@ class AuditRegressionTests(unittest.TestCase):
             eval_stats._extract_metric({"m": float("nan")}, "m")
         with self.assertRaises(ValueError):
             eval_stats._extract_metric({"m": float("inf")}, "m")
-        # A10-3: O_NOFOLLOW lock acquisition in active campaign_v2 runner
+        # A10-3: O_NOFOLLOW lock acquisition in active campaign runner
         self.assertIn("os.O_NOFOLLOW",
-                      (ROOT / "experiments/benchmarks/campaign_v2/manifest.py").read_text())
+                      (ROOT / "experiments/benchmarks/campaign/manifest.py").read_text())
         # A10-7: warmup cap to V5_LODA_WIN_SIZE
         self.assertIn("min(V5_WARMUP_MIN, V5_LODA_WIN_SIZE)",
                       (ROOT / "ml/pipelines/micro/micro_loda_falsify.py").read_text())

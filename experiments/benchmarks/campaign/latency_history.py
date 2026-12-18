@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from . import metrics_v2
+from . import metrics
 
 RUN_KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}")
 PROBE_FILE = re.compile(r"probe_.+_[0-9]+\.json|probe_[a-zA-Z0-9._-]+\.json")
@@ -22,9 +22,9 @@ def summarize(samples, attempted, completed):
         "attempted": attempted,
         "completed": completed,
         "samples": len(values),
-        "p50_ms": metrics_v2.percentile(values, 50),
-        "p95_ms": metrics_v2.percentile(values, 95),
-        "p99_ms": metrics_v2.percentile(values, 99),
+        "p50_ms": metrics.percentile(values, 50),
+        "p95_ms": metrics.percentile(values, 95),
+        "p99_ms": metrics.percentile(values, 99),
     }
 
 

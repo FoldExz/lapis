@@ -18,7 +18,7 @@ The reference testbed uses Ubuntu Server 24.04 LTS guests with 4 GB RAM and sing
 
 ## Configure `config.env` and `LAPIS_*` overrides
 
-Python helpers under `experiments/testbed/` load defaults via `experiments/testbed/common/env.py`, which checks `LAPIS_ENV` first, then `experiments/testbed/config.env`, and falls back to `experiments/testbed/config.env.example` when `config.env` is absent. Shell provisioners and `campaign_v2.orchestrator` accept `--config <PATH>`:
+Python helpers under `experiments/testbed/` load defaults via `experiments/testbed/common/env.py`, which checks `LAPIS_ENV` first, then `experiments/testbed/config.env`, and falls back to `experiments/testbed/config.env.example` when `config.env` is absent. Shell provisioners and `campaign.orchestrator` accept `--config <PATH>`:
 
 ```bash
 export LAPIS_ENV="$PWD/experiments/testbed/config.env"
@@ -73,4 +73,4 @@ make test-testbed
 
 ## Live campaigns
 
-Run live dual-stack evaluations through `python3 -m experiments.benchmarks.campaign_v2.orchestrator` as documented in [experiments/benchmarks/README.md](../benchmarks/README.md).
+Run live dual-stack evaluations through `python3 -m experiments.benchmarks.campaign.orchestrator` as documented in [experiments/benchmarks/README.md](../benchmarks/README.md).

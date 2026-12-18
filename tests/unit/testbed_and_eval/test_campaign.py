@@ -11,15 +11,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from experiments.benchmarks import baselines, engine_names, eval_stats
-from experiments.benchmarks.campaign_v2 import (
+from experiments.benchmarks.campaign import (
     live_exec,
     manifest,
-    metrics_v2 as m,
+    metrics as m,
     orchestrator,
-    scenarios_v2,
-    traffic_v2,
+    scenarios,
+    traffic,
 )
-from experiments.benchmarks.campaign_v2.traffic_v2 import VIP, probe_commands
+from experiments.benchmarks.campaign.traffic import VIP, probe_commands
 
 
 class ProtocolTests(unittest.TestCase):
@@ -65,36 +65,36 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(manifest.capability_contract(self.protocol), expected_capabilities)
 
     def test_smoke_and_opt_in(self):
-        smoke = scenarios_v2.build_plan(self.protocol, "smoke")
+        smoke = scenarios.build_plan(self.protocol, "smoke")
         self.assertEqual(len(smoke), 18)
         self.assertEqual({r["group"] for r in smoke}, set(manifest.GROUPS[:-1]))
-        self.assertEqual(scenarios_v2.plan_budget(self.protocol, "smoke", smoke, 1)["scheduled_seconds"], 3030)
+        self.assertEqual(scenarios.plan_budget(self.protocol, "smoke", smoke, 1)["scheduled_seconds"], 3030)
         wire, = (r for r in smoke if r["variant"] == "wire_max")
         self.assertEqual((wire["schedule"]["sustain_s"], wire["target_pps"]), (120, 0))
         self.assertEqual(sum(r["status"] == "opt_in_required" for r in smoke), 2)
-        opted = scenarios_v2.build_plan(self.protocol, "smoke", allow_supervised_engines=True)
+        opted = scenarios.build_plan(self.protocol, "smoke", allow_supervised_engines=True)
         self.assertTrue(all(r["status"] == "ready" for r in opted))
         shift, = (r for r in opted if r["scenario"] == "S8.1")
         self.assertEqual(shift["model_evaluation"], "zero_shot_synthetic_baseline")
         self.assertEqual({r["track"] for r in opted if r["engine"].startswith("lapis-")},
                          {"adaptive_inline_ml", "supervised_reference_ml"})
-        core = scenarios_v2.build_plan(self.protocol, "core")
+        core = scenarios.build_plan(self.protocol, "core")
         self.assertEqual({r["track"] for r in core if r["engine"].startswith("lapis-")},
                          {"deterministic", "adaptive_inline_ml", "supervised_reference_ml"})
 
     def test_core_budget_and_wire_max(self):
-        plan = scenarios_v2.build_plan(self.protocol, "core")
-        self.assertEqual(scenarios_v2.plan_budget(self.protocol, "core", plan, 10)
+        plan = scenarios.build_plan(self.protocol, "core")
+        self.assertEqual(scenarios.plan_budget(self.protocol, "core", plan, 10)
                          ["reference_budget_hours"], 155.5)
         wire = [r for r in plan if r["variant"] == "wire_max"]
         self.assertEqual(len(wire), 110)
         self.assertTrue(all(r["schedule"]["sustain_s"] == 300 for r in wire))
         with self.assertRaisesRegex(ValueError, "at least 10 pairs"):
-            scenarios_v2.build_plan(self.protocol, "core", repeats=9)
+            scenarios.build_plan(self.protocol, "core", repeats=9)
 
     def test_interleaving_and_unsupported(self):
-        plan = scenarios_v2.build_plan(self.protocol, "core", groups=("S5",))
-        other_seed = scenarios_v2.build_plan(self.protocol, "core", groups=("S5",), seed=9)
+        plan = scenarios.build_plan(self.protocol, "core", groups=("S5",))
+        other_seed = scenarios.build_plan(self.protocol, "core", groups=("S5",), seed=9)
         comparator = [r for r in plan if r["engine"] == "ebpf-firewall"]
         self.assertEqual(comparator, [])
         self.assertTrue(all(r["family_status"] == {"ipv6": "supported"} for r in plan))
@@ -106,7 +106,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(len({r["run_id"] for r in plan}), len(plan))
 
     def test_extended_finalist_retrain_and_soak(self):
-        extended = scenarios_v2.build_plan(
+        extended = scenarios.build_plan(
             self.protocol, "extended", groups=("S1", "S8"), allow_supervised_engines=True,
             finalist_engines=("lapis-two-tier-rule",), in_domain_retrain=True,
         )
@@ -116,11 +116,11 @@ class ProtocolTests(unittest.TestCase):
         retrain = [r for r in extended if r["scenario"] == "S8.1b"]
         self.assertEqual(len(retrain), 3)
         self.assertTrue(all(r["topology"] == "offline" for r in retrain))
-        full = scenarios_v2.build_plan(self.protocol, "extended")
-        seconds = scenarios_v2.plan_budget(self.protocol, "extended", full, 10)["scheduled_seconds"]
+        full = scenarios.build_plan(self.protocol, "extended")
+        seconds = scenarios.plan_budget(self.protocol, "extended", full, 10)["scheduled_seconds"]
         self.assertEqual(round(seconds / 3600, 1), 380.6)
         for seconds in (1800, 14400, 86400):
-            soak = scenarios_v2.build_plan(self.protocol, "soak", soak_seconds=seconds)
+            soak = scenarios.build_plan(self.protocol, "soak", soak_seconds=seconds)
             self.assertEqual(len(soak), 2)
             self.assertTrue(all(r["schedule"]["sustain_s"] == seconds for r in soak))
 
@@ -272,7 +272,7 @@ class ArtifactTests(unittest.TestCase):
 
     def test_evidence_manifest_and_resume(self):
         p = manifest.load_protocol()
-        run = next(r for r in scenarios_v2.build_plan(p, "smoke") if r["scenario"] == "S1.1")
+        run = next(r for r in scenarios.build_plan(p, "smoke") if r["scenario"] == "S1.1")
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             archived = {
@@ -314,7 +314,7 @@ class ArtifactTests(unittest.TestCase):
 
     def test_recorded_acl_multibuffer_verdict_parity(self):
         protocol = manifest.load_protocol()
-        run = next(r for r in scenarios_v2.build_plan(protocol, "smoke") if r["scenario"] == "S4.4")
+        run = next(r for r in scenarios.build_plan(protocol, "smoke") if r["scenario"] == "S4.4")
         evidence = {
             "measurements": {
                 "packet": dict(offered=100, rx=100, forwarded=75, dut_dropped=25, nic_delta=0, seconds=1),
@@ -324,11 +324,11 @@ class ArtifactTests(unittest.TestCase):
             "observations": dict(acl_path="xdp.frags", gro=True, non_linear_frames=50,
                                  comparable_acl_frames=100, acl_verdict_mismatches=1),
         }
-        result = scenarios_v2.evaluate_measurements(protocol, run, evidence)
+        result = scenarios.evaluate_measurements(protocol, run, evidence)
         self.assertFalse(result["acl_parity"]["identical_verdicts"])
         evidence["observations"]["non_linear_frames"] = 0
         with self.assertRaisesRegex(ValueError, "non-linear ACL evidence"):
-            scenarios_v2.evaluate_measurements(protocol, run, evidence)
+            scenarios.evaluate_measurements(protocol, run, evidence)
 
     def test_http_probe_preserves_body_validation_and_tracks_timeout(self):
         def simulate(argv, **kwargs):
@@ -339,9 +339,9 @@ class ArtifactTests(unittest.TestCase):
                 raise subprocess.CalledProcessError(28, argv, stderr=b"operation timed out")
             return subprocess.CompletedProcess(argv, 0, b"", b"")
 
-        with patch.object(traffic_v2.subprocess, "run", side_effect=simulate):
-            with patch.object(traffic_v2, "udp_echo", return_value=True):
-                rows = {row["service"]: row for row in traffic_v2.probe_once("ipv4", 1, "lab", Path("key"))}
+        with patch.object(traffic.subprocess, "run", side_effect=simulate):
+            with patch.object(traffic, "udp_echo", return_value=True):
+                rows = {row["service"]: row for row in traffic.probe_once("ipv4", 1, "lab", Path("key"))}
         self.assertEqual(rows["http"]["ttfb_ms"], 12)
         self.assertEqual(rows["http"]["transfer_ms"], 19)
         self.assertEqual(rows["http"]["completed"], 1)
@@ -360,7 +360,7 @@ class ArtifactTests(unittest.TestCase):
         self.assertIn("-b", cmds["ssh"])
         self.assertIn("2222", cmds["ssh"])
         self.assertIn("StrictHostKeyChecking=accept-new", cmds["ssh"])
-        self.assertIn(f"UserKnownHostsFile={traffic_v2.DEFAULT_KNOWN_HOSTS}", cmds["ssh"])
+        self.assertIn(f"UserKnownHostsFile={traffic.DEFAULT_KNOWN_HOSTS}", cmds["ssh"])
         self.assertIn("-B", cmds["iperf3"])
         self.assertIn("5201", cmds["iperf3"])
         self.assertNotIn("--insecure", cmds["http"])
@@ -462,7 +462,7 @@ class _MockLiveRunner(live_exec.Runner):
     def _probe_payload(self):
         return {
             "attempted": 12, "completed": 12, "bsr_pct": 100.0, "start_wall_s": 1800000000.0,
-            "per_service": {svc: {"attempted": 2, "completed": 2, "bsr_pct": 100.0} for svc in traffic_v2.SERVICES},
+            "per_service": {svc: {"attempted": 2, "completed": 2, "bsr_pct": 100.0} for svc in traffic.SERVICES},
             "service_latency": {"http": [1.2, 1.5], "https": [3.1], "dns": [0.8], "ssh": [4.2], "udp_echo": [0.5], "iperf3": [10.0]},
             "iperf_report": {"end": {"sum_received": {"bits_per_second": 5e7},
                                      "sum_sent": {"retransmits": 0, "segments_sent": 200}}},
@@ -1167,7 +1167,7 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertEqual(rc_cli, 0)
         mock_live.assert_called_once()
 
-    def test_traffic_v2_probe_loop_and_packet_builders(self):
+    def test_traffic_probe_loop_and_packet_builders(self):
         now = [0.0]
 
         def fake_mono():
@@ -1179,10 +1179,10 @@ class LiveExecutionTests(unittest.TestCase):
         def fake_probe(family, seed, ssh_user, ssh_key):
             return [
                 {"service": svc, "family": family, "attempted": 1, "completed": 1, "latency_ms": 1.5}
-                for svc in traffic_v2.SERVICES
+                for svc in traffic.SERVICES
             ]
 
-        summary = traffic_v2.run_probe_loop(
+        summary = traffic.run_probe_loop(
             ("ipv4", "ipv6"), 2.0, 2026, "lab", Path("key"),
             interval_s=1.0, probe_fn=fake_probe, monotonic=fake_mono, sleep=fake_sleep,
         )
@@ -1191,14 +1191,14 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertEqual(len(summary["buckets"]), 2)
 
         smac, dmac = "bc:24:11:81:19:8b", "bc:24:11:62:80:25"
-        self.assertEqual(len(traffic_v2.build_frame_sweep_packet("ipv6", 64, smac, dmac, 1)), 60)
-        self.assertEqual(len(traffic_v2.build_frame_sweep_packet("ipv6", 84, smac, dmac, 1)), 80)
-        self.assertEqual(len(traffic_v2.build_frame_sweep_packet("ipv4", 64, smac, dmac, 1)), 60)
-        self.assertGreater(len(traffic_v2.build_ntp_amp_frame(smac, dmac, 1)), 400)
-        self.assertEqual(len(traffic_v2.build_fragment_frames("torture", "ipv4", smac, dmac)), 4)
-        self.assertEqual(len(traffic_v2.build_fragment_frames("torture", "ipv6", smac, dmac)), 3)
-        self.assertEqual(len(traffic_v2.build_ipv6_torture_frames(smac, dmac)), 8)
-        self.assertEqual(len(traffic_v2.build_ipv6_torture_frames(smac, dmac, include_bad_checksum=True)), 9)
+        self.assertEqual(len(traffic.build_frame_sweep_packet("ipv6", 64, smac, dmac, 1)), 60)
+        self.assertEqual(len(traffic.build_frame_sweep_packet("ipv6", 84, smac, dmac, 1)), 80)
+        self.assertEqual(len(traffic.build_frame_sweep_packet("ipv4", 64, smac, dmac, 1)), 60)
+        self.assertGreater(len(traffic.build_ntp_amp_frame(smac, dmac, 1)), 400)
+        self.assertEqual(len(traffic.build_fragment_frames("torture", "ipv4", smac, dmac)), 4)
+        self.assertEqual(len(traffic.build_fragment_frames("torture", "ipv6", smac, dmac)), 3)
+        self.assertEqual(len(traffic.build_ipv6_torture_frames(smac, dmac)), 8)
+        self.assertEqual(len(traffic.build_ipv6_torture_frames(smac, dmac, include_bad_checksum=True)), 9)
 
     def test_byte_level_rfc_checksums_across_all_generators(self):
         import shutil
@@ -1283,17 +1283,17 @@ class LiveExecutionTests(unittest.TestCase):
             self.fail(f"unexpected EtherType 0x{etype:04x}")
 
         smac, dmac = "bc:24:11:81:19:8b", "bc:24:11:62:80:25"
-        # 1. traffic_v2: frame sweep, NTP amp, S4.1/S4.2/S4.3 fragments, S5.2 torture, VLAN hit-path
+        # 1. traffic: frame sweep, NTP amp, S4.1/S4.2/S4.3 fragments, S5.2 torture, VLAN hit-path
         for fam, sizes in (("ipv4", (64, 128, 512, 1518, "IMIX")), ("ipv6", (64, 84, 128, 512, 1518, "IMIX"))):
             for sz in sizes:
-                _verify_l2_frame(traffic_v2.build_frame_sweep_packet(fam, sz, smac, dmac, 3))
-        _verify_l2_frame(traffic_v2.build_ntp_amp_frame(smac, dmac, 5))
+                _verify_l2_frame(traffic.build_frame_sweep_packet(fam, sz, smac, dmac, 3))
+        _verify_l2_frame(traffic.build_ntp_amp_frame(smac, dmac, 5))
         for fam in ("ipv4", "ipv6"):
             for sub in ("valid", "torture", "flood"):
-                for f in traffic_v2.build_fragment_frames(sub, fam, smac, dmac, seed=7):
+                for f in traffic.build_fragment_frames(sub, fam, smac, dmac, seed=7):
                     _verify_l2_frame(f)
-            _verify_l2_frame(traffic_v2.build_vlan_udp_packet(fam, smac, dmac, 227, 1))
-        for idx, f in enumerate(traffic_v2.build_ipv6_torture_frames(smac, dmac, seed=3)):
+            _verify_l2_frame(traffic.build_vlan_udp_packet(fam, smac, dmac, 227, 1))
+        for idx, f in enumerate(traffic.build_ipv6_torture_frames(smac, dmac, seed=3)):
             with self.subTest(ipv6_torture_idx=idx):
                 _verify_l2_frame(f)
         # 2. frames.py templates & burst_sender pool
@@ -1304,7 +1304,7 @@ class LiveExecutionTests(unittest.TestCase):
             for f in burst_sender._build_pool("mix", smac, dmac, pool_size=16, ip_mode=mode, seed=11):
                 _verify_l2_frame(f)
         # 3. lapis_txgen --dump-frames byte-level verification
-        txgen_bin = traffic_v2.resolve_txgen_binary()
+        txgen_bin = traffic.resolve_txgen_binary()
         if txgen_bin is not None:
             for fam, prof in (("ipv4", "syn"), ("ipv4", "udp"), ("ipv4", "icmp"), ("ipv4", "dns"),
                               ("ipv6", "syn"), ("ipv6", "udp"), ("ipv6", "icmpv6"), ("ipv6", "imix")):
@@ -1361,7 +1361,7 @@ class LiveExecutionTests(unittest.TestCase):
     def test_sync_node1_bundle_lapisd_stop_restore_and_recover_systemd(self):
         runner = _MockLiveRunner(lapisd_active=True)
         res = live_exec.sync_node1_bundle(runner, self.cfg)
-        self.assertIn("experiments/benchmarks/campaign_v2", res["synced_paths"])
+        self.assertIn("experiments/benchmarks/campaign", res["synced_paths"])
         self.assertIn("experiments/testbed/node1", res["synced_paths"])
         joined = "\n".join(" ".join(c) for c in runner.calls)
         self.assertIn("scp-put", joined)
@@ -1464,9 +1464,9 @@ class LiveExecutionTests(unittest.TestCase):
             pseudo = ip[12:20] + struct.pack("!BBH", 0, proto, len(l4))
             self.assertEqual(lab_frames.checksum(pseudo + l4), 0)
 
-        # 1. traffic_v2.build_dns_amp_frame builds valid RFC 1035 DNS response (sport=53, QR=1)
+        # 1. traffic.build_dns_amp_frame builds valid RFC 1035 DNS response (sport=53, QR=1)
         smac, dmac = "02:24:11:00:00:01", "bc:24:11:62:80:25"
-        dns_frame = traffic_v2.build_dns_amp_frame(smac, dmac, 7)
+        dns_frame = traffic.build_dns_amp_frame(smac, dmac, 7)
         _assert_v4_checksums(dns_frame)
         sport, dport = struct.unpack_from("!HH", dns_frame, 34)
         dns_flags = struct.unpack_from("!H", dns_frame, 44)[0]
@@ -1498,8 +1498,8 @@ class LiveExecutionTests(unittest.TestCase):
 
         # 4. _measure_probe measures latency from scheduled_at (eliminates residual thread-pool CO)
         ticks = iter([10.050, 10.060])  # started 50ms after scheduled due=10.000, finished at +60ms
-        with patch.object(traffic_v2, "udp_echo", return_value=True):
-            row = traffic_v2._measure_probe(
+        with patch.object(traffic, "udp_echo", return_value=True):
+            row = traffic._measure_probe(
                 "udp_echo", "ipv4", 1, None, scheduled_at=10.000, monotonic=lambda: next(ticks),
             )
         self.assertAlmostEqual(row["schedule_lag_ms"], 50.0, places=2)
@@ -1602,10 +1602,10 @@ class LiveExecutionTests(unittest.TestCase):
         lapis_s12_cmd = next(p for p in s12_runner.popens if any("lapis_run" in t for t in p))
         self.assertNotIn("--enforce", lapis_s12_cmd)
         self.assertEqual(ev_s12["observations"].get("lapis_mode"), "observe")
-        self.assertEqual(len(traffic_v2.FRAME_SWEEP_V4_POOL), 4096)
-        self.assertEqual(len(traffic_v2.FRAME_SWEEP_V6_POOL), 4096)
-        self.assertNotIn(traffic_v2.BENIGN_SOURCE["ipv4"], traffic_v2.FRAME_SWEEP_V4_POOL)
-        self.assertNotIn(traffic_v2.BENIGN_SOURCE["ipv6"], traffic_v2.FRAME_SWEEP_V6_POOL)
+        self.assertEqual(len(traffic.FRAME_SWEEP_V4_POOL), 4096)
+        self.assertEqual(len(traffic.FRAME_SWEEP_V6_POOL), 4096)
+        self.assertNotIn(traffic.BENIGN_SOURCE["ipv4"], traffic.FRAME_SWEEP_V4_POOL)
+        self.assertNotIn(traffic.BENIGN_SOURCE["ipv6"], traffic.FRAME_SWEEP_V6_POOL)
 
         # 7. S3.1 quotes remote bash -lc command and avoids ControlMaster=auto on popen SSH
         s3_runner = _MockLiveRunner()
@@ -1801,7 +1801,7 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertTrue(q_ssh_to["quiescence_ok"])
         self.assertIsNone(q_ssh_to["checks"]["tcp_time_wait"])
 
-        # 5. S1.2 sleeps step_drain_s AFTER traffic_v2 finishes and BEFORE reading n3_a (RFC 2544 Section 23(d))
+        # 5. S1.2 sleeps step_drain_s AFTER traffic finishes and BEFORE reading n3_a (RFC 2544 Section 23(d))
         s12_runner = _MockLiveRunner()
         s12_events = []
         orig_run = s12_runner.run
@@ -1968,10 +1968,10 @@ class LiveExecutionTests(unittest.TestCase):
                 raise subprocess.CalledProcessError(255, cmd, b"", b"ssh: connect to host 198.18.20.10 port 22: Connection timed out\n")
             raise AssertionError(cmd)
 
-        with patch.object(traffic_v2.subprocess, "run", side_effect=_fake_run):
-            dns_to = traffic_v2._measure_probe("dns", "ipv4", 1, ["dig", "@198.18.20.10", "example.test"])
-            dns_bad = traffic_v2._measure_probe("dns", "ipv4", 1, ["dig", "bad"])
-            ssh_to = traffic_v2._measure_probe("ssh", "ipv4", 1, ["ssh", "lab@198.18.20.10"])
+        with patch.object(traffic.subprocess, "run", side_effect=_fake_run):
+            dns_to = traffic._measure_probe("dns", "ipv4", 1, ["dig", "@198.18.20.10", "example.test"])
+            dns_bad = traffic._measure_probe("dns", "ipv4", 1, ["dig", "bad"])
+            ssh_to = traffic._measure_probe("ssh", "ipv4", 1, ["ssh", "lab@198.18.20.10"])
         self.assertTrue(dns_to["timed_out"])
         self.assertEqual(dns_to["censored_latency_ms"], dns_to["deadline_ms"])
         self.assertEqual(dns_bad["completed"], 0)
@@ -1985,8 +1985,8 @@ class LiveExecutionTests(unittest.TestCase):
             seen_cmd.extend(cmd)
             return subprocess.CompletedProcess(cmd, 0, '{"tx_packets": 1000, "achieved_pps": 1000}\n', "")
 
-        with patch.object(traffic_v2.subprocess, "run", side_effect=_fake_txgen):
-            out = traffic_v2._run_lapis_txgen(
+        with patch.object(traffic.subprocess, "run", side_effect=_fake_txgen):
+            out = traffic._run_lapis_txgen(
                 Path("/tmp/lapis_txgen"), iface="ens18", dst_mac="02:00:00:00:00:01",
                 dst_ip="198.18.20.10", profile="udp", pps=100000, duration_s=1.0,
                 backend="afpacket", seed=1, dport=9999,

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from experiments.benchmarks import baselines, engine_names
-from experiments.benchmarks.campaign_v2 import latency_history, manifest, metrics_v2, scenarios_v2, traffic_v2
+from experiments.benchmarks.campaign import latency_history, manifest, metrics, scenarios, traffic
 
 _COMMON_DIR = str(manifest.ROOT / "experiments" / "testbed" / "common")
 if _COMMON_DIR not in sys.path:
@@ -110,9 +110,9 @@ def load_testbed_config(config_path=None, *, environ=None, ssh_user=None, ssh_ke
         "gateway_inline": get("LAPIS_GATEWAY_IP", "192.168.10.2"),
         "gateway_host": get("LAPIS_NODE1_OUTBOUND_IP", "192.168.10.100"),
         "node2_inside_ip": get("LAPIS_NODE2_INSIDE_IP", "192.168.20.2"),
-        "benign_primary_v4": get("LAPIS_BENIGN_PRIMARY_V4", traffic_v2.BENIGN_SOURCE["ipv4"]),
-        "benign_primary_v6": get("LAPIS_BENIGN_PRIMARY_V6", traffic_v2.BENIGN_SOURCE["ipv6"]),
-        "known_hosts": Path(get("LAPIS_BENCH_KNOWN_HOSTS", str(traffic_v2.DEFAULT_KNOWN_HOSTS))),
+        "benign_primary_v4": get("LAPIS_BENIGN_PRIMARY_V4", traffic.BENIGN_SOURCE["ipv4"]),
+        "benign_primary_v6": get("LAPIS_BENIGN_PRIMARY_V6", traffic.BENIGN_SOURCE["ipv6"]),
+        "known_hosts": Path(get("LAPIS_BENCH_KNOWN_HOSTS", str(traffic.DEFAULT_KNOWN_HOSTS))),
         "reflector_ips": tuple(
             ip.strip() for ip in get("LAPIS_REFLECTOR_IPS", "198.18.200.2,198.18.200.6,198.18.200.10,198.18.200.14").split(",")
             if ip.strip()
@@ -475,7 +475,7 @@ def _build_micro_source_classification(ddos_srcs: list[dict], families: list[str
         micro_scores.append(float(row.get("loda_score", 0)) / 1000.0)
     # Include unflagged active benign probe sources as true negatives (label=0, pred=0).
     for fam in families:
-        benign_ip = traffic_v2.BENIGN_SOURCE.get(fam)
+        benign_ip = traffic.BENIGN_SOURCE.get(fam)
         if benign_ip and benign_ip not in flagged_ips:
             micro_labels.append(0)
             micro_preds.append(0)
@@ -484,14 +484,14 @@ def _build_micro_source_classification(ddos_srcs: list[dict], families: list[str
 
 
 def sync_node1_bundle(runner: Runner, cfg: dict, *, root: Path = manifest.ROOT) -> dict:
-    """Synchronize campaign_v2, benchmark helpers, protocol v2, node1/common scripts, and config.env to node1."""
+    """Synchronize campaign, benchmark helpers, protocol v2, node1/common scripts, and config.env to node1."""
     rel_paths = (
-        "experiments/benchmarks/campaign_v2",
+        "experiments/benchmarks/campaign",
         "experiments/benchmarks/__init__.py",
         "experiments/benchmarks/baselines.py",
         "experiments/benchmarks/engine_names.py",
         "experiments/benchmarks/eval_stats.py",
-        "experiments/protocols/eval_protocol_v2.json",
+        "experiments/protocols/eval_protocol.json",
         "experiments/testbed/node1",
         "experiments/testbed/common",
     )
@@ -578,19 +578,19 @@ def _xdp_filter_attacker_ips(run: dict, cfg: dict, fallback=DEFAULT_ATTACKER_IPS
     scenario = run.get("scenario", "")
     if scenario in {"S1.1", "S1.2", "S4.1", "S4.4"}:
         return ()
-    families = set(scenarios_v2.supported_families(run))
+    families = set(scenarios.supported_families(run))
     ips: list[str] = []
     if scenario in {"S2.5", "S2.6", "S3.1"}:
-        ips.extend(cfg.get("reflector_ips") or traffic_v2.REFLECTOR_V4_POOL)
+        ips.extend(cfg.get("reflector_ips") or traffic.REFLECTOR_V4_POOL)
         if scenario == "S3.1":
-            ips.extend(traffic_v2.BOTNET_V4_SAMPLE)
+            ips.extend(traffic.BOTNET_V4_SAMPLE)
     elif scenario in {"S7.1", "S7.2"}:
-        ips.extend(traffic_v2.CGNAT_BOT_V4_POOL)
+        ips.extend(traffic.CGNAT_BOT_V4_POOL)
     else:
         if "ipv4" in families:
-            ips.extend(traffic_v2.BOTNET_V4_SAMPLE)
+            ips.extend(traffic.BOTNET_V4_SAMPLE)
         if "ipv6" in families:
-            ips.extend(traffic_v2.BOTNET_V6_SAMPLE)
+            ips.extend(traffic.BOTNET_V6_SAMPLE)
     if not ips and fallback:
         ips.extend(fallback)
     return tuple(dict.fromkeys(str(ip) for ip in ips))
@@ -701,7 +701,7 @@ def activate_engine(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
     caps = dict(baselines.BASELINE_CAPABILITIES[engine])
     if not caps.get(topology, False):
         raise ValueError(f"baseline {engine} does not support topology {topology}")
-    active_families = scenarios_v2.supported_families(run)
+    active_families = scenarios.supported_families(run)
     if not active_families or all(not caps.get(f, False) for f in active_families):
         raise ValueError(f"baseline {engine} is unsupported for {run['scenario']} ({active_families})")
 
@@ -1175,7 +1175,7 @@ def build_packet_reconciliation(n1_before: dict, n1_after: dict,
                                 n3_before: dict, n3_after: dict,
                                 *, seconds: float, topology: str,
                                 is_lapis: bool, baseline_diag: dict | None = None) -> tuple[dict, dict]:
-    """Reconcile node1 TX, node2 RX/drops, and node3 RX into metrics_v2 packet & generator structs."""
+    """Reconcile node1 TX, node2 RX/drops, and node3 RX into metrics packet & generator structs."""
     dur = max(0.001, float(seconds))
     tx_pkts = max(0, n1_after["tx_packets"] - n1_before["tx_packets"])
     tx_bytes = max(0, n1_after["tx_bytes"] - n1_before["tx_bytes"])
@@ -1356,7 +1356,7 @@ def _extract_daemon_epochs(lines: list[str]) -> tuple[list[int], list[float], li
 def _build_remote_probe_argv(cfg: dict, families: list[str], duration_s: float, seed: int,
                              remote_out: str) -> list[str]:
     return [
-        "python3", "-m", "experiments.benchmarks.campaign_v2.traffic_v2",
+        "python3", "-m", "experiments.benchmarks.campaign.traffic",
         "--mode", "probe-loop",
         "--families", ",".join(families),
         "--duration-s", str(max(1.0, float(duration_s))),
@@ -1477,12 +1477,12 @@ def _run_node1_script(runner: Runner, cfg: dict, script_name: str, args: list[st
     return runner.ssh(cfg["node1_ssh"], cmd, timeout=timeout)
 
 
-def _run_node1_traffic_v2(runner: Runner, cfg: dict, args: list[str], *, sudo: bool = True,
+def _run_node1_traffic(runner: Runner, cfg: dict, args: list[str], *, sudo: bool = True,
                           timeout: int = 180):
     prefix = "sudo -n " if sudo else ""
     shell_cmd = (
         f"cd {shlex.quote(cfg['remote_repo'])} && "
-        f"{prefix}python3 -m experiments.benchmarks.campaign_v2.traffic_v2 {shlex.join(args)}"
+        f"{prefix}python3 -m experiments.benchmarks.campaign.traffic {shlex.join(args)}"
     )
     return runner.ssh(cfg["node1_ssh"], ["bash", "-lc", shell_cmd], timeout=timeout)
 
@@ -1567,7 +1567,7 @@ def _collect_security_timing(handle: EngineHandle, *, attack_onset_s: float, att
 def _exec_s1_1(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     sched = run["schedule"]
     total_s = max(1, sched["baseline_s"] + sched["sustain_s"] + sched["recovery_s"])
-    families = scenarios_v2.supported_families(run)
+    families = scenarios.supported_families(run)
     probe = _run_remote_probe_loop(runner, cfg, families, total_s, run["seed"], work_dir, "s1_1")
     return {
         "probe": probe,
@@ -1591,10 +1591,10 @@ def _exec_s1_1(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
 def _exec_s1_2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     spec = protocol["scenarios"]["S1.2"]
     hw_profile = cfg.get("hardware_profile") or "virtio_single_queue"
-    search_rates = list(scenarios_v2.profile_search_rates(protocol, hw_profile))
-    families = scenarios_v2.supported_families(run)
+    search_rates = list(scenarios.profile_search_rates(protocol, hw_profile))
+    families = scenarios.supported_families(run)
     rate_search = {}
-    trial_s, _ = scenarios_v2.frame_sweep_trial_seconds(
+    trial_s, _ = scenarios.frame_sweep_trial_seconds(
         spec, families, run["profile"], run["schedule"]["sustain_s"], rates=search_rates,
     )
     for fam in families:
@@ -1602,7 +1602,7 @@ def _exec_s1_2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
         for size in spec["frames"][fam]:
             size_key = str(size)
             if size_key == "IMIX":
-                weights = traffic_v2.IMIX_WEIGHTS_V6 if fam == "ipv6" else traffic_v2.IMIX_WEIGHTS
+                weights = traffic.IMIX_WEIGHTS_V6 if fam == "ipv6" else traffic.IMIX_WEIGHTS
                 frame_bytes = sum(size_bytes * weight for size_bytes, weight in weights) / sum(
                     weight for _, weight in weights
                 )
@@ -1614,7 +1614,7 @@ def _exec_s1_2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
                 n1_b = read_node1_tx_snapshot(runner, cfg)
                 n3_b = read_node3_snapshot(runner, cfg, run["topology"])
                 t_trial_b = monotonic()
-                res = _run_node1_traffic_v2(
+                res = _run_node1_traffic(
                     runner, cfg,
                     [
                         "--mode", "frame-sweep",
@@ -1686,7 +1686,7 @@ def _exec_s1_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
     sched = run["schedule"]
     hw_spec = _hw_spec(protocol, cfg)
     sustain_s = max(1, sched["sustain_s"])
-    families = scenarios_v2.supported_families(run)
+    families = scenarios.supported_families(run)
     if variant.isdigit():
         rates = [int(variant)]
     elif variant == "msr_confirmation":
@@ -1759,7 +1759,7 @@ def _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     sustain_s = max(1, int(sched["sustain_s"]))
     recovery_s = max(1, int(sched["recovery_s"]))
     total_s = baseline_s + sustain_s + recovery_s
-    families = scenarios_v2.supported_families(run)
+    families = scenarios.supported_families(run)
     vector_map = {
         "S2.1": "arp",
         "S2.2": "icmp",
@@ -1815,7 +1815,7 @@ def _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             label = "multi_attack_gen.py"
         else:
             subcase = "1400B" if vec == "icmp" else "default"
-            res = _run_node1_traffic_v2(
+            res = _run_node1_traffic(
                 runner, cfg,
                 [
                     "--mode", "single-vector",
@@ -1832,7 +1832,7 @@ def _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                 ],
                 timeout=int(max(60, sustain_s + 45)),
             )
-            label = f"traffic_v2({vec})"
+            label = f"traffic({vec})"
         attack_stop_s = round(max(attack_onset_s + 0.001, monotonic() - t0), 3)
         if res.returncode != 0:
             raise RuntimeError(f"{scenario} generator {label} failed (rc={res.returncode})")
@@ -1863,7 +1863,7 @@ def _exec_s3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     sustain_s = max(1, int(sched["sustain_s"]))
     recovery_s = max(1, int(sched["recovery_s"]))
     total_s = baseline_s + sustain_s + recovery_s
-    families = scenarios_v2.supported_families(run)
+    families = scenarios.supported_families(run)
     args = [
         "--iface", cfg["node1_if"],
         "--dst-mac", cfg["node2_outside_mac"],
@@ -1893,7 +1893,7 @@ def _exec_s3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             ]
             ntp_shell = (
                 f"cd {shlex.quote(cfg['remote_repo'])} && "
-                f"sudo -n python3 -m experiments.benchmarks.campaign_v2.traffic_v2 {shlex.join(ntp_args)}"
+                f"sudo -n python3 -m experiments.benchmarks.campaign.traffic {shlex.join(ntp_args)}"
             )
             ntp_cmd = ["ssh", *_ssh_popen_opts(runner), "--", cfg["node1_ssh"], shlex.join(["bash", "-lc", ntp_shell])]
             ntp_stdout = work_dir / "s3_1_ntp_stdout.log"
@@ -1912,7 +1912,7 @@ def _exec_s3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             if ntp_rc != 0:
                 raise RuntimeError(f"S3.1 ntp_amp generator failed (rc={ntp_rc})")
             ntp_out_text = ntp_stdout.read_text(encoding="utf-8", errors="replace") if ntp_stdout.is_file() else ""
-            ntp_tx_packets = _extract_tx_packets(ntp_out_text, "traffic_v2(ntp_amp)")
+            ntp_tx_packets = _extract_tx_packets(ntp_out_text, "traffic(ntp_amp)")
         elif scenario == "S3.2":
             args.extend([
                 "--morph-min-s", "5", "--morph-max-s", "10",
@@ -1973,7 +1973,7 @@ def _count_tcpdump_oversize(path: Path) -> int:
 
 
 def _measure_s4_gro_pass(run, handle, cfg, runner, work_dir, *, gro_on):
-    families = scenarios_v2.supported_families(run)
+    families = scenarios.supported_families(run)
     out_if = cfg["outside_if"]
     schedule = run["schedule"]
     iperf_port = cfg["iperf_port"]
@@ -2091,7 +2091,7 @@ def _exec_s4(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     sustain_s = max(1, int(sched["sustain_s"]))
     recovery_s = max(0, int(sched["recovery_s"]))
     total_s = max(1, baseline_s + sustain_s + recovery_s)
-    families = scenarios_v2.supported_families(run)
+    families = scenarios.supported_families(run)
     subcase_map = {"S4.1": "valid", "S4.2": "torture", "S4.3": "flood"}
     subcase = subcase_map[scenario]
     frag_pps = int(hw_spec.get("frag_flood_pps", 2000) if subcase == "flood" else hw_spec.get("frag_valid_pps", 200))
@@ -2101,7 +2101,7 @@ def _exec_s4(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     try:
         if baseline_s > 0:
             runner.sleep(baseline_s)
-        res = _run_node1_traffic_v2(
+        res = _run_node1_traffic(
             runner, cfg,
             [
                 "--mode", "frag-suite",
@@ -2120,7 +2120,7 @@ def _exec_s4(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         )
         if res.returncode != 0:
             raise RuntimeError(f"{scenario} frag-suite failed (rc={res.returncode})")
-        tx_sent = _extract_tx_packets(res.stdout, f"traffic_v2({subcase})")
+        tx_sent = _extract_tx_packets(res.stdout, f"traffic({subcase})")
         if recovery_s > 0:
             runner.sleep(recovery_s)
     finally:
@@ -2142,7 +2142,7 @@ def _exec_s5(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     try:
         if baseline_s > 0:
             runner.sleep(baseline_s)
-        res = _run_node1_traffic_v2(
+        res = _run_node1_traffic(
             runner, cfg,
             [
                 "--mode", "ipv6-suite",
@@ -2160,7 +2160,7 @@ def _exec_s5(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         )
         if res.returncode != 0:
             raise RuntimeError(f"{scenario} ipv6-suite failed (rc={res.returncode})")
-        attack_offered = _extract_tx_packets(res.stdout, f"traffic_v2({subcase})")
+        attack_offered = _extract_tx_packets(res.stdout, f"traffic({subcase})")
         if recovery_s > 0:
             runner.sleep(recovery_s)
     finally:
@@ -2180,7 +2180,7 @@ def _probe_acl_matrix(runner, cfg):
         "--http-port", str(cfg["http_port"]), "--https-port", str(cfg["https_port"]),
         "--echo-ports", ",".join(map(str, cfg["udp_echo_ports"])),
     ]
-    result = _run_node1_traffic_v2(runner, cfg, args, sudo=False, timeout=20)
+    result = _run_node1_traffic(runner, cfg, args, sudo=False, timeout=20)
     if result.returncode != 0:
         raise RuntimeError(f"S6.1 ACL service probes failed: {(result.stderr or '').strip()}")
     return _parse_json_stdout(result.stdout, "ACL service probes")
@@ -2188,7 +2188,7 @@ def _probe_acl_matrix(runner, cfg):
 
 def _exec_s6(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     scenario = run["scenario"]
-    families = scenarios_v2.supported_families(run)
+    families = scenarios.supported_families(run)
     observations = {"loaded_rules": 0}
     schedule = run["schedule"]
     duration = schedule["baseline_s"] + schedule["sustain_s"] + schedule["recovery_s"]
@@ -2198,7 +2198,7 @@ def _exec_s6(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             run_lapisctl(runner, cfg, "tx", "discard", check=True)
             run_lapisctl(runner, cfg, "acl", "clear", check=True)
             if scenario == "S6.1":
-                cases = traffic_v2.acl_service_cases(cfg["http_port"], cfg["https_port"], cfg["udp_echo_ports"])
+                cases = traffic.acl_service_cases(cfg["http_port"], cfg["https_port"], cfg["udp_echo_ports"])
                 baseline = _probe_acl_matrix(runner, cfg)
                 if baseline != {str(seq): "delivered" for seq, *_ in cases}:
                     raise RuntimeError(f"S6.1 baseline requires six reachable services: {baseline}")
@@ -2264,7 +2264,7 @@ def _exec_s6(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             hw_spec = _hw_spec(protocol, cfg)
             hit_pps = int(hw_spec.get("acl_hit_probe_pps", 1000))
             hit_dur = max(1, int(schedule["sustain_s"]))
-            hit_res = _run_node1_traffic_v2(
+            hit_res = _run_node1_traffic(
                 runner, cfg,
                 [
                     "--mode", "acl-hit-probe",
@@ -2283,7 +2283,7 @@ def _exec_s6(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             )
             if hit_res.returncode != 0:
                 raise RuntimeError(f"S6.2 hit-path probe failed (rc={hit_res.returncode})")
-            hit_tx = _extract_tx_packets(hit_res.stdout, "traffic_v2(acl-hit-probe)")
+            hit_tx = _extract_tx_packets(hit_res.stdout, "traffic(acl-hit-probe)")
             observations["hit_path_probe"] = {
                 "acl_id": last_acl,
                 "seq": last_seq,
@@ -2636,7 +2636,7 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             "omit_default_packet_security": True,
         }
 
-    families = scenarios_v2.supported_families(run)
+    families = scenarios.supported_families(run)
     sched = run["schedule"]
     baseline_s = max(1, int(sched["baseline_s"]))
     sustain_s = max(1, int(sched["sustain_s"]))
@@ -2674,7 +2674,7 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             )
             if p2.returncode != 0:
                 raise RuntimeError(f"{scenario} flash_crowd paced_gen.py failed (rc={p2.returncode})")
-            p2b = _run_node1_traffic_v2(
+            p2b = _run_node1_traffic(
                 runner, cfg,
                 [
                     "--mode", "domain-shift", "--subcase", "domain_b",
@@ -2686,7 +2686,7 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                 timeout=int(max(30, phase_s + 25)),
             )
             if p2b.returncode != 0:
-                raise RuntimeError(f"{scenario} domain_b traffic_v2 failed (rc={p2b.returncode})")
+                raise RuntimeError(f"{scenario} domain_b traffic failed (rc={p2b.returncode})")
             # Phase 3: Post-shift attack on top of Domain B
             t_atk_start = monotonic()
             p3 = _run_node1_script(
@@ -2802,7 +2802,7 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         )
         if r1.returncode != 0:
             raise RuntimeError(f"S8.3 paced_gen.py failed (rc={r1.returncode})")
-        r2 = _run_node1_traffic_v2(
+        r2 = _run_node1_traffic(
             runner, cfg,
             [
                 "--mode", "domain-shift", "--subcase", "boiling_frog",
@@ -2815,7 +2815,7 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         )
         t_ramp_end = monotonic()
         if r2.returncode != 0:
-            raise RuntimeError(f"S8.3 boiling_frog traffic_v2 failed (rc={r2.returncode})")
+            raise RuntimeError(f"S8.3 boiling_frog traffic failed (rc={r2.returncode})")
     finally:
         stop_sampling.set()
         if sampler is not None and sampler.ident is not None:
@@ -2877,7 +2877,7 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
 
 def _exec_s9_2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
     variant = run["variant"]
-    families = scenarios_v2.supported_families(run)
+    families = scenarios.supported_families(run)
     sched = run["schedule"]
     obs = {"topology": "host-2vm", "variant": variant}
     if handle.is_lapis:
@@ -2926,7 +2926,7 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
     spec = protocol["scenarios"]["S10"]
     hw_spec = _hw_spec(protocol, cfg)
     load_pps = int(hw_spec.get("s10_evaluation_load_pps", spec["evaluation_load_pps"]))
-    families = scenarios_v2.supported_families(run)
+    families = scenarios.supported_families(run)
     sched = run["schedule"]
     sustain_s = max(5, int(sched["sustain_s"]))
 
@@ -3087,7 +3087,7 @@ def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
               tx_interval_s: float = 300.0, wave_interval_s: float = 180.0,
               sample_interval_s: float = 60.0, monotonic=time.monotonic):
     sustain_s = max(1, int(run["schedule"]["sustain_s"]))
-    families = scenarios_v2.supported_families(run)
+    families = scenarios.supported_families(run)
     start = monotonic()
     deadline = start + sustain_s
     next_tx = start + tx_interval_s
@@ -3194,7 +3194,7 @@ def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
                 oob["samples_ms"], len(oob["samples_ms"]) + oob["timeouts"], len(oob["samples_ms"]),
             )
             latency_replay["intervals"].append(interval)
-            latency_replay["oob_summary"] = metrics_v2.oob_latency(oob_samples, timeouts=oob_timeouts)
+            latency_replay["oob_summary"] = metrics.oob_latency(oob_samples, timeouts=oob_timeouts)
             latency_history.write_replay(latency_artifact, latency_replay)
             if shared_latency:
                 try:
@@ -3255,9 +3255,9 @@ def _exec_s11(protocol, run, handle, cfg, runner, work_dir, *,
 
 
 def _max_core_utilization(before, after):
-    samples = metrics_v2.cpu_utilization(
-        metrics_v2.parse_proc_stat(before.get("proc_stat", "")),
-        metrics_v2.parse_proc_stat(after.get("proc_stat", "")),
+    samples = metrics.cpu_utilization(
+        metrics.parse_proc_stat(before.get("proc_stat", "")),
+        metrics.parse_proc_stat(after.get("proc_stat", "")),
     )
     return max((cpu["total"] for label, cpu in samples.items()
                 if label != "cpu" and cpu["total"] is not None), default=None)
@@ -3582,7 +3582,7 @@ def run_live_campaign(protocol: dict, plans: list[dict], *, out_dir: Path, resum
                       monotonic=time.monotonic, soak_options: dict | None = None,
                       in_domain_manifest: Path | None = None, comparison_plan=None) -> int:
     """Execute ready runs live, archive evidence JSON, evaluate via analyze_run(), and compute statistics."""
-    from experiments.benchmarks.campaign_v2 import orchestrator
+    from experiments.benchmarks.campaign import orchestrator
 
     runner = runner or Runner()
     digest = orchestrator.protocol_digest(protocol)
@@ -3680,7 +3680,7 @@ def run_live_campaign(protocol: dict, plans: list[dict], *, out_dir: Path, resum
                                         hardware_profile=hardware_profile)
     comparisons = [
         row for metric in orchestrator.COMPARISON_METRICS
-        for row in metrics_v2.paired_comparisons(rows, ref_engine="lapis-two-tier-rule",
+        for row in metrics.paired_comparisons(rows, ref_engine="lapis-two-tier-rule",
                                                  metric=f"metrics.{metric}", protocol=protocol)
     ]
     manifest.write_json(out_dir / "analysis.json", {

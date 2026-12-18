@@ -6,7 +6,7 @@ import hashlib
 import random
 from collections import Counter
 
-from . import metrics_v2 as metrics
+from . import metrics as metrics
 from .manifest import GROUPS, capability_contract, engine_contract, require
 
 # Each evidence file stores the raw samples under these measurement names.

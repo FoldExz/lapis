@@ -2,7 +2,7 @@
 
 ## A.1 Abstract
 
-This artifact provides the complete source code, eBPF/XDP dataplane, user-space control plane, automated verification suites, fixed-point machine learning (ML) parity harnesses, and multi-VM benchmarking framework for **LAPIS `0.x`**, a two-tier in-kernel adaptive DDoS mitigation system and network intrusion prevention system (NIPS). Evaluators can validate build reproducibility, Linux eBPF verifier acceptance, host and kernel dataplane invariants, and bit-exact Q14 integer ML parity on a single Linux host (*Available*, *Functional*, and *Reusable* criteria). Evaluators with a 2-VM or 3-VM isolated testbed can additionally execute the active `campaign_v2` evaluation protocol against external inline and host baselines (*Reproduced* criterion).
+This artifact provides the complete source code, eBPF/XDP dataplane, user-space control plane, automated verification suites, fixed-point machine learning (ML) parity harnesses, and multi-VM benchmarking framework for **LAPIS `0.x`**, a two-tier in-kernel adaptive DDoS mitigation system and network intrusion prevention system (NIPS). Evaluators can validate build reproducibility, Linux eBPF verifier acceptance, host and kernel dataplane invariants, and bit-exact Q14 integer ML parity on a single Linux host (*Available*, *Functional*, and *Reusable* criteria). Evaluators with a 2-VM or 3-VM isolated testbed can additionally execute the active `campaign` evaluation protocol against external inline and host baselines (*Reproduced* criterion).
 
 ## A.2 Description and requirements
 
@@ -17,7 +17,7 @@ This artifact provides the complete source code, eBPF/XDP dataplane, user-space 
 - **Archival DOI:** `DOI: [Assigned upon camera-ready archival on Zenodo/ACM DL]`
 - **Release lifecycle:**
   1. Run `make dist-blind` to build `build/lapis-blind.tar.gz` from eligible Git-tracked files. The target normalizes file order, ownership (`0:0`), and timestamps (`SOURCE_DATE_EPOCH`) and verifies anonymity with `scripts/ops/check_anonymity.py`.
-  2. **Artifact evaluation:** Evaluators build from the source archive, run the single-host smoke and ML parity checks, and optionally execute multi-VM campaigns via `experiments.benchmarks.campaign_v2.orchestrator`.
+  2. **Artifact evaluation:** Evaluators build from the source archive, run the single-host smoke and ML parity checks, and optionally execute multi-VM campaigns via `experiments.benchmarks.campaign.orchestrator`.
   3. **Camera-ready open-source release:** Upon publication, the permanent archival DOI and `CITATION.cff` metadata file are added to the public release.
 - **Runtime outputs:** The `experiments/results/` and `build/` directories are gitignored and absent in clean checkouts. Archived empirical findings from the prior v1/v4 studies are preserved in [paper/reports/evaluation_report.md](paper/reports/evaluation_report.md), [paper/reports/benchmark_6engines.md](paper/reports/benchmark_6engines.md), and [paper/reports/external_benchmark_10m.md](paper/reports/external_benchmark_10m.md).
 
@@ -109,21 +109,21 @@ Run these single-host steps from the repository root to verify the environment, 
 
 The artifact separates **single-host verification** (*Functional* and *Reusable* badges) from **multi-VM live campaigns** (*Reproduced* badge).
 
-Active live multi-VM campaigns are defined in [experiments/protocols/eval_protocol_v2.json](experiments/protocols/eval_protocol_v2.json) and orchestrated by `experiments/benchmarks/campaign_v2/orchestrator.py`. The legacy v1 protocol ([experiments/protocols/eval_protocol.json](experiments/protocols/eval_protocol.json) and `experiments/benchmarks/eval_protocol.py`) is **archived** (`status: "archived"`): `eval_protocol.py --execute` exits with an error directing users to `campaign_v2.orchestrator`, and remains available only for `--validate` and `--plan` inspection of the archived v1 schema.
+Active live multi-VM campaigns are defined in [experiments/protocols/eval_protocol.json](experiments/protocols/eval_protocol.json) and orchestrated by `experiments/benchmarks/campaign/orchestrator.py`. The legacy v1 protocol ([experiments/protocols/eval_protocol.json](experiments/protocols/eval_protocol.json) and `experiments/benchmarks/eval_protocol.py`) is **archived** (`status: "archived"`): `eval_protocol.py --execute` exits with an error directing users to `campaign.orchestrator`, and remains available only for `--validate` and `--plan` inspection of the archived v1 schema.
 
-### Validating and executing `campaign_v2`
+### Validating and executing `campaign`
 
-1. Validate `eval_protocol_v2.json` and inspect the planned run matrix without running live traffic:
+1. Validate `eval_protocol.json` and inspect the planned run matrix without running live traffic:
 
    ```bash
-   python3 -m experiments.benchmarks.campaign_v2.orchestrator --profile smoke --validate-only
-   python3 -m experiments.benchmarks.campaign_v2.orchestrator --profile smoke --dry-run
+   python3 -m experiments.benchmarks.campaign.orchestrator --profile smoke --validate-only
+   python3 -m experiments.benchmarks.campaign.orchestrator --profile smoke --dry-run
    ```
 
 2. Run live preflight and execute a campaign profile (`smoke`, `core`, `extended`, or `soak`) against your testbed `config.env` (note: `--config` takes the **testbed `config.env`** file, defaulting to `experiments/testbed/config.env`, not a protocol JSON):
 
    ```bash
-   python3 -m experiments.benchmarks.campaign_v2.orchestrator \
+   python3 -m experiments.benchmarks.campaign.orchestrator \
      --profile smoke --run --live --preflight \
      --config experiments/testbed/config.env
    ```
@@ -136,18 +136,18 @@ Active live multi-VM campaigns are defined in [experiments/protocols/eval_protoc
 | :--- | :--- | :--- | :--- |
 | `(C1)` Hardened `0.x` build, Linux BPF verifier acceptance, dataplane/control-plane correctness, and WebUI/testbed unit integrity | `(E1)` Single-host software and kernel suite | `make ae-smoke && sudo make test && make protocol-host stress-host test-testbed webui-check` | `build/lapis.bpf.o`, `build/lapis_run`, `build/lapisctl`, `tests/` |
 | `(C2)` Bit-exact Q14 integer parity (`Python == Host C == Kernel BPF`) and per-source micro LODA Gate 0 falsification | `(E2)` Single-host ML parity suite | `python3 ml/pipelines/macro/verify_parity.py --allow-no-pcap && python3 ml/pipelines/micro/micro_loda_falsify.py` | `ml/results/macro_parity_report.json`, `ml/pipelines/macro/verify_parity.py`, `ml/pipelines/micro/micro_loda_falsify.py` |
-| `(C3)` Dual-stack benign stability, multi-attack mitigation, breaking-point throughput, Tier 2B ablation, and host/inline security scenarios (`S1–S11`) | `(E3)` Multi-VM `campaign_v2` profiles (`smoke`, `core`, `extended`, `soak`) | `python3 -m experiments.benchmarks.campaign_v2.orchestrator --profile core --run --live --config experiments/testbed/config.env` | `experiments/protocols/eval_protocol_v2.json`, `experiments/benchmarks/campaign_v2/`, [paper/reports/evaluation_report.md](paper/reports/evaluation_report.md) |
+| `(C3)` Dual-stack benign stability, multi-attack mitigation, breaking-point throughput, Tier 2B ablation, and host/inline security scenarios (`S1–S11`) | `(E3)` Multi-VM `campaign` profiles (`smoke`, `core`, `extended`, `soak`) | `python3 -m experiments.benchmarks.campaign.orchestrator --profile core --run --live --config experiments/testbed/config.env` | `experiments/protocols/eval_protocol.json`, `experiments/benchmarks/campaign/`, [paper/reports/evaluation_report.md](paper/reports/evaluation_report.md) |
 | `(C4)` Preregistered `0.x` release-gate validation across deployment profiles `A–F` (`V1–V14`) | `(E4)` Release-gate evaluator | `python3 -m experiments.benchmarks.release_gates plan.json --evidence evidence.json` | `experiments/benchmarks/release_gates.py`, `experiments/benchmarks/shadow_profile.py` |
 
 ### Pass/fail acceptance gates and statistical protocol
 
 - **Warmup and recovery discipline:** Warmup requires population convergence (`ml_ready == 1` via `GET ddos-status`) before attack injection; recovery windows validate `recovery_stuck_blocks == 0`.
 - **Paired inferential statistics:** `experiments/benchmarks/eval_stats.py` computes two-sided Wilcoxon signed-rank tests (`alpha = 0.05`) with Holm-Bonferroni multiple-comparison correction, Cliff's delta effect size, and 95% bootstrap percentile confidence intervals (`10,000` resamples).
-- **Archived reports versus active `campaign_v2`:** The archived 261-run dataset in [paper/reports/evaluation_report.md](paper/reports/evaluation_report.md) used `n = 3` repeats under the v1 harness, whereas `eval_protocol_v2.json` and `campaign_v2` define the active dual-stack `S1–S11` campaign matrix.
+- **Archived reports versus active `campaign`:** The archived 261-run dataset in [paper/reports/evaluation_report.md](paper/reports/evaluation_report.md) used `n = 3` repeats under the v1 harness, whereas `eval_protocol.json` and `campaign` define the active dual-stack `S1–S11` campaign matrix.
 
 ## A.5 Notes on reusability
 
-- **Targeted campaign customization:** Customize `campaign_v2` runs without editing source files by passing `--profile <smoke|core|extended|soak>`, `--groups`, `--scenarios`, `--repeats`, `--repeat-indices`, `--seed`, `--hardware-profile`, and `--out-dir` to `python3 -m experiments.benchmarks.campaign_v2.orchestrator`.
-- **Portable testbed configuration:** Override SSH targets, NIC names, MACs, and lab paths by copying `experiments/testbed/config.env.example` to `experiments/testbed/config.env`, setting `LAPIS_ENV=<path>` (for Python helpers via `experiments/testbed/common/env.py`), or passing `--config <path>` to `experiments/testbed/setup_testbed_v2.sh` and `campaign_v2.orchestrator` (see [experiments/testbed/README.md](experiments/testbed/README.md)).
+- **Targeted campaign customization:** Customize `campaign` runs without editing source files by passing `--profile <smoke|core|extended|soak>`, `--groups`, `--scenarios`, `--repeats`, `--repeat-indices`, `--seed`, `--hardware-profile`, and `--out-dir` to `python3 -m experiments.benchmarks.campaign.orchestrator`.
+- **Portable testbed configuration:** Override SSH targets, NIC names, MACs, and lab paths by copying `experiments/testbed/config.env.example` to `experiments/testbed/config.env`, setting `LAPIS_ENV=<path>` (for Python helpers via `experiments/testbed/common/env.py`), or passing `--config <path>` to `experiments/testbed/setup_testbed_v2.sh` and `campaign.orchestrator` (see [experiments/testbed/README.md](experiments/testbed/README.md)).
 - **Extending engines and workloads:** Add new inline or host competitors in `experiments/benchmarks/baselines.py`, register canonical engine selectors in `experiments/benchmarks/engine_names.py`, or invoke the seven-protocol benign probe package documented in [experiments/testbed/node1/benign/README.md](experiments/testbed/node1/benign/README.md).
 - **Production deployment and control plane:** For production systemd installation, RBAC socket hardening, WebUI setup, and CLI/HTTP API references, see [docs/operations/deployment_production.md](docs/operations/deployment_production.md), [docs/architecture/control_plane.md](docs/architecture/control_plane.md), and [docs/reference/cli_and_api.md](docs/reference/cli_and_api.md).

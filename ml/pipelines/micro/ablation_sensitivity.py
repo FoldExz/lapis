@@ -116,7 +116,13 @@ def _eval_standard_pevný_loda(
 
 
 def run_m2_loda_ablation(cfg: dict[str, Any], seed: int = 4242) -> dict[str, Any]:
-    p1 = cfg["pillar1_ml"]["loda_ablation"]
+    p1 = (cfg.get("pillar1_ml") or {}).get("loda_ablation") or {
+        "in_kernel_projections": 24,
+        "in_kernel_bins": 8,
+        "reference_projections_grid": [16, 24, 50, 100],
+        "reference_bins_grid": [8, 10, 16],
+        "max_auc_gap_pct": 2.0,
+    }
     base_pop, _ = g0.build_warm_population(seed=1001)
     rng = random.Random(seed)
 
@@ -180,7 +186,12 @@ def run_m2_loda_ablation(cfg: dict[str, Any], seed: int = 4242) -> dict[str, Any
 
 
 def run_m3_sensitivity(cfg: dict[str, Any], seed: int = 5252) -> dict[str, Any]:
-    sgrid = cfg["pillar1_ml"]["sensitivity_grid"]
+    sgrid = (cfg.get("pillar1_ml") or {}).get("sensitivity_grid") or {
+        "v5_warmup_min": [64, 128, 256],
+        "v5_cusum_drift": [336, 420, 504],
+        "tcp_cohort_floor_tn": [8, 16, 32],
+        "v5_cand_max_probe_sources": [32, 64, 96, 128],
+    }
     rng = random.Random(seed)
 
     # 1. Warmup min sweep (FPR on held-out benign vs warmup size)
@@ -297,7 +308,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     cfg = load_protocol(args.config)
-    out_path = args.out or (ROOT / cfg["output_root"] / "p1_ml_ablation_sensitivity.json")
+    default_out_root = cfg.get("output_root", "experiments/results/campaign")
+    out_path = args.out or (ROOT / default_out_root / "p1_ml_ablation_sensitivity.json")
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     report = {

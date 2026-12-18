@@ -15,7 +15,7 @@ from tempfile import NamedTemporaryFile
 from experiments.benchmarks import baselines, engine_names
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_PROTOCOL = ROOT / "experiments/protocols/eval_protocol_v2.json"
+DEFAULT_PROTOCOL = ROOT / "experiments/protocols/eval_protocol.json"
 GROUPS = tuple(f"S{i}" for i in range(1, 12))
 CAPABILITY_KEYS = {"inline", "host", "ipv4", "ipv6"}
 SUPERVISED = {"dt", "rf", "mlp"}
