@@ -2,7 +2,7 @@
 """LAPIS v5 Phase 0 — Gate 0 Falsification Prototype (v5-PerSrc-LODA, 100% eBPF).
 
 Independently tests whether Per-Source In-Kernel ML (v5-PerSrc-LODA) beats:
-  (B1) LAPIS-R+ (macro per-class, exact v4_mode_step logic)
+  (B1) LAPIS-R+ (surrogate macro per-class approximation from per-source SrcObs)
   (B2) Per-IP Static Rate Limit (optimal zero-FP threshold above Power Users)
   (B3) Per-IP 1-D Axis Rule (max_i z6[i] > T, same 6 features/norm/CUSUM)
 
@@ -50,6 +50,7 @@ V5_LODA_PROJS = 24
 V5_LODA_BINS = 8
 V5_LODA_WIN_SIZE = 128
 V5_WARMUP_MIN = 128
+V5_READY_OBS_WRAP = 1024
 V5_MIN_PKTS = 4
 V5_Z_CAP = 8192
 V5_LODA_BIN_SHIFT = 19
@@ -81,7 +82,7 @@ V4_ARP_MIN_FLOOR_PPS = 25
 V4_VER_POOL_THR_TCP = 12288
 V4_VER_POOL_THR_DEFAULT = 8192
 
-MICRO_DETERMINISTIC_ENGINES = ("LAPIS-R+", "PerIP-Static", "PerIP-1D-Rule")
+MICRO_DETERMINISTIC_ENGINES = ("LAPIS-R+ (surrogate)", "PerIP-Static", "PerIP-1D-Rule")
 MICRO_ADAPTIVE_ML_ENGINES = ("v5-PerSrc-LODA",)
 
 V5_LOG2_Q15_TAB = [round(math.log2(1.0 + i / 256.0) * 32768.0) for i in range(257)]
@@ -334,7 +335,10 @@ def v5_norm_update_py(n: PopNorm, raw6: Sequence[int]) -> None:
         n.anchor_locked = 0
         n.ready_obs = 1
         return
-    n.ready_obs += 1
+    if n.ready_obs < 0xFFFFFFFF:
+        n.ready_obs += 1
+    else:
+        n.ready_obs = V5_READY_OBS_WRAP
     shift = 3 if n.ready_obs <= 16 else (4 if n.ready_obs <= V5_WARMUP_MIN else 6)
     max_step = 512 if n.ready_obs <= V5_WARMUP_MIN else 16
     for i in range(V5_FEATS):
@@ -404,8 +408,9 @@ def v5_loda_bin_py(j: int, z6: Sequence[int]) -> int:
 
 
 def v5_loda_score_py(l: LodaPop, z6: Sequence[int]) -> int:
-    eff_warmup = min(V5_WARMUP_MIN, V5_LODA_WIN_SIZE)
-    if l.total_ref < eff_warmup:
+    # S08: Match C micro_detector.h:520 directly (total_ref < V5_WARMUP_MIN).
+    # Note: total_ref saturates at V5_LODA_WIN_SIZE (128), so V5_WARMUP_MIN > 128 is unreachable in C.
+    if l.total_ref < V5_WARMUP_MIN:
         return 0
     score_sum = 0
     for j in range(V5_LODA_PROJS):
@@ -552,10 +557,15 @@ def v5_persrc_step_py(
 
 
 # =============================================================================
-# Baselines: (B1) LAPIS-R+ Macro, (B2) Per-IP Static Rate, (B3) Per-IP 1-D Axis Rule
+# Baselines: (B1) LAPIS-R+ Macro Surrogate, (B2) Per-IP Static Rate, (B3) Per-IP 1-D Axis Rule
 # =============================================================================
 class BaselineLapisRPlusMacro:
-    """Faithful macro per-class LAPIS-R+ engine (exact include/lapis/ml/macro_detector.h R+ math)."""
+    """Surrogate macro per-class LAPIS-R+ approximation built from per-source SrcObs inputs.
+
+    Note (A10): Constructs surrogate class features from per-source observations (fixed 1s
+    rate, per-source mean size bins, opener/reply totals) and maps class mode to per-source
+    probation rather than feeding canonical production `v4_obs` / reverse-evidence maps.
+    """
 
     def __init__(self, l3_rate: int = 12000, floor_pps: int = 500, cls: int = C_TCP, *, tcp_cohort_floor_tn: int = 16) -> None:
         self.l3_rate = l3_rate
@@ -812,10 +822,49 @@ class BaselineAxis1DRulePerIP:
 # =============================================================================
 # Realistic Packet-Level O(1) XDP Observation Simulator (No Synthetic Feature Cheating)
 # =============================================================================
+def v5_time_sub_idx(delta_ns: int, window_ns: int = 1_000_000_000) -> int:
+    """Exact BPF reciprocal time-bin calculation matching ctl_set.c:473 & observe.h (S14)."""
+    if delta_ns <= 0 or window_ns <= 0:
+        return 0
+    recip_sub = (16 << 32) // window_ns
+    idx = (delta_ns * recip_sub) >> 32
+    return 15 if idx > 15 else idx
+
+
+def v5_sim_sub_max_pkts_bpf(bin_counts: Sequence[int]) -> int:
+    """Model the exact 12-bit saturating sub_state_word + sub_max_pkts accumulation in observe.h:590-628 (S14).
+
+    When every bin has <= 4095 packets this equals max(bin_counts). When multiple bins exceed
+    4095 packets in the same source window, each overflow increment above 4095 adds +1 to
+    sub_max_pkts (e.g., two bins of 5000 yield 4095 + 905 + 905 = 5905).
+    """
+    sub_max_pkts = 0
+    cur_idx = -1
+    cur_pkts = 0
+    for idx, cnt in enumerate(bin_counts):
+        if cnt <= 0:
+            continue
+        if idx > cur_idx:
+            cur_idx = idx
+            cur_pkts = 0
+        for _ in range(cnt):
+            if cur_pkts < 4095:
+                cur_pkts += 1
+                if cur_pkts > sub_max_pkts:
+                    sub_max_pkts = cur_pkts
+            else:
+                if sub_max_pkts < 4095:
+                    sub_max_pkts = 4095
+                sub_max_pkts += 1
+    return sub_max_pkts
+
+
 def _obs_from_packets(
     pkts_list: List[Tuple[int, int, int, int]],  # (ts_ns in [0, 1e9), pkt_len, dport, is_opener)
     reply_pkts: int,
     proto_cls: int = 0,
+    *,
+    window_ns: int = 1_000_000_000,
 ) -> SrcObs:
     """Exact O(1) per-packet XDP aggregation into struct v5_src_obs."""
     if not pkts_list:
@@ -864,7 +913,7 @@ def _obs_from_packets(
         if is_op:
             opener_pkts += 1
 
-        sub_idx = min(15, ts_clamped // 62_500_000)
+        sub_idx = v5_time_sub_idx(ts_clamped, window_ns=window_ns)
         sub_mask |= 1 << sub_idx
         sub_counts[sub_idx] += 1
 
@@ -1149,11 +1198,11 @@ def build_warm_population(seed: int = 1001) -> Tuple[PopState, Dict[str, Any]]:
     """Warm up population normalizer & LODA on realistic benign traffic mix
     (Normal 70%, Intermittent 15%, Power User 10%, NAT Gateway 5%; NO Cron Backup yet!).
     Also calibrate optimal zero-FP thresholds for (B2) Static Rate and (B3) 1-D Axis Rule
-    using a separate benign calibration split (seed+1) including Cron Backup!
+    using separate benign calibration splits (seed+77 and seed+99) including Cron Backup!
     """
     rng = random.Random(seed)
     pop = PopState()
-    # Warmup: 40 benign sources x 8 windows = 320 clean observations (locks anchor at 64, base_hist at 128)
+    # Warmup: 40 benign sources x 8 windows = 320 clean observations (locks anchor and base_hist at 128)
     for _w in range(8):
         for s_idx in range(40):
             if s_idx < 28:
@@ -1195,7 +1244,7 @@ def build_warm_population(seed: int = 1001) -> Tuple[PopState, Dict[str, Any]]:
                 max_benign_loda_by_stratum[name] = sc
 
     # Optimal zero-FP B2 threshold: strictly above Power User pps (so Power User Block FPR = 0%)
-    b2_block_pps = int(max_power_pps * 1.05)
+    b2_block_pps = max(max_power_pps + 1, int(max_power_pps * 1.05))
     b2_prob_pps = int(max_power_pps * 0.90)
 
     # Optimal zero-FP B3 threshold: smallest max_z threshold that achieves 0.0% Block FPR
@@ -1291,7 +1340,7 @@ def run_test1(base_pop: PopState, cal: Dict[str, Any], seed: int = 2002) -> Tupl
             w_obs = [gen_benign_normal(rng) if i < int(0.8 * (n_bots + n_ben)) else gen_benign_power_user(rng) for i in range(n_bots + n_ben)]
             macro.step_window(w_obs, verified_fraction=1.0)
 
-        engines = ("LAPIS-R+", "PerIP-Static", "PerIP-1D-Rule", "v5-PerSrc-LODA")
+        engines = ("LAPIS-R+ (surrogate)", "PerIP-Static", "PerIP-1D-Rule", "v5-PerSrc-LODA")
         bot_blk = {e: 0 for e in engines}
         bot_prob = {e: 0 for e in engines}
         bot_tot = 0
@@ -1337,7 +1386,7 @@ def run_test1(base_pop: PopState, cal: Dict[str, Any], seed: int = 2002) -> Tupl
                         bot_loda_list.append(diag_v5.loda_score)
                         bot_pps_list.append(obs.pkts)
                         for ename, act in (
-                            ("LAPIS-R+", act_b1),
+                            ("LAPIS-R+ (surrogate)", act_b1),
                             ("PerIP-Static", act_b2),
                             ("PerIP-1D-Rule", act_b3),
                             ("v5-PerSrc-LODA", act_v5),
@@ -1351,7 +1400,7 @@ def run_test1(base_pop: PopState, cal: Dict[str, Any], seed: int = 2002) -> Tupl
                     else:
                         ben_tot += 1
                         for ename, act in (
-                            ("LAPIS-R+", act_b1),
+                            ("LAPIS-R+ (surrogate)", act_b1),
                             ("PerIP-Static", act_b2),
                             ("PerIP-1D-Rule", act_b3),
                             ("v5-PerSrc-LODA", act_v5),
@@ -1401,7 +1450,7 @@ def run_test1(base_pop: PopState, cal: Dict[str, Any], seed: int = 2002) -> Tupl
         w_obs = [gen_benign_normal(rng) for _ in range(n_ben_c)]
         macro_c.step_window(w_obs, verified_fraction=1.0)
 
-    engines = ("LAPIS-R+", "PerIP-Static", "PerIP-1D-Rule", "v5-PerSrc-LODA")
+    engines = ("LAPIS-R+ (surrogate)", "PerIP-Static", "PerIP-1D-Rule", "v5-PerSrc-LODA")
     c_bot_blk = {e: 0 for e in engines}
     c_bot_prob = {e: 0 for e in engines}
     c_ben_blk = {e: 0 for e in engines}
@@ -1446,7 +1495,7 @@ def run_test1(base_pop: PopState, cal: Dict[str, Any], seed: int = 2002) -> Tupl
                 if is_bot:
                     c_bot_tot += 1
                     for ename, act in (
-                        ("LAPIS-R+", act_b1),
+                        ("LAPIS-R+ (surrogate)", act_b1),
                         ("PerIP-Static", act_b2),
                         ("PerIP-1D-Rule", act_b3),
                         ("v5-PerSrc-LODA", act_v5),
@@ -1460,7 +1509,7 @@ def run_test1(base_pop: PopState, cal: Dict[str, Any], seed: int = 2002) -> Tupl
                 else:
                     c_ben_tot += 1
                     for ename, act in (
-                        ("LAPIS-R+", act_b1),
+                        ("LAPIS-R+ (surrogate)", act_b1),
                         ("PerIP-Static", act_b2),
                         ("PerIP-1D-Rule", act_b3),
                         ("v5-PerSrc-LODA", act_v5),

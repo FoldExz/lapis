@@ -229,6 +229,20 @@ def make_scorer(engine, model, feature_start):
     return score
 
 
+REALISTIC_DEPLOYMENT_PRIORS = (0.001, 0.01, 0.05, 0.10)
+
+
+def bayes_ppv(tpr: float, fpr: float, prior: float) -> Optional[float]:
+    """Compute Bayes positive predictive value at a specified attack prevalence prior (S12)."""
+    if not (0.0 <= prior <= 1.0):
+        raise ValueError(f"prior must lie in [0, 1]: {prior!r}")
+    num = tpr * prior
+    den = num + fpr * (1.0 - prior)
+    if den <= 0.0:
+        return None
+    return round(num / den, 6)
+
+
 def validation_metrics(replayed):
     import numpy as np
     from sklearn.metrics import average_precision_score, brier_score_loss, f1_score
@@ -238,11 +252,23 @@ def validation_metrics(replayed):
         raise ValueError("calibration requires both benign and anomalous windows")
     probabilities = scores / 1000.0
     fpr = float(decisions[decision_labels == 0].mean())
+    tpr = float(decisions[decision_labels == 1].mean())
+    eval_total = int(len(decision_labels))
+    usable_ready = int(len(labels))
     return {
         "causal_f1": float(f1_score(decision_labels, decisions, zero_division=0)),
+        "causal_tpr": tpr,
         "causal_fpr": fpr,
         "pr_auc": float(average_precision_score(labels, probabilities)),
         "brier": float(brier_score_loss(labels, probabilities)),
+        "eval_total_windows": eval_total,
+        "usable_ready_windows": usable_ready,
+        "abstained_or_warmup_windows": max(0, eval_total - usable_ready),
+        "usable_coverage_pct": round(100.0 * usable_ready / max(1, eval_total), 2),
+        "empirical_prevalence": round(float(decision_labels.mean()), 6),
+        "ppv_at_priors": {
+            f"{prior:g}": bayes_ppv(tpr, fpr, prior) for prior in REALISTIC_DEPLOYMENT_PRIORS
+        },
     }
 
 
@@ -564,6 +590,45 @@ def evaluate_ablation(lib, ablation_path, holdout, shape_bundle, full_bundle):
     ablation_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
+def _validate_target_lineage(captures):
+    """Validate optional site/time/flow lineage disjointness across train/calibration/test splits (S12)."""
+    seen_flows = {}
+    seen_site_time = {}
+    lineage_declared = 0
+    for cap in captures:
+        cid = cap["id"]
+        split = cap["split"]
+        lineage = cap.get("lineage")
+        if lineage is None:
+            continue
+        if not isinstance(lineage, dict):
+            raise ValueError(f"{cid}: lineage must be a mapping")
+        lineage_declared += 1
+        site = lineage.get("site")
+        time_bucket = lineage.get("time_bucket")
+        if site is not None and time_bucket is not None:
+            st_key = (str(site), str(time_bucket))
+            prev = seen_site_time.get(st_key)
+            if prev is not None and prev[0] != split:
+                raise ValueError(
+                    f"{cid}: site/time_bucket {st_key} overlaps split {prev[0]!r} ({prev[1]})"
+                )
+            seen_site_time[st_key] = (split, cid)
+        for flow_id in lineage.get("flow_ids") or ():
+            fkey = str(flow_id)
+            prev = seen_flows.get(fkey)
+            if prev is not None and prev[0] != split:
+                raise ValueError(
+                    f"{cid}: flow_id {fkey!r} overlaps split {prev[0]!r} ({prev[1]})"
+                )
+            seen_flows[fkey] = (split, cid)
+    return {
+        "captures_total": len(captures),
+        "captures_with_lineage": lineage_declared,
+        "lineage_verified_disjoint": lineage_declared == len(captures) and len(captures) > 0,
+    }
+
+
 def load_target_domain(manifest_path):
     """Load independently labeled dual-direction recordings with disjoint capture identities.
 
@@ -584,6 +649,7 @@ def load_target_domain(manifest_path):
     classes = sorted({CLS_NAMES.index(name) for name in class_names})
     splits = {key: [] for key in ("train", "calibration", "test")}
     capture_ids, capture_hashes = set(), set()
+    _validate_target_lineage(manifest["captures"])
 
     def replay_pair(capture_id, recording, testbed):
         paths = {}

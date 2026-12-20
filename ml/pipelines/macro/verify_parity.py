@@ -279,6 +279,13 @@ def v4_q_div(a: int, b: int) -> int:
 
 
 def v4_q_sat(a: int, b: int) -> int:
+    """Q14 saturated ratio floor(16384 * a / (a + b)) matching C v4_q_sat.
+
+    Note (S15): when a + b overflows uint64, both C and Python halve operands
+    (a >> 1) / ((a >> 1) + (b >> 1) + ((a & 1) & (b & 1))), which matches C
+    bit-for-bit and differs from unbounded rational floor(16384 * a / (a + b))
+    by at most +/-1 Q14 unit at uint64 overflow boundaries.
+    """
     a &= U64_MASK
     b &= U64_MASK
     if a == 0:
@@ -336,7 +343,8 @@ class CanonicalNorm:
             self.initialized = 1
             self.ready_wins = 1
             return
-        self.ready_wins += 1
+        if self.ready_wins < 0xFFFFFFFF:
+            self.ready_wins += 1
         shift = 2 if self.ready_wins <= 5 else 5
         max_step_down = 512 if self.ready_wins <= 5 else 16
         max_step_up = 512 if self.ready_wins <= 5 else 8
@@ -480,12 +488,15 @@ def v4_protocol_risk_score_int(z10: List[int], pool_tot: int, cls: int = C_TCP) 
 
 
 class CanonicalV4Controller:
-    def __init__(self, use_hst: bool = False, *, engine: Optional[int] = None) -> None:
+    def __init__(self, use_hst: bool = False, *, engine: Optional[int] = None,
+                 auto_rebaseline_w: Optional[int] = None) -> None:
         if engine is not None:
             self.engine = int(engine)
         else:
             self.engine = V4_ENG_HST if use_hst else V4_ENG_R_PLUS
         self.use_hst = 1 if self.engine == V4_ENG_HST else 0
+        self.auto_rebaseline_w = auto_rebaseline_w
+        self._clean_sus_streak = 0
         self.norm = CanonicalNorm()
         self.hst = CanonicalHST()
         self.loda = CanonicalLODA()
@@ -513,13 +524,16 @@ class CanonicalV4Controller:
                     if self.cusum < 850:
                         self.cusum = 850
             self.abstained = 1
+            self._clean_sus_streak = 0
             self.last_diag = {
                 "r_score": 0, "a_score": 0, "fused": 0,
                 "z10": z10_abs, "abstained": 1,
+                "learned": 0, "learn_reject_reasons": ["invalid_or_missing_observation"],
             }
             return self.mode
         if obs["off_pkts"] < V4_MIN_PKTS:
             self.abstained = 1
+            self._clean_sus_streak = 0
             self.cusum = (self.cusum - 260) if self.cusum > 260 else 0
             if self.mode > M_NORMAL:
                 self.calm += 1
@@ -531,6 +545,7 @@ class CanonicalV4Controller:
             self.last_diag = {
                 "r_score": 0, "a_score": 0, "fused": 0,
                 "z10": [0] * 10, "abstained": 1,
+                "learned": 0, "learn_reject_reasons": ["idle_below_min_pkts"],
             }
             return self.mode
         self.abstained = 0
@@ -592,8 +607,32 @@ class CanonicalV4Controller:
             if self.cusum < 850:
                 self.cusum = 850
 
-        if (self.mode == M_NORMAL and r_score < 180 and fused < 180 and a_score < 250
-                and self.cusum == 0 and not ver_overload and z10[3] < 4096):
+        if self.mode == M_SUSPECT and r_score == 0 and not ver_overload and z10[3] < 4096:
+            self._clean_sus_streak += 1
+        else:
+            self._clean_sus_streak = 0
+
+        learn_reject_reasons: List[str] = []
+        if self.mode != M_NORMAL:
+            learn_reject_reasons.append("mode_not_normal")
+        if r_score >= 180:
+            learn_reject_reasons.append("r_score_ge_180")
+        if fused >= 180:
+            learn_reject_reasons.append("fused_ge_180")
+        if a_score >= 250:
+            learn_reject_reasons.append("a_score_ge_250")
+        if self.cusum != 0:
+            learn_reject_reasons.append("cusum_nonzero")
+        if ver_overload:
+            learn_reject_reasons.append("ver_overload")
+        if z10[3] >= 4096:
+            learn_reject_reasons.append("z3_ge_4096")
+
+        normal_upd = not learn_reject_reasons
+        auto_upd = (self.auto_rebaseline_w is not None and self._clean_sus_streak >= self.auto_rebaseline_w)
+        learned = 0
+        if normal_upd or auto_upd:
+            learned = 1
             self.norm.update(raw10, sz_q14)
             if self.engine == V4_ENG_HST:
                 z_after = self.norm.transform(raw10, sz_q14)
@@ -601,6 +640,8 @@ class CanonicalV4Controller:
             elif self.engine == V4_ENG_LODA:
                 z_after = self.norm.transform(raw10, sz_q14)
                 self.loda.update(z_after[6:10])
+            if auto_upd and not normal_upd:
+                self.cusum = max(0, self.cusum - 260)
 
         self.last_diag = {
             "r_score": r_score,
@@ -608,6 +649,9 @@ class CanonicalV4Controller:
             "fused": fused,
             "z10": z10,
             "abstained": 0,
+            "learned": learned,
+            "learn_reject_reasons": learn_reject_reasons,
+            "ver_overload": int(bool(ver_overload)),
         }
         return self.mode
 

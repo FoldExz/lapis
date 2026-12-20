@@ -129,8 +129,10 @@ def compute_binary_metrics(
     y_true: List[int],
     modes: List[int],
     scores: List[int],
-    ttd_sus: List[Optional[int]],
-    ttd_atk: List[Optional[int]],
+    ttd_sus: List[Optional[float]],
+    ttd_atk: List[Optional[float]],
+    *,
+    attack_horizons: Optional[List[float]] = None,
 ) -> Dict[str, Any]:
     y = np.asarray(y_true, dtype=np.int64)
     m = np.asarray(modes, dtype=np.int64)
@@ -140,20 +142,36 @@ def compute_binary_metrics(
 
     ben = y == 0
     atk = y == 1
-    fpr_atk = float(p_atk[ben].mean()) * 100.0 if ben.any() else 0.0
-    fpr_sus = float(p_sus[ben].mean()) * 100.0 if ben.any() else 0.0
-    prec_atk = float(precision_score(y, p_atk, zero_division=0)) * 100.0
-    rec_atk = float(recall_score(y, p_atk, zero_division=0)) * 100.0
-    f1_atk = float(f1_score(y, p_atk, zero_division=0)) * 100.0
-    rec_sus = float(recall_score(y, p_sus, zero_division=0)) * 100.0
-    f1_sus = float(f1_score(y, p_sus, zero_division=0)) * 100.0
+    has_ben = bool(ben.any())
+    has_atk = bool(atk.any())
+    fpr_atk = float(p_atk[ben].mean()) * 100.0 if has_ben else None
+    fpr_sus = float(p_sus[ben].mean()) * 100.0 if has_ben else None
+    prec_atk = float(precision_score(y, p_atk, zero_division=0)) * 100.0 if has_atk else None
+    rec_atk = float(recall_score(y, p_atk, zero_division=0)) * 100.0 if has_atk else None
+    f1_atk = float(f1_score(y, p_atk, zero_division=0)) * 100.0 if has_atk else None
+    rec_sus = float(recall_score(y, p_sus, zero_division=0)) * 100.0 if has_atk else None
+    f1_sus = float(f1_score(y, p_sus, zero_division=0)) * 100.0 if has_atk else None
 
-    roc = float(roc_auc_score(y, s)) if (ben.any() and atk.any()) else None
-    pr = float(average_precision_score(y, s)) if (ben.any() and atk.any()) else None
+    roc = float(roc_auc_score(y, s)) if (has_ben and has_atk) else None
+    pr = float(average_precision_score(y, s)) if (has_ben and has_atk) else None
 
     det_sus = [v for v in ttd_sus if v is not None]
     det_atk = [v for v in ttd_atk if v is not None]
     n_atk_ep = len(ttd_atk)
+
+    horizons = list(attack_horizons) if attack_horizons is not None else []
+    ttd_sus_restricted = (
+        round(statistics.mean(v if v is not None else h for v, h in zip(ttd_sus, horizons)), 2)
+        if horizons and len(horizons) == len(ttd_sus)
+        else None
+    )
+    ttd_atk_restricted = (
+        round(statistics.mean(v if v is not None else h for v, h in zip(ttd_atk, horizons)), 2)
+        if horizons and len(horizons) == len(ttd_atk)
+        else None
+    )
+    det_sus_mean = round(statistics.mean(det_sus), 2) if det_sus else None
+    det_atk_mean = round(statistics.mean(det_atk), 2) if det_atk else None
 
     return {
         "tp": int(np.count_nonzero(p_atk[atk])),
@@ -162,20 +180,29 @@ def compute_binary_metrics(
         "fn": int(np.count_nonzero(p_atk[atk] == 0)),
         "n_benign": int(ben.sum()),
         "n_attack": int(atk.sum()),
-        "precision_atk_pct": round(prec_atk, 3),
-        "recall_atk_pct": round(rec_atk, 3),
-        "f1_atk_pct": round(f1_atk, 3),
-        "fpr_atk_pct": round(fpr_atk, 4),
-        "recall_ge_sus_pct": round(rec_sus, 3),
-        "f1_ge_sus_pct": round(f1_sus, 3),
-        "fpr_ge_sus_pct": round(fpr_sus, 4),
+        "fpr_undefined_reason": None if has_ben else "empty_benign_denominator",
+        "recall_undefined_reason": None if has_atk else "empty_attack_denominator",
+        "precision_atk_pct": round(prec_atk, 3) if prec_atk is not None else None,
+        "recall_atk_pct": round(rec_atk, 3) if rec_atk is not None else None,
+        "f1_atk_pct": round(f1_atk, 3) if f1_atk is not None else None,
+        "fpr_atk_pct": round(fpr_atk, 4) if fpr_atk is not None else None,
+        "recall_ge_sus_pct": round(rec_sus, 3) if rec_sus is not None else None,
+        "f1_ge_sus_pct": round(f1_sus, 3) if f1_sus is not None else None,
+        "fpr_ge_sus_pct": round(fpr_sus, 4) if fpr_sus is not None else None,
         "roc_auc": round(roc, 5) if roc is not None else None,
         "pr_auc": round(pr, 5) if pr is not None else None,
         "attack_episodes": n_atk_ep,
         "ep_detected_sus_pct": round(100.0 * len(det_sus) / max(1, n_atk_ep), 2) if n_atk_ep else None,
         "ep_detected_atk_pct": round(100.0 * len(det_atk) / max(1, n_atk_ep), 2) if n_atk_ep else None,
-        "ttd_sus_mean_s": round(statistics.mean(det_sus), 2) if det_sus else None,
-        "ttd_atk_mean_s": round(statistics.mean(det_atk), 2) if det_atk else None,
+        "ttd_sus_mean_s": det_sus_mean,
+        "ttd_atk_mean_s": det_atk_mean,
+        "ttd_sus_detected_only_mean_s": det_sus_mean,
+        "ttd_atk_detected_only_mean_s": det_atk_mean,
+        "ttd_sus_restricted_mean_s": ttd_sus_restricted,
+        "ttd_atk_restricted_mean_s": ttd_atk_restricted,
+        "ttd_undetected_sus_count": sum(1 for v in ttd_sus if v is None),
+        "ttd_undetected_atk_count": sum(1 for v in ttd_atk if v is None),
+        "ttd_horizon_mean_s": round(statistics.mean(horizons), 2) if horizons else None,
     }
 
 
@@ -194,8 +221,10 @@ def eval_episode_set(
         m_all: List[int] = []
         s_all: List[int] = []
         holdoff: List[bool] = []
-        ttd_sus: List[Optional[int]] = []
-        ttd_atk: List[Optional[int]] = []
+        ttd_sus: List[Optional[float]] = []
+        ttd_atk: List[Optional[float]] = []
+        attack_horizons: List[float] = []
+        valid_eval = idle_eval = invalid_eval = 0
         by_sc: Dict[str, Dict[str, List[int]]] = defaultdict(lambda: {"y": [], "m": [], "s": []})
 
         for ep in episodes:
@@ -204,15 +233,22 @@ def eval_episode_set(
             if scenario_filter is not None and not scenario_filter(ep_sc, ep_has_atk):
                 continue
 
-            first_atk_idx: Optional[int] = None
-            det_s: Optional[int] = None
-            det_a: Optional[int] = None
+            atk_elapsed_s = 0.0
+            in_atk = False
+            det_s: Optional[float] = None
+            det_a: Optional[float] = None
             first = True
             for w_idx, (obs, lbl, meta) in enumerate(ep):
                 od = obs_dict_from_v3(obs)
                 m, fused, r_sc, a_sc = step_host_c(lib, c_st, c_obs, od, eng, first)
                 first = False
                 if meta.get("phase") == "eval":
+                    if not obs.valid:
+                        invalid_eval += 1
+                    elif obs.off_pkts < 4:
+                        idle_eval += 1
+                    else:
+                        valid_eval += 1
                     sc = meta.get("scenario", "unknown")
                     y_all.append(int(lbl))
                     m_all.append(m)
@@ -221,18 +257,29 @@ def eval_episode_set(
                     by_sc[sc]["y"].append(int(lbl))
                     by_sc[sc]["m"].append(m)
                     by_sc[sc]["s"].append(fused)
-                    if lbl == 1:
-                        if first_atk_idx is None:
-                            first_atk_idx = w_idx
-                        if det_s is None and m >= M_SUSPECT:
-                            det_s = w_idx - first_atk_idx
-                        if det_a is None and m == M_ATTACK:
-                            det_a = w_idx - first_atk_idx
+                    dt_s = float(obs.dt_ns) / 1e9 if getattr(obs, "dt_ns", 0) else 1.0
+                    # B16: Measure TTD in continuous wall-clock time since attack onset (never pause on OFF windows).
+                    if lbl == 1 and not in_atk:
+                        in_atk = True
+                        atk_elapsed_s = 0.0
+                    if in_atk:
+                        if lbl == 1:
+                            if det_s is None and m >= M_SUSPECT:
+                                det_s = atk_elapsed_s
+                            if det_a is None and m == M_ATTACK:
+                                det_a = atk_elapsed_s
+                        atk_elapsed_s += dt_s
             if ep_has_atk:
                 ttd_sus.append(det_s)
                 ttd_atk.append(det_a)
+                attack_horizons.append(atk_elapsed_s)
 
-        summary = compute_binary_metrics(y_all, m_all, s_all, ttd_sus, ttd_atk)
+        summary = compute_binary_metrics(
+            y_all, m_all, s_all, ttd_sus, ttd_atk, attack_horizons=attack_horizons,
+        )
+        summary["valid_eval_windows"] = valid_eval
+        summary["idle_eval_windows"] = idle_eval
+        summary["invalid_eval_windows"] = invalid_eval
         episode_benign = (np.asarray(y_all) == 0) & ~np.asarray(holdoff, dtype=bool)
         attacks = np.asarray(m_all) == M_ATTACK
         summary["window_strict_fpr_pct"] = summary["fpr_atk_pct"]
@@ -359,7 +406,10 @@ def eval_real_pcap_suite(lib: ctypes.CDLL, directory: pathlib.Path, allow_no_pca
     for eng in range(V4_ENG_N):
         ename = V4_ENG_NAMES[eng]
         ben_w = ben_fp_atk = ben_fp_sus = 0
+        ben_idle_alert_atk = 0
+        invalid_skipped = idle_skipped = 0
         atk_scenarios_total = atk_scenarios_det_atk = atk_scenarios_det_sus = 0
+        atk_scenarios_unmapped_target = 0
         sc_details: Dict[str, Any] = {}
 
         for sc, origin, wins in pcap_windows:
@@ -388,7 +438,13 @@ def eval_real_pcap_suite(lib: ctypes.CDLL, directory: pathlib.Path, allow_no_pca
                     od = obs_dict_from_v3(obs)
                     m, _f, _r, _a = step_host_c(lib, c_st, c_obs, od, eng, first)
                     first = False
-                    if not obs.valid or obs.off_pkts < 4:
+                    if not obs.valid:
+                        invalid_skipped += 1
+                        continue
+                    if obs.off_pkts < 4:
+                        idle_skipped += 1
+                        if is_benign and m == M_ATTACK:
+                            ben_idle_alert_atk += 1
                         continue
                     tot_c += 1
                     if m > max_m:
@@ -416,6 +472,8 @@ def eval_real_pcap_suite(lib: ctypes.CDLL, directory: pathlib.Path, allow_no_pca
 
             if not is_benign:
                 atk_scenarios_total += 1
+                if target_cls is None:
+                    atk_scenarios_unmapped_target += 1
                 tgt_max = per_cls_max.get(CLS_NAMES[target_cls], 0) if target_cls is not None else max(per_cls_max.values(), default=0)
                 if tgt_max == M_ATTACK:
                     atk_scenarios_det_atk += 1
@@ -425,6 +483,8 @@ def eval_real_pcap_suite(lib: ctypes.CDLL, directory: pathlib.Path, allow_no_pca
             sc_details[sc] = {
                 "trace_origin": origin,
                 "is_benign": is_benign,
+                "target_class": CLS_NAMES[target_cls] if target_cls is not None else None,
+                "detection_basis": "target_class" if target_cls is not None else "any_class_unmapped",
                 "max_mode_by_cls": per_cls_max,
                 "atk_windows_by_cls": per_cls_atk_cnt,
                 "ge_sus_windows_by_cls": per_cls_sus_cnt,
@@ -436,15 +496,58 @@ def eval_real_pcap_suite(lib: ctypes.CDLL, directory: pathlib.Path, allow_no_pca
         per_engine[ename] = {
             "benign_windows": ben_w,
             "benign_atk_fp": ben_fp_atk,
-            "benign_atk_fpr_pct": round(100.0 * ben_fp_atk / max(1, ben_w), 3),
+            "benign_atk_fpr_pct": round(100.0 * ben_fp_atk / ben_w, 3) if ben_w > 0 else None,
             "benign_ge_sus_fp": ben_fp_sus,
-            "benign_ge_sus_fpr_pct": round(100.0 * ben_fp_sus / max(1, ben_w), 3),
+            "benign_ge_sus_fpr_pct": round(100.0 * ben_fp_sus / ben_w, 3) if ben_w > 0 else None,
+            "benign_fpr_undefined_reason": None if ben_w > 0 else "empty_benign_denominator",
+            "benign_idle_held_atk_windows": ben_idle_alert_atk,
+            "invalid_windows_excluded": invalid_skipped,
+            "idle_windows_excluded": idle_skipped,
             "attack_scenarios_total": atk_scenarios_total,
+            "attack_scenarios_unmapped_target": atk_scenarios_unmapped_target,
             "attack_scenarios_det_atk": atk_scenarios_det_atk,
             "attack_scenarios_det_ge_sus": atk_scenarios_det_sus,
             "scenarios": sc_details,
         }
     return per_engine
+
+
+def run_adaptation_ablation(
+    seq: List[V3Observation],
+    *,
+    use_loda: bool,
+    auto_rebaseline_w: Optional[int],
+) -> Dict[str, Any]:
+    """Drive strict-gate vs auto-rebaseline ablation through shared CanonicalV4Controller (S17)."""
+    from ml.pipelines.macro.verify_parity import CanonicalV4Controller, V4_ENG_HST, V4_ENG_LODA
+
+    ctrl = CanonicalV4Controller(
+        engine=V4_ENG_LODA if use_loda else V4_ENG_HST,
+        auto_rebaseline_w=auto_rebaseline_w,
+    )
+    modes: List[int] = []
+    abstained_cnt = 0
+    for obs in seq:
+        od = obs_dict_from_v3(obs)
+        m = ctrl.step(od)
+        modes.append(m)
+        abstained_cnt += int(ctrl.abstained)
+    n = len(modes)
+    tail_n = min(60, n)
+    return {
+        "n_windows": n,
+        "abstained_windows": abstained_cnt,
+        "final_mode": ctrl.mode,
+        "final_cusum": ctrl.cusum,
+        "atk_pct": round(100.0 * sum(1 for x in modes if x == M_ATTACK) / n, 2) if n else None,
+        "ge_sus_pct": round(100.0 * sum(1 for x in modes if x >= M_SUSPECT) / n, 2) if n else None,
+        "final_60s_sus_pct": (
+            round(100.0 * sum(1 for x in modes[-tail_n:] if x >= M_SUSPECT) / tail_n, 2)
+            if tail_n > 0 else None
+        ),
+        "first_sus_after_410": next((i - 410 for i, x in enumerate(modes[410:], 410) if x >= M_SUSPECT), None) if n > 410 else None,
+        "first_atk_after_410": next((i - 410 for i, x in enumerate(modes[410:], 410) if x == M_ATTACK), None) if n > 410 else None,
+    }
 
 
 def eval_long_term_stability_suite(lib: ctypes.CDLL, s_mod: Any) -> Dict[str, Any]:
@@ -510,75 +613,7 @@ def eval_long_term_stability_suite(lib: ctypes.CDLL, s_mod: Any) -> Dict[str, An
     out["2_ultra_slow_verified_udp_1800s"] = bf_res
 
     # 3. Auto-Rebaseline Ablation: Strict Poison-Safe Gate vs Damped Auto-Rebaseline (W_shift=300s)
-    #    Tested on BOTH Permanent Benign Shift AND Adversarial Pre-Attack Shape Staging!
-    def sim_hst_or_loda_ablation(seq: List[V3Observation], *, use_loda: bool, auto_rebaseline_w: Optional[int]) -> Dict[str, Any]:
-        norm = CanonicalNorm()
-        det = CanonicalLODA() if use_loda else CanonicalHST()
-        cusum = 0
-        mode = M_NORMAL
-        calm = 0
-        clean_sus_streak = 0
-        modes = []
-        for obs in seq:
-            od = obs_dict_from_v3(obs)
-            raw10, sz_q14, r_pps, pool_tot = v4_extract_shared10_int(od)
-            z10 = norm.transform(raw10, sz_q14)
-            r_sc, ver_ov, allow_atk = v4_protocol_risk_score_int(z10, pool_tot, od["cls"])
-            a_sc = det.score(z10[6:10]) if norm.ready_wins >= 3 else 0
-            fused = min(1000, r_sc + (a_sc * 45) // 100)
-            if ver_ov and fused < 700:
-                fused = 700
-            if not allow_atk and fused > 520:
-                fused = 520
-            cusum_delta = max(-130, fused - 260)
-            cusum = max(0, min(2000, cusum + cusum_delta))
-            if (fused >= 620 or cusum >= 850) and allow_atk:
-                cand = M_ATTACK
-            elif fused >= 360 or cusum >= 380:
-                cand = M_SUSPECT
-            else:
-                cand = M_NORMAL
-            atk_floor = int(od["floor_pps"])
-            if od["cls"] == C_ARP and atk_floor < V4_ARP_MIN_FLOOR_PPS:
-                atk_floor = V4_ARP_MIN_FLOOR_PPS
-            if cand == M_ATTACK and r_pps < atk_floor and (od["cls"] == C_ARP or (r_sc < 450 and not ver_ov)):
-                cand = M_SUSPECT
-            if cand > mode:
-                mode = min(mode + 1, cand); calm = 0
-            elif cand < mode:
-                calm += 1
-                if calm >= 3:
-                    mode -= 1; calm = 0
-            else:
-                calm = 0
-            if od["l3_rate"] > 0 and r_pps >= od["floor_pps"] and z10[3] >= 13107:
-                mode = M_ATTACK; calm = 0
-                if cusum < 850:
-                    cusum = 850
-
-            if mode == M_SUSPECT and r_sc == 0 and not ver_ov and z10[3] < 4096:
-                clean_sus_streak += 1
-            else:
-                clean_sus_streak = 0
-
-            normal_upd = (mode == M_NORMAL and r_sc < 180 and fused < 180 and a_sc < 250
-                          and cusum == 0 and not ver_ov and z10[3] < 4096)
-            auto_upd = (auto_rebaseline_w is not None and clean_sus_streak >= auto_rebaseline_w)
-            if normal_upd or auto_upd:
-                norm.update(raw10, sz_q14)
-                z_after = norm.transform(raw10, sz_q14)
-                det.update(z_after[6:10])
-                if auto_upd:
-                    cusum = max(0, cusum - 260)
-            modes.append(mode)
-        return {
-            "atk_pct": round(100.0 * sum(1 for x in modes if x == M_ATTACK) / max(1, len(modes)), 2),
-            "ge_sus_pct": round(100.0 * sum(1 for x in modes if x >= M_SUSPECT) / max(1, len(modes)), 2),
-            "final_60s_sus_pct": round(100.0 * sum(1 for x in modes[-60:] if x >= M_SUSPECT) / 60.0, 2),
-            "first_sus_after_410": next((i - 410 for i, x in enumerate(modes[410:], 410) if x >= M_SUSPECT), None) if len(modes) > 410 else None,
-            "first_atk_after_410": next((i - 410 for i, x in enumerate(modes[410:], 410) if x == M_ATTACK), None) if len(modes) > 410 else None,
-        }
-
+    #    Shared CanonicalV4Controller validity/idle/scoring path (S17).
     # Adversarial Pre-Attack Shape Staging:
     # 60s normal UDP (1000 pps, small) -> 350s shape-staging (1500 pps < l3_rate=4000, flood packet size, r_score=0)
     # -> 150s verified UDP flood ramp (1500 -> 6000 pps, same flood packet size!)
@@ -592,10 +627,10 @@ def eval_long_term_stability_suite(lib: ctypes.CDLL, s_mod: Any) -> Dict[str, An
     ablation = {}
     for name, is_loda in (("v4A-HST", False), ("v4A-LODA", True)):
         ablation[name] = {
-            "permanent_shift_strict_gate": sim_hst_or_loda_ablation(perm_seq[:930], use_loda=is_loda, auto_rebaseline_w=None),
-            "permanent_shift_auto_rebaseline_300s": sim_hst_or_loda_ablation(perm_seq[:930], use_loda=is_loda, auto_rebaseline_w=300),
-            "adversarial_staging_strict_gate": sim_hst_or_loda_ablation(staging_seq, use_loda=is_loda, auto_rebaseline_w=None),
-            "adversarial_staging_auto_rebaseline_300s": sim_hst_or_loda_ablation(staging_seq, use_loda=is_loda, auto_rebaseline_w=300),
+            "permanent_shift_strict_gate": run_adaptation_ablation(perm_seq[:930], use_loda=is_loda, auto_rebaseline_w=None),
+            "permanent_shift_auto_rebaseline_300s": run_adaptation_ablation(perm_seq[:930], use_loda=is_loda, auto_rebaseline_w=300),
+            "adversarial_staging_strict_gate": run_adaptation_ablation(staging_seq, use_loda=is_loda, auto_rebaseline_w=None),
+            "adversarial_staging_auto_rebaseline_300s": run_adaptation_ablation(staging_seq, use_loda=is_loda, auto_rebaseline_w=300),
         }
     out["3_stability_plasticity_ablation"] = ablation
 
@@ -623,6 +658,10 @@ def eval_long_term_stability_suite(lib: ctypes.CDLL, s_mod: Any) -> Dict[str, An
     return out
 
 
+def _fmt_opt(val: Any, spec: str) -> str:
+    return format(val, spec) if val is not None else "N/A"
+
+
 def render_markdown(report: Dict[str, Any]) -> str:
     lines = [
         "# LAPIS v4 Layer 1 Evaluation Report (6 Engines, Apples-to-Apples)",
@@ -637,8 +676,8 @@ def render_markdown(report: Dict[str, Any]) -> str:
     for eng in V4_ENG_NAMES:
         d = report["suite_1a_in_dist"][eng]
         lines.append(
-            f"| {eng} | {d['precision_atk_pct']:.2f} | {d['recall_atk_pct']:.2f} | {d['f1_atk_pct']:.2f} | "
-            f"{d['fpr_atk_pct']:.4f} | {d['fpr_ge_sus_pct']:.3f} | {d['roc_auc']} | {d['pr_auc']} | "
+            f"| {eng} | {_fmt_opt(d['precision_atk_pct'], '.2f')} | {_fmt_opt(d['recall_atk_pct'], '.2f')} | {_fmt_opt(d['f1_atk_pct'], '.2f')} | "
+            f"{_fmt_opt(d['fpr_atk_pct'], '.4f')} | {_fmt_opt(d['fpr_ge_sus_pct'], '.3f')} | {d['roc_auc']} | {d['pr_auc']} | "
             f"{d['ttd_sus_mean_s']} | {d['ttd_atk_mean_s']} |"
         )
 
@@ -652,8 +691,8 @@ def render_markdown(report: Dict[str, Any]) -> str:
     for eng in V4_ENG_NAMES:
         d = report["suite_1b_unseen_attacks"][eng]
         lines.append(
-            f"| {eng} | {d['precision_atk_pct']:.2f} | {d['recall_atk_pct']:.2f} | {d['f1_atk_pct']:.2f} | "
-            f"{d['fpr_atk_pct']:.4f} | {d['roc_auc']} | {d['pr_auc']} | "
+            f"| {eng} | {_fmt_opt(d['precision_atk_pct'], '.2f')} | {_fmt_opt(d['recall_atk_pct'], '.2f')} | {_fmt_opt(d['f1_atk_pct'], '.2f')} | "
+            f"{_fmt_opt(d['fpr_atk_pct'], '.4f')} | {d['roc_auc']} | {d['pr_auc']} | "
             f"{d['ttd_sus_mean_s']} | {d['ttd_atk_mean_s']} |"
         )
 
@@ -667,8 +706,8 @@ def render_markdown(report: Dict[str, Any]) -> str:
     for eng in V4_ENG_NAMES:
         d = report["suite_1d_real_pcaps"][eng]
         lines.append(
-            f"| {eng} | {d['benign_windows']} | {d['benign_atk_fp']} | {d['benign_atk_fpr_pct']:.3f} | "
-            f"{d['benign_ge_sus_fpr_pct']:.3f} | {d['attack_scenarios_det_atk']}/{d['attack_scenarios_total']} | "
+            f"| {eng} | {d['benign_windows']} | {d['benign_atk_fp']} | {_fmt_opt(d['benign_atk_fpr_pct'], '.3f')} | "
+            f"{_fmt_opt(d['benign_ge_sus_fpr_pct'], '.3f')} | {d['attack_scenarios_det_atk']}/{d['attack_scenarios_total']} | "
             f"{d['attack_scenarios_det_ge_sus']}/{d['attack_scenarios_total']} |"
         )
 

@@ -214,7 +214,11 @@ def _base_profile(cls: int, workload: str, rate: int, rng: random.Random) -> dic
             "upp": rng.uniform(0.02, 0.25),
             "unv_top8": rng.uniform(0.01, 0.10),
             "dport_bits": rng.randint(25, 55) if cls == C_DNS else rng.randint(1, 4),
-            "port_anom": rng.uniform(0.0, 0.004) if cls in (C_TCP, C_UDP, C_DNS) else 0.0,
+            # B16: consume the same PRNG draw for TCP/UDP/DNS to keep holdout stream aligned with
+            # compiled macro_models.{h,json}, while zeroing non-UDP port_anom to match observe.h.
+            "port_anom": (rng.uniform(0.0, 0.004) if cls in (C_TCP, C_UDP, C_DNS) else 0.0) if cls == C_UDP else (
+                (rng.uniform(0.0, 0.004), 0.0)[1] if cls in (C_TCP, C_DNS) else 0.0
+            ),
             "burst": "flash_crowd",
             "udp_srv": cls == C_UDP,
         }
@@ -291,7 +295,9 @@ def _build_obs_from_mix(
         prof = {**prof, "op_frac": rng.uniform(0.15, 0.65) if cls != C_DNS else 0,
                 "u_frac": rng.uniform(0.04, 0.5) if cls == C_DNS else rng.uniform(0.04, 0.2),
                 "unv_top8": rng.uniform(0.12, 0.65),
-                "port_anom": rng.uniform(0.005, 0.05) if cls in (C_TCP, C_UDP, C_DNS) else 0.0,
+                "port_anom": (rng.uniform(0.005, 0.05) if cls == C_UDP else (
+                    (rng.uniform(0.005, 0.05), 0.0)[1] if cls in (C_TCP, C_DNS) else 0.0
+                )),
                 "burst": rng.choice(("mild", "micro_250ms", "periodic_cron"))}
         if cls != C_ARP:
             prof["sz_w"] = rng.choice(((80, 15, 5, 0, 0, 0, 0, 0), (1, 7, 10, 15, 22, 20, 20, 5)))
@@ -306,7 +312,8 @@ def _build_obs_from_mix(
     bg_uniq = max(1, min(bg_p, int(bg_p * prof["upp"])))
     bg_new = min(bg_uniq, int(bg_uniq * prof["churn"]))
     bg_top8 = min(bg_nv, int(bg_p * prof["unv_top8"]))
-    bg_pa = int(bg_p * prof["port_anom"])
+    # S11: Live BPF observe.h only increments off_port_anom in the C_UDP reflector branch.
+    bg_pa = int(bg_p * prof["port_anom"]) if cls == C_UDP else 0
     bg_dbits = prof["dport_bits"]
 
     bg_srv_syn = max(0, bg_op if cls == C_TCP else 0)
@@ -714,6 +721,7 @@ class PcapV3Extractor:
         self.udp_ports = frozenset(server_udp_ports)
         self.tcp_hs: Dict[Tuple[int, int, int, int], Tuple[int, int, int]] = {}
         self.tcp_flow: Dict[Tuple[int, int, int, int], int] = {}
+        self.tcp_verified: Dict[Tuple[int, int, int], int] = {}  # B16: 3-tuple (src, dst, dport) matching lapis_tcp_grant_key
         self.dns_q: Dict[Tuple[int, int, int, int, bytes], Tuple[int, bool]] = {}
         self.icmp_echo: Dict[Tuple[int, int, int, int], int] = {}
         self.udp_assoc: Dict[Tuple[int, int, int, int], int] = {}
@@ -889,13 +897,20 @@ class PcapV3Extractor:
                 fl = p["tcpflags"]
                 fk = (p["src"], p["dst"], p["sport"], p["dport"])
                 if (fl & 0x12) == 0x02:
-                    is_op = True
+                    # B16 / S11: Match live BPF observe.h:240-245 — check 3-tuple verified grant
+                    # lapis_tcp_grant_key(src, dst, dport) rather than 4-tuple tcp_flow.
+                    vk = (p["src"], p["dst"], p["dport"])
+                    if ts_ns < self.tcp_verified.get(vk, 0):
+                        is_ver = True
+                    else:
+                        is_op = True
                 elif (fl & 0x17) == 0x10:
                     hs = self.tcp_hs.get(fk)
                     if hs and ts_ns < hs[2] and p["ack"] == (hs[0] + 1) & 0xFFFFFFFF and p["seq"] == hs[1]:
                         is_ver = True
                         bk["hs_ack"] += 1
                         self.tcp_flow[fk] = ts_ns + 3600 * L_NS
+                        self.tcp_verified[(p["src"], p["dst"], p["dport"])] = ts_ns + 60 * L_NS
                         self.arp_mac[mac64(p["smac"])] = ts_ns + 60 * L_NS
                         self.tcp_hs.pop(fk, None)
                     elif ts_ns < self.tcp_flow.get(fk, 0):

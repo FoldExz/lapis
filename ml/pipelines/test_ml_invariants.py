@@ -418,7 +418,8 @@ class TestDeterministicVsMLSeparation(unittest.TestCase):
 
         micro_det = set(MICRO_DETERMINISTIC_ENGINES)
         micro_ml = set(MICRO_ADAPTIVE_ML_ENGINES)
-        self.assertIn("LAPIS-R+", micro_det)
+        self.assertIn("LAPIS-R+ (surrogate)", micro_det)
+        self.assertNotIn("LAPIS-R+", micro_det)
         self.assertEqual(micro_ml, {"v5-PerSrc-LODA"})
         self.assertTrue(micro_det.isdisjoint(micro_ml))
 
@@ -618,6 +619,284 @@ class TestAblationAndStandaloneMetrics(unittest.TestCase):
         self.assertAlmostEqual(ps_entry["benign_fpr"], 0.25, places=4)
         self.assertEqual(ps_entry["standalone"]["fp"], 1)
         self.assertEqual(ps_entry["standalone"]["tn"], 2)
+
+
+class TestMLRigorBoundaryInvariants(unittest.TestCase):
+    """Regression coverage for S04, S05, S08-S17 ML & collector boundary contracts."""
+
+    def test_s04_macro_learning_gate_diagnostics_and_freeze_behavior(self) -> None:
+        # S04: Permanent benign size migration locks HST in SUSPECT and reports explicit rejection reasons.
+        ctrl = CanonicalV4Controller(engine=V4_ENG_HST)
+        base_obs = _make_clean_benign_tcp_obs(1024, l3_rate=20000, floor_pps=500)
+        base_obs["szh"] = [1024, 0, 0, 0, 0, 0, 0, 0]
+        for _ in range(40):
+            ctrl.step(base_obs)
+        self.assertEqual(ctrl.last_diag["learned"], 1)
+        self.assertEqual(ctrl.last_diag["learn_reject_reasons"], [])
+        learned_before = ctrl.norm.ready_wins
+
+        shifted_obs = dict(base_obs)
+        shifted_obs["szh"] = [0, 0, 0, 0, 0, 0, 0, 1024]
+        for _ in range(20):
+            ctrl.step(shifted_obs)
+        self.assertEqual(ctrl.mode, M_SUSPECT)
+        self.assertEqual(ctrl.last_diag["learned"], 0)
+        self.assertIn("mode_not_normal", ctrl.last_diag["learn_reject_reasons"])
+        self.assertEqual(ctrl.norm.ready_wins, learned_before)
+
+    def test_s05_micro_anchor_slew_bound_and_boundaries(self) -> None:
+        # S05: Verify anchor lock at obs 128, slew at 192, and absolute displacement bound from original locked anchor.
+        norm = PopNorm()
+        base_raw = [4096] * V5_FEATS
+        for step in range(1, 129):
+            v5_norm_update_py(norm, base_raw)
+            if step == 127:
+                self.assertEqual(norm.anchor_locked, 0)
+            elif step == 128:
+                self.assertEqual(norm.anchor_locked, 1)
+        orig_anchor = list(norm.anchor_mu)
+        extreme = [V5_Q14_ONE] * V5_FEATS
+        for k in range(1, 129):
+            v5_norm_update_py(norm, extreme)
+            max_disp = min(V5_Q14_ONE, 16 * k, V5_MAX_DRIFT_MU + 16 * (k // 64))
+            for i in range(V5_FEATS):
+                self.assertLessEqual(abs(norm.mu[i] - norm.anchor_mu[i]), V5_MAX_DRIFT_MU)
+                self.assertLessEqual(abs(norm.mu[i] - orig_anchor[i]), max_disp)
+                self.assertLessEqual(norm.mad[i], min(V5_MAX_MAD, norm.anchor_mad[i] * 2))
+            if k == 63:
+                self.assertEqual(norm.anchor_mu, orig_anchor)
+            if k == 64:
+                self.assertTrue(all(norm.anchor_mu[i] - orig_anchor[i] <= 16 for i in range(V5_FEATS)))
+
+    def test_s10_micro_histogram_decay_fixed_point_and_mass_bound(self) -> None:
+        # S10: Documented 128->129 non-conserving blend and b<=132 upper bound.
+        from micro_loda_falsify import LodaPop, V5_LODA_BINS, V5_LODA_PROJS, V5_LODA_WIN_SIZE, v5_loda_update_py
+
+        loda = LodaPop()
+        loda.has_base = 1
+        loda.total_ref = V5_LODA_WIN_SIZE
+        loda.base_hist = [[17, 17, 17, 17, 17, 17, 17, 9] for _ in range(V5_LODA_PROJS)]
+        loda.cur_hist = [[16] * V5_LODA_BINS for _ in range(V5_LODA_PROJS)]
+        # Step 127 observations already accumulated, trigger rotation on 128th by setting seen_cur=127 and cur_hist[j][b]=16
+        loda.cur_hist = [[16, 16, 16, 16, 16, 16, 16, 15] for _ in range(V5_LODA_PROJS)]
+        loda.seen_cur = V5_LODA_WIN_SIZE - 1
+        # Simulate exact blend formula on c=[16]*8, old b=[17]*7+[9]
+        old_b = [17, 17, 17, 17, 17, 17, 17, 9]
+        new_b = [((b * 7 + 16 + 4) >> 3) for b in old_b]
+        self.assertEqual(sum(old_b), 128)
+        self.assertEqual(new_b, [17, 17, 17, 17, 17, 17, 17, 10])
+        self.assertEqual(sum(new_b), 129)
+        # Upper bound invariant: b <= 132 for any c <= 128
+        self.assertEqual((7 * 132 + 128 + 4) >> 3, 132)
+        # Emptied bin b=1, c=0 decays to 0
+        self.assertEqual((7 * 1 + 0 + 0) >> 3, 0)
+        v5_loda_update_py(loda, [0] * V5_FEATS)
+        self.assertTrue(all(b <= 132 for row in loda.base_hist for b in row))
+
+    def test_s14_micro_recip_sub_and_4095_overflow_boundary(self) -> None:
+        # S14: Exact BPF recip_sub parity at 62.5ms and 500ms, plus >4095 multi-bin peak boundary.
+        from micro_loda_falsify import _obs_from_packets, v5_sim_sub_max_pkts_bpf, v5_time_sub_idx
+
+        self.assertEqual(v5_time_sub_idx(62_500_000, 1_000_000_000), 0)
+        self.assertEqual(v5_time_sub_idx(500_000_000, 1_000_000_000), 7)
+        obs = _obs_from_packets([(62_500_000, 64, 443, 0), (500_000_000, 64, 443, 0)], reply_pkts=2)
+        self.assertEqual(obs.sub_mask_16b, (1 << 0) | (1 << 7))
+
+        # Exact match below/at 4095, documented accumulation above 4095 across two bins (5000 + 5000 -> 5905).
+        self.assertEqual(v5_sim_sub_max_pkts_bpf([4095, 4095]), 4095)
+        self.assertEqual(v5_sim_sub_max_pkts_bpf([5000, 5000]), 5905)
+
+    def test_s15_s16_q_sat_overflow_and_ready_wins_saturation_parity(self) -> None:
+        # S15: v4_q_sat overflow boundaries (+/-1 Q14 vs exact rational, exact parity with C).
+        from verify_parity import CanonicalNorm, U64_MASK, v4_q_sat
+
+        self.assertEqual(v4_q_sat(U64_MASK, U64_MASK), 8191)
+        self.assertEqual(v4_q_sat(U64_MASK - 1, U64_MASK), 8192)
+        self.assertEqual(v4_q_sat(0, U64_MASK), 0)
+        self.assertEqual(v4_q_sat(U64_MASK, 0), 16384)
+        # Encoded Q14 pool thresholds: r = l3/3 -> 4096; r = 4*l3 -> 13107
+        self.assertEqual(v4_q_sat(1000, 3000), 4096)
+        self.assertEqual(v4_q_sat(4000, 1000), 13107)
+
+        # S16: ready_wins saturates identically at 0xFFFFFFFF in Python and Host C.
+        norm = CanonicalNorm()
+        raw10 = [0, 0, 0, 0, 0, 1024, 0, 0, 0, 0]
+        sz_q14 = [16384, 0, 0, 0, 0, 0, 0, 0]
+        norm.update(raw10, sz_q14)
+        norm.ready_wins = 0xFFFFFFFE
+        norm.update(raw10, sz_q14)
+        self.assertEqual(norm.ready_wins, 0xFFFFFFFF)
+        norm.update(raw10, sz_q14)
+        self.assertEqual(norm.ready_wins, 0xFFFFFFFF)
+
+    def test_s11_synthetic_port_anom_restricted_to_udp_only(self) -> None:
+        # S11: Live BPF only increments off_port_anom in C_UDP; synthetic TCP/DNS must have 0.
+        for cls in (C_TCP, C_DNS):
+            for wl in ("tcp_short_api_cps", "flash_crowd", "dns_resolver_busy"):
+                ep = generate_episode(
+                    seed=777, cls=cls, workload=wl, base_pps=1000, l3_rate=10000, floor_pps=500,
+                    attack_type=None, n_warmup=10, n_eval=20,
+                )
+                self.assertTrue(all(obs.off_port_anom == 0 for obs, _, _ in ep))
+
+    def test_s12_s13_s17_macro_eval_and_supervised_rigor(self) -> None:
+        try:
+            import numpy as np  # noqa: F401
+            import sklearn  # noqa: F401
+        except ImportError:
+            self.skipTest("numpy and scikit-learn are required")
+        import eval_layer1  # type: ignore
+        import train_supervised  # type: ignore
+
+        # S13: Empty benign denominator -> None FPR with explicit reason (never 0.0).
+        m_pos_only = eval_layer1.compute_binary_metrics(
+            [1, 1], [M_ATTACK, M_NORMAL], [800, 200], [1.0, None], [1.0, None], attack_horizons=[10.0, 10.0],
+        )
+        self.assertIsNone(m_pos_only["fpr_atk_pct"])
+        self.assertEqual(m_pos_only["fpr_undefined_reason"], "empty_benign_denominator")
+        # S07/S13: Detected-only TTD=1.0 vs restricted-horizon TTD=(1.0 + 10.0)/2 = 5.5
+        self.assertEqual(m_pos_only["ttd_atk_detected_only_mean_s"], 1.0)
+        self.assertEqual(m_pos_only["ttd_atk_restricted_mean_s"], 5.5)
+        self.assertEqual(m_pos_only["ttd_undetected_atk_count"], 1)
+
+        # S17: Shared adaptation ablation handles empty/idle/short traces identically to production C.
+        empty_res = eval_layer1.run_adaptation_ablation([], use_loda=True, auto_rebaseline_w=None)
+        self.assertEqual(empty_res["n_windows"], 0)
+        self.assertIsNone(empty_res["final_60s_sus_pct"])
+        gen = _SyntheticStressGen()
+        idle_obs = replace(gen.make_udp(1000, 0.0, l3_rate=4000), off_pkts=0)
+        short_seq = [gen.make_udp(1000, 0.0, l3_rate=4000)] * 5 + [idle_obs] * 3
+        ab_res = eval_layer1.run_adaptation_ablation(short_seq, use_loda=False, auto_rebaseline_w=None)
+        self.assertEqual(ab_res["abstained_windows"], 3)
+        self.assertEqual(ab_res["final_cusum"], 0)
+
+        # S12: Low-prior Bayes PPV and cross-split lineage conflict detection.
+        self.assertAlmostEqual(train_supervised.bayes_ppv(0.9, 0.01, 0.001), 0.082645, places=5)
+        with self.assertRaises(ValueError):
+            train_supervised._validate_target_lineage([
+                {"id": "c1", "split": "train", "lineage": {"site": "dc1", "time_bucket": "2026-01", "flow_ids": ["f1"]}},
+                {"id": "c2", "split": "test", "lineage": {"site": "dc2", "time_bucket": "2026-02", "flow_ids": ["f1"]}},
+            ])
+
+    def test_s08_s09_s17_micro_ablation_and_reservoir_dedup(self) -> None:
+        import ablation_sensitivity as ab  # type: ignore
+
+        # S09: Single-class ROC-AUC and TPR return None (never 0.5 / 0.0).
+        self.assertIsNone(ab._roc_auc([0, 0, 0], [0.1, 0.2, 0.3]))
+        self.assertIsNone(ab._tpr_at_zero_fpr([1, 1], [0.8, 0.9]))
+        op = ab._eval_heldout_operating_point([0, 0, 1], [0.1, 0.3, 0.5], cal_benign_scores=[0.1, 0.2])
+        self.assertEqual(op["cal_threshold"], 0.2)
+        self.assertEqual(op["test_fpr_at_cal_0fpr"], 0.5)
+        self.assertEqual(op["test_tpr_at_cal_0fpr"], 1.0)
+
+        # S08: Unreachable warmup (>128) is flagged rather than silently scored.
+        m3 = ab.run_m3_sensitivity({
+            "pillar1_ml": {
+                "sensitivity_grid": {
+                    "v5_warmup_min": [64, 128, 256],
+                    "v5_cusum_drift": [420],
+                    "tcp_cohort_floor_tn": [16],
+                    "v5_cand_max_probe_sources": [64],
+                }
+            }
+        })
+        by_w = {r["v5_warmup_min"]: r for r in m3["warmup_min_sweep"]}
+        self.assertTrue(by_w[128]["reachable_in_c"])
+        self.assertFalse(by_w[256]["reachable_in_c"])
+        self.assertIsNone(by_w[256]["power_user_block_fpr_pct"])
+
+        # S17: Reservoir + dedup distinguishes ring occupancy from distinct evaluated sources.
+        sim = ab.simulate_cand_ring_epoch([10, 10, 20, 30], ep=1, cand_cap=256, valid_epoch_ips={10, 20})
+        self.assertEqual(sim["ring_occupancy"], 4)
+        self.assertEqual(sim["distinct_evaluated_in_epoch"], 2)
+        self.assertEqual(sim["duplicate_ring_skips"], 1)
+        self.assertEqual(sim["stale_epoch_skips"], 1)
+
+    def test_b16_prng_3tuple_grant_and_wallclock_ttd(self) -> None:
+        import eval_layer1  # type: ignore
+        import struct
+        import workload_corpus as wc  # type: ignore
+
+        # 1. PRNG stream preservation: C_TCP/C_DNS consume the same rng draw as before while port_anom stays 0.
+        rng_new = random.Random(777)
+        prof_tcp = wc._base_profile(C_TCP, "web_api", 1000, rng_new)
+        self.assertEqual(prof_tcp["port_anom"], 0.0)
+        next_after_new = rng_new.random()
+        rng_ref = random.Random(777)
+        # Replicate original draw count for web_api (C_TCP): 8 uniform/randint calls + 1 port_anom uniform draw
+        _ = wc._base_profile(C_UDP, "web_api", 1000, random.Random(777))
+        # Verify C_TCP draws the same number of rng values as C_UDP on identical non-conditional path
+        rng_udp = random.Random(777)
+        prof_udp = wc._base_profile(C_UDP, "flash_crowd", 1000, rng_udp)
+        rng_tcp_fc = random.Random(777)
+        prof_tcp_fc = wc._base_profile(C_TCP, "flash_crowd", 1000, rng_tcp_fc)
+        self.assertEqual(prof_tcp_fc["port_anom"], 0.0)
+        self.assertGreaterEqual(prof_udp["port_anom"], 0.0)
+        self.assertEqual(rng_tcp_fc.random(), rng_udp.random())
+        self.assertIsInstance(next_after_new, float)
+
+        # 2. PcapV3Extractor 3-tuple TCP grant: SYN on new ephemeral sport to already-verified (src,dst,dport)
+        # must increment off_ver_pre rather than off_opener (matching src/bpf/ml/observe.h:240-245).
+        def _eth_ipv4_tcp(smac, dmac, src, dst, sport, dport, seq, ack, flags):
+            import socket as _sock
+            eth = dmac + smac + b"\x08\x00"
+            ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 40, 1, 0, 64, 6, 0, _sock.inet_aton(src), _sock.inet_aton(dst))
+            tcp = struct.pack("!HHIIBBHHH", sport, dport, seq, ack, 0x50, flags, 65535, 0, 0)
+            return eth + ip + tcp
+
+        def _write_pcap(path: pathlib.Path, frames_ts):
+            buf = bytearray(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+            for ts_ns, frame in frames_ts:
+                sec, usec = divmod(ts_ns // 1000, 1_000_000)
+                buf += struct.pack("<IIII", sec, usec, len(frame), len(frame)) + frame
+            path.write_bytes(bytes(buf))
+
+        smac, dmac = b"\x02\x00\x00\x00\x00\x01", b"\x02\x00\x00\x00\x00\x02"
+        cli, srv = "198.18.10.10", "192.168.20.3"
+        t0 = 10 * L_NS
+        with tempfile.TemporaryDirectory() as td:
+            ing = pathlib.Path(td) / "in.pcap"
+            egr = pathlib.Path(td) / "eg.pcap"
+            # Window 0: full 3WHS on sport=40001 -> grants 3-tuple (cli, srv, 80) for 60s
+            # Window 1: new SYN on sport=40002 (different sport!) -> must count as off_ver_pre=1, off_opener=0
+            _write_pcap(ing, [
+                (t0 + 100_000, _eth_ipv4_tcp(smac, dmac, cli, srv, 40001, 80, 1000, 0, 0x02)),
+                (t0 + 300_000, _eth_ipv4_tcp(smac, dmac, cli, srv, 40001, 80, 1001, 2001, 0x10)),
+                (t0 + L_NS + 100_000, _eth_ipv4_tcp(smac, dmac, cli, srv, 40002, 80, 5000, 0, 0x02)),
+                (t0 + 2 * L_NS + 100_000, _eth_ipv4_tcp(smac, dmac, cli, srv, 40002, 80, 5001, 0, 0x10)),
+            ])
+            _write_pcap(egr, [
+                (t0 + 200_000, _eth_ipv4_tcp(dmac, smac, srv, cli, 80, 40001, 2000, 1001, 0x12)),
+            ])
+            wins = wc.PcapV3Extractor().replay_timed_pair(ing, egr, window_ns=L_NS)
+        self.assertGreaterEqual(len(wins), 2)
+        w1_tcp = wins[1][2][C_TCP]
+        self.assertEqual(w1_tcp.off_ver_pre, 1)
+        self.assertEqual(w1_tcp.off_opener, 0)
+
+        # 3. eval_layer1 wall-clock TTD: OFF windows after onset must advance TTD clock (never pause).
+        gen = _SyntheticStressGen()
+        warm = [(gen.make_tcp(1000, 0.0), 0, {"phase": "warmup", "scenario": "pulsing"}) for _ in range(15)]
+        # Onset (1s mild attack not yet triggering) -> 3s OFF (benign) -> heavy attack triggering at wall t=4s
+        ev_seq = [
+            (gen.make_tcp(1000, 0.0), 1, {"phase": "eval", "scenario": "pulsing"}),
+            (gen.make_tcp(1000, 0.0), 0, {"phase": "eval", "scenario": "pulsing"}),
+            (gen.make_tcp(1000, 0.0), 0, {"phase": "eval", "scenario": "pulsing"}),
+            (gen.make_tcp(1000, 0.0), 0, {"phase": "eval", "scenario": "pulsing"}),
+            (gen.make_tcp(50000, 0.95), 1, {"phase": "eval", "scenario": "pulsing"}),
+            (gen.make_tcp(50000, 0.95), 1, {"phase": "eval", "scenario": "pulsing"}),
+            (gen.make_tcp(50000, 0.95), 1, {"phase": "eval", "scenario": "pulsing"}),
+        ]
+        tmp_root = pathlib.Path(tempfile.mkdtemp(prefix="lapis_b16_ttd_"))
+        try:
+            lib = compile_host_lib(tmp_root)
+            res = eval_layer1.eval_episode_set(lib, [warm + ev_seq])
+            # Detection at index 4 (wall-clock >= 4.0s from onset); paused clock would wrongly give 1.0s!
+            ttd_sus = res["LAPIS-R+"]["ttd_sus_mean_s"]
+            self.assertIsNotNone(ttd_sus)
+            self.assertGreaterEqual(ttd_sus, 4.0)
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
 
 
 if __name__ == "__main__":

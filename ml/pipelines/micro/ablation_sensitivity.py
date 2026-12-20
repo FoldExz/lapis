@@ -27,12 +27,76 @@ from experiments.benchmarks.eval_protocol import DEFAULT_CONFIG_PATH, load_proto
 import micro_loda_falsify as g0  # noqa: E402
 
 
-def _roc_auc(labels: list[int], scores: list[float]) -> float:
-    """Exact rank-based ROC-AUC (no external dependencies)."""
+def _mix64(x: int) -> int:
+    x &= 0xFFFFFFFFFFFFFFFF
+    x ^= x >> 30
+    x = (x * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
+    x ^= x >> 27
+    x = (x * 0x94D049BB133111EB) & 0xFFFFFFFFFFFFFFFF
+    return (x ^ (x >> 31)) & 0xFFFFFFFFFFFFFFFF
+
+
+def simulate_cand_ring_epoch(
+    submissions: list[int],
+    *,
+    ep: int = 1,
+    cand_cap: int = 256,
+    valid_epoch_ips: set[int] | None = None,
+) -> dict[str, Any]:
+    """Simulate observe.h:402-427 reservoir sampling + micro_phase.h:100-119 epoch & dedup checks (S17)."""
+    ring: list[int] = []
+    seen_total = 0
+    for ip in submissions:
+        seen_total += 1
+        if len(ring) < cand_cap:
+            ring.append(ip)
+        else:
+            h = _mix64(((ip & 0xFFFFFFFF) << 32) ^ ((seen_total & 0xFFFFFFFF) << 1) ^ (ep & 0xFFFFFFFF)) & 0xFFFFFFFF
+            slot = ((h * seen_total) >> 32) if seen_total else cand_cap
+            if slot < cand_cap:
+                ring[slot] = ip
+
+    evaluated: set[int] = set()
+    duplicate_skips = 0
+    stale_skips = 0
+    zero_skips = 0
+    for ip in ring:
+        if ip == 0:
+            zero_skips += 1
+            continue
+        if valid_epoch_ips is not None and ip not in valid_epoch_ips:
+            stale_skips += 1
+            continue
+        if ip in evaluated:
+            duplicate_skips += 1
+            continue
+        evaluated.add(ip)
+
+    distinct_eligible = (
+        len({ip for ip in submissions if ip != 0 and (valid_epoch_ips is None or ip in valid_epoch_ips)})
+    )
+    return {
+        "ring_capacity": cand_cap,
+        "submissions_total": len(submissions),
+        "distinct_eligible_sources": distinct_eligible,
+        "ring_occupancy": len(ring),
+        "distinct_evaluated_in_epoch": len(evaluated),
+        "duplicate_ring_skips": duplicate_skips,
+        "stale_epoch_skips": stale_skips,
+        "zero_ip_skips": zero_skips,
+        "deferred_distinct_sources": max(0, distinct_eligible - len(evaluated)),
+        "single_epoch_coverage_pct": (
+            round(100.0 * len(evaluated) / distinct_eligible, 2) if distinct_eligible > 0 else None
+        ),
+    }
+
+
+def _roc_auc(labels: list[int], scores: list[float]) -> float | None:
+    """Exact rank-based ROC-AUC; returns None when only one class is present (S09)."""
     pos = [s for y, s in zip(labels, scores) if y == 1]
     neg = [s for y, s in zip(labels, scores) if y == 0]
     if not pos or not neg:
-        return 0.5
+        return None
     wins = 0.0
     for sp in pos:
         for sn in neg:
@@ -43,22 +107,71 @@ def _roc_auc(labels: list[int], scores: list[float]) -> float:
     return wins / (len(pos) * len(neg))
 
 
-def _tpr_at_zero_fpr(labels: list[int], scores: list[float]) -> float:
-    neg_scores = [s for y, s in zip(labels, scores) if y == 0]
+def _tpr_at_zero_fpr(
+    labels: list[int],
+    scores: list[float],
+    *,
+    cal_benign_scores: list[float] | None = None,
+) -> float | None:
+    """TPR at held-out calibration zero-FPR threshold; returns None on single-class or empty calibration (S09)."""
     pos_scores = [s for y, s in zip(labels, scores) if y == 1]
-    if not neg_scores or not pos_scores:
-        return 0.0
-    thresh = max(neg_scores)
+    neg_scores = [s for y, s in zip(labels, scores) if y == 0]
+    if not pos_scores or not neg_scores:
+        return None
+    ref_neg = list(cal_benign_scores) if cal_benign_scores is not None else neg_scores
+    if not ref_neg:
+        return None
+    thresh = max(ref_neg)
     return sum(1 for s in pos_scores if s > thresh) / len(pos_scores)
+
+
+def _eval_heldout_operating_point(
+    labels: list[int],
+    scores: list[float],
+    cal_benign_scores: list[float],
+) -> dict[str, Any]:
+    """Select cutoff strictly on held-out calibration benign scores, evaluate once on test (S09)."""
+    pos_scores = [s for y, s in zip(labels, scores) if y == 1]
+    neg_scores = [s for y, s in zip(labels, scores) if y == 0]
+    if not cal_benign_scores:
+        return {
+            "cal_threshold": None,
+            "test_tpr_at_cal_0fpr": None,
+            "test_fpr_at_cal_0fpr": None,
+            "test_ties_at_threshold": 0,
+            "undefined_reason": "empty_calibration_benign",
+        }
+    if not pos_scores or not neg_scores:
+        return {
+            "cal_threshold": round(float(max(cal_benign_scores)), 6),
+            "test_tpr_at_cal_0fpr": None,
+            "test_fpr_at_cal_0fpr": None,
+            "test_ties_at_threshold": 0,
+            "undefined_reason": "single_class_test_split",
+        }
+    thresh = max(cal_benign_scores)
+    tpr = sum(1 for s in pos_scores if s > thresh) / len(pos_scores)
+    fpr = sum(1 for s in neg_scores if s > thresh) / len(neg_scores)
+    ties = sum(1 for s in scores if s == thresh)
+    return {
+        "cal_threshold": round(float(thresh), 6),
+        "test_tpr_at_cal_0fpr": round(tpr, 5),
+        "test_fpr_at_cal_0fpr": round(fpr, 5),
+        "test_ties_at_threshold": ties,
+        "undefined_reason": None,
+    }
 
 
 def _eval_standard_pevný_loda(
     train_vecs: list[list[float]],
+    cal_vecs: list[list[float]],
     eval_vecs: list[list[float]],
     labels: list[int],
     n_proj: int,
     n_bins: int,
     seed: int,
+    *,
+    include_sentinels: bool = True,
 ) -> dict[str, Any]:
     """Standard float Pevny (2016) sparse random projection LODA (d=6, sqrt(d)=2 non-zeros)."""
     rng = random.Random(seed)
@@ -72,50 +185,65 @@ def _eval_standard_pevný_loda(
         norm = math.sqrt(sum(x * x for x in w)) or 1.0
         projs.append([x / norm for x in w])
 
-    # Project training data to build min/max + Laplace-smoothed histograms
+    eff_bins = (n_bins + 2) if include_sentinels else n_bins
     hists: list[tuple[float, float, float, list[float]]] = []
     n_tr = len(train_vecs)
     for w in projs:
         vals = [sum(wi * xi for wi, xi in zip(w, v)) for v in train_vecs]
         lo, hi = min(vals), max(vals)
         span = (hi - lo) if hi > lo else 1e-6
-        # Reserve bin 0 for underflow (< lo) and bin n_bins+1 for overflow (> hi) so OOD samples do not clamp to benign edges
-        counts = [1.0] * (n_bins + 2)  # Laplace smoothing
+        counts = [1.0] * eff_bins
         for val in vals:
-            if val < lo:
-                b = 0
-            elif val > hi:
-                b = n_bins + 1
+            if include_sentinels:
+                if val < lo:
+                    b = 0
+                elif val > hi:
+                    b = n_bins + 1
+                else:
+                    b = 1 + max(0, min(n_bins - 1, int(((val - lo) / span) * (n_bins - 1e-9))))
             else:
-                b = 1 + max(0, min(n_bins - 1, int(((val - lo) / span) * (n_bins - 1e-9))))
+                b = max(0, min(n_bins - 1, int(((val - lo) / span) * (n_bins - 1e-9))))
             counts[b] += 1.0
-        denom = n_tr + (n_bins + 2)
+        denom = n_tr + eff_bins
         neg_logs = [-math.log2(c / denom) for c in counts]
         hists.append((lo, hi, span, neg_logs))
 
-    scores: list[float] = []
-    for v in eval_vecs:
-        tot = 0.0
-        for w, (lo, hi, span, neg_logs) in zip(projs, hists):
-            p = sum(wi * xi for wi, xi in zip(w, v))
-            if p < lo:
-                b = 0
-            elif p > hi:
-                b = n_bins + 1
-            else:
-                b = 1 + max(0, min(n_bins - 1, int(((p - lo) / span) * (n_bins - 1e-9))))
-            tot += neg_logs[b]
-        scores.append(tot / n_proj)
+    def _score_vecs(vecs: list[list[float]]) -> list[float]:
+        out: list[float] = []
+        for v in vecs:
+            tot = 0.0
+            for w, (lo, hi, span, neg_logs) in zip(projs, hists):
+                p = sum(wi * xi for wi, xi in zip(w, v))
+                if include_sentinels:
+                    if p < lo:
+                        b = 0
+                    elif p > hi:
+                        b = n_bins + 1
+                    else:
+                        b = 1 + max(0, min(n_bins - 1, int(((p - lo) / span) * (n_bins - 1e-9))))
+                else:
+                    b = max(0, min(n_bins - 1, int(((p - lo) / span) * (n_bins - 1e-9))))
+                tot += neg_logs[b]
+            out.append(tot / n_proj)
+        return out
 
+    cal_scores = _score_vecs(cal_vecs)
+    eval_scores = _score_vecs(eval_vecs)
+    auc = _roc_auc(labels, eval_scores)
+    op = _eval_heldout_operating_point(labels, eval_scores, cal_scores)
     return {
         "n_proj": n_proj,
-        "n_bins": n_bins,
-        "roc_auc": round(_roc_auc(labels, scores), 5),
-        "tpr_at_0fpr": round(_tpr_at_zero_fpr(labels, scores), 5),
+        "n_bins_nominal": n_bins,
+        "effective_bins": eff_bins,
+        "include_sentinels": include_sentinels,
+        "roc_auc": round(auc, 5) if auc is not None else None,
+        "tpr_at_0fpr": op["test_tpr_at_cal_0fpr"],
+        "heldout_operating_point": op,
     }
 
 
 def run_m2_loda_ablation(cfg: dict[str, Any], seed: int = 4242) -> dict[str, Any]:
+    """Single-factor micro LODA ablation with shared train/cal/test splits and held-out cutoff (S09)."""
     p1 = (cfg.get("pillar1_ml") or {}).get("loda_ablation") or {
         "in_kernel_projections": 24,
         "in_kernel_bins": 8,
@@ -123,121 +251,204 @@ def run_m2_loda_ablation(cfg: dict[str, Any], seed: int = 4242) -> dict[str, Any
         "reference_bins_grid": [8, 10, 16],
         "max_auc_gap_pct": 2.0,
     }
-    base_pop, _ = g0.build_warm_population(seed=1001)
-    rng = random.Random(seed)
+    train_rng = random.Random(seed)
+    cal_rng = random.Random(seed + 101)
+    test_rng = random.Random(seed + 202)
 
-    # Build clean training set (benign mix) & labeled eval set (benign vs pulsing/oblique/boiling)
-    train_obs = [g0.gen_benign_normal(rng, pps_scale=1.0) for _ in range(256)]
-    train_obs += [g0.gen_benign_power_user(rng) for _ in range(64)]
+    # Shared train / calibration / test splits across integer and float arms (S09).
+    train_obs = [g0.gen_benign_normal(train_rng, pps_scale=1.0) for _ in range(256)]
+    train_obs += [g0.gen_benign_power_user(train_rng) for _ in range(64)]
+
+    cal_benign_obs = [g0.gen_benign_normal(cal_rng, pps_scale=cal_rng.choice([1.0, 4.0])) for _ in range(100)]
+    cal_benign_obs += [g0.gen_benign_power_user(cal_rng) for _ in range(30)]
+    cal_benign_obs += [g0.gen_benign_intermittent(cal_rng) for _ in range(30)]
 
     eval_items: list[tuple[int, g0.SrcObs]] = []
     for _ in range(120):
-        eval_items.append((0, g0.gen_benign_normal(rng, pps_scale=rng.choice([1.0, 4.0]))))
+        eval_items.append((0, g0.gen_benign_normal(test_rng, pps_scale=test_rng.choice([1.0, 4.0]))))
     for _ in range(40):
-        eval_items.append((0, g0.gen_benign_power_user(rng)))
+        eval_items.append((0, g0.gen_benign_power_user(test_rng)))
     for _ in range(40):
-        eval_items.append((0, g0.gen_benign_intermittent(rng)))
+        eval_items.append((0, g0.gen_benign_intermittent(test_rng)))
     for _ in range(120):
-        eval_items.append((1, g0.gen_attack_pulsing_shrew(rng)))
+        eval_items.append((1, g0.gen_attack_pulsing_shrew(test_rng)))
     for _ in range(80):
-        eval_items.append((1, g0.gen_attack_oblique_mimicry(rng)))
+        eval_items.append((1, g0.gen_attack_oblique_mimicry(test_rng)))
 
-    # Standardize using population normalizer for float Pevny LODA
+    # Fit in-kernel population on the exact same shared train_obs through the production gate.
+    shared_pop = g0.PopState()
+    accepted_train_obs: list[g0.SrcObs] = []
+    for obs in train_obs:
+        st = g0.SrcState()
+        g0.v5_persrc_step_py(shared_pop, st, obs, allow_pop_update=1)
+        if st.updated_pop:
+            accepted_train_obs.append(obs)
+    fit_obs = accepted_train_obs if accepted_train_obs else train_obs
+
     def to_z_float(obs: g0.SrcObs) -> list[float]:
         raw6 = g0.v5_extract_feat6_py(obs)
-        z6, _ = g0.v5_norm_transform_py(base_pop.norm, raw6)
+        z6, _ = g0.v5_norm_transform_py(shared_pop.norm, raw6)
         return [z / float(g0.V5_Q14_ONE) for z in z6]
 
-    train_vecs = [to_z_float(o) for o in train_obs]
+    train_vecs = [to_z_float(o) for o in fit_obs]
+    cal_vecs = [to_z_float(o) for o in cal_benign_obs]
     eval_vecs = [to_z_float(o) for _, o in eval_items]
     labels = [y for y, _ in eval_items]
 
-    # In-kernel 24x8 analytic Q8 LODA score
-    inkernel_scores: list[float] = []
-    for _, obs in eval_items:
-        raw6 = g0.v5_extract_feat6_py(obs)
-        z6, _ = g0.v5_norm_transform_py(base_pop.norm, raw6)
-        inkernel_scores.append(float(g0.v5_loda_score_py(base_pop.loda, z6)))
+    def score_inkernel(obs_seq: list[g0.SrcObs]) -> list[float]:
+        out: list[float] = []
+        for obs in obs_seq:
+            raw6 = g0.v5_extract_feat6_py(obs)
+            z6, _ = g0.v5_norm_transform_py(shared_pop.norm, raw6)
+            out.append(float(g0.v5_loda_score_py(shared_pop.loda, z6)))
+        return out
+
+    inkernel_cal = score_inkernel(cal_benign_obs)
+    inkernel_eval = score_inkernel([o for _, o in eval_items])
+    inkernel_auc = _roc_auc(labels, inkernel_eval)
+    inkernel_op = _eval_heldout_operating_point(labels, inkernel_eval, inkernel_cal)
 
     inkernel_res = {
         "n_proj": int(p1["in_kernel_projections"]),
-        "n_bins": int(p1["in_kernel_bins"]),
-        "roc_auc": round(_roc_auc(labels, inkernel_scores), 5),
-        "tpr_at_0fpr": round(_tpr_at_zero_fpr(labels, inkernel_scores), 5),
+        "n_bins_nominal": int(p1["in_kernel_bins"]),
+        "effective_bins": int(p1["in_kernel_bins"]),
+        "train_accepted_obs": len(fit_obs),
+        "roc_auc": round(inkernel_auc, 5) if inkernel_auc is not None else None,
+        "tpr_at_0fpr": inkernel_op["test_tpr_at_cal_0fpr"],
+        "heldout_operating_point": inkernel_op,
         "memory_bytes": 1264,
     }
+
+    # Single-factor matched-bin reference (24 projections, 8 effective bins without sentinels).
+    matched_float = _eval_standard_pevný_loda(
+        train_vecs, cal_vecs, eval_vecs, labels,
+        int(p1["in_kernel_projections"]), int(p1["in_kernel_bins"]),
+        seed + 999, include_sentinels=False,
+    )
+    if matched_float["roc_auc"] is not None and inkernel_res["roc_auc"] is not None:
+        matched_float["auc_gap_pct"] = round((matched_float["roc_auc"] - inkernel_res["roc_auc"]) * 100.0, 3)
+    else:
+        matched_float["auc_gap_pct"] = None
 
     grid_results = []
     for n_proj in p1["reference_projections_grid"]:
         for n_bins in p1["reference_bins_grid"]:
             res = _eval_standard_pevný_loda(
-                train_vecs, eval_vecs, labels, int(n_proj), int(n_bins), seed + n_proj * 17 + n_bins
+                train_vecs, cal_vecs, eval_vecs, labels, int(n_proj), int(n_bins), seed + n_proj * 17 + n_bins,
+                include_sentinels=True,
             )
-            res["auc_gap_pct"] = round((res["roc_auc"] - inkernel_res["roc_auc"]) * 100.0, 3)
+            if res["roc_auc"] is not None and inkernel_res["roc_auc"] is not None:
+                res["auc_gap_pct"] = round((res["roc_auc"] - inkernel_res["roc_auc"]) * 100.0, 3)
+            else:
+                res["auc_gap_pct"] = None
             grid_results.append(res)
 
-    max_gap = max((r["auc_gap_pct"] for r in grid_results), default=0.0)
+    gaps = [r["auc_gap_pct"] for r in grid_results if r["auc_gap_pct"] is not None]
+    max_gap = max(gaps, default=None)
     return {
+        "split_sizes": {
+            "train_total": len(train_obs),
+            "train_accepted": len(fit_obs),
+            "calibration_benign": len(cal_benign_obs),
+            "test_total": len(eval_items),
+        },
         "in_kernel_24x8_q8": inkernel_res,
+        "single_factor_matched_24x8_float": matched_float,
         "pevný_sparse_float_grid": grid_results,
         "max_positive_auc_gap_pct": max_gap,
-        "within_gap_budget": max_gap <= float(p1["max_auc_gap_pct"]),
+        "within_gap_budget": (max_gap <= float(p1["max_auc_gap_pct"])) if max_gap is not None else False,
     }
 
 
 def run_m3_sensitivity(cfg: dict[str, Any], seed: int = 5252) -> dict[str, Any]:
+    """Hyperparameter sensitivity with shared trajectories, C-reachability guards (S08), and reservoir+dedup (S17)."""
     sgrid = (cfg.get("pillar1_ml") or {}).get("sensitivity_grid") or {
-        "v5_warmup_min": [64, 128, 256],
+        "v5_warmup_min": [32, 64, 128],
         "v5_cusum_drift": [336, 420, 504],
         "tcp_cohort_floor_tn": [8, 16, 32],
         "v5_cand_max_probe_sources": [32, 64, 96, 128],
     }
-    rng = random.Random(seed)
 
-    # 1. Warmup min sweep (FPR on held-out benign vs warmup size)
+    # Pre-generate shared warmup & evaluation trajectories so parameter contrasts do not confound RNG streams (S08).
+    warmup_rng = random.Random(seed)
+    max_reachable_w = g0.V5_LODA_WIN_SIZE
+    shared_warmup_obs = [
+        g0.gen_benign_normal(warmup_rng) if warmup_rng.random() < 0.75 else g0.gen_benign_power_user(warmup_rng)
+        for _ in range(max_reachable_w * 2)
+    ]
+    eval_rng = random.Random(seed + 10)
+    n_test = 100
+    shared_power_user_traces = [
+        [g0.gen_benign_power_user(eval_rng) for _ in range(25)]
+        for _ in range(n_test)
+    ]
+
+    # 1. Warmup min sweep aligned with V5_LODA_WIN_SIZE (<=128 reachable in C; >128 flagged unreachable).
     warmup_sweep = []
     orig_warmup = g0.V5_WARMUP_MIN
     try:
-        for w_min in sgrid["v5_warmup_min"]:
-            g0.V5_WARMUP_MIN = int(w_min)
+        for raw_w in sgrid["v5_warmup_min"]:
+            w_min = int(raw_w)
+            if w_min > g0.V5_LODA_WIN_SIZE:
+                warmup_sweep.append({
+                    "v5_warmup_min": w_min,
+                    "reachable_in_c": False,
+                    "loda_win_size": g0.V5_LODA_WIN_SIZE,
+                    "power_user_block_fpr_pct": None,
+                    "reason": (
+                        f"v5_warmup_min={w_min} exceeds V5_LODA_WIN_SIZE={g0.V5_LODA_WIN_SIZE}; "
+                        "C total_ref saturates at V5_LODA_WIN_SIZE and permanently disables scoring"
+                    ),
+                })
+                continue
+            g0.V5_WARMUP_MIN = w_min
             pop = g0.PopState()
-            for _ in range(int(w_min)):
-                obs = g0.gen_benign_normal(rng) if rng.random() < 0.75 else g0.gen_benign_power_user(rng)
-                raw6 = g0.v5_extract_feat6_py(obs)
-                # Match micro_detector.h:653-656 exact order: norm_update -> norm_transform -> loda_update
-                g0.v5_norm_update_py(pop.norm, raw6)
-                z6, _ = g0.v5_norm_transform_py(pop.norm, raw6)
-                g0.v5_loda_update_py(pop.loda, z6)
+            accepted = 0
+            for obs in shared_warmup_obs:
+                if accepted >= w_min:
+                    break
+                st = g0.SrcState()
+                g0.v5_persrc_step_py(pop, st, obs, allow_pop_update=1)
+                if st.updated_pop:
+                    accepted += 1
             fp = 0
-            n_test = 100
-            for _ in range(n_test):
+            for trace in shared_power_user_traces:
                 st = g0.SrcState()
                 blocked_any = False
-                for _w in range(25):
-                    obs = g0.gen_benign_power_user(rng)
+                for obs in trace:
                     act, _ = g0.v5_persrc_step_py(pop, st, obs, allow_pop_update=0)
                     if act == g0.V5_ACT_BLOCK:
                         blocked_any = True
                         break
                 if blocked_any:
                     fp += 1
-            warmup_sweep.append({"v5_warmup_min": int(w_min), "power_user_block_fpr_pct": round(100.0 * fp / n_test, 2)})
+            warmup_sweep.append({
+                "v5_warmup_min": w_min,
+                "reachable_in_c": True,
+                "loda_win_size": g0.V5_LODA_WIN_SIZE,
+                "accepted_warmup_obs": accepted,
+                "anchor_locked": bool(pop.norm.anchor_locked),
+                "has_base_hist": bool(pop.loda.has_base),
+                "power_user_block_fpr_pct": round(100.0 * fp / n_test, 2),
+            })
     finally:
         g0.V5_WARMUP_MIN = orig_warmup
 
-    # 2. CUSUM drift sweep (TTD in windows on pulsing shrew vs benign FPR)
+    # 2. CUSUM drift sweep on shared attack & benign trajectories (S08).
     base_pop, _ = g0.build_warm_population(seed=1001)
+    cusum_rng = random.Random(seed + 20)
+    shared_shrew_traces = [[g0.gen_attack_pulsing_shrew(cusum_rng) for _ in range(20)] for _ in range(30)]
+    shared_ben_traces = [[g0.gen_benign_power_user(cusum_rng) for _ in range(25)] for _ in range(30)]
     cusum_sweep = []
     orig_drift = g0.V5_CUSUM_DRIFT
     try:
         for drift in sgrid["v5_cusum_drift"]:
             g0.V5_CUSUM_DRIFT = int(drift)
             ttds = []
-            for _ in range(30):
+            for trace in shared_shrew_traces:
                 st = g0.SrcState()
                 ttd = None
-                for w in range(1, 21):
-                    obs = g0.gen_attack_pulsing_shrew(rng)
+                for w, obs in enumerate(trace, start=1):
                     act, _ = g0.v5_persrc_step_py(base_pop, st, obs, allow_pop_update=0)
                     if act == g0.V5_ACT_BLOCK and ttd is None:
                         ttd = w
@@ -245,10 +456,9 @@ def run_m3_sensitivity(cfg: dict[str, Any], seed: int = 5252) -> dict[str, Any]:
                 if ttd is not None:
                     ttds.append(ttd)
             ben_fp = 0
-            for _ in range(30):
+            for trace in shared_ben_traces:
                 bst = g0.SrcState()
-                for _w in range(25):
-                    bobs = g0.gen_benign_power_user(rng)
+                for bobs in trace:
                     bact, _ = g0.v5_persrc_step_py(base_pop, bst, bobs, allow_pop_update=0)
                     if bact == g0.V5_ACT_BLOCK:
                         ben_fp += 1
@@ -262,17 +472,24 @@ def run_m3_sensitivity(cfg: dict[str, Any], seed: int = 5252) -> dict[str, Any]:
     finally:
         g0.V5_CUSUM_DRIFT = orig_drift
 
-    # 3. Candidate ring capacity boundary (V5_CAND_MAX = 256 per epoch)
+    # 3. Candidate ring capacity boundary via actual observe.h reservoir + micro_phase.h dedup simulation (S17).
     cand_cap = 256
     cand_sweep = []
-    for n_src in sorted(set(sgrid["v5_cand_max_probe_sources"]) | {256, 257}):
-        evaluated = min(int(n_src), cand_cap)
-        deferred = max(0, int(n_src) - cand_cap)
+    for n_src in sorted(set(sgrid["v5_cand_max_probe_sources"]) | {256, 257, 512}):
+        # Distinct sources (1..n_src) plus realistic 10% duplicate pushes and 5% stale entries.
+        n_int = int(n_src)
+        base_ips = [0xC6120001 + i for i in range(n_int)]
+        valid_set = set(base_ips)
+        dup_pushes = base_ips[: max(0, n_int // 10)]
+        submissions = base_ips + dup_pushes
+        sim = simulate_cand_ring_epoch(submissions, ep=1, cand_cap=cand_cap, valid_epoch_ips=valid_set)
         cand_sweep.append({
-            "active_verified_sources_per_epoch": int(n_src),
-            "evaluated_in_epoch": evaluated,
-            "deferred_to_next_epoch": deferred,
-            "single_epoch_coverage_pct": round(100.0 * evaluated / max(1, int(n_src)), 2),
+            "active_verified_sources_per_epoch": n_int,
+            "evaluated_in_epoch": sim["distinct_evaluated_in_epoch"],
+            "deferred_to_next_epoch": sim["deferred_distinct_sources"],
+            "ring_occupancy": sim["ring_occupancy"],
+            "duplicate_ring_skips": sim["duplicate_ring_skips"],
+            "single_epoch_coverage_pct": sim["single_epoch_coverage_pct"],
         })
 
     cohort_rng = random.Random(seed + 1)
