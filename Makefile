@@ -296,7 +296,8 @@ $(OUT)/lapisd.service: deploy/systemd/lapisd.service $(PROFILE_STAMP) Makefile |
 
 install: $(OUT)/lapis_run $(OUT)/lapisctl $(OUT)/restore-timed-blocks $(OUT)/lapis.bpf.o $(OUT)/lapisd.service
 	install -d $(DESTDIR)$(PREFIX)/sbin $(DESTDIR)$(PREFIX)/lib/lapis $(DESTDIR)$(PREFIX)/share/doc/lapis $(DESTDIR)/etc/systemd/system $(DESTDIR)/etc/logrotate.d $(DESTDIR)/etc/sysusers.d
-	install -d -m 0750 $(DESTDIR)/etc/lapis $(DESTDIR)/var/lib/lapis $(DESTDIR)/var/log/lapis
+	install -d -m 0750 $(DESTDIR)/etc/lapis $(DESTDIR)/var/lib/lapis
+	install -d -m 0751 $(DESTDIR)/var/log/lapis
 	install -d -m 0755 $(DESTDIR)/run/lapis
 	install -d -m 0755 $(DESTDIR)$(PREFIX)/share/lapis $(DESTDIR)$(PREFIX)/share/lapis/lapis_ui $(DESTDIR)$(PREFIX)/share/lapis/lapis_exporter_lib $(DESTDIR)$(PREFIX)/share/lapis/static $(DESTDIR)$(PREFIX)/share/lapis/static/fonts $(DESTDIR)$(PREFIX)/share/lapis/static/dist/assets
 	install -m 0755 $(OUT)/lapis_run $(DESTDIR)$(PREFIX)/sbin/lapis_run

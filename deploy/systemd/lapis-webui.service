@@ -10,7 +10,7 @@ After=lapis-topology.socket
 Type=simple
 User=lapis-webui
 Group=lapis-webui
-SupplementaryGroups=lapis-audit
+SupplementaryGroups=lapis-ctl lapis-audit lapis-telemetry
 LoadCredential=admin:/etc/lapis/admin.json
 Environment="LAPIS_WEBUI_ARGS="
 EnvironmentFile=-/etc/lapis/lapis-webui.env

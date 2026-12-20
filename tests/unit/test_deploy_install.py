@@ -45,13 +45,15 @@ class PermanentDeployTests(unittest.TestCase):
             self.assertNotIn("${LAPIS_XDP_MODE_ARGS}", unit_text)
             self.assertNotIn("${LAPIS_EXTRA_ARGS}", unit_text)
 
+            self.assertIn("LogsDirectoryMode=0751", unit_text)
+
             # Verify permissions
             expected_modes = {
                 "etc/lapis": 0o750,
                 "etc/lapis/lapisd.env": 0o640,
                 "etc/lapis/lapisd.env.example": 0o640,
                 "var/lib/lapis": 0o750,
-                "var/log/lapis": 0o750,
+                "var/log/lapis": 0o751,
                 "run/lapis": 0o755,
                 "usr/local/sbin/lapis_run": 0o755,
                 "usr/local/sbin/lapisctl": 0o755,

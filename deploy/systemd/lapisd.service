@@ -7,12 +7,13 @@ After=network-online.target sys-fs-bpf.mount
 Wants=network-online.target lapis-topology.socket
 
 [Service]
-Type=simple
+Type=notify
 User=root
-# Separate audit log group (lapis-audit) from control socket group (lapis-ctl)
-# so control-plane clients do not implicitly inherit audit-log read access.
-Group=lapis-audit
-SupplementaryGroups=lapis-ctl
+# D14: Keep StateDirectory (/var/lib/lapis) root:root 0750, and assign separate
+# least-privilege groups for control socket (lapis-ctl), audit log (lapis-audit),
+# and telemetry JSONL stream (lapis-telemetry).
+Group=root
+SupplementaryGroups=lapis-ctl lapis-audit lapis-telemetry
 # Set startup defaults in /etc/lapis/lapisd.env. The topology helper's
 # /etc/lapis/lapisd-topology.env overrides topology and XDP mode if present.
 #   Standby (GUI-managed): LAPIS_TOPOLOGY_ARGS="--standby"
@@ -31,7 +32,7 @@ EnvironmentFile=-/etc/lapis/lapisd.env
 EnvironmentFile=-/etc/lapis/lapisd-topology.env
 # Note: Use unbraced $VAR (not ${VAR}) so systemd splits multi-word values like "--host ens18"
 # on whitespace and omits empty optional variables per systemd.service(5).
-ExecStart=/usr/local/sbin/lapis_run $LAPIS_BPF_OBJ $LAPIS_TOPOLOGY_ARGS $LAPIS_LOG_PATH --append-log $LAPIS_XDP_MODE_ARGS --control-socket /run/lapis/lapisd.sock --control-user lapis-webui --config /var/lib/lapis/config --audit /var/log/lapis/lapisd.audit --console-logs --pin-dir /sys/fs/bpf/lapis $LAPIS_CONFIRM_PROBE_ARGS $LAPIS_TCP_OBSERVER_ARGS $LAPIS_EXTRA_ARGS
+ExecStart=/usr/local/sbin/lapis_run $LAPIS_BPF_OBJ $LAPIS_TOPOLOGY_ARGS $LAPIS_LOG_PATH --append-log $LAPIS_XDP_MODE_ARGS --control-socket /run/lapis/lapisd.sock --control-user lapis-webui --control-group lapis-ctl --telemetry-group lapis-telemetry --audit-group lapis-audit --config /var/lib/lapis/config --audit /var/log/lapis/lapisd.audit --console-logs --pin-dir /sys/fs/bpf/lapis $LAPIS_CONFIRM_PROBE_ARGS $LAPIS_TCP_OBSERVER_ARGS $LAPIS_EXTRA_ARGS
 ExecReload=/bin/kill -HUP $MAINPID
 RuntimeDirectoryPreserve=restart
 Restart=on-failure
@@ -40,8 +41,8 @@ TimeoutStopSec=15
 StandardOutput=journal
 StandardError=journal
 
-# Linux 6.8 BPF capability set: CAP_SYS_ADMIN is required by Linux 6.8 for BPF_MAP_GET_FD_BY_ID
-# (pinned-map and pinned-link recovery) and BPF_PROG_TEST_RUN (lapis_admin).
+# Linux 6.8 BPF capability set: CAP_SYS_ADMIN is required by Linux 6.8 for
+# BPF_MAP_GET_FD_BY_ID and BPF_PROG_GET_FD_BY_ID (pinned-map and pinned-link recovery).
 CapabilityBoundingSet=CAP_BPF CAP_NET_ADMIN CAP_PERFMON CAP_CHOWN CAP_SYS_ADMIN
 AmbientCapabilities=CAP_BPF CAP_NET_ADMIN CAP_PERFMON CAP_CHOWN CAP_SYS_ADMIN
 LimitMEMLOCK=infinity
@@ -73,8 +74,10 @@ RuntimeDirectory=lapis
 RuntimeDirectoryMode=0755
 StateDirectory=lapis
 StateDirectoryMode=0750
+# B20: Traverse-only (0751) lets lapis-exporter (lapis-telemetry) and lapis-webui
+# (lapis-telemetry/lapis-audit) open known log files (0640 per group) without directory listing.
 LogsDirectory=lapis
-LogsDirectoryMode=0750
+LogsDirectoryMode=0751
 
 [Install]
 WantedBy=multi-user.target

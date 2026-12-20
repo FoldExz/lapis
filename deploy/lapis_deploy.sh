@@ -70,40 +70,46 @@ verify_perms() {
 			fail=1
 		fi
 		if [ -z "${DESTDIR}" ]; then
+			local actual_gid
 			actual_uid="$(stat -c '%u' "${path}")"
+			actual_gid="$(stat -c '%g' "${path}")"
 			if [ "${actual_uid}" != "0" ]; then
 				echo "BAD OWNER: ${path} has uid ${actual_uid}, expected 0" >&2
+				fail=1
+			fi
+			if [ -n "${3:-}" ] && [ "${actual_gid}" != "${3}" ]; then
+				echo "BAD GROUP: ${path} has gid ${actual_gid}, expected ${3}" >&2
 				fail=1
 			fi
 		fi
 	}
 
-	check_mode "${root}/etc/lapis" "750"
-	check_mode "${root}/etc/lapis/lapisd.env.example" "640"
-	check_mode "${root}/etc/lapis/lapisd.env" "640"
-	check_mode "${root}/var/lib/lapis" "750"
-	check_mode "${root}/var/log/lapis" "750"
+	check_mode "${root}/etc/lapis" "750" "0"
+	check_mode "${root}/etc/lapis/lapisd.env.example" "640" "0"
+	check_mode "${root}/etc/lapis/lapisd.env" "640" "0"
+	check_mode "${root}/var/lib/lapis" "750" "0"
+	check_mode "${root}/var/log/lapis" "751" "0"
 	if [ "${phase}" != persistent ] && [ "${phase}" != rollback-legacy ]; then
-		check_mode "${root}/run/lapis" "755"
+		check_mode "${root}/run/lapis" "755" "0"
 	fi
-	check_mode "${root}${PREFIX}/sbin/lapis_run" "755"
-	check_mode "${root}${PREFIX}/sbin/lapisctl" "755"
-	check_mode "${root}${PREFIX}/lib/lapis/restore-timed-blocks" "755"
-	check_mode "${root}${PREFIX}/share/lapis/lapis_exporter.py" "755"
-	check_mode "${root}${PREFIX}/share/lapis/lapis_ui/startup_topology.py" "644"
-	check_mode "${root}${PREFIX}/lib/lapis/lapis.bpf.o" "644"
-	check_mode "${root}${PREFIX}/share/lapis/lapis_webui.py" "755"
-	check_mode "${root}/etc/systemd/system/lapisd.service" "644"
-	check_mode "${root}/etc/systemd/system/lapis-webui.service" "644"
-	check_mode "${root}/etc/systemd/system/lapis-exporter.service" "644"
+	check_mode "${root}${PREFIX}/sbin/lapis_run" "755" "0"
+	check_mode "${root}${PREFIX}/sbin/lapisctl" "755" "0"
+	check_mode "${root}${PREFIX}/lib/lapis/restore-timed-blocks" "755" "0"
+	check_mode "${root}${PREFIX}/share/lapis/lapis_exporter.py" "755" "0"
+	check_mode "${root}${PREFIX}/share/lapis/lapis_ui/startup_topology.py" "644" "0"
+	check_mode "${root}${PREFIX}/lib/lapis/lapis.bpf.o" "644" "0"
+	check_mode "${root}${PREFIX}/share/lapis/lapis_webui.py" "755" "0"
+	check_mode "${root}/etc/systemd/system/lapisd.service" "644" "0"
+	check_mode "${root}/etc/systemd/system/lapis-webui.service" "644" "0"
+	check_mode "${root}/etc/systemd/system/lapis-exporter.service" "644" "0"
 	if [ "${phase}" != rollback-legacy ] || [ -e "${root}/etc/systemd/system/lapis-topology.socket" ] || [ -L "${root}/etc/systemd/system/lapis-topology.socket" ]; then
-		check_mode "${root}/etc/systemd/system/lapis-topology.socket" "644"
+		check_mode "${root}/etc/systemd/system/lapis-topology.socket" "644" "0"
 	fi
 	if [ "${phase}" != rollback-legacy ] || [ -e "${root}/etc/systemd/system/lapis-topology@.service" ] || [ -L "${root}/etc/systemd/system/lapis-topology@.service" ]; then
-		check_mode "${root}/etc/systemd/system/lapis-topology@.service" "644"
+		check_mode "${root}/etc/systemd/system/lapis-topology@.service" "644" "0"
 	fi
-	check_mode "${root}/etc/sysusers.d/lapis.conf" "644"
-	check_mode "${root}/etc/logrotate.d/lapis" "644"
+	check_mode "${root}/etc/sysusers.d/lapis.conf" "644" "0"
+	check_mode "${root}/etc/logrotate.d/lapis" "644" "0"
 
 	if [ "${fail}" -ne 0 ]; then
 		exit 1
@@ -145,10 +151,12 @@ copy_snapshot_files() {
 	local name
 	for name in "${CONFIG_NAMES[@]}"; do
 		for f in "${DESTDIR}/var/lib/lapis/${name}" "${DESTDIR}/var/lib/lapis/${name}.acl.json" \
+		         "${DESTDIR}/var/lib/lapis/${name}".acl.*.json \
 		         "${DESTDIR}/var/lib/lapis/${name}.history" \
 		         "${DESTDIR}/var/lib/lapis/${name}".staging-*.conf \
 		         "${DESTDIR}/var/lib/lapis/${name}".staging-*.ml \
-		         "${DESTDIR}/var/lib/lapis/${name}".staging-*.acl.json; do
+		         "${DESTDIR}/var/lib/lapis/${name}".staging-*.acl.json \
+		         "${DESTDIR}/var/lib/lapis/${name}".staging-*.acl.*.json; do
 			if [ -e "${f}" ]; then
 				cp -a "${f}" "${snap}/var_lib/" || return 1
 			fi
@@ -157,26 +165,31 @@ copy_snapshot_files() {
 	if [ -n "${packet_path}" ]; then
 		printf '%s\n' "${packet_path}" > "${snap}/packet-path"
 	fi
-	if command -v sha256sum >/dev/null 2>&1; then
-		(
-			cd "${snap}"
-			find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum > "${snap}/SHA256SUMS"
-		) || return 1
-		chmod 0600 "${snap}/SHA256SUMS" || return 1
-	fi
+	command -v sha256sum >/dev/null 2>&1 || { echo "ERR: sha256sum is required to create verified snapshots." >&2; return 1; }
+	(
+		cd "${snap}"
+		find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum > "${snap}/SHA256SUMS"
+	) || return 1
+	chmod 0600 "${snap}/SHA256SUMS" || return 1
 }
 
 verify_snapshot_checksums() {
 	local snap="$1"
 	local manifest="${snap}/SHA256SUMS"
-	[ -e "${manifest}" ] || [ -L "${manifest}" ] || return 0
 	[ -f "${manifest}" ] && [ ! -L "${manifest}" ] ||
-		rollback_error "Unsafe snapshot checksum manifest at ${manifest}."
+		rollback_error "Missing or unsafe snapshot checksum manifest at ${manifest}."
 	command -v sha256sum >/dev/null 2>&1 ||
 		rollback_error "sha256sum is required to verify snapshot ${snap}."
 	(
 		cd "${snap}"
 		sha256sum -c --quiet SHA256SUMS
+		local actual_files listed_files
+		actual_files="$(find . -type f ! -name SHA256SUMS | LC_ALL=C sort)"
+		listed_files="$(awk '{print $2}' SHA256SUMS | LC_ALL=C sort)"
+		[ "${actual_files}" = "${listed_files}" ] || {
+			echo "ERR: Snapshot contains unlisted or missing files relative to SHA256SUMS." >&2
+			exit 1
+		}
 	) || rollback_error "Snapshot checksum verification failed for ${snap}."
 }
 
@@ -184,20 +197,64 @@ verify_acl_checksum() {
 	local snap="$1" root="$2" name="$3"
 	local snap_acl="${snap}/var_lib/${name}.acl.json"
 	local live_acl="${root}/var/lib/lapis/${name}.acl.json"
+	local expected_sum actual_sum f base live_digest sha_tag
 	if [ -f "${snap_acl}" ]; then
-		[ -f "${live_acl}" ] && [ ! -L "${live_acl}" ] ||
-			rollback_error "Restored ACL policy file missing or unsafe: ${live_acl}."
-		if command -v sha256sum >/dev/null 2>&1; then
-			local expected_sum actual_sum
-			expected_sum="$(sha256sum "${snap_acl}" | awk '{print $1}')"
-			actual_sum="$(sha256sum "${live_acl}" | awk '{print $1}')"
-			[ "${expected_sum}" = "${actual_sum}" ] ||
-				rollback_error "Restored ACL policy checksum mismatch for ${live_acl}."
+		if [ ! -f "${live_acl}" ] || [ -L "${live_acl}" ]; then
+			echo "ERR: Restored ACL policy file missing or unsafe: ${live_acl}." >&2
+			return 1
+		fi
+		command -v sha256sum >/dev/null 2>&1 || {
+			echo "ERR: sha256sum is required to verify restored ACL policy ${live_acl}." >&2
+			return 1
+		}
+		expected_sum="$(sha256sum "${snap_acl}" | awk '{print $1}')"
+		actual_sum="$(sha256sum "${live_acl}" | awk '{print $1}')"
+		if [ "${expected_sum}" != "${actual_sum}" ]; then
+			echo "ERR: Restored ACL policy checksum mismatch for ${live_acl}." >&2
+			return 1
 		fi
 	else
-		[ ! -e "${live_acl}" ] && [ ! -L "${live_acl}" ] ||
-			rollback_error "Stale ACL policy file remained after rollback: ${live_acl}."
+		if [ -e "${live_acl}" ] || [ -L "${live_acl}" ]; then
+			echo "ERR: Stale ACL policy file remained after rollback: ${live_acl}." >&2
+			return 1
+		fi
 	fi
+	# B25: Verify all restored content-addressed .acl.<sha>.json blobs match snapshot and digest tag.
+	for f in "${snap}/var_lib/${name}".acl.*.json; do
+		[ -f "${f}" ] || continue
+		base="$(basename "${f}")"
+		live_digest="${root}/var/lib/lapis/${base}"
+		if [ ! -f "${live_digest}" ] || [ -L "${live_digest}" ]; then
+			echo "ERR: Restored ACL digest file missing or unsafe: ${live_digest}." >&2
+			return 1
+		fi
+		command -v sha256sum >/dev/null 2>&1 || {
+			echo "ERR: sha256sum is required to verify restored ACL digest ${live_digest}." >&2
+			return 1
+		}
+		expected_sum="$(sha256sum "${f}" | awk '{print $1}')"
+		actual_sum="$(sha256sum "${live_digest}" | awk '{print $1}')"
+		if [ "${expected_sum}" != "${actual_sum}" ]; then
+			echo "ERR: Restored ACL digest checksum mismatch for ${live_digest}." >&2
+			return 1
+		fi
+		sha_tag="${base#${name}.acl.}"
+		sha_tag="${sha_tag%.json}"
+		if [[ "${sha_tag}" =~ ^[0-9a-f]{16,64}$ ]] && [[ "${actual_sum}" != "${sha_tag}"* ]]; then
+			echo "ERR: Restored ACL digest filename/SHA mismatch for ${live_digest}." >&2
+			return 1
+		fi
+	done
+	for f in "${root}/var/lib/lapis/${name}".acl.*.json; do
+		if [ -e "${f}" ] || [ -L "${f}" ]; then
+			base="$(basename "${f}")"
+			if [ ! -f "${snap}/var_lib/${base}" ]; then
+				echo "ERR: Stale ACL digest file remained after rollback: ${f}." >&2
+				return 1
+			fi
+		fi
+	done
+	return 0
 }
 
 snapshot_current() {
@@ -223,12 +280,27 @@ snapshot_current() {
 	echo "Snapshot saved to ${snap}"
 }
 
+ensure_service_identities() {
+	[ -z "${DESTDIR}" ] || return 0
+	if command -v systemd-sysusers >/dev/null 2>&1; then
+		systemd-sysusers "${REPO_ROOT}/deploy/sysusers/lapis.conf" ||
+			rollback_error "systemd-sysusers failed to provision required LAPIS accounts/groups."
+	fi
+	local u g
+	for u in lapis-webui lapis-exporter; do
+		getent passwd "${u}" >/dev/null 2>&1 ||
+			rollback_error "Required service user '${u}' is missing; provision deploy/sysusers/lapis.conf first."
+	done
+	for g in lapis-audit lapis-ctl lapis-telemetry; do
+		getent group "${g}" >/dev/null 2>&1 ||
+			rollback_error "Required service group '${g}' is missing; provision deploy/sysusers/lapis.conf first."
+	done
+}
+
 do_install() {
 	[ -n "${DESTDIR}" ] || require_no_pending_rollback
 	make -C "${REPO_ROOT}" ${OUT:+"OUT=${OUT}"} PROFILE="${PROFILE}" PREFIX="${PREFIX}" DESTDIR="${DESTDIR}" install
-	if [ -z "${DESTDIR}" ] && command -v systemd-sysusers >/dev/null 2>&1; then
-		systemd-sysusers "${REPO_ROOT}/deploy/sysusers/lapis.conf" || true
-	fi
+	ensure_service_identities
 	run_systemctl daemon-reload
 	verify_perms
 }
@@ -240,19 +312,26 @@ do_upgrade() {
 		prior_path="$(read_packet_path capture)" ||
 			rollback_error "Cannot capture the active packet path. Upgrade was not started."
 	fi
-	snapshot_current "" "${prior_path}"
-	make -C "${REPO_ROOT}" ${OUT:+"OUT=${OUT}"} PROFILE="${PROFILE}" PREFIX="${PREFIX}" DESTDIR="${DESTDIR}" all
+	# D06/D15: Quiesce topology broker before capturing snapshot so topology env cannot race capture.
 	if systemd_live && systemctl is-active --quiet lapis-topology.socket; then
 		topology_was_active=1
 		systemctl stop lapis-topology.socket
 		systemctl stop 'lapis-topology@*.service'
 	fi
-	if ! make -C "${REPO_ROOT}" ${OUT:+"OUT=${OUT}"} PROFILE="${PROFILE}" PREFIX="${PREFIX}" DESTDIR="${DESTDIR}" install; then
+	if ! snapshot_current "" "${prior_path}"; then
 		if systemd_live && [ "${topology_was_active}" = 1 ]; then
 			systemctl start lapis-topology.socket || true
 		fi
 		exit 1
 	fi
+	if ! make -C "${REPO_ROOT}" ${OUT:+"OUT=${OUT}"} PROFILE="${PROFILE}" PREFIX="${PREFIX}" DESTDIR="${DESTDIR}" all ||
+	   ! make -C "${REPO_ROOT}" ${OUT:+"OUT=${OUT}"} PROFILE="${PROFILE}" PREFIX="${PREFIX}" DESTDIR="${DESTDIR}" install; then
+		if systemd_live && [ "${topology_was_active}" = 1 ]; then
+			systemctl start lapis-topology.socket || true
+		fi
+		exit 1
+	fi
+	ensure_service_identities
 	run_systemctl daemon-reload
 	if systemd_live; then
 		if [ "${topology_was_active}" = 1 ]; then
@@ -408,14 +487,76 @@ verify_packet_path() {
 }
 
 rollback_mode_supported() {
-	local mode="$1" unit="$2" env="$3"
+	local mode="$1" unit="$2" env="$3" topo_env="${4:-}"
 	[ "${mode}" = observe ] || return 0
 	local settings
 	settings="$(sed -n '/^[[:space:]]*Environment[[:space:]]*=/p' "${unit}")"
 	if [ -f "${env}" ]; then
 		settings+=$'\n'"$(sed '/^[[:space:]]*[#;]/d' "${env}")"
 	fi
+	if [ -n "${topo_env}" ] && [ -f "${topo_env}" ]; then
+		settings+=$'\n'"$(sed '/^[[:space:]]*[#;]/d' "${topo_env}")"
+	fi
 	! grep -Eq "(^|[[:space:]=\"'])--enforce([[:space:]\"']|$)" <<< "${settings}"
+}
+
+verify_snapshot_policy_integrity() {
+	local config="$1"
+	python3 - "${config}" <<'PY'
+import hashlib, json, pathlib, sys, zlib
+
+cfg_path = pathlib.Path(sys.argv[1])
+raw = cfg_path.read_bytes()
+if b"\x00" in raw or not raw:
+    sys.exit("empty or NUL-containing config")
+header = b"storage_format=2\n"
+trailer = b"record_crc32="
+if not raw.startswith(header) or not raw.endswith(b"\n"):
+    sys.exit("config missing storage_format=2 framing")
+idx = raw.rfind(b"\n" + trailer)
+if idx < 0:
+    sys.exit("config missing record_crc32 trailer")
+body = raw[:idx + 1]
+hex_crc = raw[idx + 1 + len(trailer):-1].decode("ascii", errors="replace")
+if len(hex_crc) != 8 or any(c not in "0123456789abcdef" for c in hex_crc):
+    sys.exit("malformed record_crc32 trailer")
+actual_crc = f"{zlib.crc32(body) & 0xffffffff:08x}"
+if actual_crc != hex_crc:
+    sys.exit(f"config CRC32 mismatch: expected {hex_crc}, got {actual_crc}")
+
+fields = {}
+for line in body[len(header):].decode("utf-8").splitlines():
+    if "=" in line:
+        k, v = line.split("=", 1)
+        fields[k.strip()] = v.strip()
+
+if fields.get("acl_present") == "1":
+    want_sha = fields.get("acl_sha256", "")
+    want_len = int(fields.get("acl_bytes", "0"))
+    candidates = [
+        cfg_path.parent / f"{cfg_path.name}.acl.{want_sha[:16]}.json",
+        cfg_path.parent / f"{cfg_path.name}.acl.json",
+    ]
+    matched = None
+    for cand in candidates:
+        if cand.is_file() and not cand.is_symlink():
+            data = cand.read_bytes()
+            if len(data) == want_len and hashlib.sha256(data).hexdigest() == want_sha:
+                matched = data
+                break
+    if matched is None:
+        sys.exit("bound ACL sidecar missing or SHA-256 mismatch in snapshot")
+    doc = json.loads(matched.decode("utf-8"))
+    if not isinstance(doc, dict) or doc.get("version") != 1:
+        sys.exit("bound ACL JSON invalid or wrong version")
+else:
+    acl_file = cfg_path.parent / f"{cfg_path.name}.acl.json"
+    if acl_file.exists():
+        data = acl_file.read_bytes()
+        doc = json.loads(data.decode("utf-8"))
+        if not isinstance(doc, dict) or doc.get("version") != 1:
+            sys.exit("companion ACL JSON invalid or wrong version")
+PY
 }
 
 prepare_timed_block_restore() {
@@ -520,7 +661,7 @@ load_expected_policy() {
 	engine="$(sed -n 's/^macro_active_eng=//p' "${config}")"
 	# The saved config stores numeric macro engine IDs (0..5). GET v5-status reports their names.
 	local -a engines=(r-plus dt rf mlp hst loda)
-	[[ "${expected_revision}" =~ ^[0-9]+$ && "${expected_tree}" =~ ^[0-9a-zA-Z_-]+$ &&
+	[[ "${expected_revision}" =~ ^[0-9]+$ && "${expected_tree}" =~ ^[0-9a-zA-Z._-]+$ &&
 	   "${expected_mode}" =~ ^(observe|enforce)$ && "${expected_window}" =~ ^[1-9][0-9]{0,4}$ &&
 	   "${expected_tier_mode}" =~ ^(macro-only|two-tier|shadow)$ && "${expected_blind}" =~ ^[01]$ &&
 	   "${expected_mask}" =~ ^[0-9]{1,3}$ && "${engine}" =~ ^[0-5]$ ]] ||
@@ -539,6 +680,8 @@ prepare_live_rollback() {
 	done
 	[ -f "${config}" ] && [ ! -L "${config}" ] && grep -Fxq 'version=1' "${config}" ||
 		rollback_error "A valid LAPIS configuration (version=1) is required in the live rollback snapshot."
+	verify_snapshot_policy_integrity "${config}" ||
+		rollback_error "Live rollback snapshot config/ACL failed CRC32 or version/digest validation."
 	load_expected_policy "${config}"
 	local -a recovery
 	local recovery_boot_changed
@@ -563,9 +706,10 @@ prepare_live_rollback() {
 			rollback_error "The installed daemon unit or environment is not ready for live rollback."
 	fi
 	local restored_env="${snap}/etc_lapis/lapisd.env"
+	local restored_topo_env="${snap}/etc_lapis/${TOPOLOGY_ENV##*/}"
 	[ -f "${restored_env}" ] || restored_env="${LIVE_ENV}"
 	rollback_env_supported "${restored_env}" || rollback_error "Unsafe startup arguments in the rollback environment."
-	rollback_mode_supported "${expected_mode}" "${snap}/systemd/lapisd.service" "${restored_env}" ||
+	rollback_mode_supported "${expected_mode}" "${snap}/systemd/lapisd.service" "${restored_env}" "${restored_topo_env}" ||
 		rollback_error "The restored startup arguments would override the saved Observe mode."
 	if [ -d "${LIVE_PINS}/maps" ] || [ -n "${recovery[5]:-}" ]; then
 		prepare_timed_block_restore || rollback_error "Cannot prepare the timed-block restore helper."
@@ -723,8 +867,9 @@ matches_restored_policy() {
 verify_restored_policy() {
 	local snap="${1:-}"
 	local attempt reply tier_status
-	if [ -n "${snap}" ]; then
-		verify_acl_checksum "${snap}" "${DESTDIR:-}" "${LIVE_CONFIG##*/}"
+	if [ -n "${snap}" ] && ! verify_acl_checksum "${snap}" "${DESTDIR:-}" "${LIVE_CONFIG##*/}"; then
+		systemctl stop lapisd.service
+		rollback_error "Restored ACL policy verification failed. Stopped lapisd.service."
 	fi
 	for ((attempt = 0; attempt < 20; attempt++)); do
 		if reply="$(timeout 2 "${PREFIX}/sbin/lapisctl" --socket "${LIVE_SOCKET}" GET running 2>/dev/null)" &&
@@ -821,19 +966,30 @@ do_rollback() {
 		else
 			rm -f -- "${DESTDIR}/var/lib/lapis/${name}.acl.json"
 		fi
-		verify_acl_checksum "${snap}" "${DESTDIR}" "${name}"
+		for f in "${DESTDIR}/var/lib/lapis/${name}".acl.*.json; do
+			if [ -e "${f}" ] || [ -L "${f}" ]; then rm -f -- "${f}"; fi
+		done
+		for f in "${snap}/var_lib/${name}".acl.*.json; do
+			if [ -f "${f}" ]; then
+				base="$(basename "${f}")"
+				install -m 0600 "${f}" "${DESTDIR}/var/lib/lapis/${base}"
+			fi
+		done
+		verify_acl_checksum "${snap}" "${DESTDIR}" "${name}" || rollback_error "Restored ACL policy verification failed."
 		rm -rf -- "${DESTDIR}/var/lib/lapis/${name}.history"
 		if [ -d "${snap}/var_lib/${name}.history" ]; then
 			cp -a "${snap}/var_lib/${name}.history" "${DESTDIR}/var/lib/lapis/${name}.history"
 		fi
 		for f in "${DESTDIR}/var/lib/lapis/${name}".staging-*.conf \
 		         "${DESTDIR}/var/lib/lapis/${name}".staging-*.ml \
-		         "${DESTDIR}/var/lib/lapis/${name}".staging-*.acl.json; do
+		         "${DESTDIR}/var/lib/lapis/${name}".staging-*.acl.json \
+		         "${DESTDIR}/var/lib/lapis/${name}".staging-*.acl.*.json; do
 			if [ -e "${f}" ] || [ -L "${f}" ]; then rm -f -- "${f}"; fi
 		done
 		for f in "${snap}/var_lib/${name}".staging-*.conf \
 		         "${snap}/var_lib/${name}".staging-*.ml \
-		         "${snap}/var_lib/${name}".staging-*.acl.json; do
+		         "${snap}/var_lib/${name}".staging-*.acl.json \
+		         "${snap}/var_lib/${name}".staging-*.acl.*.json; do
 			if [ -f "${f}" ]; then
 				base="$(basename "${f}")"
 				install -m 0600 "${f}" "${DESTDIR}/var/lib/lapis/${base}"
@@ -841,6 +997,7 @@ do_rollback() {
 		done
 	done
 
+	sync -f -- "${DESTDIR}/var/lib/lapis" "${DESTDIR}/etc/lapis" "${DESTDIR}/etc/systemd/system" "${DESTDIR}${PREFIX}/sbin" 2>/dev/null || sync
 	run_systemctl daemon-reload
 	if systemd_live; then
 		# An explicit systemctl stop removes RuntimeDirectory until the next start.
@@ -848,7 +1005,26 @@ do_rollback() {
 		[ -z "${pin_fd:-}" ] || exec {pin_fd}<&-
 		exec {config_fd}>&-
 		if [ "${start_daemon}" = 1 ]; then
-			if ! systemctl start lapisd.service; then
+			# B25: Guarantee LAPIS_ROLLBACK_ALLOW_START cleanup on exit, error, INT, or TERM.
+			local start_ok=1
+			if ! (
+				env_set=0
+				cleanup_rollback_allow_env() {
+					if [ "${env_set}" = 1 ]; then
+						env_set=0
+						systemctl unset-environment LAPIS_ROLLBACK_ALLOW_START || true
+					fi
+				}
+				trap cleanup_rollback_allow_env EXIT
+				trap 'cleanup_rollback_allow_env; exit 130' INT
+				trap 'cleanup_rollback_allow_env; exit 143' TERM
+				systemctl set-environment LAPIS_ROLLBACK_ALLOW_START=1
+				env_set=1
+				systemctl start lapisd.service
+			); then
+				start_ok=0
+			fi
+			if [ "${start_ok}" != 1 ]; then
 				systemctl stop lapisd.service
 				rollback_error "Could not start the restored daemon. Retry the rollback after checking the service journal."
 			fi
@@ -857,6 +1033,8 @@ do_rollback() {
 				systemctl stop lapisd.service
 				rollback_error "The restored daemon runtime directory is missing or has incorrect permissions."
 			fi
+		elif [ -n "${preserved_pins:-}" ]; then
+			echo "NOTICE: lapisd.service is disabled/inactive; preserved timed-block pins kept at ${preserved_pins} (not migrated offline)." >&2
 		fi
 		clear_rollback_recovery
 		[ -z "${source_fd:-}" ] || exec {source_fd}<&-

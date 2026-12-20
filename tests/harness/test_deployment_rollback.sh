@@ -19,7 +19,7 @@ install -d -m 0750 "${DESTDIR}/etc/lapis" "${DESTDIR}/var/lib/lapis"
 install -d -m 0755 "${LIVE_PINS}" "${DESTDIR}/run/lapis" "${DESTDIR}/var/log/lapis" "${DESTDIR}/etc/systemd/system" \
 	"${DESTDIR}/etc/sysusers.d" "${DESTDIR}/etc/logrotate.d" \
 	"${DESTDIR}${PREFIX}/sbin" "${DESTDIR}${PREFIX}/lib/lapis" "${DESTDIR}${PREFIX}/share/lapis/lapis_ui"
-chmod 0750 "${DESTDIR}/var/log/lapis"
+chmod 0751 "${DESTDIR}/var/log/lapis"
 cp "${root}/deploy/systemd/lapisd.service" "${LIVE_DAEMON_UNIT}"
 chmod 0644 "${LIVE_DAEMON_UNIT}"
 install -m 0640 "${root}/deploy/systemd/lapisd.env.example" "${LIVE_ENV}"
@@ -38,7 +38,17 @@ install -m 0644 /dev/null "${DESTDIR}${PREFIX}/share/lapis/lapis_ui/startup_topo
 printf '%s\n' fixture > "${DESTDIR}${PREFIX}/share/lapis/lapis_ui/startup_topology.py"
 install -m 0644 /dev/null "${DESTDIR}${PREFIX}/lib/lapis/lapis.bpf.o"
 printf 'fixture\n' > "${DESTDIR}${PREFIX}/lib/lapis/lapis.bpf.o"
-printf 'version=1\nmode=observe\nrevision=7\ntree_id=tree7\nwindow_ms=1000\nv5_mode=two-tier\nblind_egress=0\nmacro_eval_mask=16\nmacro_active_eng=4\n' > "${LIVE_CONFIG}"
+python3 - "${LIVE_CONFIG}" <<'PY'
+import pathlib, sys, zlib
+body = (
+    b"storage_format=2\n"
+    b"version=1\nmode=observe\nrevision=7\ntree_id=tree7\n"
+    b"window_ms=1000\nv5_mode=two-tier\nblind_egress=0\n"
+    b"macro_eval_mask=16\nmacro_active_eng=4\n"
+)
+crc = f"{zlib.crc32(body) & 0xffffffff:08x}".encode("ascii")
+pathlib.Path(sys.argv[1]).write_bytes(body + b"record_crc32=" + crc + b"\n")
+PY
 chmod 0600 "${LIVE_CONFIG}"
 printf 'saved generation\n' > "${LIVE_CONFIG}.staging-7.conf"
 packet_path='inline ens18 ens20 native generic'
@@ -263,7 +273,10 @@ grep -q 'Could not publish the complete snapshot' "${test_dir}/rejected.log"
 				touch "${test_dir}/unit-dirty"
 				[ "${interrupt_at:-}" != reload ] || exit 38
 				rm -- "${test_dir}/unit-dirty" ;;
+			'set-environment LAPIS_ROLLBACK_ALLOW_START=1') touch "${test_dir}/allow-start-set" ;;
+			'unset-environment LAPIS_ROLLBACK_ALLOW_START') rm -f -- "${test_dir}/allow-start-set" ;;
 			'start lapisd.service')
+				[ -f "${test_dir}/allow-start-set" ] || { printf 'Missing LAPIS_ROLLBACK_ALLOW_START before start\n' >&2; return 1; }
 				install -d -m 0755 "${LIVE_SOCKET%/*}" "${LIVE_PINS}/maps"
 				printf '%s\n' 'OK running=yes attached=no health=standby' > "${test_dir}/path.status" ;;
 			'start lapis-topology.socket') touch "${test_dir}/topology-started" ;;
@@ -298,4 +311,48 @@ read_rollback_recovery
 [ "${recovery_boot_changed}" = 1 ] && [ -z "${recovery[5]}${recovery[6]}" ] && [ "${recovery[1]}" = "${snap}" ]
 if (require_no_pending_rollback) > "${test_dir}/rejected.log" 2>&1; then exit 1; fi
 grep -q 'An interrupted rollback exists' "${test_dir}/rejected.log"
+clear_rollback_recovery
+
+# B25: Post-restore checksum verification must cover content-addressed .acl.<sha>.json blobs.
+acl_payload='{"version":1,"acls":[]}'
+acl_sha="$(printf '%s' "${acl_payload}" | sha256sum | awk '{print $1}')"
+acl_tag="${acl_sha:0:16}"
+printf '%s' "${acl_payload}" > "${snap}/var_lib/config.acl.${acl_tag}.json"
+printf '%s' "${acl_payload}" > "${DESTDIR}/var/lib/lapis/config.acl.${acl_tag}.json"
+verify_acl_checksum "${snap}" "${DESTDIR}" config
+printf '{"version":1,"acls":[1]}' > "${DESTDIR}/var/lib/lapis/config.acl.${acl_tag}.json"
+if (verify_acl_checksum "${snap}" "${DESTDIR}" config) > "${test_dir}/rejected.log" 2>&1; then exit 1; fi
+grep -q 'ACL digest checksum mismatch' "${test_dir}/rejected.log"
+printf '%s' "${acl_payload}" > "${DESTDIR}/var/lib/lapis/config.acl.${acl_tag}.json"
+printf '%s' "${acl_payload}" > "${DESTDIR}/var/lib/lapis/config.acl.deadbeefdeadbeef.json"
+if (verify_acl_checksum "${snap}" "${DESTDIR}" config) > "${test_dir}/rejected.log" 2>&1; then exit 1; fi
+grep -q 'Stale ACL digest file remained' "${test_dir}/rejected.log"
+rm -f -- "${snap}/var_lib/config.acl.${acl_tag}.json" \
+	"${DESTDIR}/var/lib/lapis/config.acl.${acl_tag}.json" \
+	"${DESTDIR}/var/lib/lapis/config.acl.deadbeefdeadbeef.json"
+
+# B25: Failed daemon start during rollback must still unset LAPIS_ROLLBACK_ALLOW_START via trap.
+(
+	systemd_live() { return 0; }
+	systemctl() {
+		case "$*" in
+			'show --all --property=DropInPaths,NeedDaemonReload lapisd.service')
+				printf 'DropInPaths=\nNeedDaemonReload=no\n' ;;
+			'show --property=FragmentPath --value lapisd.service') printf '%s\n' "${LIVE_DAEMON_UNIT}" ;;
+			'show --property=MainPID --value lapisd.service') printf '0\n' ;;
+			'is-enabled --quiet '*) return 0 ;;
+			'is-active --quiet '*) return 1 ;;
+			'stop '*) : ;;
+			'daemon-reload') : ;;
+			'set-environment LAPIS_ROLLBACK_ALLOW_START=1') touch "${test_dir}/allow-start-trap" ;;
+			'unset-environment LAPIS_ROLLBACK_ALLOW_START') rm -f -- "${test_dir}/allow-start-trap" ;;
+			'start lapisd.service') return 1 ;;
+			*) printf 'Unexpected systemctl call %s\n' "$*" >&2; return 2 ;;
+		esac
+	}
+	if (do_rollback) > "${test_dir}/rejected.log" 2>&1; then exit 1; fi
+	[ ! -e "${test_dir}/allow-start-trap" ] || exit 1
+)
+clear_rollback_recovery
+
 printf 'Deployment rollback regression checks passed.\n'
