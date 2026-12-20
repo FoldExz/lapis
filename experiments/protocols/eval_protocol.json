@@ -21,7 +21,7 @@
         150000,
         200000
       ],
-      "attack_pps": 15000,
+      "attack_pps": 10000,
       "frag_valid_pps": 200,
       "frag_flood_pps": 2000,
       "ipv6_volumetric_pps": 20000,
