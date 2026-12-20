@@ -5,9 +5,9 @@
       "nic": "virtio_net",
       "combined_queues": 1,
       "vcpus": [
-        4,
         2,
-        2
+        2,
+        1
       ],
       "search_rates_pps": [
         25000,
@@ -21,7 +21,7 @@
         150000,
         200000
       ],
-      "attack_pps": 50000,
+      "attack_pps": 15000,
       "frag_valid_pps": 200,
       "frag_flood_pps": 2000,
       "ipv6_volumetric_pps": 20000,
