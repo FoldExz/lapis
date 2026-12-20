@@ -82,9 +82,27 @@ static void t_generation(void)
 	req = (struct lapis_admin_tx){.tx_id = 3, .gen_id = 3, .slot = slot, .deadline_boot_ns = T0 + 2 * L_NS};
 	CHECK(!lapis_stage_generation(e->m_bundle, &e->policy, tx.fallback_slot, slot, &b) &&
 	      !lapis_tx_command(e->admin_fd, ADMIN_ARM_TX, &req), "arm fresh transaction after expiration");
-	__u64 early = req.deadline_boot_ns - 1000000ULL;
+	/* A01: Atomic deadline-only extension via ADMIN_EXTEND_TX under tx->lock */
+	__u64 old_dl = req.deadline_boot_ns;
+	struct lapis_admin_tx ext_bad = {.tx_id = 3, .gen_id = old_dl + 1, .deadline_boot_ns = old_dl + L_NS};
+	CHECK(lapis_tx_command(e->admin_fd, ADMIN_EXTEND_TX, &ext_bad) == -ESTALE,
+	      "A01: extend rejects stale prior deadline");
+	struct lapis_admin_tx ext_past = {.tx_id = 3, .gen_id = old_dl, .deadline_boot_ns = T0};
+	CHECK(lapis_tx_command(e->admin_fd, ADMIN_EXTEND_TX, &ext_past) == -EINVAL,
+	      "A01: extend rejects non-future deadline");
+	struct lapis_admin_tx ext_ok = {.tx_id = 3, .gen_id = old_dl, .deadline_boot_ns = old_dl + L_NS};
+	CHECK(!lapis_tx_command(e->admin_fd, ADMIN_EXTEND_TX, &ext_ok),
+	      "A01: atomic deadline-only extend succeeds");
+	CHECK(!lapis_tx_read(e->m_tx, &tx) && tx.state == TX_PENDING &&
+	      tx.cur_slot == slot && tx.fallback_slot == 0 && tx.deadline_boot_ns == old_dl + L_NS,
+	      "A01: extend updates deadline in-place preserving cur_slot and fallback_slot");
+	__u64 early = ext_ok.deadline_boot_ns - 1000000ULL;
 	CHECK(!env_set_now(e, early) &&
-	      !lapis_tx_command(e->admin_fd, ADMIN_CONFIRM_TX, &req), "confirm 1 ms before deadline");
+	      !lapis_tx_command(e->admin_fd, ADMIN_CONFIRM_TX, &req), "confirm 1 ms before extended deadline");
+	CHECK(lapis_tx_command(e->admin_fd, ADMIN_EXTEND_TX, &ext_ok) == -ESTALE,
+	      "A01: extend rejected after confirmation");
+	CHECK(lapis_tx_command(e->admin_fd, (enum lapis_admin_cmd)99, &ext_ok) == -EOPNOTSUPP,
+	      "B21: unknown admin opcode rejected with -EOPNOTSUPP");
 	CHECK(!lapis_tx_read(e->m_tx, &tx) && tx.state == TX_CONFIRMED &&
 	      tx.cur_slot == tx.fallback_slot && tx.fallback_gen_id == 3, "confirmed generation becomes fallback");
 	CHECK(lapis_tx_command(e->admin_fd, ADMIN_EXPIRE_TX, &req) == -ESTALE, "confirmed state is terminal");
@@ -242,6 +260,7 @@ static void t_policy_debt(void)
 	__u64 ver_k0 = e->cfg.secret[0][0] ^ ((__u64)e->cfg.seed << 32 | e->cfg.seed);
 	__u64 arp_k1 = e->cfg.secret[0][1] ^ ((__u64)(C_ARP + 1) << 56);
 	__u64 tcp_k1 = e->cfg.secret[0][1] ^ ((__u64)(C_TCP + 1) << 56);
+	__u64 arp_pair_key = lapis_arp_pair_key(arp_mac_id, src, e->cfg.seed);
 	__u32 arp_budget = (__u32)(lapis_keyed_hash64(ver_k0, arp_k1, arp_mac_id ^ ((__u64)(C_ARP + 1) << 56)) >> LAPIS_VER_BUD_SHIFT);
 	__u32 verified_key = (__u32)(lapis_keyed_hash64(ver_k0, tcp_k1, src ^ ((__u64)(C_TCP + 1) << 56)) >> LAPIS_VER_BUD_SHIFT);
 	struct {
@@ -257,11 +276,13 @@ static void t_policy_debt(void)
 	struct skey grant_key = lapis_tcp_grant_key(src, PROT, 80);
 	struct verified_ent proof = {.exp_ns = proof_expiry};
 	struct arp_ent arp = {.grant = proof_expiry, .known_until = proof_expiry};
+	struct arp_ent arp_pair = {.grant = (__u64)src, .known_until = proof_expiry};
 	struct hs_key flow_key = {.cip = src, .sip = PROT, .cport = 40002, .sport = 443};
 	struct flow_ent flow = {.exp_ns = proof_expiry | FLOW_PASSIVE_BIT};
 	CHECK(!bpf_map_update_elem(e->m_verified, &grant_key, &proof, BPF_ANY),
 	      "seed a verified grant");
 	CHECK(!bpf_map_update_elem(e->m_arp, &arp_mac_id, &arp, BPF_ANY) &&
+	      !bpf_map_update_elem(e->m_arp, &arp_pair_key, &arp_pair, BPF_ANY) &&
 	      !bpf_map_update_elem(e->m_flow, &flow_key, &flow, BPF_ANY),
 	      "seed ARP proof and a separate established flow");
 	lapis_meter seed_meter = {}, trial_meter = {}, actual_meter = {};

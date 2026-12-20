@@ -14,6 +14,46 @@ V4_GLOBAL_FN int v5_note_loss(void)
 	return 0;
 }
 
+struct v5_rev_pin_ctx {
+	struct epoch_s *e;
+	struct win_cpu_s *w;
+	__u32 ep;
+	__u32 bank;
+	__u64 ws;
+	int pinned;
+};
+
+static long v5_rev_pin_cb(__u32 idx, void *opaque)
+{
+	struct v5_rev_pin_ctx *c = opaque;
+	(void)idx;
+	__u32 s1 = L_READ_ONCE(c->e->seq);
+	if (s1 & 1U) {
+#if !defined(__BPF__) && (defined(__x86_64__) || defined(__i386__))
+		__builtin_ia32_pause();
+#else
+		L_COMPILER_BARRIER();
+#endif
+		return 0;
+	}
+	L_BARRIER(c->e->seq);
+	__u32 ep = L_READ_ONCE(c->e->epoch);
+	__u64 ws = L_READ_ONCE(c->e->ws_ns);
+	L_BARRIER(c->e->seq);
+	if (s1 != L_READ_ONCE(c->e->seq)) return 0;
+	__u32 bank = ep & 1U;
+	L_RMW_ADD(c->w->active[bank & 1U], 1U);
+	if (L_READ_ONCE(c->e->seq) == s1 && L_READ_ONCE(c->e->epoch) == ep) {
+		c->ep = ep;
+		c->bank = bank;
+		c->ws = ws;
+		c->pinned = 1;
+		return 1;
+	}
+	L_RMW_ADD(c->w->active[bank & 1U], (__u32)-1);
+	return 0;
+}
+
 /* Dekker-pinned reverse observer with store-release barrier before r->epoch (closes W2-09). */
 V4_GLOBAL_FN int v5_observe_rev(__u32 is_synack, __u32 is_udp_prom, __u32 ncpu)
 {
@@ -30,39 +70,20 @@ V4_GLOBAL_FN int v5_observe_rev(__u32 is_synack, __u32 is_udp_prom, __u32 ncpu)
 		v5_note_loss();
 		return -1;
 	}
-	__u32 ep = 0, bank = 0;
-	__u64 ws = 0;
-	int pinned = 0;
-	/* A03-1: Expanded bounded retry budget with barrier yield reduces seqlock collisions
-	 * during the brief odd-seq epoch rotation critical section. */
-V4_NO_UNROLL
-	for (int tries = 0; tries < 32; tries++) {
-		__u32 s1 = L_READ_ONCE(e->seq);
-		if (s1 & 1U) {
-#if !defined(__BPF__) && (defined(__x86_64__) || defined(__i386__))
-			__builtin_ia32_pause();
+	/* A03-1: Bounded 32-retry seqlock pin via bpf_loop (preserves exact retries, O(1) verifier cost). */
+	struct v5_rev_pin_ctx pctx = {.e = e, .w = w};
+#ifdef __BPF__
+	bpf_loop(32, v5_rev_pin_cb, &pctx, 0);
 #else
-			L_COMPILER_BARRIER();
+	for (__u32 tries = 0; tries < 32; tries++)
+		if (v5_rev_pin_cb(tries, &pctx)) break;
 #endif
-			continue;
-		}
-		L_BARRIER(e->seq);
-		ep = L_READ_ONCE(e->epoch);
-		ws = L_READ_ONCE(e->ws_ns);
-		L_BARRIER(e->seq);
-		if (s1 != L_READ_ONCE(e->seq)) continue;
-		bank = ep & 1U;
-		L_RMW_ADD(w->active[bank & 1U], 1U);
-		if (L_READ_ONCE(e->seq) == s1 && L_READ_ONCE(e->epoch) == ep) {
-			pinned = 1;
-			break;
-		}
-		L_RMW_ADD(w->active[bank & 1U], (__u32)-1);
-	}
-	if (!pinned) {
+	if (!pctx.pinned) {
 		v5_note_loss();
 		return -1;
 	}
+	__u32 ep = pctx.ep, bank = pctx.bank & 1U;
+	__u64 ws = pctx.ws;
 	__u32 bkey = bank & 1U;
 	struct v4_rev_counts *r = bpf_map_lookup_elem(&v5_rev_bank, &bkey);
 	if (!r) {
@@ -84,6 +105,18 @@ V4_NO_UNROLL
 	return 0;
 }
 
+struct v5_ss_zero_ctx { struct v4_ss_bank *sb; };
+
+static long v5_ss_zero_cb(__u32 i, void *opaque)
+{
+	struct v5_ss_zero_ctx *z = opaque;
+	if (i >= V4_SS_ENTRIES) return 1;
+	z->sb->e[i].key = 0ULL;
+	z->sb->e[i].cnt = 0U;
+	z->sb->e[i].err = 0U;
+	return 0;
+}
+
 V4_GLOBAL_FN int v5_ss_update(__u32 key_idx, __u64 packed_id, __u32 seed, __u32 ep, __u64 ws)
 {
 	if (key_idx >= 2U * C_N) {
@@ -96,13 +129,13 @@ V4_GLOBAL_FN int v5_ss_update(__u32 key_idx, __u64 packed_id, __u32 seed, __u32 
 		return -1;
 	}
 	if (sb->epoch != ep || sb->start_ns != ws) {
-V4_NO_UNROLL
-		for (__u32 i = 0; i < V4_SS_ENTRIES; i++) {
-			sb->e[i].key = 0ULL;
-			sb->e[i].cnt = 0U;
-			sb->e[i].err = 0U;
-			L_COMPILER_BARRIER();
-		}
+		struct v5_ss_zero_ctx zc = {.sb = sb};
+#ifdef __BPF__
+		bpf_loop(V4_SS_ENTRIES, v5_ss_zero_cb, &zc, 0);
+#else
+		for (__u32 i = 0; i < V4_SS_ENTRIES; i++)
+			v5_ss_zero_cb(i, &zc);
+#endif
 		L_WRITE_ONCE(sb->start_ns, ws);
 		L_BARRIER(sb->epoch);
 		L_WRITE_ONCE(sb->epoch, ep);
@@ -213,9 +246,18 @@ V4_GLOBAL_FN int v5_observe_fwd_inner(struct pctx *x, __u64 recip_sub, __u32 ncp
 			} else if ((f & 0x17U) == 0x10U) {
 				struct hs_ent *e = bpf_map_lookup_elem(&tcp_hs, &fk);
 				__u64 exp = e ? L_READ_ONCE(e->exp_ns) : 0ULL;
-				if (e && !(exp & (HS_ACTIVE_BIT | HS_TRANSIENT)) && exp > x->now &&
-				    p->ack == L_READ_ONCE(e->seq) + 1U &&
-				    p->seq == L_READ_ONCE(e->client_next)) {
+				int hs_match = 0;
+				if (e && !(exp & (HS_ACTIVE_BIT | HS_TRANSIENT)) && exp > x->now) {
+					/* B23 / A15-6: Acquire barrier + seqlock re-check on tcp_hs entry. */
+					L_BARRIER(e->exp_ns);
+					__u32 hs_seq = L_READ_ONCE(e->seq);
+					__u32 hs_cnext = L_READ_ONCE(e->client_next);
+					L_BARRIER(e->exp_ns);
+					if (L_READ_ONCE(e->exp_ns) == exp &&
+					    p->ack == hs_seq + 1U && p->seq == hs_cnext)
+						hs_match = 1;
+				}
+				if (hs_match) {
 					is_ver = 1;
 					v->hs_ack_matched++;
 				} else {
@@ -301,10 +343,7 @@ V4_GLOBAL_FN int v5_observe_fwd_inner(struct pctx *x, __u64 recip_sub, __u32 ncp
 			}
 		}
 	} else if (k == C_ARP) {
-		__u64 mac = mac64(p->smac);
-		struct arp_ent *ae = bpf_map_lookup_elem(&arp_mac, &mac);
-		if (((meta >> 4) & 1U) ||
-		    (ae && x->now < L_READ_ONCE(ae->known_until) && (p->arpop == 1 || p->arpop == 2))) {
+		if ((meta >> 4) & 1U) {
 			is_ver = 1;
 		} else if (p->arpop == 1) {
 			is_op = 1;
@@ -347,7 +386,7 @@ static __noinline void v5_observe_fwd(struct pctx *x, const struct lapis_cfg *c)
 			meta |= ((role & 0xFFU) << 8);
 		}
 	} else {
-		if (is_gateway_mac(c, mac64(p->smac)))
+		if (is_gateway_mac(c, mac64(p->smac)) || arp_is_onlink_known(x, c))
 			meta |= (1U << 4);
 	}
 	v5_observe_fwd_inner(x, c->recip_sub, c->ncpu, c->seed, meta);
@@ -632,31 +671,16 @@ V5_GLOBAL_FN int v5_observe_src_rev(__u32 remote_ip, __u32 ncpu)
 	struct epoch_s *e = bpf_map_lookup_elem(&epoch, &zero);
 	struct win_cpu_s *w = bpf_map_lookup_elem(&win_cpu, &zero);
 	if (!e || !w) return 0;
-	__u32 ep = 0, bank = WINDOW_UNPINNED;
-#pragma clang loop unroll(disable)
-	for (int tries = 0; tries < 32; tries++) {
-		__u32 s1 = L_READ_ONCE(e->seq);
-		if (s1 & 1U) {
-			L_COMPILER_BARRIER();
-			continue;
-		}
-		L_BARRIER(e->seq);
-		__u32 cur_ep = L_READ_ONCE(e->epoch);
-		L_BARRIER(e->seq);
-		__u32 s2 = L_READ_ONCE(e->seq);
-		if (s1 != s2)
-			continue;
-		__u32 b = cur_ep & 1U;
-		L_RMW_ADD(w->active[b], 1);
-		if (L_READ_ONCE(e->seq) == s1 && L_READ_ONCE(e->epoch) == cur_ep) {
-			ep = cur_ep;
-			bank = b;
-			break;
-		}
-		L_RMW_ADD(w->active[b], (__u32)-1);
-	}
-	if (bank >= WINDOW_UNPINNED)
+	struct v5_rev_pin_ctx pctx = {.e = e, .w = w};
+#ifdef __BPF__
+	bpf_loop(32, v5_rev_pin_cb, &pctx, 0);
+#else
+	for (__u32 tries = 0; tries < 32; tries++)
+		if (v5_rev_pin_cb(tries, &pctx)) break;
+#endif
+	if (!pctx.pinned)
 		return 0;
+	__u32 ep = pctx.ep, bank = pctx.bank & 1U;
 	__u32 ep31 = ep & ~V5_EPOCH_RESET_BIT;
 	struct v5_src_live_obs *ent = v5_src_obs_lookup(bank, &remote_ip);
 	if (ent && L_READ_ONCE(ent->epoch) == ep31) {

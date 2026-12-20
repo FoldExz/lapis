@@ -80,6 +80,8 @@ L_GLOBAL int pk_budget(struct pctx *x, const struct lapis_cfg *c)
 	}
 	if (x->special == SP_ARP) {
 		if (x->ver) {
+			/* B08: Single MAC key (x->key.id) enforces strict per-MAC arp_known budget
+			 * without per-SPA GCRA bucket amplification. */
 			if (!proof_budget(x, c, &c->arp_known)) return W_DROP_L1;
 		} else if (!slice_ok(x, c, LV_L3, C_ARP)) {
 			return W_DROP_L3;

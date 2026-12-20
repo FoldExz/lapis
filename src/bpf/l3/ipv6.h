@@ -268,9 +268,226 @@ L_GLOBAL int observe_ipv6(struct __sk_buff *skb, struct pctx *x)
 	return 0;
 }
 
-/* Unified XDP IPv6 parser so lapis_in verifies lapis_parse_v6 once instead of 4 times. */
-L_GLOBAL int parse_v6_xdp(struct xdp_md *ctx, __u32 ip_off, __u32 wire_len,
-                          __u32 quote, struct pctx *x)
+struct v6_dyn_loop_ctx {
+	struct bpf_dynptr dp;
+	struct pctx *x;
+	__u32 frame_len;
+	__u16 ip_off;
+	__u16 offset;
+	__u16 payload;
+	__u16 opt_off;
+	__u8 next;
+	__u8 more;
+	__s8 err;
+	__u8 seen_mask;
+	__u8 dest_cnt;
+	__u8 flags;
+	__u8 quote;
+};
+
+static long v6_dyn_ext_cb(__u32 idx, void *opaque)
+{
+	struct v6_dyn_loop_ctx *s = opaque;
+	(void)idx;
+	__u32 next = s->next;
+	if (!lapis_v6_extension(next) || next == 50U)
+		return 1;
+	__u32 off = s->offset;
+	__u32 pay = s->payload;
+	if (pay < 8U || off > 40U + 6U * 2048U) {
+		s->err = -1;
+		return 1;
+	}
+	const unsigned char *ext = bpf_dynptr_slice(&s->dp, (__u32)s->ip_off + off, s->x->acl_dyn_buf, 8);
+	if (!ext) {
+		s->err = -1;
+		return 1;
+	}
+	struct lapis_v6 *out = s->quote ? &s->x->quote : &s->x->v6;
+	if (next == 0U) {
+		out->v6_flags |= LAPIS_V6_F_HBH_SEEN;
+	} else if (next == 43U) {
+		if (s->seen_mask & 1U) { s->err = -1; return 1; }
+		s->seen_mask |= 1U;
+		if (ext[2] == 0U) { s->err = -2; return 1; } /* RFC 5095 RH0 */
+	} else if (next == 51U) {
+		if (s->seen_mask & 4U) { s->err = -1; return 1; }
+		s->seen_mask |= 4U;
+	} else if (next == 135U) {
+		if (s->seen_mask & 8U) { s->err = -1; return 1; }
+		s->seen_mask |= 8U;
+	} else if (next == 60U) {
+		if (++s->dest_cnt > 2U) { s->err = -1; return 1; }
+	}
+	__u32 step;
+	if (next == 44U) {
+		if (s->seen_mask & 2U) { s->err = -1; return 1; }
+		s->seen_mask |= 2U;
+		out->v6_flags |= LAPIS_V6_F_FRAG_HDR;
+		__u16 fragment = rd16(ext + 2);
+		__u32 start = fragment & 0xfff8U;
+		__u32 frag_pay = 40U + out->payload_len - off - 8U;
+		s->more = (__u8)(fragment & 1U);
+		if ((s->more && (!frag_pay || (frag_pay & 7U))) || (start && !frag_pay) || start == 8U ||
+		    (off - 40U) + start + frag_pay > 65535U) {
+			s->err = -1;
+			return 1;
+		}
+		if (start || s->more) {
+			out->fragmented = 1;
+			out->nonfirst = !!start;
+		}
+		step = 8U;
+	} else {
+		step = next == 51U ? ((__u32)ext[1] + 2U) * 4U : ((__u32)ext[1] + 1U) * 8U;
+		if (next == 51U && (step < 16U || (step & 7U))) { s->err = -1; return 1; }
+	}
+	if (step > pay || (__u32)s->ip_off + off + step > s->frame_len) {
+		s->err = -1;
+		return 1;
+	}
+	s->next = ext[0];
+	s->offset = (__u16)(off + step);
+	s->payload = (__u16)(pay - step);
+	if (s->next == 0U) { s->err = -1; return 1; }
+	return out->nonfirst ? 1 : 0;
+}
+
+static long v6_dyn_nd_cb(__u32 idx, void *opaque)
+{
+	struct v6_dyn_loop_ctx *c = opaque;
+	(void)idx;
+	__u32 opt_off = c->opt_off;
+	__u32 pay = c->payload;
+	if (opt_off >= pay || opt_off > 1500U)
+		return 1;
+	if (opt_off + 2U > pay) {
+		c->flags |= LAPIS_V6_F_ND_BAD_OPT;
+		return 1;
+	}
+	const unsigned char *opt = bpf_dynptr_slice(&c->dp, (__u32)c->ip_off + (__u32)c->offset + opt_off,
+	                                            c->x->acl_dyn_buf, 2);
+	if (!opt) {
+		c->flags |= LAPIS_V6_F_ND_BAD_OPT;
+		return 1;
+	}
+	__u8 otype = opt[0];
+	__u8 olen8 = opt[1];
+	__u32 obytes = (__u32)olen8 * 8U;
+	if (!olen8 || obytes > 512U || opt_off + obytes > pay) {
+		c->flags |= LAPIS_V6_F_ND_BAD_OPT;
+		return 1;
+	}
+	if (otype == 1U) c->flags |= LAPIS_V6_F_ND_HAS_SLLAO;
+	c->opt_off = (__u16)(opt_off + obytes);
+	return 0;
+}
+
+/* N06: Bounded non-linear XDP IPv6 parser using bpf_dynptr_slice + bpf_loop (xdp.frags parity). */
+L_GLOBAL int parse_v6_xdp_dynptr(struct xdp_md *ctx, __u32 ip_off, __u32 wire_len,
+                                 __u32 quote, struct pctx *x)
+{
+	if (!ctx || !x || wire_len < 40U || ip_off > 16384U) return -1;
+	struct v6_dyn_loop_ctx s = {};
+	if (bpf_dynptr_from_xdp(ctx, 0, &s.dp)) return -1;
+	__u32 frame_len = (__u32)bpf_xdp_get_buff_len(ctx);
+	if (ip_off > frame_len || wire_len > frame_len - ip_off) return -1;
+	struct lapis_v6 *out = quote ? &x->quote : &x->v6;
+	__builtin_memset(out, 0, sizeof(*out));
+	const unsigned char *ip = bpf_dynptr_slice(&s.dp, ip_off, x->acl_dyn_buf, 40);
+	if (!ip || (ip[0] >> 4) != 6) return -1;
+	__u32 payload = rd16(ip + 4);
+	__u8 next = ip[6];
+	if ((!payload && next != 59U) || (!quote && payload > wire_len - 40U)) return -1;
+	out->payload_len = payload > 65535U ? 65535U : (__u16)payload;
+	if (quote && payload > wire_len - 40U) payload = wire_len - 40U;
+	out->hop = ip[7];
+	__builtin_memcpy(out->key.src, ip + 8, 16);
+	__builtin_memcpy(out->key.dst, ip + 24, 16);
+
+	s.x = x;
+	s.frame_len = frame_len;
+	s.ip_off = (__u16)ip_off;
+	s.offset = 40U;
+	s.payload = payload > 65535U ? 65535U : (__u16)payload;
+	s.next = next;
+	s.quote = quote ? 1U : 0U;
+#ifdef __BPF__
+	bpf_loop(6, v6_dyn_ext_cb, &s, 0);
+#else
+	for (__u32 i = 0; i < 6; i++)
+		if (v6_dyn_ext_cb(i, &s)) break;
+#endif
+	if (s.err) return s.err;
+	next = s.next;
+	__u32 offset = s.offset;
+	payload = s.payload;
+	if (!out->nonfirst && next != 50U && lapis_v6_extension(next)) return -2;
+	out->key.proto = next;
+	out->l4_offset = (__u16)offset;
+	out->available = (__u16)payload;
+	if (out->nonfirst || (next != 6U && next != 17U && next != 58U)) return 0;
+	if (offset > 40U + 6U * 2048U) return -1;
+	__u16 udp_dport = 0, udp_len = 0;
+	if (next == 6U && !quote) {
+		if (payload < 20U) return -1;
+		const unsigned char *l4 = bpf_dynptr_slice(&s.dp, ip_off + offset, x->acl_dyn_buf, 20);
+		if (!l4) return -1;
+		__u32 header_len = (l4[12] >> 4) * 4U;
+		if (header_len < 20U || header_len > payload || ip_off + offset + header_len > frame_len)
+			return -1;
+		out->tcp_flags = l4[13];
+		out->tcp_seq = rd32(l4 + 4);
+		out->tcp_ack = rd32(l4 + 8);
+		__builtin_memcpy(out->key.l4, l4, 4);
+		__builtin_memset(out->key.l4 + 4, 0, 4);
+	} else {
+		if (payload < 8U) return -1;
+		const unsigned char *l4 = bpf_dynptr_slice(&s.dp, ip_off + offset, x->acl_dyn_buf, 8);
+		if (!l4) return -1;
+		if (next == 6U) out->tcp_seq = rd32(l4 + 4);
+		if (next == 17U) {
+			udp_dport = rd16(l4 + 2);
+			udp_len = rd16(l4 + 4);
+		}
+		__builtin_memcpy(out->key.l4, l4, 8);
+		if (next == 6U || next == 17U) __builtin_memset(out->key.l4 + 4, 0, 4);
+	}
+	if (next == 17U) {
+		if (udp_len < 8U || (!s.more && udp_len > 40U + out->payload_len - offset)) return -1;
+		if (!quote && !out->fragmented && payload >= 13U && udp_len >= 13U && udp_len < 1208U) {
+			const unsigned char *q13 = bpf_dynptr_slice(&s.dp, ip_off + offset, x->acl_dyn_buf, 13);
+			if (q13 && lapis_quic_undersized_initial(q13, q13 + 13, payload, udp_dport, udp_len))
+				out->quic_undersized = 1;
+		}
+	}
+	if (next == 58U) {
+		out->icmp_type = out->key.l4[0];
+		out->key.l4[2] = out->key.l4[3] = 0;
+		if (!quote && payload >= 24U && (out->icmp_type == 135U || out->icmp_type == 136U)) {
+			const unsigned char *nd24 = bpf_dynptr_slice(&s.dp, ip_off + offset, x->acl_dyn_buf, 24);
+			if (!nd24) return -1;
+			out->nd_target_multicast = nd24[8] == 0xffU;
+		}
+		if (!quote && out->icmp_type >= 133U && out->icmp_type <= 136U) {
+			s.opt_off = out->icmp_type == 133U ? 8U : (out->icmp_type == 134U ? 16U : 24U);
+			s.flags = 0;
+#ifdef __BPF__
+			bpf_loop(16, v6_dyn_nd_cb, &s, 0);
+#else
+			for (__u32 oi = 0; oi < 16; oi++)
+				if (v6_dyn_nd_cb(oi, &s)) break;
+#endif
+			out->v6_flags |= s.flags;
+			if (s.opt_off < payload)
+				out->v6_flags |= LAPIS_V6_F_ND_BAD_OPT;
+		}
+	}
+	return 0;
+}
+
+L_GLOBAL int parse_v6_xdp_linear(struct xdp_md *ctx, __u32 ip_off, __u32 wire_len,
+                                 __u32 quote, struct pctx *x)
 {
 	if (!ctx || !x) return -1;
 	const unsigned char *data = (void *)(long)ctx->data, *end = (void *)(long)ctx->data_end;
@@ -287,6 +504,18 @@ L_GLOBAL int parse_v6_xdp(struct xdp_md *ctx, __u32 ip_off, __u32 wire_len,
 	if (quote && data + off + 48 > end) return -1;
 	struct lapis_v6 *out = quote ? &x->quote : &x->v6;
 	return lapis_parse_v6(data + off, end, wire_len, quote ? 1 : 0, out);
+}
+
+/* Unified XDP IPv6 parser: fast linear path, bounded dynptr fallback for non-linear xdp.frags. */
+static __always_inline int parse_v6_xdp(struct xdp_md *ctx, __u32 ip_off, __u32 wire_len,
+                                        __u32 quote, struct pctx *x)
+{
+	if (!ctx || !x) return -1;
+	__u32 frame_len = (__u32)bpf_xdp_get_buff_len(ctx);
+	const unsigned char *data = (void *)(long)ctx->data, *end = (void *)(long)ctx->data_end;
+	if ((__u64)(end - data) < (__u64)frame_len)
+		return parse_v6_xdp_dynptr(ctx, ip_off, wire_len, quote, x);
+	return parse_v6_xdp_linear(ctx, ip_off, wire_len, quote, x);
 }
 
 L_GLOBAL int observe_ipv6_inline(struct xdp_md *ctx, struct pctx *x)
@@ -513,7 +742,7 @@ static __always_inline int guard_ipv6_body(struct xdp_md *ctx, struct pctx *x,
 	x->cls = p->key.proto == 6 ? C_TCP : (p->key.proto == 58 ? C_ICMP : C_UDP);
 	x->v6_level = LV_IPV6_L4;
 	if (nd || mld) {
-		/* RFC 6980: Fragment Header (including atomic fragments) is forbidden on ND & MLD. */
+		/* RFC 6980 s.5 forbids Fragment Header on ND; LAPIS applies the same policy to MLD. */
 		if (p->fragmented || (p->v6_flags & LAPIS_V6_F_FRAG_HDR)) { deny_why = W_DROP_FRAG; goto deny; }
 		if (p->key.l4[1] || p->icmp_type == 137) { deny_why = W_DROP_ICMPT; goto deny; }
 		if (p->v6_flags & LAPIS_V6_F_ND_BAD_OPT) { deny_why = W_DROP_MALFORMED; goto deny; }

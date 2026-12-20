@@ -204,6 +204,13 @@ LP __u64 lapis_keyed_hash64(__u64 k0, __u64 k1, __u64 x)
  LP_SIPROUND(); LP_SIPROUND();
  return v0 ^ v1 ^ v2 ^ v3;
 }
+/* B08: Keyed (MAC, SPA) pair key in arp_mac; bit 63 separates pair bindings from 48-bit MAC keys. */
+LP __u64 lapis_arp_pair_key(__u64 mac, __u32 spa, __u32 seed)
+{
+ __u64 k0 = ((__u64)seed << 32) | ((__u64)seed ^ 0x9e3779b9U);
+ __u64 k1 = 0x517cc1b727220a95ULL ^ ((__u64)spa << 16);
+ return lapis_keyed_hash64(k0, k1, mac ^ ((__u64)spa << 32)) | (1ULL << 63);
+}
 /* A17-3: Keyed RST-cookie PRF supporting dual-secret rotation (secret[0] active, secret[1] prev). */
 LP __u32 challenge_cookie_key(const __u64 key[2], const struct pkt *p, __u64 bucket)
 {

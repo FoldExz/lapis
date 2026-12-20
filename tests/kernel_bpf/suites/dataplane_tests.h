@@ -725,6 +725,86 @@ static void t_arp(void)
 	f_arp(&f, 1, MAC_N1, MAC_N1, 0, gw);
 	run(e, &f, OUT_IF, T0 + 20 * L_NS);
 	CHECK(why(e, C_ARP, W_DROP_SPOOF) == 0, "ARP probe (spa 0.0.0.0, RFC 5227) is budgeted, not banned");
+	/* S2.1 root-cause regression: off-link/spoofed-SPA flood from a known MAC must count as
+	 * unverified (not off_ver), must NOT starve on-link peer ARP, and must NOT be bypassed
+	 * when the shared MAC is dynamically blocked for C_ARP. */
+	struct env *e2 = env_new(OBJ, 0, 0);
+	f_tcp(&f, S(100), PROT, 40000, 80, 0x02, 5000, 0, MAC_N1); run(e2, &f, OUT_IF, T0);
+	f_tcp(&f, PROT, S(100), 80, 40000, 0x12, 7000, 5001, MAC_N3); run(e2, &f, IN_IF, T0 + 1);
+	f_tcp(&f, S(100), PROT, 40000, 80, 0x10, 5001, 7001, MAC_N1); run(e2, &f, OUT_IF, T0 + 2);
+	struct frame flood, benign_req, unicast_rep;
+	f_arp(&flood, 1, MAC_N1, MAC_N1, ip4("198.19.1.7"), PROT);
+	f_arp(&benign_req, 1, MAC_N1, MAC_N1, S(100), gw);
+	f_arp(&unicast_rep, 2, MAC_N1, MAC_N1, S(100), gw);
+	memcpy(unicast_rep.b, MAC_N3, 6); /* unicast solicited reply (RFC 826) */
+	for (int i = 0; i < 60; i++) run(e2, &flood, OUT_IF, T0 + 1000 + i);
+	struct pc_bank pb2 = pcb_sum(e2, 1);
+	CHECK(pb2.off_unver[C_ARP] == 60 && pb2.off_ver[C_ARP] == 0,
+	      "S2.1: off-link ARP flood from known MAC counts as unverified (unver=%llu ver=%llu)",
+	      (unsigned long long)pb2.off_unver[C_ARP], (unsigned long long)pb2.off_ver[C_ARP]);
+	CHECK(run(e2, &benign_req, OUT_IF, T0 + 2000) == XDP_PASS_ &&
+	      run(e2, &unicast_rep, OUT_IF, T0 + 2001) == XDP_PASS_,
+	      "S2.1: benign on-link ARP request and unicast reply pass despite exhausted LV_L3");
+	__u64 mac_n1_id = 0;
+	for (int i = 0; i < 6; i++) mac_n1_id = (mac_n1_id << 8) | MAC_N1[i];
+	struct skey blk_k = { .id = mac_n1_id, .cls = C_ARP };
+	struct blocked_ent blk_v = { .exp_ns = T0 + 60 * L_NS, .strikes = 1, .ttl_s = 60 };
+	CHECK(!bpf_map_update_elem(e2->policy.blocks, &blk_k, &blk_v, BPF_ANY), "install dynamic C_ARP MAC block");
+	CHECK(run(e2, &flood, OUT_IF, T0 + 3000) == XDP_DROP_ && why(e2, C_ARP, W_DROP_BLOCKED) == 1,
+	      "S2.1: dynamic C_ARP MAC block drops off-link flood frames");
+	CHECK(run(e2, &benign_req, OUT_IF, T0 + 3001) == XDP_PASS_ &&
+	      run(e2, &unicast_rep, OUT_IF, T0 + 3002) == XDP_PASS_,
+	      "S2.1: dynamic C_ARP MAC block preserves verified on-link peer ARP resolution");
+
+	/* B08 negative regression: known MAC rotating spoofed ON-LINK SPAs must NOT bypass dynamic
+	 * C_ARP blocks, must NOT count as off_ver_pre, and must NOT amplify arp_known GCRA buckets. */
+	struct frame spoof_onlink;
+	f_arp(&spoof_onlink, 1, MAC_N1, MAC_N1, S(101), gw);
+	CHECK(run(e2, &spoof_onlink, OUT_IF, T0 + 3003) == XDP_DROP_ && why(e2, C_ARP, W_DROP_BLOCKED) == 2,
+	      "B08: known MAC with spoofed on-link SPA is dropped by dynamic C_ARP block");
+
+	/* Cross-MAC verified IP spoofing: MAC_X proves S(103), MAC_N1 spoofing S(103) is still blocked. */
+	f_tcp(&f, S(103), PROT, 40103, 80, 0x02, 5103, 0, MAC_X); run(e2, &f, OUT_IF, T0 + 3100);
+	f_tcp(&f, PROT, S(103), 80, 40103, 0x12, 7103, 5104, MAC_N3); run(e2, &f, IN_IF, T0 + 3101);
+	f_tcp(&f, S(103), PROT, 40103, 80, 0x10, 5104, 7104, MAC_X); run(e2, &f, OUT_IF, T0 + 3102);
+	f_arp(&spoof_onlink, 1, MAC_N1, MAC_N1, S(103), gw);
+	CHECK(run(e2, &spoof_onlink, OUT_IF, T0 + 3200) == XDP_DROP_ && why(e2, C_ARP, W_DROP_BLOCKED) == 3,
+	      "B08: known MAC spoofing another verified host's on-link IP is dropped by dynamic C_ARP block");
+
+	/* Unblocked known MAC rotating unproven on-link SPAs -> counted as off_unver & capped by LV_L3. */
+	struct env *e3 = env_new(OBJ, 0, 0);
+	f_tcp(&f, S(100), PROT, 40000, 80, 0x02, 5000, 0, MAC_N1); run(e3, &f, OUT_IF, T0);
+	f_tcp(&f, PROT, S(100), 80, 40000, 0x12, 7000, 5001, MAC_N3); run(e3, &f, IN_IF, T0 + 1);
+	f_tcp(&f, S(100), PROT, 40000, 80, 0x10, 5001, 7001, MAC_N1); run(e3, &f, OUT_IF, T0 + 2);
+	int rot_pass = 0;
+	for (int i = 0; i < 50; i++) {
+		__u32 rot_spa = htonl(ntohl(ip4("192.168.10.110")) + (__u32)i);
+		f_arp(&spoof_onlink, 1, MAC_N1, MAC_N1, rot_spa, gw);
+		rot_pass += run(e3, &spoof_onlink, OUT_IF, T0 + 1000) == XDP_PASS_;
+	}
+	struct pc_bank pb3 = pcb_sum(e3, 1);
+	CHECK(pb3.off_unver[C_ARP] == 50 && pb3.off_ver[C_ARP] == 0 &&
+	      rot_pass == 40 && why(e3, C_ARP, W_DROP_L3) == 10,
+	      "B08: rotating unproven on-link SPAs from known MAC counts as unverified and hits LV_L3 (unver=%llu ver=%llu pass=%d)",
+	      (unsigned long long)pb3.off_unver[C_ARP], (unsigned long long)pb3.off_ver[C_ARP], rot_pass);
+
+	/* Multi-IP known MAC shares ONE single-MAC arp_known GCRA bucket (15 pps/MAC, no bucket amplification). */
+	f_tcp(&f, S(102), PROT, 40102, 80, 0x02, 5102, 0, MAC_N1); run(e3, &f, OUT_IF, T0 + 2000);
+	f_tcp(&f, PROT, S(102), 80, 40102, 0x12, 7102, 5103, MAC_N3); run(e3, &f, IN_IF, T0 + 2001);
+	f_tcp(&f, S(102), PROT, 40102, 80, 0x10, 5103, 7103, MAC_N1); run(e3, &f, OUT_IF, T0 + 2002);
+	int pair_pass = 0;
+	struct frame arp_a, arp_b;
+	f_arp(&arp_a, 1, MAC_N1, MAC_N1, S(100), gw);
+	f_arp(&arp_b, 1, MAC_N1, MAC_N1, S(102), gw);
+	for (int i = 0; i < 15; i++) {
+		pair_pass += run(e3, &arp_a, OUT_IF, T0 + 3000) == XDP_PASS_;
+		pair_pass += run(e3, &arp_b, OUT_IF, T0 + 3000) == XDP_PASS_;
+	}
+	CHECK(pair_pass == 15 && why(e3, C_ARP, W_DROP_L1) == 15,
+	      "B08: two proven IPs on one MAC share a single 15-pps arp_known bucket (pass=%d l1_drop=%llu)",
+	      pair_pass, why(e3, C_ARP, W_DROP_L1));
+	env_free(e3);
+	env_free(e2);
 	env_free(e);
 }
 
@@ -1553,6 +1633,129 @@ static void t_dns_query_matching_and_expiry(void)
 	f_dns(&f, S(100), PROT, 53, 40000, 125, 1, a, al, MAC_N1); f.b[54] = 0xc0;
 	for (int i = 0; i < 60; i++) run(e, &f, OUT_IF, T0 + 1000);
 	CHECK(why(e, C_DNS, W_DROP_DNS_UNM) > 0, "live tuple cannot exempt partial questions from DNSU");
+	env_free(e);
+}
+
+/* B22: Kernel test for non-linear xdp.frags IPv6 parser (parse_v6_xdp_dynptr). */
+static __u32 run_xdp_v6_buf(struct env *e, const unsigned char *buf, __u32 size, __u64 now, __u32 *head_out)
+{
+	unsigned char out[4096];
+	struct xdp_md ctx = { .data_end = size }, ret = {};
+	LIBBPF_OPTS(bpf_test_run_opts, opts, .data_in = buf, .data_size_in = size,
+	            .data_out = out, .data_size_out = sizeof(out),
+	            .ctx_in = &ctx, .ctx_size_in = sizeof(ctx),
+	            .ctx_out = &ret, .ctx_size_out = sizeof(ret), .repeat = 1);
+	struct lapis_test_ctx tc = { .now_ns = now, .ingress_ifindex = OUT_IF };
+	CHECK(!bpf_map_update_elem(e->m_test_ctx, &(__u32){0}, &tc, BPF_ANY), "B22: set test ctx");
+	int rc = bpf_prog_test_run_opts(e->pfd, &opts);
+	CHECK(!rc, "B22: bpf_prog_test_run_opts failed (rc=%d)", rc);
+	if (head_out) *head_out = ret.data_end;
+	return opts.retval;
+}
+
+static void build_v6_4k_hdr(unsigned char buf[4096], const char *src6, const char *dst6,
+                            __u8 first_nh, __u8 hop)
+{
+	memset(buf, 0, 4096);
+	memcpy(buf, MAC_N2, 6);
+	memcpy(buf + 6, MAC_N1, 6);
+	p16(buf, 12, 0x86DD);
+	buf[14] = 0x60;
+	p16(buf, 18, 4096 - 54);
+	buf[20] = first_nh;
+	buf[21] = hop;
+	CHECK(inet_pton(AF_INET6, src6, buf + 22) == 1 && inet_pton(AF_INET6, dst6, buf + 38) == 1,
+	      "B22: encode IPv6 addresses");
+}
+
+static void t_ipv6_xdp_dynptr(void)
+{
+	struct env *e = env_new(OBJ, F_ENFORCE, 0);
+	env_epoch(e, 1, T0);
+	unsigned char buf[4096];
+	__u32 head = 0;
+
+	/* 1. Valid paged xdp.frags IPv6 TCP -> exercises parse_v6_xdp_dynptr() and passes. */
+	build_v6_4k_hdr(buf, "2001:db8:1::10", "2001:db8:2::20", 6, 64);
+	p16(buf, 54, 41000);
+	p16(buf, 56, 443);
+	buf[54 + 12] = 0x50;
+	buf[54 + 13] = 0x10;
+	__u64 pass0 = why(e, C_N, W_PASS_BUDGET);
+	__u32 rv = run_xdp_v6_buf(e, buf, sizeof(buf), T0 + 10, &head);
+	CHECK(head > 0 && head < sizeof(buf) && rv == XDP_PASS_ && why(e, C_N, W_PASS_BUDGET) == pass0 + 1,
+	      "B22: paged xdp.frags IPv6 TCP passes via parse_v6_xdp_dynptr (head=%u rv=%u)", head, rv);
+
+	/* 2. Multi-extension-header chain crossing linear/paged boundary (HBH 2000B + DestOpts 1600B -> TCP at 3654B). */
+	build_v6_4k_hdr(buf, "2001:db8:1::11", "2001:db8:2::20", 0, 64);
+	buf[54] = 60; buf[55] = 249;             /* HBH: (249+1)*8 = 2000B -> off 2054 */
+	buf[2054] = 6; buf[2055] = 199;          /* DestOpts: (199+1)*8 = 1600B -> TCP at off 3654 */
+	p16(buf, 3654, 41001);
+	p16(buf, 3656, 443);
+	buf[3654 + 12] = 0x50;
+	buf[3654 + 13] = 0x10;
+	rv = run_xdp_v6_buf(e, buf, sizeof(buf), T0 + 20, &head);
+	CHECK(head > 0 && head < 3654U && rv == XDP_PASS_,
+	      "B22: paged xdp.frags IPv6 ext chain spanning into non-linear frag passes (head=%u rv=%u)", head, rv);
+
+	/* 2b. Invalid TCP header length (doff=3 < 20B) inside non-linear frag -> W_DROP_MALFORMED. */
+	buf[3654 + 12] = 0x30;
+	__u64 malf0 = why(e, C_N, W_DROP_MALFORMED);
+	rv = run_xdp_v6_buf(e, buf, sizeof(buf), T0 + 30, &head);
+	CHECK(head < 3654U && rv == XDP_DROP_ && why(e, C_N, W_DROP_MALFORMED) == malf0 + 1,
+	      "B22: paged xdp.frags rejects malformed TCP doff in non-linear frag (rv=%u)", rv);
+
+	/* 3. Anti-smuggling: RH0 (RFC 5095) placed past linear head at byte 3654 -> W_DROP_IPV6_EXT. */
+	build_v6_4k_hdr(buf, "2001:db8:1::12", "2001:db8:2::20", 0, 64);
+	buf[54] = 60; buf[55] = 249;             /* HBH 2000B */
+	buf[2054] = 43; buf[2055] = 199;         /* DestOpts 1600B -> RH at 3654 */
+	buf[3654] = 6; buf[3655] = 0; buf[3656] = 0; /* RH type 0 */
+	__u64 ext0 = why(e, C_N, W_DROP_IPV6_EXT);
+	rv = run_xdp_v6_buf(e, buf, sizeof(buf), T0 + 40, &head);
+	CHECK(head < 3654U && rv == XDP_DROP_ && why(e, C_N, W_DROP_IPV6_EXT) == ext0 + 1,
+	      "B22: paged xdp.frags drops smuggled RH0 in non-linear frag (rv=%u)", rv);
+
+	/* 4. Anti-smuggling: RFC 5722 tiny overlapping fragment (offset == 8) -> W_DROP_MALFORMED. */
+	build_v6_4k_hdr(buf, "2001:db8:1::13", "2001:db8:2::20", 44, 64);
+	buf[54] = 6;
+	p16(buf, 56, 0x0008); /* start = 8, MF = 0 */
+	malf0 = why(e, C_N, W_DROP_MALFORMED);
+	rv = run_xdp_v6_buf(e, buf, sizeof(buf), T0 + 50, &head);
+	CHECK(head < sizeof(buf) && rv == XDP_DROP_ && why(e, C_N, W_DROP_MALFORMED) == malf0 + 1,
+	      "B22: paged xdp.frags drops RFC 5722 tiny overlapping fragment (rv=%u)", rv);
+
+	/* 5. Anti-smuggling: HBH-not-first (DestOpts -> HBH) -> W_DROP_MALFORMED. */
+	build_v6_4k_hdr(buf, "2001:db8:1::14", "2001:db8:2::20", 60, 64);
+	buf[54] = 0; buf[55] = 0;
+	buf[62] = 6; buf[63] = 0;
+	malf0 = why(e, C_N, W_DROP_MALFORMED);
+	rv = run_xdp_v6_buf(e, buf, sizeof(buf), T0 + 60, &head);
+	CHECK(head < sizeof(buf) && rv == XDP_DROP_ && why(e, C_N, W_DROP_MALFORMED) == malf0 + 1,
+	      "B22: paged xdp.frags drops HBH-not-first extension chain (rv=%u)", rv);
+
+	/* 6. Anti-smuggling: >6 extension headers chain -> W_DROP_IPV6_EXT. */
+	build_v6_4k_hdr(buf, "2001:db8:1::15", "2001:db8:2::20", 0, 64);
+	buf[54] = 60; buf[55] = 0;                                /* 1: HBH 8B -> 62 */
+	buf[62] = 43; buf[63] = 0;                                /* 2: DestOpts 8B -> 70 */
+	buf[70] = 44; buf[71] = 0; buf[72] = 2;                   /* 3: RH type 2 8B -> 78 */
+	buf[78] = 51; p16(buf, 80, 0);                            /* 4: Atomic Frag 8B -> 86 */
+	buf[86] = 60; buf[87] = 2;                                /* 5: AH 16B -> 102 */
+	buf[102] = 135; buf[103] = 0;                             /* 6: DestOpts 8B -> 7th ext Mobility(135) */
+	ext0 = why(e, C_N, W_DROP_IPV6_EXT);
+	rv = run_xdp_v6_buf(e, buf, sizeof(buf), T0 + 70, &head);
+	CHECK(head < sizeof(buf) && rv == XDP_DROP_ && why(e, C_N, W_DROP_IPV6_EXT) == ext0 + 1,
+	      "B22: paged xdp.frags drops >6 extension headers chain (rv=%u)", rv);
+
+	/* 7. Malformed ND option (len == 0) in ICMPv6 NS (135) -> exercises v6_dyn_nd_cb -> W_DROP_MALFORMED. */
+	build_v6_4k_hdr(buf, "fe80::1", "ff02::1:ff00:20", 58, 255);
+	buf[54] = 135; buf[55] = 0; /* ICMPv6 NS */
+	CHECK(inet_pton(AF_INET6, "2001:db8:2::20", buf + 54 + 8) == 1, "B22: ND target");
+	buf[54 + 24] = 1; buf[54 + 25] = 0; /* SLLAO option with invalid len == 0 */
+	malf0 = why(e, C_N, W_DROP_MALFORMED);
+	rv = run_xdp_v6_buf(e, buf, sizeof(buf), T0 + 80, &head);
+	CHECK(head < sizeof(buf) && rv == XDP_DROP_ && why(e, C_N, W_DROP_MALFORMED) == malf0 + 1,
+	      "B22: paged xdp.frags ND option walker rejects len==0 option (rv=%u)", rv);
+
 	env_free(e);
 }
 

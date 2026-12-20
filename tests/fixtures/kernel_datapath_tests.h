@@ -348,8 +348,15 @@ static void t_v5_w2_08_macro_eval_mask(void)
 struct v5_src_ev_cap {
 	unsigned prob_events;
 	unsigned blk_events;
+	unsigned demote_prob_events;
+	unsigned pass_events;
+	unsigned shadow_pub_seen;
 	__u32 last_bot_score;
 	__u32 last_bot_cusum;
+	__u64 last_bot_pkts;
+	__u32 last_bot_pub;
+	__u32 last_demote_pub;
+	__u32 last_pass_pub;
 	__u32 target_bot_ip;
 	unsigned benign_events;
 	__u32 target_benign_ip;
@@ -361,10 +368,23 @@ static int v5_cap_src_cb(void *ctx, void *data, size_t size)
 	const struct lapis_event *ev = data;
 	if (size != sizeof(*ev) || ev->type != EV_V5_SRC) return 0;
 	if ((__u32)ev->ip == cap->target_bot_ip) {
-		if (ev->src_action == V5_ACT_PROBATION) cap->prob_events++;
+		if (ev->src_action == V5_ACT_PROBATION) {
+			cap->prob_events++;
+			if (ev->prev_src_action == V5_ACT_BLOCK) {
+				cap->demote_prob_events++;
+				cap->last_demote_pub = ev->aux0;
+			}
+		}
 		if (ev->src_action == V5_ACT_BLOCK) cap->blk_events++;
+		if (ev->src_action == V5_ACT_PASS) {
+			cap->pass_events++;
+			cap->last_pass_pub = ev->aux0;
+		}
+		if (ev->aux0 == V5_PUB_SHADOW) cap->shadow_pub_seen++;
 		cap->last_bot_score = ev->loda_score;
 		cap->last_bot_cusum = ev->src_cusum;
+		cap->last_bot_pkts = ev->off_pkts;
+		cap->last_bot_pub = ev->aux0;
 	}
 	if ((__u32)ev->ip == cap->target_benign_ip && ev->src_action != V5_ACT_PASS)
 		cap->benign_events++;
@@ -515,8 +535,6 @@ static void t_v5_e2e_twotier_loda(void)
 		if (rb) ring_buffer__consume(rb);
 		ep_start += L_NS + e->cfg.settle_ns + 10000ULL;
 	}
-	if (rb) ring_buffer__free(rb);
-
 	struct v5_src_state bot_st = {}, pwr_st = {};
 	struct v5_src_policy_ent bot_pol = {};
 	bpf_map_lookup_elem(e->m_v5_st, &bot_ip, &bot_st);
@@ -524,15 +542,85 @@ static void t_v5_e2e_twotier_loda(void)
 	bpf_map_lookup_elem(e->m_v5_pol, &bot_ip, &bot_pol);
 
 	CHECK(cap.prob_events >= 1 && cap.blk_events >= 1 &&
+	      cap.last_bot_pkts > 0 && cap.last_bot_pub == V5_PUB_ENFORCED &&
 	      bot_st.action == V5_ACT_BLOCK && bot_pol.action == V5_ACT_BLOCK,
-	      "v5 E2E: compromised bot escalates PASS->PROBATION->BLOCK (prob_ev=%u blk_ev=%u score=%u cusum=%u)",
-	      cap.prob_events, cap.blk_events, cap.last_bot_score, cap.last_bot_cusum);
+	      "v5 E2E: compromised bot escalates PASS->PROBATION->BLOCK (prob_ev=%u blk_ev=%u pkts=%llu pub=%u score=%u cusum=%u)",
+	      cap.prob_events, cap.blk_events, (unsigned long long)cap.last_bot_pkts, cap.last_bot_pub,
+	      cap.last_bot_score, cap.last_bot_cusum);
 	CHECK(saw_prob_drop && saw_blk_drop && why(e, C_UDP, W_DROP_ML_PROBATION) > 0 &&
 	      why(e, C_UDP, W_DROP_ML_BLOCK) > 0,
 	      "v5 E2E: XDP enforces PROBATION_RL (W_DROP_ML_PROBATION=%llu) then BLOCK (W_DROP_ML_BLOCK=%llu)",
 	      why(e, C_UDP, W_DROP_ML_PROBATION), why(e, C_UDP, W_DROP_ML_BLOCK));
 	CHECK(power_drops == 0 && pwr_st.action == V5_ACT_PASS && cap.benign_events == 0,
 	      "v5 E2E: benign power-user stays XDP_PASS with 0 drops and 0 FP escalations");
+
+	/* ---- Part C2 (B04): BLOCK expiry transition publishes PROBATION without re-block loop,
+	 * and de-escalation to PASS emits V5_PUB_ENFORCED (never V5_PUB_SHADOW in TWOTIER). ---- */
+	CHECK(bot_pol.exp_ns > ep_start, "B04: active BLOCK policy has future exp_ns");
+	ep_start = bot_pol.exp_ns + 100000ULL;
+	v5_drive_full_window(e, ep_start);
+	ep_start += e->cfg.settle_ns + 10000ULL;
+	if (rb) ring_buffer__consume(rb);
+
+	/* Transition epoch right after BLOCK TTL expiry: even if an asymmetric burst hits this
+	 * transition epoch, Opsi A skips v5_persrc_step() for 1 epoch and publishes PROBATION. */
+	__u64 bts_exp = ep_start + 1000000ULL;
+	for (unsigned p = 0; p < 16; p++) {
+		f_udp(&f, bot_ip, PROT, (__u16)(47000 + p), (__u16)(9000 + (p % 3)), 18, MAC_N1);
+		run(e, &f, OUT_IF, bts_exp);
+		bts_exp += 1000000ULL;
+	}
+	v5_drive_full_window(e, ep_start + L_NS);
+	if (rb) ring_buffer__consume(rb);
+	ep_start += L_NS + e->cfg.settle_ns + 10000ULL;
+
+	bpf_map_lookup_elem(e->m_v5_st, &bot_ip, &bot_st);
+	bpf_map_lookup_elem(e->m_v5_pol, &bot_ip, &bot_pol);
+	CHECK(bot_st.action == V5_ACT_PROBATION && bot_st.calm == 0 &&
+	      bot_st.cusum <= (V5_CUSUM_PROB >> 1) &&
+	      bot_pol.action == V5_ACT_PROBATION && bot_pol.pad == 1 && bot_pol.exp_ns > ep_start,
+	      "B04: BLOCK expiry demotes to PROBATION and publishes immediately without re-block loop (st=%u pol=%u pad=%u cusum=%u)",
+	      bot_st.action, bot_pol.action, bot_pol.pad, bot_st.cusum);
+	CHECK(cap.demote_prob_events == 1 && cap.last_demote_pub == V5_PUB_ENFORCED,
+	      "B04: BLOCK->PROBATION transition emits EV_V5_SRC with V5_PUB_ENFORCED (ev=%u pub=%u)",
+	      cap.demote_prob_events, cap.last_demote_pub);
+
+	/* Verify non-flow traffic passes under PROBATION (not blocked by W_DROP_ML_BLOCK). */
+	f_udp(&f, bot_ip, PROT, 47999, 9000, 64, MAC_N1);
+	CHECK(run(e, &f, OUT_IF, ep_start + 500000ULL) == XDP_PASS_,
+	      "B04: non-flow packet passes XDP immediately under PROBATION after BLOCK expiry");
+
+	/* Benign recovery over V5_CALM_WINS epochs matching the learned benign traffic profile. */
+	int rec_drops = 0;
+	for (unsigned w = 0; w < V5_CALM_WINS + 1U; w++) {
+		__u64 pts = ep_start + 10000000ULL;
+		for (unsigned p = 0; p < 8; p++) {
+			__u16 plen = benign_lens[(p + w) & 7];
+			f_tcp(&f, bot_ip, PROT, 46000, 443, 0x10, 6001 + w * 100 + p * 10, 8001, MAC_N1);
+			if (plen > f.n) {
+				f.n = plen;
+				p16(f.b, 16, (__u16)(plen - 14));
+			}
+			if (run(e, &f, OUT_IF, pts) != XDP_PASS_) rec_drops++;
+			f_tcp(&f, PROT, bot_ip, 443, 46000, 0x10, 8001, 6001 + w * 100 + p * 10, MAC_N3);
+			run(e, &f, IN_IF, pts + 200000ULL);
+			pts += benign_iats[(p + w) & 7];
+		}
+		v5_drive_full_window(e, ep_start + L_NS);
+		if (rb) ring_buffer__consume(rb);
+		ep_start += L_NS + e->cfg.settle_ns + 10000ULL;
+	}
+	if (rb) ring_buffer__free(rb);
+
+	bpf_map_lookup_elem(e->m_v5_st, &bot_ip, &bot_st);
+	bpf_map_lookup_elem(e->m_v5_pol, &bot_ip, &bot_pol);
+	CHECK(rec_drops == 0 && bot_st.action == V5_ACT_PASS &&
+	      bot_pol.action == V5_ACT_PASS && bot_pol.pad == 0 && bot_pol.exp_ns == 0,
+	      "B04: benign traffic passes during PROBATION and recovers cleanly to PASS (drops=%d st=%u pol=%u pad=%u score=%u cusum=%u calm=%u)",
+	      rec_drops, bot_st.action, bot_pol.action, bot_pol.pad, bot_st.last_score, bot_st.cusum, bot_st.calm);
+	CHECK(cap.pass_events >= 1 && cap.last_pass_pub == V5_PUB_ENFORCED && cap.shadow_pub_seen == 0,
+	      "B04: TWOTIER de-escalation to PASS emits V5_PUB_ENFORCED with 0 V5_PUB_SHADOW (pass_ev=%u pub=%u shadow=%u)",
+	      cap.pass_events, cap.last_pass_pub, cap.shadow_pub_seen);
 
 	/* ---- Part D: Safe rebaseline_seq reset ---- */
 	e->cfg.rebaseline_seq = 1;

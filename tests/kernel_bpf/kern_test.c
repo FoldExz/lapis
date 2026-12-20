@@ -163,6 +163,7 @@ int main(int argc, char **argv)
 		t_acl_audit_r2_regressions, t_banks, t_space_saving_class_isolation,
 		t_rebal_multi, t_challenge, t_challenge_prefix, t_contract, t_security_regress,
 		t_window_sync, t_watchdog, t_flow, t_dns_query_matching_and_expiry,
+		t_ipv6_xdp_dynptr,
 		t_host_hooks, t_window_evidence, t_overload, t_management, t_tcp_cps,
 		t_udp_fragment_admission, t_v4_unit, t_v5_w2_02_verified_host,
 		t_v5_w2_05_udp_pending_isolation, t_v5_w2_06_arp_full_subnet,

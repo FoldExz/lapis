@@ -40,10 +40,15 @@
 #define V5_LODA_BINS        8U
 #define V5_LODA_WIN_SIZE    128U
 #define V5_WARMUP_MIN       128U
+/* A14: Mature counter wrap target (> V5_WARMUP_MIN and multiple of 64 so recalibration cadence
+ * and post-warmup EMA shift=6 / max_step=16 remain continuous across uint32 wrap). */
+#define V5_READY_OBS_WRAP   1024U
 #define V5_MIN_PKTS         4U
 
-/* Winsorized z-score cap (4.0 robust-sigma in Q11/Q14 units) and exact 2^19 bin step
- * (256 * 2048 = 524288 = 1.0 unit-norm sigma per bin; compiles to a single right-shift). */
+/* Winsorized z-score cap (4.0 robust-sigma in Q11/Q14 units).
+ * Note (S17): V5_LODA_BIN_SHIFT is a legacy nominal constant; active projection
+ * binning in v5_loda_bin() uses per-projection 32-bit reciprocal inv_step from
+ * V5_LODA_BIN_CFG with a 32-bit right-shift. */
 #define V5_Z_CAP            8192U
 #define V5_LODA_BIN_SHIFT   19U
 
@@ -433,7 +438,7 @@ V5_NO_UNROLL
 		return;
 	}
 	if (n->ready_obs < 0xFFFFFFFFU) n->ready_obs += 1U;
-	else n->ready_obs = V5_WARMUP_MIN;
+	else n->ready_obs = V5_READY_OBS_WRAP;
 	__u32 shift = n->ready_obs <= 16U ? 3U : (n->ready_obs <= V5_WARMUP_MIN ? 4U : 6U);
 	__s32 max_step = n->ready_obs <= V5_WARMUP_MIN ? 512 : 16;
 

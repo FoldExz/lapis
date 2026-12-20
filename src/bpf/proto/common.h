@@ -249,31 +249,46 @@ static __always_inline int classify(const struct pkt *p, int dir)
 	return p->is_frag ? C_UDP : classify_ipv4_l4(p, dir);
 }
 
+struct zero_u64_ctx { __u8 *ptr; __u32 n; };
+
+static long zero_u64_cb(__u32 i, void *opaque)
+{
+	struct zero_u64_ctx *z = opaque;
+	if (i >= z->n) return 1;
+	__u64 zero = 0ULL;
+	__builtin_memcpy(z->ptr + ((__u64)i << 3), &zero, 8U);
+	L_COMPILER_BARRIER();
+	return 0;
+}
+
+static __always_inline void zero_u64_words(void *ptr, __u32 words)
+{
+#ifdef __BPF__
+	struct zero_u64_ctx z = {.ptr = (__u8 *)ptr, .n = words};
+	bpf_loop(words, zero_u64_cb, &z, 0);
+#else
+	__u8 *p = (__u8 *)ptr;
+	for (__u32 i = 0; i < words; i++) {
+		__u64 zero = 0ULL;
+		__builtin_memcpy(p + ((__u64)i << 3), &zero, 8U);
+		L_COMPILER_BARRIER();
+	}
+#endif
+}
+
 /* epoch bank reset */
 static __noinline void bank_zero(__u32 bank, __u32 cpu)
 {
 	__u32 b = bank & 1;
 	struct pc_bank *pb = bpf_map_lookup_percpu_elem(&pcb, &b, cpu);
-	if (pb) {
-		__u64 *w = (__u64 *)pb;
-#pragma clang loop unroll(disable)
-		for (__u32 i = 0; i < sizeof(*pb) / 8; i++)
-			((volatile __u64 *)w)[i] = 0;
-	}
+	if (pb) zero_u64_words(pb, sizeof(*pb) / 8);
 	for (__u32 k = 0; k < C_N; k++) {
 		__u32 hi = b * C_N + k;
 		struct hll_reg *h = bpf_map_lookup_percpu_elem(&hll, &hi, cpu);
-		if (!h) continue;
-#pragma clang loop unroll(disable)
-		for (__u32 i = 0; i < HLL_M / 8; i++)
-			((volatile __u64 *)h->r)[i] = 0;
+		if (h) zero_u64_words(h->r, HLL_M / 8);
 	}
 	struct ss_bank *sb = bpf_map_lookup_percpu_elem(&ss, &b, cpu);
-	if (sb) {
-#pragma clang loop unroll(disable)
-		for (__u32 i = 0; i < sizeof(*sb) / 8; i++)
-			((volatile __u64 *)sb)[i] = 0;
-	}
+	if (sb) zero_u64_words(sb, sizeof(*sb) / 8);
 }
 
 static __noinline void lazy_reset(__u32 bank, __u32 ep, __u64 gen_id)

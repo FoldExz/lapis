@@ -95,6 +95,41 @@ static __always_inline int is_mgmt_exempt(const struct lapis_cfg *c, const struc
 	return 1;
 }
 
+struct subnet_block_ctx {
+	const struct lapis_ops_block_ctrl *ctrl;
+	const struct pkt *p;
+	__u64 now;
+	__u32 count;
+	__u32 bkey;
+	int non_first_frag;
+	int matched;
+};
+
+static long subnet_block_cb(__u32 i, void *opaque)
+{
+	struct subnet_block_ctx *s = opaque;
+	if (i >= s->count || i >= LAPIS_PREFIX_BLOCK_MAX) return 1;
+	const struct lapis_ops_prefix_ent *rule = &s->ctrl->prefixes[i];
+	if (s->now >= L_READ_ONCE(rule->exp_ns)) return 0;
+	if (rule->proto != s->p->proto &&
+	    (rule->proto != BLOCK_TCP_UDP || s->p->proto == BLOCK_ICMP_ECHO))
+		return 0;
+	/* A02-2: non-initial IPv4 fragments carry dport=0; do not bypass IP/subnet blocks. */
+	if (rule->dport && !s->non_first_frag && rule->dport != s->p->dport) return 0;
+	if ((s->p->src & rule->src_mask) != rule->src) return 0;
+	if ((s->p->dst & rule->dst_mask) != rule->dst) return 0;
+	/* Verify bank did not flip while scanning this bank (B23: order rule reads before gate check). */
+	__u32 gidx = LAPIS_OPS_CTRL_GATE;
+	const struct lapis_ops_block_ctrl *gctrl = bpf_map_lookup_elem(&ops_block_ctrl, &gidx);
+	if (gctrl) {
+		L_BARRIER(gctrl->gate);
+		if (((L_READ_ONCE(gctrl->gate) >> LAPIS_GATE_BANK_SHIFT) & 1U) != s->bkey)
+			return 1;
+	}
+	s->matched = 1;
+	return 1;
+}
+
 static __noinline int subnet_blocked(const struct pkt *p, __u64 now, __u32 bank)
 {
 	__u32 bkey = bank & 1U;
@@ -111,27 +146,19 @@ static __noinline int subnet_blocked(const struct pkt *p, __u64 now, __u32 bank)
 		return 0;
 	if (count > LAPIS_PREFIX_BLOCK_MAX)
 		count = LAPIS_PREFIX_BLOCK_MAX;
-	int non_first_frag = p->is_frag && !p->first_frag;
-#pragma clang loop unroll(disable)
-	for (__u32 i = 0; i < LAPIS_PREFIX_BLOCK_MAX; i++) {
-		if (i >= count) break;
-		const struct lapis_ops_prefix_ent *rule = &ctrl->prefixes[i];
-		if (now >= L_READ_ONCE(rule->exp_ns)) continue;
-		if (rule->proto != p->proto &&
-		    (rule->proto != BLOCK_TCP_UDP || p->proto == BLOCK_ICMP_ECHO))
-			continue;
-		/* A02-2: non-initial IPv4 fragments carry dport=0; do not bypass IP/subnet blocks. */
-		if (rule->dport && !non_first_frag && rule->dport != p->dport) continue;
-		if ((p->src & rule->src_mask) != rule->src) continue;
-		if ((p->dst & rule->dst_mask) != rule->dst) continue;
-		/* Verify bank did not flip while scanning this bank. */
-		__u32 gidx = LAPIS_OPS_CTRL_GATE;
-		const struct lapis_ops_block_ctrl *gctrl = bpf_map_lookup_elem(&ops_block_ctrl, &gidx);
-		if (gctrl && (((L_READ_ONCE(gctrl->gate) >> LAPIS_GATE_BANK_SHIFT) & 1U) != bkey))
-			return 0;
-		return 1;
-	}
-	return 0;
+	struct subnet_block_ctx s = {
+		.ctrl = ctrl, .p = p, .now = now,
+		.count = count, .bkey = bkey,
+		.non_first_frag = p->is_frag && !p->first_frag,
+		.matched = 0,
+	};
+#ifdef __BPF__
+	bpf_loop(LAPIS_PREFIX_BLOCK_MAX, subnet_block_cb, &s, 0);
+#else
+	for (__u32 i = 0; i < count; i++)
+		if (subnet_block_cb(i, &s)) break;
+#endif
+	return s.matched;
 }
 
 static __always_inline int dynamic_blocks_active(__u64 now, __u32 *bank_out)
@@ -248,7 +275,7 @@ L_GLOBAL int pk_s2(struct pctx *x, const struct lapis_cfg *c)
 				return W_DROP_BLOCKED;
 		}
 	}
-	if (k == C_ARP && is_gateway_mac(c, x->key.id)) {
+	if (k == C_ARP && (is_gateway_mac(c, x->key.id) || arp_is_onlink_known(x, c))) {
 		x->ver = 1;
 		return 0;
 	}

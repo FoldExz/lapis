@@ -148,9 +148,23 @@ static __always_inline int admin_tx(__u32 cmd, const struct lapis_admin_tx *req,
 		tx->first_attach = 0;
 		tx->state = TX_CONFIRMED;
 		tx_publish(tx);
-	} else {
+	} else if (cmd == ADMIN_EXTEND_TX) {
+		/* A01: Atomic deadline-only follow-up extension under tx->lock (RFC 6241 §8.4.1).
+		 * req->gen_id carries the expected prior deadline_boot_ns for CAS validation so
+		 * stale extensions cannot silently overwrite a changed or expired trial. */
+		if (req->deadline_boot_ns <= now)
+			error = -EINVAL;
+		else if (req->gen_id != tx->deadline_boot_ns)
+			error = -ESTALE;
+		else {
+			tx->deadline_boot_ns = req->deadline_boot_ns;
+			tx_publish(tx);
+		}
+	} else if (cmd == ADMIN_EXPIRE_TX) {
 		tx->state = TX_EXPIRED;
 		tx_publish(tx);
+	} else {
+		error = -EINVAL;
 	}
 	bpf_spin_unlock(&tx->lock);
 	return error;

@@ -265,7 +265,7 @@ SEC("xdp") int lapis_admin(struct xdp_md *ctx)
 	unsigned char *d = (void *)(long)ctx->data, *e = (void *)(long)ctx->data_end;
 	if (d + 15 > e) return XDP_ABORTED;
 	__u32 z = 0, cmd = d[14];
-	if (cmd >= ADMIN_ARM_TX && cmd <= ADMIN_EXPIRE_TX) {
+	if (cmd >= ADMIN_ARM_TX && cmd <= ADMIN_EXTEND_TX) {
 		struct lapis_admin_tx req;
 		__u64 now = L_BOOT();
 		if (d + LAPIS_ADMIN_TX_OFFSET + sizeof(req) > e) return XDP_ABORTED;
@@ -304,8 +304,15 @@ SEC("xdp") int lapis_admin(struct xdp_md *ctx)
 		tc->running = 0;
 		long rc = bpf_timer_cancel(&tc->t);
 		if (rc < 0) return timer_failure(d, e, TIMER_CANCEL, rc);
+		return XDP_PASS;
 	}
-	return XDP_PASS;
+	/* B21: Reject unknown admin opcodes explicitly instead of returning silent XDP_PASS. */
+	if (d + LAPIS_ADMIN_TX_OFFSET + sizeof(__s32) <= e) {
+		__s32 err = -EOPNOTSUPP;
+		__builtin_memcpy(d + LAPIS_ADMIN_TX_OFFSET, &err, sizeof(err));
+		return XDP_PASS;
+	}
+	return XDP_ABORTED;
 }
 
 #ifdef LAPIS_TEST

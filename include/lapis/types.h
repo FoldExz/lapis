@@ -55,6 +55,7 @@ struct lapis_local_scope {
 enum lapis_timer_stage { TIMER_INIT = 1, TIMER_CALLBACK, TIMER_START, TIMER_CANCEL };
 enum lapis_admin_cmd {
 	ADMIN_TIMER_START = 1, ADMIN_TIMER_STOP, ADMIN_ARM_TX, ADMIN_CONFIRM_TX, ADMIN_EXPIRE_TX,
+	ADMIN_EXTEND_TX,
 };
 struct lapis_timer_diag {
 	__u32 stage;
@@ -564,6 +565,12 @@ enum { F_PPS, F_PPSU, F_UNVR, F_VS, F_NEWSRC, F_UNIQ, F_TOP1, F_TOP8, F_AVG, F_S
 /* Telemetry events (0 bit-hacks; closes W2-11 model_sel collision). */
 enum { EV_WINDOW = 1, EV_MODE = 2, EV_BLOCK = 3, EV_SUMMARY = 4, EV_V5_SRC = 5, EV_ACL_LOG = 6 };
 enum { BLK_REASON_HH = 0, BLK_REASON_V5_MICRO = 1 };
+enum v5_pub_status {
+	V5_PUB_ENFORCED = 0,
+	V5_PUB_SHADOW = 1,
+	V5_PUB_UNCHANGED = 2,
+	V5_PUB_FAILED = 3,
+};
 
 /* Common 8-byte ringbuf header shared by struct lapis_event (296B) and struct lapis_acl_log_event (96B). */
 struct lapis_ev_hdr { __u32 version, type; };
@@ -669,14 +676,15 @@ _Static_assert(sizeof(struct mode_s) == 32, "mode_s");
 	LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP( \
 	LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP( \
 	LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP( \
-	LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP(0x6c61706973303130ULL, \
+	LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP(LAPIS_SH_STEP(0x6c61706973303130ULL, \
 	sizeof(struct lapis_gen_bundle)), sizeof(struct lapis_cfg)), \
 	sizeof(struct lapis_tx_ctrl)), sizeof(struct tstate)), \
 	sizeof(struct blocked_ent)), sizeof(struct epoch_s)), \
 	sizeof(struct slice)), sizeof(struct lapis_event)), \
 	sizeof(struct v5_src_policy_ent)), sizeof(struct lapis_ops_block_key)), \
 	sizeof(struct lapis_ops_block_ctrl)), METER_POOL_TOTAL), \
-	LAPIS_VERDICT_TOTAL_ENTRIES), 0x61636c34ULL), LAPIS_SCHEMA_VERSION)
+	LAPIS_VERDICT_TOTAL_ENTRIES), 0x61636c34ULL), LAPIS_SCHEMA_VERSION), \
+	ADMIN_EXTEND_TX)
 
 /* test plumbing (only used by the test object) */
 struct lapis_test_ctx {

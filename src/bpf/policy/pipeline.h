@@ -16,8 +16,8 @@
 
 #include "proto/common.h"
 #include "acl/actions.h"
-#include "policy/stage_policy.h"
 #include "proto/arp.h"
+#include "policy/stage_policy.h"
 #include "proto/icmp.h"
 #include "proto/dns.h"
 #include "proto/udp.h"
@@ -44,6 +44,49 @@ static __always_inline int verdict_drop(struct pctx *x, const struct lapis_cfg *
 	return (c->flags & F_ENFORCE) ? XDP_DROP : pass_unmetered(x, c);
 }
 
+struct win_enter_ctx {
+	struct epoch_s *e;
+	struct win_cpu_s *w;
+	__u32 ep;
+	__u32 bank;
+	__u64 ws;
+	int pinned;
+};
+
+static long window_enter_cb(__u32 idx, void *opaque)
+{
+	struct win_enter_ctx *c = opaque;
+	(void)idx;
+#if defined(__BPF__)
+	__u32 s1 = L_READ_ONCE(c->e->seq);
+#else
+	__u32 s1 = L_LOAD_ACQ(c->e->seq);
+#endif
+	if (s1 & 1) {
+#if !defined(__BPF__) && (defined(__x86_64__) || defined(__i386__))
+		__builtin_ia32_pause();
+#endif
+		return 0;
+	}
+	L_BARRIER(c->e->seq);
+	__u32 ep = L_READ_ONCE(c->e->epoch);
+	__u64 ws = L_READ_ONCE(c->e->ws_ns);
+	L_BARRIER(c->e->seq);
+	__u32 s2 = L_READ_ONCE(c->e->seq);
+	if (s1 != s2) return 0;
+	__u32 bank = ep & 1U;
+	L_RMW_ADD(c->w->active[bank], 1);
+	if (L_READ_ONCE(c->e->seq) == s1 && L_READ_ONCE(c->e->epoch) == ep) {
+		c->ep = ep;
+		c->ws = ws;
+		c->bank = bank;
+		c->pinned = 1;
+		return 1;
+	}
+	L_RMW_ADD(c->w->active[bank], (__u32)-1);
+	return 0;
+}
+
 static __noinline void window_enter(struct epoch_s *e, struct pctx *x)
 {
 	__u32 z = 0;
@@ -56,35 +99,18 @@ static __noinline void window_enter(struct epoch_s *e, struct pctx *x)
 	if (bpf_get_smp_processor_id() >= ncpu) goto unpinned;
 	struct win_cpu_s *w = bpf_map_lookup_elem(&win_cpu, &z);
 	if (!w) goto unpinned;
-#pragma clang loop unroll(disable)
-	for (int tries = 0; tries < 8; tries++) {
-#if defined(__BPF__)
-		__u32 s1 = L_READ_ONCE(e->seq);
+	struct win_enter_ctx wctx = {.e = e, .w = w};
+#ifdef __BPF__
+	bpf_loop(8, window_enter_cb, &wctx, 0);
 #else
-		/* Acquire the rotation that publishes a bank for reuse after the timer's reads. */
-		__u32 s1 = L_LOAD_ACQ(e->seq);
+	for (__u32 tries = 0; tries < 8; tries++)
+		if (window_enter_cb(tries, &wctx)) break;
 #endif
-		if (s1 & 1) {
-#if !defined(__BPF__) && (defined(__x86_64__) || defined(__i386__))
-			__builtin_ia32_pause();
-#endif
-			continue;
-		}
-		L_BARRIER(e->seq);
-		__u32 ep = L_READ_ONCE(e->epoch);
-		__u64 ws = L_READ_ONCE(e->ws_ns);
-		L_BARRIER(e->seq);
-		__u32 s2 = L_READ_ONCE(e->seq);
-		if (s1 != s2) continue;
-		__u32 bank = ep & 1;
-		L_RMW_ADD(w->active[bank], 1);
-		if (L_READ_ONCE(e->seq) == s1 && L_READ_ONCE(e->epoch) == ep) {
-			x->ep = ep;
-			x->ws = ws;
-			x->bank = bank;
-			return;
-		}
-		L_RMW_ADD(w->active[bank], (__u32)-1);
+	if (wctx.pinned) {
+		x->ep = wctx.ep;
+		x->ws = wctx.ws;
+		x->bank = wctx.bank & 1U;
+		return;
 	}
 unpinned:
 	cnt_why(C_N, W_FAILOPEN_CAS);

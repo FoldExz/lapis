@@ -203,7 +203,7 @@ static __noinline int admit_tcp(struct pctx *x, const struct lapis_cfg *c)
 	__builtin_memcpy(ve.mac, p->smac, 6);
 	int grant = store_grant(&verified, &vk, x->now, &ve);
 	if (grant < 0) cnt_why(C_TCP, W_FAILOPEN_FULL);
-	else if (grant) mark_mac_known(p->smac, ve.exp_ns);
+	else if (grant) mark_mac_known(p->smac, p->src, ve.exp_ns, c->seed);
 	/* W2-02: return-path proven host earns bounded cross-class verified_host entry. */
 	mark_host_verified(p->src, PROOF_TCP, x->now, c->v5_ver_host_ttl_s ? c->v5_ver_host_ttl_s : c->ttl_ver_s);
 	bpf_map_delete_elem(&chal_grants, &vk);

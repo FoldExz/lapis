@@ -21,19 +21,20 @@ struct v5_micro_ctx {
 	__u8  pad0;
 };
 
-static __noinline void v5_update_src_policy(struct v5_micro_ctx *ctx, const struct v5_src_state *st,
-                                            __u32 ip, __u8 act, __u8 prev_act)
+static __noinline __u32 v5_update_src_policy(struct v5_micro_ctx *ctx, const struct v5_src_state *st,
+                                             __u32 ip, __u8 act, __u8 prev_act)
 {
 	if (!ctx || !st || (act == V5_ACT_PASS && prev_act == V5_ACT_PASS))
-		return;
+		return V5_PUB_UNCHANGED;
 	/* Never extend/re-arm an existing policy TTL while the source is calm and stepping down. */
 	if (act == prev_act && st->calm > 0U)
-		return;
+		return V5_PUB_UNCHANGED;
 	struct v5_src_policy_ent *pol = bpf_map_lookup_elem(&v5_src_policy, &ip);
 	__u64 ttl_s = (act == V5_ACT_BLOCK) ? ctx->blk_ttl_s : (act == V5_ACT_PROBATION) ? ctx->prob_ttl_s : 0ULL;
 	__u64 exp_ns = ttl_s ? (ctx->now + ttl_s * L_NS) : 0ULL;
+	__u8 enforce_en = (act != V5_ACT_PASS && ctx->v5_mode == V5_MODE_TWOTIER) ? 1U : 0U;
+	__u32 mode_pub = (ctx->v5_mode == V5_MODE_TWOTIER) ? V5_PUB_ENFORCED : V5_PUB_SHADOW;
 	if (pol) {
-		__u8 enforce_en = (act != V5_ACT_PASS && ctx->v5_mode == V5_MODE_TWOTIER) ? 1U : 0U;
 		if (!enforce_en) {
 			L_WRITE_ONCE(pol->pad, 0U);
 			L_BARRIER(pol->exp_ns);
@@ -41,11 +42,14 @@ static __noinline void v5_update_src_policy(struct v5_micro_ctx *ctx, const stru
 		L_WRITE_ONCE(pol->exp_ns, 0ULL);
 		L_BARRIER(pol->action);
 		L_WRITE_ONCE(pol->action, act);
+		if (act == V5_ACT_PROBATION && prev_act != V5_ACT_PROBATION)
+			L_WRITE_ONCE(pol->prob_tat, 0ULL);
 		L_WRITE_ONCE(pol->cusum, st->cusum);
 		L_WRITE_ONCE(pol->last_score, st->last_score);
 		L_WRITE_ONCE(pol->pad, enforce_en);
 		L_BARRIER(pol->exp_ns);
 		L_WRITE_ONCE(pol->exp_ns, exp_ns);
+		return mode_pub;
 	} else if (act != V5_ACT_PASS) {
 		struct v5_src_policy_ent fresh = {
 			.exp_ns = exp_ns,
@@ -53,14 +57,19 @@ static __noinline void v5_update_src_policy(struct v5_micro_ctx *ctx, const stru
 			.cusum = st->cusum,
 			.last_score = st->last_score,
 			.action = act,
-			.pad = ctx->v5_mode == V5_MODE_TWOTIER,
+			.pad = enforce_en,
 		};
-		(void)bpf_map_update_elem(&v5_src_policy, &ip, &fresh, BPF_ANY);
+		if (bpf_map_update_elem(&v5_src_policy, &ip, &fresh, BPF_ANY)) {
+			cnt_why(C_UDP, W_FAILOPEN_FULL);
+			return V5_PUB_FAILED;
+		}
+		return mode_pub;
 	}
+	return V5_PUB_UNCHANGED;
 }
 
 static __noinline void v5_emit_src_event(struct v5_micro_ctx *ctx, const struct v5_src_state *st,
-                                         __u32 ip, __u8 cls, __u8 prev_act)
+                                         __u32 ip, __u64 off_pkts, __u32 meta)
 {
 	if (!ctx || !st) return;
 	struct lapis_event *ev = bpf_ringbuf_reserve(&events, sizeof(*ev), 0);
@@ -68,6 +77,9 @@ static __noinline void v5_emit_src_event(struct v5_micro_ctx *ctx, const struct 
 		if (ctx->ts) ctx->ts->ev_drops++;
 		return;
 	}
+	__u8 cls = (__u8)(meta & 0xFFU);
+	__u8 prev_act = (__u8)((meta >> 8) & 0xFFU);
+	__u32 pub_status = (meta >> 16) & 0xFFU;
 	L_ZERO_OBJ(ev);
 	ev->version = LAPIS_SCHEMA_VERSION;
 	ev->type = EV_V5_SRC;
@@ -82,7 +94,9 @@ static __noinline void v5_emit_src_event(struct v5_micro_ctx *ctx, const struct 
 	ev->src_cusum = st->cusum;
 	ev->epoch = ctx->ts ? ctx->ts->ep_old : 0ULL;
 	ev->end_ns = ctx->now;
+	ev->off_pkts = off_pkts;
 	ev->ip = (__u64)ip;
+	ev->aux0 = pub_status;
 	bpf_ringbuf_submit(ev, 0);
 }
 
@@ -126,29 +140,42 @@ static long v5_micro_cb(__u32 idx, void *opaque)
 	}
 
 	__u8 prev_act = st->action;
-	/* A16-2: When a 30s BLOCK cooldown expires, step down to PROBATION and decay residual
-	 * CUSUM below V5_CUSUM_PROB so recovered benign/CGNAT sources recover cleanly without
-	 * endless 30s re-block loops, while persistent attackers escalate back via hysteresis. */
+	__u8 act;
+	int block_expired = 0;
+	/* B04 / PLAN#1 (Opsi A): When a BLOCK cooldown expires, step down to PROBATION,
+	 * reset calm, cap residual CUSUM, skip v5_persrc_step() for 1 transition epoch,
+	 * and publish V5_ACT_PROBATION immediately to v5_src_policy so benign sources
+	 * pass traffic and elicit symmetric replies on the next epoch without re-block loops. */
 	if (st->action == V5_ACT_BLOCK) {
 		struct v5_src_policy_ent *cur_pol = bpf_map_lookup_elem(&v5_src_policy, &ip);
 		__u64 cur_exp = cur_pol ? L_READ_ONCE(cur_pol->exp_ns) : 0ULL;
 		if (!cur_pol || (cur_exp > 0ULL && ctx->now >= cur_exp)) {
 			st->action = V5_ACT_PROBATION;
 			st->calm = 0U;
+			st->abstained = 1U;
+			st->updated_pop = 0U;
 			if (st->cusum > (V5_CUSUM_PROB >> 1))
 				st->cusum = (V5_CUSUM_PROB >> 1);
+			block_expired = 1;
 		}
 	}
 
-	__u8 act = v5_persrc_step(ctx->pop, st, &snap, ctx->allow_pop_update, NULL);
+	if (block_expired)
+		act = V5_ACT_PROBATION;
+	else
+		act = v5_persrc_step(ctx->pop, st, &snap, ctx->allow_pop_update, NULL);
 	ctx->evals++;
 	if (act == V5_ACT_PROBATION) ctx->prob_cnt++;
 	else if (act == V5_ACT_BLOCK) ctx->blk_cnt++;
 
-	v5_update_src_policy(ctx, st, ip, act, prev_act);
+	__u32 pub_status = v5_update_src_policy(ctx, st, ip, act, prev_act);
 
-	if (act != prev_act)
-		v5_emit_src_event(ctx, st, ip, snap.proto_cls, prev_act);
+	if (act != prev_act || pub_status == V5_PUB_FAILED) {
+		__u32 meta = ((__u32)snap.proto_cls & 0xFFU) |
+		             (((__u32)prev_act & 0xFFU) << 8) |
+		             ((pub_status & 0xFFU) << 16);
+		v5_emit_src_event(ctx, st, ip, snap.pkts, meta);
+	}
 	return 0;
 }
 
