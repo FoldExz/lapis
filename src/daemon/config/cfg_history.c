@@ -39,6 +39,46 @@ int history_has_snapshot(__u64 rev)
 	return ok;
 }
 
+int history_has_valid_snapshot(__u64 rev)
+{
+	char dir[PATH_MAX], name[48];
+	if (history_dir(dir, sizeof(dir))) return 0;
+	int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+	if (dfd < 0) return 0;
+	snprintf(name, sizeof(name), "rev-%llu.conf", (unsigned long long)rev);
+	char *storage = NULL;
+	FILE *f = cfg_open_config_record(dfd, name, &storage, NULL);
+	close(dfd);
+	if (!f) return 0;
+	int closed = fclose(f);
+	free(storage);
+	return !closed;
+}
+
+static void unlink_rev_acl_digests(int dfd, const char *rev_name, int *changed)
+{
+	int dup_fd = dup(dfd);
+	if (dup_fd < 0) return;
+	DIR *dir = fdopendir(dup_fd);
+	if (!dir) { close(dup_fd); return; }
+	size_t rlen = strlen(rev_name);
+	struct dirent *e;
+	while ((e = readdir(dir))) {
+		if (strncmp(e->d_name, rev_name, rlen)) continue;
+		const char *p = e->d_name + rlen;
+		if (strncmp(p, ".acl.", 5)) continue;
+		const char *h = p + 5;
+		int hex_ok = 1;
+		for (size_t i = 0; i < 16; i++) {
+			char ch = h[i];
+			if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) { hex_ok = 0; break; }
+		}
+		if (!hex_ok || strcmp(h + 16, ".json") != 0) continue;
+		if (!unlinkat(dfd, e->d_name, 0) && changed) *changed = 1;
+	}
+	closedir(dir);
+}
+
 static DIR *open_dir_nofollow(const char *path)
 {
 	int dfd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
@@ -117,6 +157,7 @@ static void prune_history(__u64 protected_revision)
 				if (!unlinkat(dfd, acl_name, 0))
 					changed = 1;
 			}
+			unlink_rev_acl_digests(dfd, entry->d_name, &changed);
 		}
 	}
 	if (changed)
@@ -172,10 +213,13 @@ int delete_history_snapshot(__u64 rev, char *why, size_t size)
 			int saved_err = errno;
 			(void)fsync(dir);
 			snprintf(why, size, "Cannot delete revision ACL snapshot: %s", strerror(saved_err));
-		} else if (fsync(dir)) {
-			snprintf(why, size, "Revision removed but disk synchronization failed");
 		} else {
-			rc = 0;
+			unlink_rev_acl_digests(dir, name, NULL);
+			if (fsync(dir)) {
+				snprintf(why, size, "Revision removed but disk synchronization failed");
+			} else {
+				rc = 0;
+			}
 		}
 	}
 	close(dir);

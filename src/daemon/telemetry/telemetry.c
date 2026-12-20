@@ -28,6 +28,7 @@ static double next_log_maintenance[LOG_COUNT];
 static pthread_mutex_t log_identity_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct stat log_identity[LOG_COUNT], log_pending_identity[LOG_COUNT];
 static int event_needs_boundary;
+static int audit_needs_boundary;
 static int reopen_log(const char *path, FILE **stream);
 static int rotate_log(const char *path, FILE **stream, __u64 limit);
 
@@ -79,6 +80,8 @@ const char *logging_problem(void)
 	if (audit_file && ferror(audit_file)) return "audit_log_write_failed";
 	if (log_health[LOG_EVENT].rotation_failed || log_health[LOG_AUDIT].rotation_failed)
 		return "log_rotation_failed";
+	if (log_health[LOG_EVENT].reopen_needed || log_health[LOG_AUDIT].reopen_needed)
+		return "log_reopen_failed";
 	return NULL;
 }
 
@@ -89,8 +92,9 @@ static int begin_disk_record(FILE *stream, unsigned id)
 		log_health[id].dropped_records++;
 		return 0;
 	}
-	if (id == LOG_EVENT && event_needs_boundary) {
-		event_needs_boundary = 0;
+	int *needs_boundary = (id == LOG_EVENT) ? &event_needs_boundary : &audit_needs_boundary;
+	if (*needs_boundary) {
+		*needs_boundary = 0;
 		if (fputc('\n', stream) == EOF) {
 			log_health[id].write_errors++;
 			log_health[id].dropped_records++;
@@ -197,18 +201,26 @@ static void note_valid_window(const struct lapis_event *event)
 		(void)telemetry_problem(&ts);
 }
 
-/* Opt-in group read for the dedicated console service. Only update the
- * already verified file descriptor, including every newly rotated stream. */
-static int allow_console_read(int fd)
+/* Opt-in group read for dedicated consumers (D14: separate telemetry vs audit groups when configured).
+ * Only update the already verified file descriptor, including every newly rotated stream. */
+static int allow_console_read(int fd, unsigned id)
 {
-	return console_logs && (fchown(fd, (uid_t)-1, getegid()) || fchmod(fd, 0640)) ? -1 : 0;
+	int want_group = console_logs || (id == LOG_EVENT ? telemetry_log_gid_set : audit_log_gid_set);
+	if (!want_group) return 0;
+	gid_t gid = (id == LOG_EVENT && telemetry_log_gid_set) ? telemetry_log_gid :
+	            (id == LOG_AUDIT && audit_log_gid_set) ? audit_log_gid : getegid();
+	return (fchown(fd, (uid_t)-1, gid) || fchmod(fd, 0640)) ? -1 : 0;
 }
 
-static FILE *open_log_at(int dirfd, const char *path, int flags, const char *mode)
+static FILE *open_log_at(int dirfd, const char *path, int flags, const char *mode, unsigned id, int *torn_tail)
 {
+	if (torn_tail) *torn_tail = 0;
 	/* A rotation can leave a different inode at the path. Check the opened
 	 * inode and never let a FIFO stall the control loop. */
-	int fd = openat(dirfd, path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | (flags & ~O_TRUNC), 0600);
+	int acc = (torn_tail && (flags & O_APPEND)) ? O_RDWR : O_WRONLY;
+	int fd = openat(dirfd, path, acc | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | (flags & ~O_TRUNC), 0600);
+	if (fd < 0 && acc == O_RDWR && (errno == EACCES || errno == EPERM))
+		fd = openat(dirfd, path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | (flags & ~O_TRUNC), 0600);
 	if (fd < 0) return NULL;
 	struct stat st;
 	int saved;
@@ -217,7 +229,13 @@ static FILE *open_log_at(int dirfd, const char *path, int flags, const char *mod
 		errno = EINVAL;
 		goto fail;
 	}
-	if ((!console_logs && fchmod(fd, 0600)) || allow_console_read(fd) || ((flags & O_TRUNC) && ftruncate(fd, 0))) goto fail;
+	if (torn_tail && (flags & O_APPEND) && st.st_size > 0) {
+		char last_ch = '\n';
+		ssize_t pr = pread(fd, &last_ch, 1, st.st_size - 1);
+		if (pr != 1 || last_ch != '\n') *torn_tail = 1;
+	}
+	int want_group = console_logs || (id == LOG_EVENT ? telemetry_log_gid_set : audit_log_gid_set);
+	if ((!want_group && fchmod(fd, 0600)) || allow_console_read(fd, id) || ((flags & O_TRUNC) && ftruncate(fd, 0))) goto fail;
 	FILE *stream = fdopen(fd, mode);
 	if (stream) return stream;
 
@@ -228,9 +246,9 @@ fail:
 	return NULL;
 }
 
-static FILE *open_log_stream(const char *path, int flags, const char *mode)
+static FILE *open_log_stream(const char *path, int flags, const char *mode, unsigned id, int *torn_tail)
 {
-	return open_log_at(AT_FDCWD, path, flags, mode);
+	return open_log_at(AT_FDCWD, path, flags, mode, id, torn_tail);
 }
 
 static int log_paths_conflict(FILE *events, FILE *audit)
@@ -294,7 +312,8 @@ static int reopen_log(const char *path, FILE **stream)
 {
 	if (!path[0]) return 0;
 	unsigned id = stream == sink(LOG_AUDIT) ? LOG_AUDIT : LOG_EVENT;
-	FILE *updated = open_log_at(log_dirfd(id), log_leaf(id, path), O_APPEND, "a");
+	int torn_tail = 0;
+	FILE *updated = open_log_at(log_dirfd(id), log_leaf(id, path), O_APPEND, "a", id, &torn_tail);
 	if (!updated) return -1;
 	if (!async_mode && log_paths_conflict(id == LOG_EVENT ? updated : *sink(LOG_EVENT),
 	                                     id == LOG_AUDIT ? updated : *sink(LOG_AUDIT))) {
@@ -302,13 +321,16 @@ static int reopen_log(const char *path, FILE **stream)
 		goto fail;
 	}
 	if (async_mode && reserve_log_identity(id, updated)) goto fail;
-	/* A failed write may have left an incomplete JSONL record. */
-	if (*stream && ferror(*stream) && (fputc('\n', updated) == EOF || fflush(updated))) {
+	/* D11: Preserve boundary after failed write or torn JSON tail. */
+	if (((*stream && ferror(*stream)) || torn_tail) && (fputc('\n', updated) == EOF || fflush(updated))) {
 		if (async_mode) finish_log_identity(id, 0);
 		goto fail;
 	}
-	if (*stream) fclose(*stream);
+	if (*stream && fclose(*stream))
+		log_health[id].write_errors++;
 	*stream = updated;
+	if (id == LOG_EVENT) event_needs_boundary = 0;
+	else audit_needs_boundary = 0;
 	if (async_mode) finish_log_identity(id, 1);
 	return 0;
 
@@ -347,7 +369,7 @@ static int rotate_log(const char *path, FILE **stream, __u64 limit)
 	path = log_leaf(id, path);
 	struct stat opened, current;
 	if (fstat(fileno(*stream), &opened)) return -1;
-	if ((__u64)opened.st_size < limit) return 0;
+	/* D11: Verify path identity before checking size so externally rotated small logs reopen promptly. */
 	if (fstatat(dirfd, path, &current, AT_SYMLINK_NOFOLLOW)) {
 		if (errno != ENOENT) errno = ESTALE;
 		return -1;
@@ -357,6 +379,7 @@ static int rotate_log(const char *path, FILE **stream, __u64 limit)
 		errno = ESTALE;
 		return -1;
 	}
+	if ((__u64)opened.st_size < limit) return 0;
 	char previous[PATH_MAX], next[PATH_MAX];
 	for (int index = 1; index <= LOG_ARCHIVES; index++) {
 		if (snprintf(next, sizeof(next), "%s.lapis-%d", path, index) >= (int)sizeof(next)) {
@@ -401,6 +424,7 @@ static int rotate_log(const char *path, FILE **stream, __u64 limit)
 		return -1;
 	}
 	if (stream == sink(LOG_EVENT)) event_needs_boundary = 0;
+	else audit_needs_boundary = 0;
 	return 1;
 }
 
@@ -453,13 +477,17 @@ static void sample_storage(struct logger_storage *sample, int fd, int id)
 	struct stat info;
 	int known = fd >= 0 && !fstatvfs(fd, &fs) && !fstat(fd, &info);
 	int failed = id >= 0 && ((*sink((unsigned)id) && ferror(*sink((unsigned)id))) || log_health[id].rotation_failed);
-	sample->state = failed ? 3 : 1;
+	int reopen_pending = id >= 0 && log_health[id].reopen_needed;
+	sample->state = failed ? 3 : reopen_pending ? 2 : 1;
 	sample->known = known;
 	if (known) {
 		if (!fs.f_bavail || (fs.f_files && !fs.f_favail) || (fs.f_flag & ST_RDONLY)) sample->state = 3;
-		else if (!failed) sample->state = (fs.f_bavail <= fs.f_blocks / 20 ||
-		         (__u64)fs.f_bavail * fs.f_frsize < (64ULL << 20) ||
-		         (fs.f_files && fs.f_favail <= fs.f_files / 20)) ? 2 : 0;
+		else if (!failed) {
+			unsigned cap_state = (fs.f_bavail <= fs.f_blocks / 20 ||
+			         (__u64)fs.f_bavail * fs.f_frsize < (64ULL << 20) ||
+			         (fs.f_files && fs.f_favail <= fs.f_files / 20)) ? 2 : 0;
+			sample->state = (reopen_pending && cap_state < 2) ? 2 : cap_state;
+		}
 		sample->bytes = info.st_size;
 		sample->available_bytes = (__u64)fs.f_bavail * fs.f_frsize;
 		sample->total_bytes = (__u64)fs.f_blocks * fs.f_frsize;
@@ -642,7 +670,8 @@ int stop_async_logs(unsigned timeout_ms)
 int open_audit_log(void)
 {
 	if (ensure_parent_dir(audit_path, 0750)) return -1;
-	audit_file = open_log_stream(audit_path, O_APPEND, "a");
+	int torn_tail = 0;
+	audit_file = open_log_stream(audit_path, O_APPEND, "a", LOG_AUDIT, &torn_tail);
 	if (audit_file && log_file) {
 		if (log_paths_conflict(log_file, audit_file)) {
 			fclose(audit_file);
@@ -650,6 +679,7 @@ int open_audit_log(void)
 			errno = EINVAL;
 		}
 	}
+	if (audit_file) audit_needs_boundary = torn_tail;
 	return audit_file ? 0 : -1;
 }
 
@@ -664,10 +694,11 @@ int open_event_log(const char *path, int standby, int replace)
 	memmove(log_path, path, path_len + 1);
 	if (ensure_parent_dir(log_path, 0750)) return -1;
 	int flags = replace < 0 ? O_APPEND : replace ? O_TRUNC : O_EXCL;
-	log_file = open_log_stream(log_path, flags, replace < 0 ? "a" : "w");
+	int torn_tail = 0;
+	log_file = open_log_stream(log_path, flags, replace < 0 ? "a" : "w", LOG_EVENT, &torn_tail);
 	if (log_file) {
 		struct stat info;
-		event_needs_boundary = replace < 0 && !fstat(fileno(log_file), &info) && info.st_size > 0;
+		event_needs_boundary = replace < 0 && (torn_tail || (!fstat(fileno(log_file), &info) && info.st_size > 0));
 		return 0;
 	}
 	if (replace || !standby || errno != EEXIST) return -1;
@@ -687,7 +718,7 @@ int open_event_log(const char *path, int standby, int replace)
 	}
 	int fd = mkostemps(log_path, (int)strlen(suffix), O_CLOEXEC);
 	if (fd < 0) return -1;
-	log_file = allow_console_read(fd) ? NULL : fdopen(fd, "w");
+	log_file = allow_console_read(fd, LOG_EVENT) ? NULL : fdopen(fd, "w");
 	if (!log_file) {
 		int saved = errno;
 		close(fd);
@@ -1115,6 +1146,17 @@ int acl_log_ring_query(__u64 after_seq, __u32 limit, char *out, size_t out_sz)
 	return trunc ? -ENOSPC : 0;
 }
 
+static const char *v5_pub_status_name(__u32 st)
+{
+	switch (st) {
+	case V5_PUB_ENFORCED:  return "enforced";
+	case V5_PUB_SHADOW:    return "shadow";
+	case V5_PUB_UNCHANGED: return "unchanged";
+	case V5_PUB_FAILED:    return "failed";
+	default:               return "unknown";
+	}
+}
+
 int on_event(void *ctx, void *data, size_t len)
 {
 	(void)ctx;
@@ -1182,12 +1224,13 @@ int on_event(void *ctx, void *data, size_t len)
 		fprintf(log_file, "{\"version\":%u,\"t\":%.3f,\"ev\":\"%s\",\"cls\":%u,\"valid\":%u,\"enforce\":%u,"
 		        "\"v5_mode\":\"%s\",\"ml_ready\":%u,\"epoch\":%llu,\"end_ns\":%llu,"
 		        "\"src_ip\":\"%s\",\"src_action\":\"%s\",\"prev_src_action\":\"%s\","
-		        "\"loda_score\":%u,\"src_cusum\":%u,\"src_pkts\":%llu",
+		        "\"loda_score\":%u,\"src_cusum\":%u,\"src_pkts\":%llu,\"pub_status\":\"%s\"",
 		        e->version, mono(), EVNAME[t], e->cls, e->valid, e->enforce,
 		        v5_mode_name(e->v5_mode), (unsigned)e->ml_ready,
 		        (unsigned long long)e->epoch, (unsigned long long)e->end_ns,
 		        ip, v5_src_action_name(e->src_action), v5_src_action_name(e->prev_src_action),
-		        e->loda_score, e->src_cusum, (unsigned long long)e->off_pkts);
+		        e->loda_score, e->src_cusum, (unsigned long long)e->off_pkts,
+		        v5_pub_status_name(e->aux0));
 		log_frame_context(log_file);
 		fputs("}\n", log_file);
 		telemetry_flush(log_file);

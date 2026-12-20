@@ -507,6 +507,25 @@ class LapisctlTests(unittest.TestCase):
         res = self.run_cli("net", "topology", "set", "inline", "ens18", "ens18", env_extra=env)
         self.assertEqual(res.returncode, 2)
 
+    def test_a12_rejects_truncated_and_unframed_daemon_replies(self):
+        sock = self.root / "trunc.sock"
+
+        def handler(line):
+            if line == "STATUS":
+                return "OK health=ready"  # missing trailing newline -> truncated
+            if line == "GET mode":
+                return "GARBAGE payload\n"  # neither OK nor ERR
+            return "OK\n"
+
+        srv = MockCtlServer(sock, handler)
+        self.addCleanup(srv.close)
+        r_trunc = self.run_cli("--socket", str(sock), "inspect", "status")
+        self.assertEqual(r_trunc.returncode, 1, r_trunc.stderr)
+        self.assertIn(b"truncated", r_trunc.stderr.lower())
+
+        r_bad = self.run_cli("--socket", str(sock), "GET", "mode")
+        self.assertEqual(r_bad.returncode, 1, r_bad.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

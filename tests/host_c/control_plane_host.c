@@ -20,13 +20,16 @@
 #include "daemon_state.h"
 #include "acl_blocks.h"
 #include "acl_dynamic.h"
+#include "acl_policy_json.h"
 #include "cfg_store.h"
 #include "netif_xdp.h"
 #include "telemetry.h"
 #include "async_log.h"
 #include "ctl_server.h"
 #include "confirm_probe.h"
+#include "latency_probe.h"
 #include "local_scope.h"
+#include "lapis/ml/micro_detector.h"
 #include "lapis/userspace/bundle.h"
 
 static struct ctl_svc mock_services[LAPIS_CTL_MAX_SERVICES];
@@ -65,7 +68,14 @@ int __wrap_unlinkat(int dirfd, const char *path, int flags)
 }
 
 enum { MOCK_BUNDLE_FD = 10000, MOCK_GEN_FD = 10010, MOCK_BLOCK_FD = 10100, MOCK_PROOF_FD = 10200 };
-enum { MOCK_OBSERVER_FD = 10300, MOCK_TS_FD, MOCK_VERDICT_FD, MOCK_WHY_FD, MOCK_OPS_BLOCKS_FD, MOCK_OPS_CTRL_FD, MOCK_LINK_FD };
+enum { MOCK_OBSERVER_FD = 10300, MOCK_TS_FD, MOCK_VERDICT_FD, MOCK_WHY_FD, MOCK_OPS_BLOCKS_FD, MOCK_OPS_CTRL_FD, MOCK_LINK_FD, MOCK_V5_SRC_POL_FD = 10320 };
+enum { MOCK_V5_SRC_ROWS = 12 };
+static struct {
+	__u32 ip;
+	struct v5_src_policy_ent ent;
+	int used;
+} mock_v5_srcs[MOCK_V5_SRC_ROWS];
+static int expire_probe_during_extend;
 enum { MOCK_XDP_ID = 42 };
 static struct tstate mock_ts;
 static int verdict_lookup_error;
@@ -344,6 +354,18 @@ int __wrap_bpf_prog_test_run_opts(int fd, struct bpf_test_run_opts *opts)
 		mock_tx.fallback_gen_id = mock_tx.active_gen_id;
 		mock_tx.state = TX_CONFIRMED;
 		mock_tx.first_attach = 0;
+	} else if (in[14] == ADMIN_EXTEND_TX) {
+		if (req.deadline_boot_ns <= boot_ns())
+			result = -EINVAL;
+		else if (req.gen_id != mock_tx.deadline_boot_ns)
+			result = -ESTALE;
+		else {
+			mock_tx.deadline_boot_ns = req.deadline_boot_ns;
+			if (expire_probe_during_extend) {
+				expire_probe_during_extend = 0;
+				confirm_probe_stop();
+			}
+		}
 	} else {
 		assert(in[14] == ADMIN_EXPIRE_TX);
 		mock_tx.state = TX_EXPIRED;
@@ -392,6 +414,17 @@ static int multi_slot(const void *key)
 
 int __wrap_bpf_map_lookup_elem(int fd, const void *key, void *value)
 {
+	if (fd == MOCK_V5_SRC_POL_FD) {
+		__u32 ip = *(const __u32 *)key;
+		for (int i = 0; i < MOCK_V5_SRC_ROWS; i++) {
+			if (mock_v5_srcs[i].used && mock_v5_srcs[i].ip == ip) {
+				*(struct v5_src_policy_ent *)value = mock_v5_srcs[i].ent;
+				return 0;
+			}
+		}
+		errno = ENOENT;
+		return -ENOENT;
+	}
 	if (fd == MOCK_OPS_BLOCKS_FD) {
 		int idx = -1;
 		int slot = ops_find(key, &idx);
@@ -492,6 +525,23 @@ int __wrap_bpf_map_get_next_key(int fd, const void *key, void *next)
 		}
 		errno = ENOENT;
 		return -1;
+	}
+	if (fd == MOCK_V5_SRC_POL_FD) {
+		int start = 0;
+		if (key) {
+			__u32 kip = *(const __u32 *)key;
+			int found = -1;
+			for (int i = 0; i < MOCK_V5_SRC_ROWS; i++)
+				if (mock_v5_srcs[i].used && mock_v5_srcs[i].ip == kip) { found = i; break; }
+			start = found >= 0 ? found + 1 : 0;
+		}
+		for (int i = start; i < MOCK_V5_SRC_ROWS; i++) {
+			if (!mock_v5_srcs[i].used) continue;
+			*(__u32 *)next = mock_v5_srcs[i].ip;
+			return 0;
+		}
+		errno = ENOENT;
+		return -ENOENT;
 	}
 	struct mock_block_row *rows = block_rows(fd);
 	if (rows) {
@@ -637,6 +687,8 @@ int __wrap_bpf_map_update_elem(int fd, const void *key, const void *value, __u64
 	return set_service(mock_services, key, entry->role);
 }
 
+static char last_reply[LAPIS_CTL_MAX_RESPONSE];
+
 static void command_response(const char *request, const char *expected, const char *unexpected)
 {
 	char line[LAPIS_CTL_MAX_LINE], response[LAPIS_CTL_MAX_RESPONSE];
@@ -650,6 +702,7 @@ static void command_response(const char *request, const char *expected, const ch
 	ssize_t len = read(sockets[1], response, sizeof(response) - 1);
 	if (len <= 0) { fprintf(stderr, "%s returned no response\n", request); exit(1); }
 	response[len] = '\0';
+	memcpy(last_reply, response, (size_t)len + 1);
 	close(sockets[1]);
 	if (!strstr(response, expected)) {
 		fprintf(stderr, "%s returned %s; expected %s\n", request, response, expected);
@@ -2689,6 +2742,367 @@ int main(int argc, char **argv)
 			command("GET acl-logs after_seq=1 limit=513", "ERR ");
 			command("GET acl-logs after_seq=4098 limit=5", "\"next_seq\":\"4100\"");
 			command("GET acl-logs after_seq=4098 limit=5", "\"acl_log_dropped\":\"4\"");
+		}
+
+		/* A05 / D18: Golden dataplane schema offsetof / sizeof / enum numeric contract checks */
+		{
+			assert(LAPIS_SCHEMA_VERSION == 1U);
+			assert(sizeof(struct skey) == 16U);
+			assert(offsetof(struct skey, id) == 0U && offsetof(struct skey, cls) == 8U && offsetof(struct skey, pad) == 12U);
+			assert(sizeof(struct verified_ent) == 24U);
+			assert(offsetof(struct verified_ent, exp_ns) == 0U && offsetof(struct verified_ent, mac) == 8U && offsetof(struct verified_ent, flags) == 16U);
+			assert(sizeof(struct v5_src_policy_ent) == 24U);
+			assert(offsetof(struct v5_src_policy_ent, exp_ns) == 0U && offsetof(struct v5_src_policy_ent, prob_tat) == 8U &&
+			       offsetof(struct v5_src_policy_ent, cusum) == 16U && offsetof(struct v5_src_policy_ent, last_score) == 20U &&
+			       offsetof(struct v5_src_policy_ent, action) == 22U && offsetof(struct v5_src_policy_ent, pad) == 23U);
+			assert(sizeof(struct lapis_admin_tx) == 32U);
+			assert(offsetof(struct lapis_admin_tx, tx_id) == 0U && offsetof(struct lapis_admin_tx, gen_id) == 8U &&
+			       offsetof(struct lapis_admin_tx, deadline_boot_ns) == 16U && offsetof(struct lapis_admin_tx, slot) == 24U);
+			assert(sizeof(struct why_s) == (C_N + 1) * W_N * sizeof(__u64));
+			assert(C_ARP == 0 && C_ICMP == 1 && C_TCP == 2 && C_UDP == 3 && C_DNS == 4 && C_N == 5);
+			assert(ADMIN_TIMER_START == 1 && ADMIN_TIMER_STOP == 2 && ADMIN_ARM_TX == 3 &&
+			       ADMIN_CONFIRM_TX == 4 && ADMIN_EXPIRE_TX == 5 && ADMIN_EXTEND_TX == 6);
+			assert(V5_PUB_ENFORCED == 0 && V5_PUB_SHADOW == 1 && V5_PUB_UNCHANGED == 2 && V5_PUB_FAILED == 3);
+		}
+
+		/* A01 + B07 + N07: Atomic deadline-only follow-up COMMIT, paged ACL policy, and TX_EXPIRED effective view */
+		{
+			policy_maps.meter_pool = mock_budget_fd(METER_POOL_TOTAL);
+			command("SET acl rule add acl=1 seq=50 dir=ingress stage=pre if=global act=drop", "OK candidate changed");
+			command("COMMIT 30 PERSIST a01-tok", "OK preparing-commit persist_id=a01-tok");
+			__u64 a01_until = mono_ns() + 5 * L_NS;
+			while (!confirm_pending && mono_ns() < a01_until) { sync_pending_commit(); usleep(1000); }
+			assert(confirm_pending);
+			__u64 orig_gen = bundle_gen;
+			__u64 orig_dl = mock_tx.deadline_boot_ns;
+			/* Clean candidate follow-up extends deadline atomically in-place without changing gen_id */
+			command("COMMIT 120 persist-id=a01-tok", "OK confirmed-commit-extended timeout=120 persist_id=a01-tok");
+			assert(bundle_gen == orig_gen);
+			assert(mock_tx.state == TX_PENDING && mock_tx.deadline_boot_ns > orig_dl);
+			/* Follow-up with label/policy change must be rejected cleanly */
+			command("COMMIT 90 persist-id=a01-tok LABEL new-label", "ERR follow-up COMMIT extends the active trial deadline only");
+			/* B07: Opt-in paginated ACL policy & effective views */
+			command("GET acl-policy json cursor=0 limit=64", "\"snapshot_gen\":");
+			command("GET candidate-acl-policy json cursor=0 limit=64", "\"snapshot_gen\":");
+			command("GET acl-policy effective json cursor=0 limit=1", "\"total_rules\":");
+			/* N07 + B24: Expired trial in kernel must make GET acl-policy effective json AND
+			 * GET acl-policy json (inline + paged) report rollback_acl_policy / rollback_gen. */
+			mock_tx.deadline_boot_ns = boot_ns() - 1;
+			char expect_rb[96];
+			snprintf(expect_rb, sizeof(expect_rb), "\"running_gen\":\"%llu\"", (unsigned long long)rollback_gen);
+			command("GET acl-policy effective json", expect_rb);
+			char expect_rb_snap[96];
+			snprintf(expect_rb_snap, sizeof(expect_rb_snap), "\"snapshot_gen\":\"%llu\"", (unsigned long long)rollback_gen);
+			command("GET acl-policy json cursor=0 limit=64", expect_rb_snap);
+			/* Mid-pagination snapshot_gen change (restoring trial deadline) must fail cleanly */
+			mock_tx.deadline_boot_ns = boot_ns() + 60 * L_NS;
+			command("GET acl-policy json cursor=64 limit=64", "ERR snapshot_gen changed; restart pagination from cursor=0");
+			/* Inline GET acl-policy json while expired must NOT expose the expired trial seq=50 rule */
+			mock_tx.deadline_boot_ns = boot_ns() - 1;
+			command_response("GET acl-policy json", "OK {\"version\":1", "\"seq\":50");
+			/* Reconcile expired trial back to clean state */
+			assert(sync_pending_trial() == 0);
+			assert(!confirm_pending);
+
+			/* B24: Deterministic multi-page ACL JSON reassembly across wall-clock ticks */
+			{
+				char reassembled[LAPIS_ACL_JSON_MAX_BYTES];
+				size_t rlen = 0;
+				__u32 cur = 0;
+				int pages = 0;
+				for (;;) {
+					char reqcmd[96];
+					snprintf(reqcmd, sizeof(reqcmd), "GET acl-policy json cursor=%u limit=64", cur);
+					command(reqcmd, "OK {\"snapshot_gen\":");
+					const char *ch = strstr(last_reply, "\"chunk\":\"");
+					assert(ch);
+					ch += 9;
+					while (*ch && *ch != '"') {
+						if (*ch == '\\' && ch[1]) {
+							ch++;
+							char d = *ch == 'n' ? '\n' : *ch == 'r' ? '\r' : *ch == 't' ? '\t' : *ch;
+							assert(rlen + 1 < sizeof(reassembled));
+							reassembled[rlen++] = d;
+						} else {
+							assert(rlen + 1 < sizeof(reassembled));
+							reassembled[rlen++] = *ch;
+						}
+						ch++;
+					}
+					pages++;
+					if (strstr(last_reply, "\"complete\":true")) break;
+					const char *nc = strstr(last_reply, "\"next_cursor\":");
+					assert(nc);
+					cur = (__u32)strtoul(nc + 14, NULL, 10);
+					assert(pages < 64);
+					usleep(3000); /* allow saved_wall_ns to advance between pages */
+				}
+				reassembled[rlen] = '\0';
+				assert(pages >= 2);
+				struct lapis_acl_policy parsed_pol;
+				char perr[128] = "";
+				assert(acl_policy_from_json(reassembled, rlen, &parsed_pol, perr, sizeof(perr)) == 0);
+			}
+
+			/* B07: Cursor-based IP pagination for GET v5-sources / ddos-sources */
+			{
+				int saved_v5_fd = v5_src_policy_fd;
+				memset(mock_v5_srcs, 0, sizeof(mock_v5_srcs));
+				__u64 now_v5 = boot_ns();
+				/* 7 active + 2 inactive/expired interleaved across 9 slots */
+				for (int i = 0; i < 9; i++) {
+					char ipstr[32];
+					snprintf(ipstr, sizeof(ipstr), "198.18.10.%d", 10 + i);
+					struct in_addr a;
+					assert(inet_pton(AF_INET, ipstr, &a) == 1);
+					mock_v5_srcs[i].used = 1;
+					mock_v5_srcs[i].ip = a.s_addr;
+					mock_v5_srcs[i].ent.last_score = (__u16)(600 + i);
+					mock_v5_srcs[i].ent.cusum = (__u32)(900 + i);
+					mock_v5_srcs[i].ent.pad = 1;
+					if (i == 2) {
+						mock_v5_srcs[i].ent.action = V5_ACT_PASS;
+						mock_v5_srcs[i].ent.exp_ns = now_v5 + 60 * L_NS;
+					} else if (i == 5) {
+						mock_v5_srcs[i].ent.action = V5_ACT_BLOCK;
+						mock_v5_srcs[i].ent.exp_ns = now_v5 - 1;
+					} else {
+						mock_v5_srcs[i].ent.action = (i & 1) ? V5_ACT_PROBATION : V5_ACT_BLOCK;
+						mock_v5_srcs[i].ent.exp_ns = now_v5 + 60 * L_NS;
+					}
+				}
+				v5_src_policy_fd = MOCK_V5_SRC_POL_FD;
+				command("GET v5-sources cursor=not-an-ip", "ERR usage: GET v5-sources");
+				command("GET v5-sources limit=0", "ERR usage: GET v5-sources");
+				command("GET v5-sources limit=9999", "ERR usage: GET v5-sources");
+				command("GET v5-sources bogus=1", "ERR usage: GET v5-sources");
+				unsigned seen_mask = 0;
+				int total_seen = 0, pcount = 0;
+				char cursor_tok[64] = "";
+				for (;;) {
+					char reqcmd[128];
+					if (cursor_tok[0])
+						snprintf(reqcmd, sizeof(reqcmd), "GET v5-sources cursor=%s limit=3", cursor_tok);
+					else
+						snprintf(reqcmd, sizeof(reqcmd), "GET v5-sources limit=3");
+					command_response(reqcmd, "OK\n", "(truncated)");
+					const char *p = last_reply;
+					while ((p = strstr(p, "ip=198.18.10.")) != NULL) {
+						int last = atoi(p + 13) - 10;
+						assert(last >= 0 && last < 9 && last != 2 && last != 5);
+						assert(!(seen_mask & (1U << last)));
+						seen_mask |= (1U << last);
+						total_seen++;
+						p += 13;
+					}
+					pcount++;
+					const char *nc = strstr(last_reply, "next_cursor=");
+					assert(nc);
+					nc += 12;
+					if (!strncmp(nc, "none", 4)) break;
+					size_t cl = strcspn(nc, "\r\n");
+					assert(cl > 0 && cl < sizeof(cursor_tok));
+					memcpy(cursor_tok, nc, cl);
+					cursor_tok[cl] = '\0';
+					assert(pcount < 16);
+				}
+				assert(total_seen == 7 && pcount == 3);
+				v5_src_policy_fd = saved_v5_fd;
+			}
+
+			/* B21: confirm_probe_set_deadline() failure during follow-up COMMIT expires trial cleanly */
+			{
+				assert(confirm_probe_configure("127.0.0.1:0") == 0);
+				int saved_attach = g_xdp_attached;
+				int saved_ts_fd = ts_fd;
+				int saved_lfd0 = g_link_fds[0], saved_lfd1 = g_link_fds[1];
+				unsigned saved_if0 = g_ifs[0], saved_if1 = g_ifs[1];
+				__u32 saved_af0 = g_attached_flags[0], saved_af1 = g_attached_flags[1];
+				command("SET acl rule add acl=1 seq=55 dir=ingress stage=pre if=global act=drop", "OK candidate changed");
+				command("COMMIT 30 PERSIST b21-tok", "OK preparing-commit persist_id=b21-tok");
+				__u64 b21_until = mono_ns() + 5 * L_NS;
+				while (!confirm_pending && mono_ns() < b21_until) { sync_pending_commit(); usleep(1000); }
+				assert(confirm_pending);
+				assert(confirm_probe_start(bundle_gen, mock_tx.deadline_boot_ns, 0, 0) == 0);
+				assert(confirm_probe_active(bundle_gen));
+				mock_legacy_pair();
+				ts_fd = MOCK_TS_FD;
+				g_link_fds[0] = MOCK_LINK_FD;
+				g_link_fds[1] = MOCK_LINK_FD + 1;
+				mock_xdp[0].link_ifindex = 11;
+				mock_xdp[1].link_ifindex = 12;
+				mock_xdp[0].link_prog_id = mock_xdp[1].link_prog_id = MOCK_XDP_ID;
+				expire_probe_during_extend = 1;
+				command("COMMIT 60 persist-id=b21-tok", "ERR confirmation probe expired during deadline extend; trial rolled back");
+				assert(!confirm_pending && mock_tx.state == TX_EXPIRED);
+				ts_fd = saved_ts_fd;
+				g_link_fds[0] = saved_lfd0;
+				g_link_fds[1] = saved_lfd1;
+				g_ifs[0] = saved_if0;
+				g_ifs[1] = saved_if1;
+				g_attached_flags[0] = saved_af0;
+				g_attached_flags[1] = saved_af1;
+				g_xdp_attached = saved_attach;
+				confirm_probe_stop();
+			}
+
+			/* B19: Concurrent cleanup_worker vs begin_commit_generation never deletes active staging files */
+			{
+				char b19dir[] = "/tmp/lapis-b19-test.XXXXXX";
+				assert(mkdtemp(b19dir));
+				char saved_cfg_path[PATH_MAX];
+				memcpy(saved_cfg_path, config_path, sizeof(saved_cfg_path));
+				assert(snprintf(config_path, sizeof(config_path), "%s/config", b19dir) < (int)sizeof(config_path));
+				assert(save_config(running_cfg, running_services) == 0);
+				struct lapis_tx_ctrl stale_tx = mock_tx;
+				stale_tx.active_gen_id = bundle_gen;
+				stale_tx.fallback_gen_id = bundle_gen;
+				stale_tx.state = TX_CONFIRMED;
+				for (int iter = 0; iter < 10; iter++) {
+					cfg_clean_generation_records_async(&stale_tx);
+					struct rev_meta m19 = {.rev = revision + 1 + (__u64)iter, .parent_rev = revision};
+					snprintf(m19.tree_id, sizeof(m19.tree_id), "1");
+					assert(begin_commit_generation(candidate_cfg, &m19, HISTORY_SAVE) == 0);
+					cfg_clean_generation_records_async(&stale_tx);
+					int pr = 1;
+					__u64 w_until = mono_ns() + 5 * L_NS;
+					while (pr == 1 && mono_ns() < w_until) {
+						pr = poll_commit_generation();
+						if (pr == 1) usleep(500);
+					}
+					assert(pr == 0);
+					struct rev_meta pub_m = {};
+					struct lapis_admin_tx pub_req = {};
+					assert(publish_commit_generation(&pub_m, &pub_req) == 0);
+					/* Fire stale async cleanup BEFORE ADMIN_ARM_TX; protected_staging_gen must keep file alive! */
+					cfg_clean_generation_records_async(&stale_tx);
+					usleep(2000);
+					char stg_path[PATH_MAX];
+					assert(snprintf(stg_path, sizeof(stg_path), "%s.staging-%llu.conf",
+					                config_path, (unsigned long long)pub_m.bundle_gen) < (int)sizeof(stg_path));
+					struct stat sst;
+					assert(stat(stg_path, &sst) == 0);
+				}
+				assert(stop_cleanup_worker(2000) == 0);
+				memcpy(config_path, saved_cfg_path, sizeof(config_path));
+				/* Clean up temp dir files */
+				DIR *bd = opendir(b19dir);
+				if (bd) {
+					struct dirent *de;
+					while ((de = readdir(bd)) != NULL) {
+						if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+						char fp[PATH_MAX];
+						snprintf(fp, sizeof(fp), "%s/%s", b19dir, de->d_name);
+						struct stat dst;
+						if (!stat(fp, &dst) && S_ISDIR(dst.st_mode)) {
+							DIR *sd = opendir(fp);
+							if (sd) {
+								struct dirent *sde;
+								while ((sde = readdir(sd)) != NULL) {
+									if (!strcmp(sde->d_name, ".") || !strcmp(sde->d_name, "..")) continue;
+									(void)unlinkat(dirfd(sd), sde->d_name, 0);
+								}
+								closedir(sd);
+							}
+							(void)rmdir(fp);
+						} else {
+							(void)unlink(fp);
+						}
+					}
+					closedir(bd);
+				}
+				assert(rmdir(b19dir) == 0);
+			}
+
+			close(policy_maps.meter_pool);
+			policy_maps.meter_pool = -1;
+		}
+
+		/* D01 / D02: Content-addressed config+ACL binding & strict ACL JSON version validation */
+		{
+			struct lapis_acl_policy p_bad;
+			char jerr[128] = "";
+			assert(acl_policy_from_json("{}", 2, &p_bad, jerr, sizeof(jerr)) == -EINVAL);
+			const char *wrong_ver = "{\"version\":99,\"acls\":[]}";
+			assert(acl_policy_from_json(wrong_ver, strlen(wrong_ver), &p_bad, jerr, sizeof(jerr)) == -EINVAL);
+			const char *unk_key = "{\"version\":1,\"unknown_top\":123,\"acls\":[]}";
+			assert(acl_policy_from_json(unk_key, strlen(unk_key), &p_bad, jerr, sizeof(jerr)) == -EINVAL);
+			/* Save a config+ACL generation, verify SHA-256 binding detects swapped/tampered ACL */
+			char d01dir[] = "/tmp/lapis-d01-test.XXXXXX";
+			assert(mkdtemp(d01dir));
+			struct lapis_cfg bcfg;
+			struct ctl_svc bsvcs[LAPIS_CTL_MAX_SERVICES] = {};
+			cfg_defaults(&bcfg, 11, 12, 2);
+			struct lapis_acl_policy bpol;
+			acl_policy_init(&bpol);
+			char rspec[] = "acl=1 seq=10 dir=ingress stage=pre if=global act=drop";
+			assert(acl_policy_add_rule_cli(&bpol, rspec, NULL, jerr, sizeof(jerr)) == 0);
+			char bpath[PATH_MAX - 64];
+			assert(snprintf(bpath, sizeof(bpath), "%s/config", d01dir) < (int)sizeof(bpath));
+			struct rev_meta bmeta = {.rev = 7, .bundle_gen = 777};
+			snprintf(bmeta.tree_id, sizeof(bmeta.tree_id), "1a.2");
+			assert(save_config_to_with_acl(bpath, &bcfg, bsvcs, &bpol, 7, &bmeta) == 0);
+			struct rev_meta rmeta = {};
+			__u64 rrev = 0;
+			int rpres = 0;
+			assert(load_config_file(bpath, &bcfg, bsvcs, &rrev, &rmeta, &rpres) == 0 && rpres == 1);
+			assert(rmeta.acl_bound == 1 && rmeta.acl_present == 1 && rmeta.acl_bytes > 0 && strlen(rmeta.acl_sha256) == 64);
+			assert(strcmp(rmeta.tree_id, "1a.2") == 0);
+			struct lapis_acl_policy loaded_pol;
+			int acl_pres = 0;
+			assert(cfg_load_bound_acl_policy(bpath, &rmeta, &loaded_pol, &acl_pres, jerr, sizeof(jerr)) == 0 && acl_pres == 1);
+			/* Tamper with both digest blob and mirror -> must fail closed */
+			char dig_path[PATH_MAX], mir_path[PATH_MAX];
+			assert(snprintf(dig_path, sizeof(dig_path), "%s.acl.%.16s.json", bpath, rmeta.acl_sha256) < (int)sizeof(dig_path));
+			assert(snprintf(mir_path, sizeof(mir_path), "%s.acl.json", bpath) < (int)sizeof(mir_path));
+			assert(unlink(dig_path) == 0);
+			FILE *mf = fopen(mir_path, "w");
+			assert(mf && fputs("{\"version\":1,\"acls\":[]}", mf) >= 0 && !fclose(mf));
+			assert(cfg_load_bound_acl_policy(bpath, &rmeta, &loaded_pol, &acl_pres, jerr, sizeof(jerr)) < 0);
+			(void)unlink(mir_path);
+			(void)unlink(bpath);
+			assert(rmdir(d01dir) == 0);
+		}
+
+		/* B25: latency_probe_configure must revert/preserve in-memory state when .probe persist fails */
+		{
+			char saved_cfg[PATH_MAX];
+			memcpy(saved_cfg, config_path, sizeof(saved_cfg));
+			char pdir[] = "/tmp/lapis-b25-probe.XXXXXX";
+			assert(mkdtemp(pdir));
+			assert(snprintf(config_path, sizeof(config_path), "%s/config", pdir) < (int)sizeof(config_path));
+			char why[160] = "", st[160] = "";
+			/* Persist failure on initial enable must revert enabled=0 and default timings */
+			store_sync_error = EIO;
+			assert(latency_probe_configure(1, 2000, 500, why, sizeof(why)) < 0);
+			latency_probe_format_status(st, sizeof(st));
+			assert(strstr(st, "active_probe=disabled") && strstr(st, "interval_ms=5000") && strstr(st, "timeout_ms=1500"));
+			char pfile[PATH_MAX];
+			assert(snprintf(pfile, sizeof(pfile), "%s.probe", config_path) < (int)sizeof(pfile));
+			assert(access(pfile, F_OK) != 0 && errno == ENOENT);
+			/* Successful enable writes .probe and updates in-memory state */
+			store_sync_error = 0;
+			assert(latency_probe_configure(1, 2000, 500, why, sizeof(why)) == 0);
+			latency_probe_format_status(st, sizeof(st));
+			assert(strstr(st, "active_probe=enabled") && strstr(st, "interval_ms=2000") && strstr(st, "timeout_ms=500"));
+			assert(access(pfile, F_OK) == 0);
+			/* Persist failure on reconfigure keeps prior enabled state & timings */
+			store_sync_error = EIO;
+			assert(latency_probe_configure(1, 3000, 700, why, sizeof(why)) < 0);
+			latency_probe_format_status(st, sizeof(st));
+			assert(strstr(st, "active_probe=enabled") && strstr(st, "interval_ms=2000") && strstr(st, "timeout_ms=500"));
+			/* Persist failure on disable leaves active probe running in memory */
+			assert(latency_probe_configure(0, 0, 0, why, sizeof(why)) < 0);
+			latency_probe_format_status(st, sizeof(st));
+			assert(strstr(st, "active_probe=enabled") && strstr(st, "interval_ms=2000") && strstr(st, "timeout_ms=500"));
+			/* Clean disable succeeds and stops probe worker */
+			store_sync_error = 0;
+			assert(latency_probe_configure(0, 0, 0, why, sizeof(why)) == 0);
+			latency_probe_format_status(st, sizeof(st));
+			assert(strstr(st, "active_probe=disabled"));
+			(void)unlink(pfile);
+			assert(rmdir(pdir) == 0);
+			memcpy(config_path, saved_cfg, sizeof(config_path));
 		}
 	}
 

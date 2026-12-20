@@ -609,7 +609,10 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 		p.i++;
 		jp_ws(&p);
 		if (p.i != p.n) { jp_err(&p, "trailing garbage after JSON object"); return -EINVAL; }
-		return 0;
+		const char *legacy = getenv("LAPIS_ALLOW_LEGACY_CONFIG");
+		if (legacy && !strcmp(legacy, "1")) return 0;
+		jp_err(&p, "ACL policy JSON missing required version field");
+		return -EINVAL;
 	}
 
 	struct ttl_meta {
@@ -626,6 +629,7 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 	int have_file_boot_id = 0;
 	__u64 saved_wall_ns = 0;
 	int have_saved_wall = 0;
+	int have_version = 0;
 	struct jp_key_set top_ks = {};
 
 	unsigned nacls = 0, natts = 0, nfq = 0;
@@ -635,7 +639,14 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 			jp_err(&p, "malformed or duplicate top-level JSON key");
 			return -EINVAL;
 		}
-		if (!strcmp(k, "boot_id")) {
+		if (!strcmp(k, "version")) {
+			__u64 ver = 0;
+			if (jp_u64(&p, &ver) || ver != LAPIS_SCHEMA_VERSION) {
+				jp_err(&p, "unsupported ACL policy JSON version");
+				return -EINVAL;
+			}
+			have_version = 1;
+		} else if (!strcmp(k, "boot_id")) {
 			if (jp_str(&p, file_boot_id, sizeof(file_boot_id))) return -EINVAL;
 			have_file_boot_id = 1;
 		} else if (!strcmp(k, "saved_wall_ns")) {
@@ -1208,9 +1219,16 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 				}
 			}
 			nax_total = nax;
-		} else if (jp_skip(&p)) {
-			jp_err(&p, "malformed JSON value");
-			return -EINVAL;
+		} else {
+			const char *legacy = getenv("LAPIS_ALLOW_LEGACY_CONFIG");
+			if (!(legacy && !strcmp(legacy, "1"))) {
+				jp_err(&p, "unknown top-level ACL policy JSON key");
+				return -EINVAL;
+			}
+			if (jp_skip(&p)) {
+				jp_err(&p, "malformed JSON value");
+				return -EINVAL;
+			}
 		}
 		jp_ws(&p);
 		if (p.i < p.n && p.s[p.i] == ',') { p.i++; continue; }
@@ -1222,6 +1240,13 @@ int acl_policy_from_json(const char *json, size_t len, struct lapis_acl_policy *
 	if (p.i != p.n) {
 		jp_err(&p, "trailing garbage after JSON object");
 		return -EINVAL;
+	}
+	if (!have_version) {
+		const char *legacy = getenv("LAPIS_ALLOW_LEGACY_CONFIG");
+		if (!(legacy && !strcmp(legacy, "1"))) {
+			jp_err(&p, "ACL policy JSON missing required version field");
+			return -EINVAL;
+		}
 	}
 	/* A17-1: Rebase ep_v4/ep_v6/aux TTLs into current CLOCK_BOOTTIME domain safely across reboots. */
 	if (ne4_total || ne6_total || nax_total) {

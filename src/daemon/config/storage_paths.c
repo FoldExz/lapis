@@ -190,7 +190,8 @@ static int config_namespace(const char *path, const char *config)
     if (strncmp(path, config, len)) return 0;
     const char *tail = path + len;
     return !*tail || !strcmp(tail, ".lock") || !strncmp(tail, ".tmp.", 5) ||
-           !strncmp(tail, ".staging-", 9) || !strncmp(tail, ".acl.json", 9) ||
+           !strncmp(tail, ".staging-", 9) || !strncmp(tail, ".acl.", 5) ||
+           !strcmp(tail, ".probe") || !strncmp(tail, ".probe.tmp.", 11) ||
            (!strncmp(tail, ".history", 8) && (!tail[8] || tail[8] == '/'));
 }
 
@@ -209,10 +210,10 @@ fail:
 int validate_storage_paths(const char *object, const char *events, const char *lease,
                            char *why, size_t size)
 {
-    struct storage_path paths[9 + 2 * LAPIS_LOG_ARCHIVES];
+    struct storage_path paths[14 + 2 * LAPIS_LOG_ARCHIVES];
     const char *names[] = {"BPF object", "event log", "audit log", "configuration", "control socket", "TC lease"};
     const char *values[] = {object, events, audit_path, config_path, ctl_socket_path, lease};
-    unsigned count = 0, config_index = 0, config_lock_index = UINT_MAX;
+    unsigned count = 0, config_index = 0, config_lock_index = UINT_MAX, probe_index = UINT_MAX;
     for (unsigned i = 0; i < sizeof(values) / sizeof(*values); i++) {
         if (!values[i] || !*values[i]) {
             if (i == 3) continue; /* Embedders may disable the running store. */
@@ -222,6 +223,28 @@ int validate_storage_paths(const char *object, const char *events, const char *l
         }
         if (i == 3) config_index = count;
         if (add_path(&paths[count++], names[i], values[i], why, size)) return -1;
+    }
+    /* D08: Register inside TC lease (<lease>.in), its lock (<lease>.in.lock), and active probe state (<config>.probe). */
+    if (lease && lease[0]) {
+        char in_lease[PATH_MAX], in_lock[PATH_MAX];
+        if (snprintf(in_lease, sizeof(in_lease), "%s.in", lease) >= (int)sizeof(in_lease) ||
+            snprintf(in_lock, sizeof(in_lock), "%s.in.lock", lease) >= (int)sizeof(in_lock)) {
+            snprintf(why, size, "inside TC lease path is too long");
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+        if (add_path(&paths[count++], "inside TC lease", in_lease, why, size)) return -1;
+        if (add_path(&paths[count++], "inside TC lease lock", in_lock, why, size)) return -1;
+    }
+    if (config_path[0]) {
+        char probe_path[PATH_MAX];
+        if (snprintf(probe_path, sizeof(probe_path), "%s.probe", config_path) >= (int)sizeof(probe_path)) {
+            snprintf(why, size, "latency probe state path is too long");
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+        probe_index = count;
+        if (add_path(&paths[count++], "latency probe state", probe_path, why, size)) return -1;
     }
     for (unsigned id = 3; id <= 5; id++) {
         if (!values[id] || !*values[id]) continue;
@@ -304,7 +327,7 @@ int validate_storage_paths(const char *object, const char *events, const char *l
         }
     }
     for (unsigned i = 0; i < count; i++) {
-        if (config_path[0] && i != config_index && i != config_lock_index &&
+        if (config_path[0] && i != config_index && i != config_lock_index && i != probe_index &&
             config_namespace(paths[i].path, paths[config_index].path)) {
             snprintf(why, size, "%s overlaps the configuration storage namespace", paths[i].name);
             errno = EINVAL;

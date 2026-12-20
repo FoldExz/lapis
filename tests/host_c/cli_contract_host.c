@@ -258,6 +258,13 @@ int __wrap_bpf_prog_test_run_opts(int prog_fd, struct bpf_test_run_opts *opts)
 		stub_tx.fallback_gen_id = stub_tx.active_gen_id;
 		stub_tx.state = TX_CONFIRMED;
 		stub_tx.first_attach = 0;
+	} else if (in[14] == ADMIN_EXTEND_TX) {
+		if (req.deadline_boot_ns <= boot_ns())
+			result = -EINVAL;
+		else if (req.gen_id != stub_tx.deadline_boot_ns)
+			result = -ESTALE;
+		else
+			stub_tx.deadline_boot_ns = req.deadline_boot_ns;
 	} else if (in[14] == ADMIN_EXPIRE_TX) {
 		stub_tx.state = TX_EXPIRED;
 	} else {

@@ -106,13 +106,15 @@ class AuditRegressionTests(unittest.TestCase):
         self.assertNotIn("SET model ", sh)
         self.assertIn("SET macro-engine", sh)
 
-    # --- C11: ablation_sensitivity multi-window persistent SrcState & correct update order ---
+    # --- C11 / S08: ablation_sensitivity multi-window persistent SrcState & gated update order ---
     def test_c11_ablation_warmup_no_tautology(self):
         ab = (ROOT / "ml/pipelines/micro/ablation_sensitivity.py").read_text()
         self.assertNotIn("pop.loda.total_ref = int(w_min)", ab)
-        self.assertIn("for _w in range(25):", ab)
-        idx_upd = ab.index("g0.v5_norm_update_py(pop.norm, raw6)")
-        idx_trn = ab.index("z6, _ = g0.v5_norm_transform_py(pop.norm, raw6)")
+        self.assertIn("for _ in range(25)", ab)
+        self.assertIn("g0.v5_persrc_step_py(pop, st, obs, allow_pop_update=1)", ab)
+        mlf = (ROOT / "ml/pipelines/micro/micro_loda_falsify.py").read_text()
+        idx_upd = mlf.index("v5_norm_update_py(pop.norm, raw6)")
+        idx_trn = mlf.index("z6, _ = v5_norm_transform_py(pop.norm, raw6)", idx_upd)
         self.assertLess(idx_upd, idx_trn)
 
     # --- C12: xdp_bench seeds v5_scratch & v5_macro_state and checks abstained == 0 ---
@@ -133,14 +135,17 @@ class AuditRegressionTests(unittest.TestCase):
             {"engine": "v4-dt", "scenario": "s1", "target_pps": 1000, "seed": 1, "benign_drop_pct": 0.05},
             {"engine": "v4-dt", "scenario": "s2", "target_pps": 1000, "seed": 1, "benign_drop_pct": 0.15},
         ]
-        res = eval_stats.compare_engines(rows, "lapis-r+", "benign_drop_pct", cfg)
+        # S18: Mixed strata are rejected by default; explicit opt-in allows pooling without silent overwrite
+        with self.assertRaises(ValueError):
+            eval_stats.compare_engines(rows, "lapis-r+", "benign_drop_pct", cfg)
+        res = eval_stats.compare_engines(rows, "lapis-r+", "benign_drop_pct", cfg, allow_mixed_strata=True)
         self.assertEqual(res[0]["n_paired"], 2)
         # Duplicate key in same stratum must raise ValueError
         dup_rows = rows + [
             {"engine": "lapis-r+", "scenario": "s1", "target_pps": 1000, "seed": 1, "benign_drop_pct": 0.9},
         ]
         with self.assertRaises(ValueError):
-            eval_stats.compare_engines(dup_rows, "lapis-r+", "benign_drop_pct", cfg)
+            eval_stats.compare_engines(dup_rows, "lapis-r+", "benign_drop_pct", cfg, allow_mixed_strata=True)
         # Tied small-n Wilcoxon runs exact enumeration cleanly
         w, p = eval_stats.wilcoxon_signed_rank_two_sided([1.0, 2.0, 3.0, 4.0], [2.0, 3.0, 4.0, 5.0])
         self.assertGreaterEqual(p, 0.0)
@@ -163,7 +168,7 @@ class AuditRegressionTests(unittest.TestCase):
         self.assertIn("if ((fr & 0x4000U) && (frag_off || mf))", pa)
         self.assertIn("if (mf && (!ip_pl || (ip_pl & 7U)))", pa)
         # M4
-        self.assertIn("w->active[b]", obs)
+        self.assertIn("active[bank]", obs)
         # M7
         self.assertIn("(16U << 20)", v6)
         # M8
@@ -222,9 +227,11 @@ class AuditRegressionTests(unittest.TestCase):
         # A10-3: O_NOFOLLOW lock acquisition in active campaign runner
         self.assertIn("os.O_NOFOLLOW",
                       (ROOT / "experiments/benchmarks/campaign/manifest.py").read_text())
-        # A10-7: warmup cap to V5_LODA_WIN_SIZE
-        self.assertIn("min(V5_WARMUP_MIN, V5_LODA_WIN_SIZE)",
+        # S08 (superseding A10-7): Python matches C total_ref < V5_WARMUP_MIN directly and ablation flags > V5_LODA_WIN_SIZE
+        self.assertIn("if l.total_ref < V5_WARMUP_MIN:",
                       (ROOT / "ml/pipelines/micro/micro_loda_falsify.py").read_text())
+        self.assertIn("if w_min > g0.V5_LODA_WIN_SIZE:",
+                      (ROOT / "ml/pipelines/micro/ablation_sensitivity.py").read_text())
         # A10-8: causal mode/cusum normalizer gate
         self.assertIn("st->mode == M_NORMAL && r_score < 180U && fused < 180U && a_score < 250U",
                       (ROOT / "include/lapis/ml/macro_detector.h").read_text())

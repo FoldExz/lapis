@@ -252,7 +252,7 @@ int ensure_pin_dir(const char *dir)
 
 /* Internal maps (.rodata/.bss/.data) belong to the compiled BPF object (e.g. ln_tab).
  * Per-instance runtime/scratch maps (timer_ctl, events, per-CPU scratch, per-window observers,
- * test hooks) start fresh on each daemon launch; persistent ABI 15 policy & ML maps
+ * test hooks) start fresh on each daemon launch; persistent dataplane schema policy & ML maps
  * (cfg_bundles, blocked, verified_host, udp_pending, v5_src_policy, v5_pop_state, v5_src_state,
  * v5_macro_state, etc.) are pinned under /sys/fs/bpf/lapis. */
 static int is_pinnable_map(const struct bpf_map *map)
@@ -291,7 +291,7 @@ int pinned_map_matches(const struct bpf_map *map, const struct bpf_map_info *inf
 	return info->max_entries == max && info->map_flags == flags;
 }
 
-/* ABI 15 retains these key/value layouts. Older builds used per-CPU
+/* Current dataplane schema retains these key/value layouts. Older builds used per-CPU
  * eviction lists for two maps written by the timer. Replace those maps
  * on upgrade while retaining the rest of the pinned namespace. */
 static unsigned timer_lru_map_bit(const char *name)
@@ -834,8 +834,10 @@ static void remember_attachment(const unsigned ifs[2], const char *const names[2
 
 /* Attach LAPIS XDP program to an explicit (outside, inside) interface pair.
  * Used at startup and by ATTACH. A failed pair attach closes any acquired
- * links, stops the timer, and expires the arm request. */
-static int attach_one(unsigned ifindex, int fd, unsigned flags, int *link_fd)
+ * links, stops the timer, and expires the arm request.
+ * D04: When pinning is requested (pin_dir non-empty), bpf_link is mandatory —
+ * never silently fall back to unpinned legacy bpf_xdp_attach. */
+static int attach_one(unsigned ifindex, int fd, unsigned flags, int require_link, int *link_fd)
 {
 	/* Use bpf_link where supported. Legacy attach must preserve any existing program. */
 	LIBBPF_OPTS(bpf_link_create_opts, opts, .flags = flags);
@@ -844,6 +846,7 @@ static int attach_one(unsigned ifindex, int fd, unsigned flags, int *link_fd)
 		*link_fd = link;
 		return 0;
 	}
+	if (require_link) return (link == -EINVAL || link == -EOPNOTSUPP) ? -EOPNOTSUPP : link;
 	if (link != -EINVAL && link != -EOPNOTSUPP) return link;
 	return bpf_xdp_attach((int)ifindex, fd, flags | XDP_FLAGS_UPDATE_IF_NOEXIST, NULL);
 }
@@ -887,7 +890,8 @@ static int remove_host_pins(const char *name)
 
 static int pin_host_links(int rx, int tx)
 {
-	if (!pin_dir[0] || rx < 0) return 0;
+	if (!pin_dir[0]) return 0;
+	if (rx < 0) return -EOPNOTSUPP;
 	int pin_fd = open_bpffs_dir(pin_dir);
 	if (pin_fd < 0) return -errno;
 	char stage[PATH_MAX], xdp[PATH_MAX], egress[PATH_MAX];
@@ -934,11 +938,10 @@ static int remove_inline_pins(const char *name)
 	return remove_pin_subdir(name, entries, sizeof(entries) / sizeof(entries[0]));
 }
 
-/* A19-6: pin both inline XDP links and inline TCX egress links symmetrically. */
+/* A19-6/D04: pin both inline XDP links and inline TCX egress links symmetrically; reject unpinned when pin_dir set. */
 static int pin_inline_links(const int links[2], const int tx_links[2])
 {
 	if (!pin_dir[0]) return 0;
-	if (links[0] < 0 && links[1] < 0) return 0;
 	if (links[0] < 0 || links[1] < 0) return -EOPNOTSUPP;
 	int pin_fd = open_bpffs_dir(pin_dir);
 	if (pin_fd < 0) return -errno;
@@ -1422,15 +1425,16 @@ int attach_pair_strict(const char *out_name, const char *in_name, enum attach_mo
 	}
 	reset_telemetry_health();
 	if (run_admin(g_adm_prog, ADMIN_TIMER_START, why, why_len)) goto rollback_attachment;
+	int require_link = pin_dir[0] != '\0';
 	for (int j = 0; j < count; j++) {
 		unsigned flags = mode == ATTACH_GENERIC ? XDP_FLAGS_SKB_MODE : XDP_FLAGS_DRV_MODE;
-		int rc = native[j] == NATIVE_UNSUPPORTED ? -EOPNOTSUPP : attach_one(ifs[j], fd, flags, &link_fds[j]);
+		int rc = native[j] == NATIVE_UNSUPPORTED ? -EOPNOTSUPP : attach_one(ifs[j], fd, flags, require_link, &link_fds[j]);
 		if (flags == XDP_FLAGS_DRV_MODE && rc == -EOPNOTSUPP) native_rejected_ifindex[j] = ifs[j];
 		if (flags == XDP_FLAGS_DRV_MODE && mode != ATTACH_NATIVE &&
 		    (rc == -EOPNOTSUPP || rc == -EINVAL || rc == -EMSGSIZE)) {
 			fallback |= 1U << j;
 			flags = XDP_FLAGS_SKB_MODE;
-			rc = attach_one(ifs[j], fd, flags, &link_fds[j]);
+			rc = attach_one(ifs[j], fd, flags, require_link, &link_fds[j]);
 		}
 		if (rc) {
 			snprintf(why, why_len, "%s XDP attach failed on %s: %s%s",
@@ -1462,7 +1466,10 @@ int attach_pair_strict(const char *out_name, const char *in_name, enum attach_mo
 	*running_cfg = attachment_cfg;
 	if (candidate_cfg) { candidate_cfg->outside_if = ifo; candidate_cfg->inside_if = ifi; }
 	if (rollback_cfg) { rollback_cfg->outside_if = ifo; rollback_cfg->inside_if = ifi; }
-	if (persist_generation(0)) audit("attach", "persistence-pending");
+	if (persist_generation(0)) {
+		audit("attach", "persistence-pending");
+		(void)persist_confirmed_generation(HISTORY_SKIP);
+	}
 	remember_attachment(ifs, names, attached, link_fds, fallback);
 	record_attachment_epoch(strict_offload);
 	attached_at = mono();

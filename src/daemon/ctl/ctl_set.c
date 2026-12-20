@@ -57,15 +57,12 @@ int ctl_dispatch_set(char *line)
 		struct lapis_acl_policy *restored_acl = calloc(1, sizeof(*restored_acl));
 		if (!restored_acl) { ctl_reply("ERR out of memory\n"); return 1; }
 		acl_policy_init(restored_acl);
-		char acl_path[PATH_MAX];
 		int acl_present = 0;
-		if (!acl_policy_path_for_config(path, acl_path, sizeof(acl_path))) {
-			if (acl_policy_load_file(acl_path, restored_acl, &acl_present, why_restore, sizeof(why_restore)) < 0) {
-				free(restored_acl);
-				audit("restore", "acl-corrupt");
-				char msg[320]; snprintf(msg, sizeof(msg), "ERR %.300s\n", why_restore[0] ? why_restore : "corrupt ACL revision snapshot");
-				ctl_reply(msg); return 1;
-			}
+		if (cfg_load_bound_acl_policy(path, &meta, restored_acl, &acl_present, why_restore, sizeof(why_restore)) < 0) {
+			free(restored_acl);
+			audit("restore", "acl-corrupt");
+			char msg[320]; snprintf(msg, sizeof(msg), "ERR %.300s\n", why_restore[0] ? why_restore : "corrupt ACL revision snapshot");
+			ctl_reply(msg); return 1;
 		}
 		if (acl_validate_antilockout(&restored, restored_acl, why_restore, sizeof(why_restore))) {
 			free(restored_acl);

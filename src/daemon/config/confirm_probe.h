@@ -16,6 +16,8 @@ int confirm_probe_enabled(void);
 int confirm_probe_is_loopback(void);
 int confirm_probe_endpoint(__u32 *ip_out, __u16 *port_out);
 int confirm_probe_active(__u64 tx_id);
+int confirm_probe_can_extend(__u64 tx_id, __u64 new_deadline);
+int confirm_probe_set_deadline(__u64 tx_id, __u64 new_deadline);
 int confirm_probe_start(__u64 tx_id, __u64 deadline, unsigned ifindex, __u32 mgmt_src);
 void confirm_probe_stop(void);
 int confirm_probe_verified(__u64 tx_id);

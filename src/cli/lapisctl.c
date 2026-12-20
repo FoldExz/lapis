@@ -1486,8 +1486,19 @@ static int contains_ci(const char *hay, const char *needle)
 
 static int classify_daemon_reply(const char *wire_cmd, const char *resp)
 {
-	if (strncmp(resp, "ERR", 3) != 0)
+	if (!resp || !resp[0])
+		return LAPIS_EXIT_DAEMON_ERR;
+	if (!strncmp(resp, "OK", 2) && (resp[2] == ' ' || resp[2] == '\n' || resp[2] == '\0'))
 		return LAPIS_EXIT_OK;
+	/* GET acl-analyze returns a raw newline-terminated JSON object without an OK prefix. */
+	if (wire_cmd && !strncmp(wire_cmd, "GET acl-analyze", 15) && resp[0] == '{') {
+		size_t rlen = strlen(resp);
+		if (rlen >= 3 && resp[rlen - 2] == '}' && resp[rlen - 1] == '\n')
+			return LAPIS_EXIT_OK;
+		return LAPIS_EXIT_DAEMON_ERR;
+	}
+	if (strncmp(resp, "ERR", 3) != 0)
+		return LAPIS_EXIT_DAEMON_ERR;
 
 	/* Exit 5: permission denied / SO_PEERCRED / auth tier */
 	if (contains_ci(resp, "root privileges required") ||
@@ -1838,6 +1849,11 @@ static int send_wire_command_ex(const struct cli_opts *opts, const char *wire_cm
 		fprintf(stderr, "daemon closed the connection without a response\n");
 		return LAPIS_EXIT_DAEMON_ERR;
 	}
+	if (buf[received - 1] != '\n') {
+		free(buf);
+		fprintf(stderr, "daemon response truncated (missing trailing newline)\n");
+		return LAPIS_EXIT_DAEMON_ERR;
+	}
 	buf[received] = '\0';
 	int rc = classify_daemon_reply(wire_cmd, buf);
 	if (opts->trace_wire)
@@ -2173,18 +2189,51 @@ static int translate_inspect(int argc, char **argv, const struct cli_opts *opts,
 		return LAPIS_EXIT_SYNTAX_ERR;
 	}
 	if (!strcmp(verb, "ddos")) {
-		if (a + 1 != argc) {
-			fprintf(stderr, "usage: inspect ddos <status|sources|mode>\n");
+		if (a >= argc) {
+			fprintf(stderr, "usage: inspect ddos <status|sources [cursor=<ip>] [limit=1..1024]|mode>\n");
 			return LAPIS_EXIT_SYNTAX_ERR;
 		}
-		if (!strcmp(argv[a], "status")) append_token(out->wire, sizeof(out->wire), &used, "GET ddos-status");
-		else if (!strcmp(argv[a], "sources")) append_token(out->wire, sizeof(out->wire), &used, "GET ddos-sources");
-		else if (!strcmp(argv[a], "mode")) append_token(out->wire, sizeof(out->wire), &used, "GET mode");
-		else {
-			fprintf(stderr, "usage: inspect ddos <status|sources|mode>\n");
-			return LAPIS_EXIT_SYNTAX_ERR;
+		if (!strcmp(argv[a], "status") && a + 1 == argc) {
+			append_token(out->wire, sizeof(out->wire), &used, "GET ddos-status");
+			return LAPIS_EXIT_OK;
 		}
-		return LAPIS_EXIT_OK;
+		if (!strcmp(argv[a], "mode") && a + 1 == argc) {
+			append_token(out->wire, sizeof(out->wire), &used, "GET mode");
+			return LAPIS_EXIT_OK;
+		}
+		if (!strcmp(argv[a], "sources")) {
+			append_token(out->wire, sizeof(out->wire), &used, "GET ddos-sources");
+			for (int i = a + 1; i < argc; i++) {
+				if (!strncmp(argv[i], "cursor=", 7)) {
+					const char *cv = argv[i] + 7;
+					struct in_addr tmp_addr;
+					if (strcmp(cv, "0") && strcmp(cv, "none") &&
+					    inet_pton(AF_INET, cv, &tmp_addr) != 1) {
+						fprintf(stderr, "invalid cursor in inspect ddos sources (expected IPv4, 0, or none)\n");
+						return LAPIS_EXIT_SYNTAX_ERR;
+					}
+					if (append_token(out->wire, sizeof(out->wire), &used, argv[i]))
+						return LAPIS_EXIT_SYNTAX_ERR;
+				} else if (!strncmp(argv[i], "limit=", 6)) {
+					uint64_t lim_v = 0;
+					if (parse_u64_dec_str(argv[i] + 6, 1, 1024ULL, &lim_v)) {
+						fprintf(stderr, "invalid limit in inspect ddos sources (expected 1..1024)\n");
+						return LAPIS_EXIT_SYNTAX_ERR;
+					}
+					char norm[32];
+					int sn = snprintf(norm, sizeof(norm), "limit=%llu", (unsigned long long)lim_v);
+					if (sn < 0 || (size_t)sn >= sizeof(norm)) return LAPIS_EXIT_SYNTAX_ERR;
+					if (append_token(out->wire, sizeof(out->wire), &used, norm))
+						return LAPIS_EXIT_SYNTAX_ERR;
+				} else {
+					fprintf(stderr, "usage: inspect ddos sources [cursor=<ip>] [limit=1..1024]\n");
+					return LAPIS_EXIT_SYNTAX_ERR;
+				}
+			}
+			return LAPIS_EXIT_OK;
+		}
+		fprintf(stderr, "usage: inspect ddos <status|sources [cursor=<ip>] [limit=1..1024]|mode>\n");
+		return LAPIS_EXIT_SYNTAX_ERR;
 	}
 	if (!strcmp(verb, "blocks")) {
 		if (a == argc) {
@@ -3910,7 +3959,7 @@ static int probe_wire_with_timeout(const struct cli_opts *base_opts, const char 
 		}
 	}
 	close(fd);
-	if (!received) {
+	if (!received || resp_out[received - 1] != '\n') {
 		resp_out[0] = '\0';
 		return LAPIS_EXIT_DAEMON_ERR;
 	}

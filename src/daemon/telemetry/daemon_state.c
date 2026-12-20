@@ -126,6 +126,12 @@ enum trial_history trial_history;
 int control_fault;
 uid_t webui_uid;
 gid_t webui_gid;
+gid_t ctl_socket_gid;
+int ctl_socket_gid_set;
+gid_t telemetry_log_gid;
+int telemetry_log_gid_set;
+gid_t audit_log_gid;
+int audit_log_gid_set;
 char *captured_reply;
 FILE *audit_file;
 

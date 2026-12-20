@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <linux/if_link.h>
 #include <math.h>
 #include <poll.h>
@@ -93,6 +94,62 @@ static int bounded_event(void *ctx, void *data, size_t len)
 	return --*remaining ? 0 : -EAGAIN;
 }
 
+/* D15: Zero-dependency systemd sd_notify(READY=1) datagram over NOTIFY_SOCKET. */
+static void notify_systemd_ready(void)
+{
+	const char *sock_path = getenv("NOTIFY_SOCKET");
+	if (!sock_path || !sock_path[0]) return;
+	struct sockaddr_un addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sun_family = AF_UNIX;
+	size_t slen = strlen(sock_path);
+	if (slen >= sizeof(addr.sun_path)) return;
+	memcpy(addr.sun_path, sock_path, slen);
+	socklen_t alen = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + slen);
+	if (sock_path[0] == '@') addr.sun_path[0] = '\0';
+	else alen += 1;
+	int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (fd < 0) return;
+	static const char msg[] = "READY=1\n";
+	(void)sendto(fd, msg, sizeof(msg) - 1, MSG_NOSIGNAL, (struct sockaddr *)&addr, alen);
+	close(fd);
+}
+
+/* D06/D15/B25: Refuse automatic daemon start while lapis_deploy.sh rollback recovery is active. */
+static int check_rollback_recovery_guard(void)
+{
+	const char *allow = getenv("LAPIS_ROLLBACK_ALLOW_START");
+	if (allow && !strcmp(allow, "1")) return 0;
+	const char *marker_env = getenv("LAPIS_ROLLBACK_MARKER");
+	char marker[PATH_MAX];
+	if (marker_env && marker_env[0]) {
+		int n = snprintf(marker, sizeof(marker), "%s", marker_env);
+		if (n < 0 || (size_t)n >= sizeof(marker)) {
+			fprintf(stderr, "rollback recovery marker path truncated; refusing daemon start\n");
+			return -1;
+		}
+	} else if (config_path[0]) {
+		int n = snprintf(marker, sizeof(marker), "%s.rollback-recovery", config_path);
+		if (n < 0 || (size_t)n >= sizeof(marker)) {
+			fprintf(stderr, "rollback recovery marker path truncated; refusing daemon start\n");
+			return -1;
+		}
+	} else {
+		return 0;
+	}
+	struct stat st;
+	if (!lstat(marker, &st)) {
+		fprintf(stderr, "rollback recovery marker present (%s); complete lapis_deploy.sh rollback before starting daemon\n", marker);
+		return -1;
+	}
+	if (errno != ENOENT) {
+		fprintf(stderr, "cannot inspect rollback recovery marker (%s): %s; refusing daemon start\n",
+		        marker, strerror(errno));
+		return -1;
+	}
+	return 0;
+}
+
 static void print_usage(const char *prog)
 {
 	fprintf(stderr,
@@ -105,7 +162,8 @@ static void print_usage(const char *prog)
 		"options: [--replace-log | --append-log] [--enforce] [--require-native] [--generic] [--seconds N]\n"
 		"         [--detection-mode macro-only|two-tier|shadow] [--macro-engine r-plus|hst|loda] [--blind-egress] [--window-ms MS]\n"
 		"         [--allow-supervised-engines (benchmark opt-in for dt|rf|mlp with macro-only|two-tier)]\n"
-		"         [--control-socket PATH] [--control-user USER] [--config PATH] [--audit PATH] [--console-logs] [--pin-dir PATH]\n"
+		"         [--control-socket PATH] [--control-user USER] [--control-group GROUP] [--telemetry-group GROUP] [--audit-group GROUP]\n"
+		"         [--config PATH] [--audit PATH] [--console-logs] [--pin-dir PATH]\n"
 		"         [--oob-mode-switch (trusted out-of-band WebUI only)]\n"
 		"         [--tc-clsact] [--tc-lease PATH] [--confirm-probe IPV4:PORT] [--confirm-probe-allow IPV4[/PREFIX]]\n"
 		"         [--tcp-observer-cgroup PATH (standby or host)]\n",
@@ -308,6 +366,21 @@ int main(int argc, char **argv)
 			if (!pw || !pw->pw_uid || !pw->pw_gid) { fprintf(stderr, "invalid unprivileged control user\n"); return 2; }
 			webui_uid = pw->pw_uid;
 			webui_gid = pw->pw_gid;
+		} else if (!strcmp(argv[i], "--control-group") && i + 1 < argc) {
+			struct group *gr = getgrnam(argv[++i]);
+			if (!gr || !gr->gr_gid) { fprintf(stderr, "invalid unprivileged control group\n"); return 2; }
+			ctl_socket_gid = gr->gr_gid;
+			ctl_socket_gid_set = 1;
+		} else if (!strcmp(argv[i], "--telemetry-group") && i + 1 < argc) {
+			struct group *gr = getgrnam(argv[++i]);
+			if (!gr || !gr->gr_gid) { fprintf(stderr, "invalid unprivileged telemetry group\n"); return 2; }
+			telemetry_log_gid = gr->gr_gid;
+			telemetry_log_gid_set = 1;
+		} else if (!strcmp(argv[i], "--audit-group") && i + 1 < argc) {
+			struct group *gr = getgrnam(argv[++i]);
+			if (!gr || !gr->gr_gid) { fprintf(stderr, "invalid unprivileged audit group\n"); return 2; }
+			audit_log_gid = gr->gr_gid;
+			audit_log_gid_set = 1;
 		} else if (!strcmp(argv[i], "--config") && i + 1 < argc) {
 			if (snprintf(config_path, sizeof(config_path), "%s", argv[++i]) >= (int)sizeof(config_path)) { fprintf(stderr, "config path too long\n"); return 2; }
 		} else if (!strcmp(argv[i], "--audit") && i + 1 < argc) {
@@ -339,6 +412,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "%s\n", path_error);
 		return 2;
 	}
+	if (check_rollback_recovery_guard()) return 2;
 	unsigned ifo = 0, ifi = 0;
 	if (confirm_probe_configure(probe)) {
 		fprintf(stderr, "expected --confirm-probe IPV4:PORT and optional --confirm-probe-allow IPV4[/PREFIX]\n");
@@ -449,7 +523,9 @@ int main(int argc, char **argv)
 	    bpf_map__value_size(m_bundle) != sizeof(struct lapis_gen_bundle) ||
 	    bpf_map__value_size(m_tx) != sizeof(struct lapis_tx_ctrl) ||
 	    bpf_map__value_size(m_glob) != sizeof(struct slice) || bpf_map__value_size(m_mpool) != sizeof(lapis_meter)) {
-		fprintf(stderr, "incompatible LAPIS ABI 15 object or configuration map; use the matching build\n"); bpf_object__close(o); return 2;
+		fprintf(stderr, "incompatible LAPIS schema v%u object or configuration map; use the matching build\n",
+		        LAPIS_SCHEMA_VERSION);
+		bpf_object__close(o); return 2;
 	}
 	g_in_prog = in_p; g_adm_prog = adm; g_require_native = require_native; g_force_generic = force_generic;
 
@@ -471,20 +547,23 @@ int main(int argc, char **argv)
 	memset(candidate_services, 0, sizeof(candidate_services));
 	memset(rollback_services, 0, sizeof(rollback_services));
 	int config_present = 0;
-	if (load_config(&c, &config_present)) { fprintf(stderr, "invalid or unreadable config: %s\n", config_path); bpf_object__close(o); return 2; }
+	struct rev_meta loaded_meta;
+	memset(&loaded_meta, 0, sizeof(loaded_meta));
+	if (load_config_with_meta(&c, &loaded_meta, &config_present)) { fprintf(stderr, "invalid or unreadable config: %s\n", config_path); bpf_object__close(o); return 2; }
 	if (supervised_engine && !v5_mode_set && c.v5_mode == V5_MODE_SHADOW) {
 		fprintf(stderr, "supervised --macro-engine requires macro-only or two-tier detection mode\n");
 		bpf_object__close(o);
 		return 2;
 	}
-	/* Sub-Gate 2.4: load persisted ACL policy JSON before stage_generation_policy(). */
+	/* Sub-Gate 2.4 + D01/D02: load generation-bound ACL policy JSON before stage_generation_policy(). */
 	{
-		char acl_path[PATH_MAX], acl_err[256] = "";
+		char acl_err[256] = "";
 		int acl_present = 0;
 		acl_policy_init(&running_acl_policy);
-		if (config_path[0] && !acl_policy_path_for_config(config_path, acl_path, sizeof(acl_path))) {
-			if (acl_policy_load_file(acl_path, &running_acl_policy, &acl_present, acl_err, sizeof(acl_err))) {
-				fprintf(stderr, "invalid ACL policy JSON %s: %s\n", acl_path, acl_err);
+		if (config_path[0]) {
+			if (cfg_load_bound_acl_policy(config_path, config_present ? &loaded_meta : NULL,
+			                              &running_acl_policy, &acl_present, acl_err, sizeof(acl_err))) {
+				fprintf(stderr, "invalid or mismatched ACL policy for %s: %s\n", config_path, acl_err);
 				bpf_object__close(o); return 2;
 			}
 		}
@@ -494,14 +573,6 @@ int main(int argc, char **argv)
 	char cfg_err[256];
 	(void)apply_startup_topology(&c, standby, host, ifo, ifi);
 	if (validate_config(&c, cfg_err, sizeof(cfg_err))) { fprintf(stderr, "invalid config: %s\n", cfg_err); bpf_object__close(o); return 2; }
-	if (config_present && !history_has_snapshot(revision)) {
-		struct rev_meta seed_meta = { .rev = revision, .parent_rev = running_parent_rev, .bundle_gen = bundle_gen };
-		snprintf(seed_meta.tree_id, sizeof(seed_meta.tree_id), "%s",
-		         running_tree_id[0] ? running_tree_id : "1");
-		snprintf(seed_meta.label, sizeof(seed_meta.label), "%s", running_label);
-		if (save_history_snapshot(&c, candidate_services, revision, &seed_meta))
-			fprintf(stderr, "warning: could not record revision history next to %s\n", config_path);
-	}
 	(void)apply_startup_flags(&c, enforce, window_ms, v5_mode_set, v5_mode, macro_eng_set, macro_eng, blind_egress);
 	if (validate_config(&c, cfg_err, sizeof(cfg_err))) { fprintf(stderr, "invalid startup override: %s\n", cfg_err); bpf_object__close(o); return 2; }
 	if (cfg_seed_secret(&c)) { perror("getrandom challenge key"); bpf_object__close(o); return 2; }
@@ -539,18 +610,43 @@ int main(int argc, char **argv)
 			bpf_object__close(o); return 2;
 		}
 	}
-	/* Evaluate active UTC schedules before init_generation() so boot staging sees live mask. */
-	(void)acl_dynamic_sync_schedules(&running_acl_policy, &acl_map_fds);
+	/* D03: Compute UTC schedule mask in memory ONLY before init_generation() so failed warm
+	 * recovery never mutates pinned acl_bmp_pool schedules on the retained generation. */
+	acl_dynamic_eval_mask_only(&running_acl_policy);
 	if (init_generation(&c, running_services)) {
 		fprintf(stderr, "cannot initialize or recover LAPIS generation\n");
 		bpf_object__close(o); return 2;
 	}
-	/* Re-sync schedules if init_generation recovered a different persisted ACL policy. */
-	(void)acl_dynamic_sync_schedules(&running_acl_policy, &acl_map_fds);
+	/* D01/D03: Sync schedules to BPF and seed missing cold history ONLY after init_generation() succeeds. */
+	if (acl_dynamic_sync_schedules(&running_acl_policy, &acl_map_fds)) {
+		fprintf(stderr, "cannot synchronize ACL schedules after generation recovery\n");
+		bpf_object__close(o); return 2;
+	}
+	if (config_present && config_path[0] && !history_has_valid_snapshot(revision)) {
+		struct rev_meta seed_meta = cfg_running_meta();
+		if (save_history_snapshot(&c, running_services, revision, &seed_meta))
+			fprintf(stderr, "warning: could not record revision history next to %s\n", config_path);
+	}
 	candidate = previous = c;
 	if (reconcile_services(running_services) || pin_object(o)) {
 		fprintf(stderr, "cannot reconcile services or pin LAPIS object\n"); bpf_object__close(o); return 2;
 	}
+	/* D05: Open fallible service prerequisites (audit log & control socket) BEFORE adopting or
+	 * attaching links, and track adopted_links so a late startup error never detaches adopted pins. */
+	int audit_opened = 0, control_opened = 0, adopted_links = 0;
+	if (open_audit_log()) {
+		fprintf(stderr, "audit open failed: %s: %s\n", audit_path, strerror(errno));
+		bpf_object__close(o); return 2;
+	}
+	audit_opened = 1;
+	if (control_open()) {
+		perror("control socket");
+		fclose(audit_file);
+		audit_file = NULL;
+		bpf_object__close(o); return 2;
+	}
+	control_opened = 1;
+
 	/* Adopt the retained links before publishing flags that could supersede
 	 * an expired first-attach transaction and its passive fallback. */
 	int observer_link = -1;
@@ -559,6 +655,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "cannot recover pinned startup links: %s\n", strerror(-recovered));
 		goto startup_fail;
 	}
+	adopted_links = (recovered > 0);
 	if (host && g_xdp_attached && egress_check(g_ifs[0]) != 0)
 		blind_egress = 1;
 	candidate = c;
@@ -607,25 +704,14 @@ int main(int argc, char **argv)
 		}
 	}
 
-	if (open_audit_log()) {
-		fprintf(stderr, "audit open failed: %s: %s\n", audit_path, strerror(errno));
-		goto startup_fail;
-	}
-	if (control_open()) {
-		perror("control socket");
-		fclose(audit_file);
-		audit_file = NULL;
-		goto startup_fail;
-	}
 	if (start_async_logs()) {
 		perror("log worker");
-		control_close();
-		fclose(audit_file);
-		audit_file = NULL;
-		fclose(log_file);
-		log_file = NULL;
+		if (control_opened) { control_close(); control_opened = 0; }
+		if (audit_opened && audit_file) { fclose(audit_file); audit_file = NULL; audit_opened = 0; }
+		if (log_file) { fclose(log_file); log_file = NULL; }
 		goto startup_fail;
 	}
+	audit_opened = 0; /* Now owned by async_log workers */
 	enable_async_confirmation();
 	enable_async_commits();
 	maintain_logs();
@@ -660,7 +746,8 @@ int main(int argc, char **argv)
 		control_close();
 		int log_failed = stop_async_logs(2000);
 		if (observer_link >= 0) close(observer_link);
-		(void)detach_pair();
+		/* D05: Preserve adopted pinned links if late startup fails; detach only fresh attachments. */
+		if (!adopted_links) (void)detach_pair();
 		if (pin_lock >= 0) close(pin_lock);
 		if (config_lock >= 0) close(config_lock);
 		acl_map_fds_close(&acl_map_fds);
@@ -670,6 +757,7 @@ int main(int argc, char **argv)
 	}
 	int rb_fd = ring_buffer__epoll_fd(rb);
 	latency_probe_restore_persisted();
+	notify_systemd_ready();
 	if (!g_xdp_attached)
 		fprintf(stderr, "LAPIS ready in standby. Control socket: %s. Log: %s\n", ctl_socket_path, log_path);
 	int runtime_error = 0;
@@ -782,7 +870,8 @@ int main(int argc, char **argv)
 	control_close();
 	audit("stop", runtime_error ? "error" : "accepted");
 	int commit_failed = stop_commit_writer(2000);
-	int config_failed = stop_confirmation_writer(2000) || commit_failed;
+	int cleanup_failed = stop_cleanup_worker(2000);
+	int config_failed = stop_confirmation_writer(2000) || commit_failed || cleanup_failed;
 	if (config_failed) runtime_error = 1;
 	if (telemetry_begin_record(log_file)) {
 		fprintf(log_file, "{\"t\":%.3f,\"ev\":\"stop\",\"window_events\":%llu,\"invalid\":%llu,\"blocks\":%llu,\"v5_src_events\":%llu,\"verdict_read_errors\":%llu,\"runtime_error\":%d,\"active_tail_excluded\":true}\n", mono(), n_window_events, n_invalid, n_blocks, n_v5_src, verdict_errors, runtime_error);
@@ -801,9 +890,12 @@ int main(int argc, char **argv)
 	return runtime_error ? 1 : 0;
 
 startup_fail:
-	/* A04-3: clean up recovered XDP/TC egress attachments and observer link on any startup error. */
+	/* A04-3/D05: Clean up fresh XDP/TC egress attachments and observer link on startup error,
+	 * but NEVER unpin/detach already-adopted links if a late service setup step failed. */
+	if (control_opened) control_close();
+	if (audit_opened && audit_file) { fclose(audit_file); audit_file = NULL; }
 	if (observer_link >= 0) close(observer_link);
-	if (g_xdp_attached || egress_cleanup_pending()) {
+	if (!adopted_links && (g_xdp_attached || egress_cleanup_pending())) {
 		if (detach_pair() && g_xdp_attached)
 			(void)run_admin(g_adm_prog, ADMIN_TIMER_STOP, NULL, 0);
 	}

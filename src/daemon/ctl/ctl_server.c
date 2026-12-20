@@ -858,8 +858,10 @@ int control_open(void)
 		return -1;
 	}
 	const char *bind_path = used_tmp ? tmp_sock : ctl_socket_path;
-	mode_t target_mode = webui_uid ? 0660 : 0600;
-	if ((webui_uid && chown(bind_path, 0, webui_gid)) || chmod(bind_path, target_mode) ||
+	int use_group_socket = (webui_uid != 0 || ctl_socket_gid_set);
+	gid_t target_gid = ctl_socket_gid_set ? ctl_socket_gid : webui_gid;
+	mode_t target_mode = use_group_socket ? 0660 : 0600;
+	if ((use_group_socket && chown(bind_path, 0, target_gid)) || chmod(bind_path, target_mode) ||
 	    listen(fd, 64)) {
 		saved = errno;
 		unlink(bind_path);

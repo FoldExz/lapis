@@ -17,6 +17,96 @@
 #define CONFIG_RECORD_HEADER "storage_format=2\n"
 #define CONFIG_RECORD_TRAILER "record_crc32="
 
+/* Compact FIPS 180-4 SHA-256 for content-addressed config/ACL generation binding (D01/D02). */
+static inline __u32 sha256_rotr(__u32 x, unsigned n) { return (x >> n) | (x << (32U - n)); }
+
+static void sha256_transform(__u32 state[8], const unsigned char block[64])
+{
+	static const __u32 K[64] = {
+		0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U,
+		0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U,
+		0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+		0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U, 0x06ca6351U, 0x14292967U,
+		0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U, 0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
+		0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+		0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU, 0x682e6ff3U,
+		0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U, 0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U
+	};
+	__u32 w[64];
+	for (unsigned i = 0; i < 16; i++) {
+		w[i] = ((__u32)block[i * 4] << 24) | ((__u32)block[i * 4 + 1] << 16) |
+		       ((__u32)block[i * 4 + 2] << 8) | (__u32)block[i * 4 + 3];
+	}
+	for (unsigned i = 16; i < 64; i++) {
+		__u32 s0 = sha256_rotr(w[i - 15], 7) ^ sha256_rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+		__u32 s1 = sha256_rotr(w[i - 2], 17) ^ sha256_rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+		w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+	}
+	__u32 a = state[0], b = state[1], c = state[2], d = state[3];
+	__u32 e = state[4], f = state[5], g = state[6], h = state[7];
+	for (unsigned i = 0; i < 64; i++) {
+		__u32 S1 = sha256_rotr(e, 6) ^ sha256_rotr(e, 11) ^ sha256_rotr(e, 25);
+		__u32 ch = (e & f) ^ ((~e) & g);
+		__u32 temp1 = h + S1 + ch + K[i] + w[i];
+		__u32 S0 = sha256_rotr(a, 2) ^ sha256_rotr(a, 13) ^ sha256_rotr(a, 22);
+		__u32 maj = (a & b) ^ (a & c) ^ (b & c);
+		__u32 temp2 = S0 + maj;
+		h = g; g = f; f = e; e = d + temp1;
+		d = c; c = b; b = a; a = temp1 + temp2;
+	}
+	state[0] += a; state[1] += b; state[2] += c; state[3] += d;
+	state[4] += e; state[5] += f; state[6] += g; state[7] += h;
+}
+
+void cfg_sha256_hex(const void *data, size_t len, char out[65])
+{
+	static const char hex[] = "0123456789abcdef";
+	__u32 st[8] = {
+		0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
+		0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U
+	};
+	const unsigned char *p = (const unsigned char *)data;
+	size_t off = 0;
+	while (len - off >= 64) {
+		sha256_transform(st, p + off);
+		off += 64;
+	}
+	unsigned char tail[64];
+	memset(tail, 0, sizeof(tail));
+	size_t rem = len - off;
+	if (rem) memcpy(tail, p + off, rem);
+	tail[rem] = 0x80;
+	if (rem >= 56) {
+		sha256_transform(st, tail);
+		memset(tail, 0, sizeof(tail));
+	}
+	__u64 bits = (__u64)len * 8ULL;
+	for (unsigned i = 0; i < 8; i++)
+		tail[56 + i] = (unsigned char)(bits >> (56U - i * 8U));
+	sha256_transform(st, tail);
+	for (unsigned i = 0; i < 8; i++) {
+		out[i * 8 + 0] = hex[(st[i] >> 28) & 0xfU];
+		out[i * 8 + 1] = hex[(st[i] >> 24) & 0xfU];
+		out[i * 8 + 2] = hex[(st[i] >> 20) & 0xfU];
+		out[i * 8 + 3] = hex[(st[i] >> 16) & 0xfU];
+		out[i * 8 + 4] = hex[(st[i] >> 12) & 0xfU];
+		out[i * 8 + 5] = hex[(st[i] >> 8) & 0xfU];
+		out[i * 8 + 6] = hex[(st[i] >> 4) & 0xfU];
+		out[i * 8 + 7] = hex[st[i] & 0xfU];
+	}
+	out[64] = '\0';
+}
+
+static int is_lower_hex_str(const char *s, size_t expected_len)
+{
+	if (!s || strlen(s) != expected_len) return 0;
+	for (size_t i = 0; i < expected_len; i++) {
+		char ch = s[i];
+		if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return 0;
+	}
+	return 1;
+}
+
 /* Last completed file transaction; retry start does not erase its failure.
  * Workers publish errno only. The main loop formats operator-facing status. */
 static _Atomic int persistence_errno;
@@ -168,23 +258,6 @@ static int create_temp_at(int dirfd, const char *base, char name_out[NAME_MAX + 
 	return -1;
 }
 
-/* Create a hardlink backup of base strictly inside dirfd without a temp-file race. */
-static int link_backup_at(int dirfd, const char *base, char name_out[NAME_MAX + 1])
-{
-	for (int attempt = 0; attempt < 64; attempt++) {
-		char suffix[7];
-		if (random_temp_suffix(suffix)) return -1;
-		if (snprintf(name_out, NAME_MAX + 1, "%s.tmp.%s", base, suffix) >= NAME_MAX + 1) {
-			errno = ENAMETOOLONG;
-			return -1;
-		}
-		if (!linkat(dirfd, base, dirfd, name_out, 0)) return 0;
-		if (errno != EEXIST) return -1;
-	}
-	errno = EEXIST;
-	return -1;
-}
-
 /* mkostemp opens O_RDWR. Read only flushed bytes without moving stdio's offset. */
 static int flushed_record_crc(FILE *file, __u32 *result)
 {
@@ -213,6 +286,19 @@ static int temporary_suffix(const char *suffix)
 	       strspn(suffix, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == 6;
 }
 
+static int is_acl_digest_suffix(const char *p, const char **after)
+{
+	if (strncmp(p, ".acl.", 5)) return 0;
+	const char *h = p + 5;
+	for (size_t i = 0; i < 16; i++) {
+		char ch = h[i];
+		if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return 0;
+	}
+	if (strncmp(h + 16, ".json", 5)) return 0;
+	if (after) *after = h + 21;
+	return 1;
+}
+
 static int abandoned_config_temp(const char *name, const char *base, int history)
 {
 	if (!history) {
@@ -220,6 +306,7 @@ static int abandoned_config_temp(const char *name, const char *base, int history
 		if (strncmp(name, base, len)) return 0;
 		const char *p = name + len;
 		if (!strncmp(p, ".acl.json", 9)) p += 9;
+		else (void)is_acl_digest_suffix(p, &p);
 		return !strncmp(p, ".tmp.", 5) && temporary_suffix(p + 5);
 	}
 	if (strncmp(name, "rev-", 4) || name[4] < '1' || name[4] > '9') return 0;
@@ -229,6 +316,7 @@ static int abandoned_config_temp(const char *name, const char *base, int history
 	if (errno || strncmp(end, ".conf", 5)) return 0;
 	const char *p = end + 5;
 	if (!strncmp(p, ".acl.json", 9)) p += 9;
+	else (void)is_acl_digest_suffix(p, &p);
 	return !strncmp(p, ".tmp.", 5) && temporary_suffix(p + 5);
 }
 
@@ -379,40 +467,25 @@ static int acl_policy_nonempty(const struct lapis_acl_policy *pol)
 	return 0;
 }
 
-/* Write and fsync companion ACL JSON into a dirfd-anchored temporary file before any rename (A07-1/A19-4). */
-static int write_acl_temp_file(int dirfd, const char *acl_base, const struct lapis_acl_policy *pol,
-                               char acl_tmp_base[NAME_MAX + 1])
+/* Write and fsync an already-serialized ACL JSON buffer into a dirfd-anchored temporary file. */
+static int write_acl_buf_temp_file(int dirfd, const char *acl_base, const char *buf, size_t n,
+                                   char acl_tmp_base[NAME_MAX + 1])
 {
-	char *buf = malloc(LAPIS_ACL_JSON_MAX_BYTES);
-	if (!buf) { errno = ENOMEM; return -1; }
-	int n = acl_policy_to_json(pol, buf, LAPIS_ACL_JSON_MAX_BYTES);
-	if (n < 0) {
-		free(buf);
-		errno = -n;
-		return -1;
-	}
 	int fd = create_temp_at(dirfd, acl_base, acl_tmp_base);
-	if (fd < 0) {
-		int saved = errno;
-		free(buf);
-		errno = saved;
-		return -1;
-	}
+	if (fd < 0) return -1;
 	size_t off = 0;
-	while (off < (size_t)n) {
-		ssize_t w = write(fd, buf + off, (size_t)n - off);
+	while (off < n) {
+		ssize_t w = write(fd, buf + off, n - off);
 		if (w < 0 && errno == EINTR) continue;
 		if (w <= 0) {
 			int saved = w < 0 ? errno : EIO;
 			close(fd);
 			(void)unlinkat(dirfd, acl_tmp_base, 0);
-			free(buf);
 			errno = saved;
 			return -1;
 		}
 		off += (size_t)w;
 	}
-	free(buf);
 	int fsrc = fsync(fd);
 	int saved = errno;
 	int clrc = close(fd);
@@ -423,6 +496,26 @@ static int write_acl_temp_file(int dirfd, const char *acl_base, const struct lap
 		return -1;
 	}
 	return 0;
+}
+
+static void prune_obsolete_acl_digests(int dirfd, const char *base, const char *keep_base)
+{
+	int dup_fd = dup(dirfd);
+	if (dup_fd < 0) return;
+	DIR *dir = fdopendir(dup_fd);
+	if (!dir) { close(dup_fd); return; }
+	size_t blen = strlen(base);
+	struct dirent *entry;
+	while ((entry = readdir(dir))) {
+		if (strncmp(entry->d_name, base, blen)) continue;
+		const char *after = NULL;
+		if (!is_acl_digest_suffix(entry->d_name + blen, &after) || *after) continue;
+		if (keep_base && !strcmp(entry->d_name, keep_base)) continue;
+		struct stat st;
+		if (!fstatat(dirfd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode))
+			(void)unlinkat(dirfd, entry->d_name, 0);
+	}
+	closedir(dir);
 }
 
 int save_config_to_with_acl(const char *path, const struct lapis_cfg *c,
@@ -439,14 +532,12 @@ int save_config_to_with_acl(const char *path, const struct lapis_cfg *c,
 	if (dirfd < 0) return -1;
 
 	struct stat cst;
-	int conf_existed = 0;
 	if (!fstatat(dirfd, base, &cst, AT_SYMLINK_NOFOLLOW)) {
 		if (!S_ISREG(cst.st_mode)) {
 			close(dirfd);
 			errno = S_ISLNK(cst.st_mode) ? ELOOP : EINVAL;
 			return -1;
 		}
-		conf_existed = 1;
 	} else if (errno != ENOENT) {
 		int saved = errno;
 		close(dirfd);
@@ -483,13 +574,61 @@ int save_config_to_with_acl(const char *path, const struct lapis_cfg *c,
 	}
 
 	const struct lapis_acl_policy *pol = acl_pol ? acl_pol : &running_acl_policy;
-	int need_acl = acl_policy_nonempty(pol) || acl_existed;
+	int acl_present = acl_policy_nonempty(pol);
+	char *acl_buf = NULL;
+	size_t acl_len = 0;
+	char acl_sha256[65] = "";
+	char acl_digest_base[PATH_MAX] = "";
 
-	/* Phase 1: Write and fsync dirfd-anchored .conf.tmp.XXXXXX (A07-1/A19-4, A07-12). */
+	/* Phase 1 (D01/D02): Serialize ACL and publish immutable content-addressed ACL blob BEFORE
+	 * writing or renaming .conf so a crash at any point yields one complete old or new generation. */
+	if (acl_present) {
+		acl_buf = malloc(LAPIS_ACL_JSON_MAX_BYTES);
+		if (!acl_buf) {
+			close(dirfd);
+			errno = ENOMEM;
+			return -1;
+		}
+		int n = acl_policy_to_json(pol, acl_buf, LAPIS_ACL_JSON_MAX_BYTES);
+		if (n < 0) {
+			free(acl_buf);
+			close(dirfd);
+			errno = -n;
+			return -1;
+		}
+		acl_len = (size_t)n;
+		cfg_sha256_hex(acl_buf, acl_len, acl_sha256);
+		if (snprintf(acl_digest_base, sizeof(acl_digest_base), "%s.acl.%.16s.json", base, acl_sha256) >=
+		    (int)sizeof(acl_digest_base)) {
+			free(acl_buf);
+			close(dirfd);
+			errno = ENAMETOOLONG;
+			return -1;
+		}
+		char digest_tmp[NAME_MAX + 1] = "";
+		if (write_acl_buf_temp_file(dirfd, acl_digest_base, acl_buf, acl_len, digest_tmp)) {
+			int saved = errno;
+			free(acl_buf);
+			close(dirfd);
+			errno = saved ? saved : EIO;
+			return -1;
+		}
+		if (renameat(dirfd, digest_tmp, dirfd, acl_digest_base) || fsync(dirfd)) {
+			int saved = errno;
+			(void)unlinkat(dirfd, digest_tmp, 0);
+			free(acl_buf);
+			close(dirfd);
+			errno = saved ? saved : EIO;
+			return -1;
+		}
+	}
+
+	/* Phase 2: Write and fsync dirfd-anchored .conf.tmp.XXXXXX with bound ACL digest (CRC-protected). */
 	char tmp_base[NAME_MAX + 1];
 	int fd = create_temp_at(dirfd, base, tmp_base);
 	if (fd < 0) {
 		int saved = errno;
+		free(acl_buf);
 		close(dirfd);
 		errno = saved;
 		return -1;
@@ -499,6 +638,7 @@ int save_config_to_with_acl(const char *path, const struct lapis_cfg *c,
 		int saved = errno;
 		close(fd);
 		(void)unlinkat(dirfd, tmp_base, 0);
+		free(acl_buf);
 		close(dirfd);
 		errno = saved;
 		return -1;
@@ -509,6 +649,11 @@ int save_config_to_with_acl(const char *path, const struct lapis_cfg *c,
 	        (unsigned long long)(c->window_ns / 1000000ULL));
 	fprintf(f, "revision=%llu\n", (unsigned long long)rev);
 	fprintf(f, "topology=%s\n", c->topology == TOPOLOGY_HOST ? "host" : "inline");
+	fprintf(f, "acl_present=%d\n", acl_present ? 1 : 0);
+	if (acl_present) {
+		fprintf(f, "acl_bytes=%llu\nacl_sha256=%s\n",
+		        (unsigned long long)acl_len, acl_sha256);
+	}
 	if (meta) {
 		char clean_label[LAPIS_LABEL_MAX];
 		sanitize_rev_label(meta->label, clean_label, sizeof(clean_label));
@@ -596,67 +741,46 @@ int save_config_to_with_acl(const char *path, const struct lapis_cfg *c,
 	if (fclose(f) && !rc) { rc = -1; saved = errno; }
 	if (rc) {
 		(void)unlinkat(dirfd, tmp_base, 0);
+		free(acl_buf);
 		close(dirfd);
 		errno = saved ? saved : EIO;
 		return -1;
 	}
 
-	/* Phase 2: Write and fsync dirfd-anchored .acl.json.tmp.XXXXXX before renaming .conf (A07-1/A19-4). */
-	char acl_tmp_base[NAME_MAX + 1] = "";
-	if (need_acl && write_acl_temp_file(dirfd, acl_base, pol, acl_tmp_base)) {
-		saved = errno;
-		(void)unlinkat(dirfd, tmp_base, 0);
-		close(dirfd);
-		errno = saved ? saved : EIO;
-		return -1;
-	}
-
-	/* Prepare hardlink backup of existing .conf so we can roll back if the second rename fails. */
-	char backup_base[NAME_MAX + 1] = "";
-	int backup_created = 0;
-	if (need_acl && conf_existed) {
-		if (link_backup_at(dirfd, base, backup_base)) {
-			saved = errno;
-			(void)unlinkat(dirfd, tmp_base, 0);
-			(void)unlinkat(dirfd, acl_tmp_base, 0);
-			close(dirfd);
-			errno = saved ? saved : EIO;
-			return -1;
-		}
-		backup_created = 1;
-	}
-
-	/* Phase 3: Sequential renameat anchored at O_NOFOLLOW dirfd + rollback on second failure. */
+	/* Phase 3: Single atomic commit point — renameat .conf into place and fsync parent dir.
+	 * The immutable content-addressed ACL blob is already durable on disk when acl_present=1. */
 	if (renameat(dirfd, tmp_base, dirfd, base)) {
 		saved = errno;
 		(void)unlinkat(dirfd, tmp_base, 0);
-		if (need_acl) (void)unlinkat(dirfd, acl_tmp_base, 0);
-		if (backup_created) (void)unlinkat(dirfd, backup_base, 0);
+		free(acl_buf);
+		close(dirfd);
+		errno = saved;
+		return -1;
+	}
+	if (fsync(dirfd)) {
+		saved = errno;
+		free(acl_buf);
 		close(dirfd);
 		errno = saved;
 		return -1;
 	}
 
-	if (need_acl) {
-		if (renameat(dirfd, acl_tmp_base, dirfd, acl_base)) {
-			saved = errno;
-			if (backup_created)
-				(void)renameat(dirfd, backup_base, dirfd, base);
-			else if (!conf_existed)
-				(void)unlinkat(dirfd, base, 0);
-			(void)unlinkat(dirfd, acl_tmp_base, 0);
-			(void)fsync(dirfd);
-			close(dirfd);
-			errno = saved;
-			return -1;
+	/* Phase 4: Update human/tool compatibility mirror <base>.acl.json and prune old digest blobs. */
+	if (acl_present) {
+		char acl_tmp_base[NAME_MAX + 1] = "";
+		if (!write_acl_buf_temp_file(dirfd, acl_base, acl_buf, acl_len, acl_tmp_base)) {
+			if (renameat(dirfd, acl_tmp_base, dirfd, acl_base))
+				(void)unlinkat(dirfd, acl_tmp_base, 0);
 		}
-		if (backup_created) (void)unlinkat(dirfd, backup_base, 0);
+		prune_obsolete_acl_digests(dirfd, base, acl_digest_base);
+		(void)fsync(dirfd);
+	} else {
+		if (acl_existed) (void)unlinkat(dirfd, acl_base, 0);
+		prune_obsolete_acl_digests(dirfd, base, NULL);
+		(void)fsync(dirfd);
 	}
-
-	int fsrc = fsync(dirfd);
-	saved = errno;
+	free(acl_buf);
 	close(dirfd);
-	if (fsrc) { errno = saved; return -1; }
 	return 0;
 }
 
@@ -897,13 +1021,32 @@ static int config_field(struct lapis_cfg *c, struct ctl_svc *services, __u64 *re
 	} else if (!strcmp(key, "parent_rev")) {
 		return parse_u64_decimal(value, 0, UINT64_MAX, &meta->parent_rev);
 	} else if (!strcmp(key, "tree_id")) {
-		snprintf(meta->tree_id, sizeof(meta->tree_id), "%.31s", value);
+		size_t tlen = strlen(value);
+		if (!tlen || tlen >= sizeof(meta->tree_id)) return -EINVAL;
+		for (size_t i = 0; i < tlen; i++) {
+			char ch = value[i];
+			if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') ||
+			      (ch >= 'A' && ch <= 'Z') || ch == '.' || ch == '_' || ch == '-'))
+				return -EINVAL;
+		}
+		memcpy(meta->tree_id, value, tlen + 1);
 	} else if (!strcmp(key, "label")) {
 		sanitize_rev_label(value, meta->label, sizeof(meta->label));
 	} else if (!strcmp(key, "saved_boot_id")) {
-		snprintf(meta->saved_boot_id, sizeof(meta->saved_boot_id), "%.36s", value);
+		size_t blen = strlen(value);
+		if (!blen || blen >= sizeof(meta->saved_boot_id)) return -EINVAL;
+		memcpy(meta->saved_boot_id, value, blen + 1);
 		if (daemon_boot_id[0] && strcmp(meta->saved_boot_id, daemon_boot_id) != 0)
 			meta->saved_mono_ns = 0;
+	} else if (!strcmp(key, "acl_present")) {
+		if (strcmp(value, "0") && strcmp(value, "1")) return -EINVAL;
+		meta->acl_bound = 1;
+		meta->acl_present = value[0] == '1';
+	} else if (!strcmp(key, "acl_bytes")) {
+		if (parse_u64_decimal(value, 1, LAPIS_ACL_JSON_MAX_BYTES, &meta->acl_bytes)) return -EINVAL;
+	} else if (!strcmp(key, "acl_sha256")) {
+		if (!is_lower_hex_str(value, 64)) return -EINVAL;
+		memcpy(meta->acl_sha256, value, 65);
 	} else if (!strcmp(key, "saved_mono_ns")) {
 		__u64 v = 0;
 		if (parse_u64_decimal(value, 0, UINT64_MAX, &v)) return -EINVAL;
@@ -1032,6 +1175,12 @@ int load_config_file(const char *path, struct lapis_cfg *c, struct ctl_svc *serv
 	int closed = fclose(file);
 	free(storage);
 	if (closed || rc < 0 || required != 15) return -1;
+	if (meta.acl_bound) {
+		if (meta.acl_present && (!meta.acl_bytes || !meta.acl_sha256[0])) return -1;
+		if (!meta.acl_present && (meta.acl_bytes || meta.acl_sha256[0])) return -1;
+	} else if (meta.acl_bytes || meta.acl_sha256[0]) {
+		return -1;
+	}
 
 	meta.rev = rev;
 	if (!meta.tree_id[0])
@@ -1044,7 +1193,128 @@ int load_config_file(const char *path, struct lapis_cfg *c, struct ctl_svc *serv
 	return 0;
 }
 
-int load_config(struct lapis_cfg *c, int *present)
+static int read_verified_acl_candidate(const char *path, __u64 expected_bytes,
+                                       const char expected_sha256[65],
+                                       struct lapis_acl_policy *out,
+                                       int *found_out, char *err, size_t err_sz)
+{
+	if (found_out) *found_out = 0;
+	char parent[PATH_MAX];
+	const char *base = NULL;
+	if (split_parent_base(path, parent, &base)) return -EINVAL;
+	int dirfd = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+	if (dirfd < 0) return errno == ENOENT ? 0 : -errno;
+	int fd = openat(dirfd, base, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+	int saved_open = errno;
+	close(dirfd);
+	if (fd < 0) return saved_open == ENOENT ? 0 : -saved_open;
+
+	struct stat st;
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode)) {
+		close(fd);
+		if (err && err_sz) snprintf(err, err_sz, "bound ACL file is not a regular file");
+		return -EINVAL;
+	}
+	if (st.st_size < 0 || (size_t)st.st_size > LAPIS_ACL_JSON_MAX_BYTES) {
+		close(fd);
+		if (err && err_sz) snprintf(err, err_sz, "bound ACL file exceeds 2 MiB limit");
+		return -EFBIG;
+	}
+	size_t cap = (size_t)st.st_size;
+	char *buf = malloc(cap + 1);
+	if (!buf) { close(fd); return -ENOMEM; }
+	size_t got = 0;
+	while (got < cap) {
+		ssize_t r = read(fd, buf + got, cap - got);
+		if (r < 0 && errno == EINTR) continue;
+		if (r <= 0) break;
+		got += (size_t)r;
+	}
+	char extra;
+	ssize_t eof_r;
+	do eof_r = read(fd, &extra, 1); while (eof_r < 0 && errno == EINTR);
+	close(fd);
+	if (got != cap || eof_r != 0 || got != expected_bytes) {
+		free(buf);
+		if (err && err_sz) snprintf(err, err_sz, "bound ACL file size mismatch");
+		return -EINVAL;
+	}
+	if (memchr(buf, '\0', got)) {
+		free(buf);
+		if (err && err_sz) snprintf(err, err_sz, "bound ACL file contains embedded NUL");
+		return -EINVAL;
+	}
+	buf[got] = '\0';
+	char actual_sha[65];
+	cfg_sha256_hex(buf, got, actual_sha);
+	if (strcmp(actual_sha, expected_sha256) != 0) {
+		free(buf);
+		if (err && err_sz) snprintf(err, err_sz, "bound ACL SHA-256 mismatch (torn or swapped generation)");
+		return -EINVAL;
+	}
+	int rc = acl_policy_from_json(buf, got, out, err, err_sz);
+	free(buf);
+	if (!rc && found_out) *found_out = 1;
+	return rc;
+}
+
+int cfg_load_bound_acl_policy(const char *conf_path, const struct rev_meta *meta,
+                              struct lapis_acl_policy *out, int *present,
+                              char *err, size_t err_sz)
+{
+	if (present) *present = 0;
+	if (!conf_path || !conf_path[0] || !out) return -EINVAL;
+	acl_policy_init(out);
+
+	char acl_path[PATH_MAX];
+	int prc = acl_policy_path_for_config(conf_path, acl_path, sizeof(acl_path));
+	if (prc) return prc;
+
+	if (!meta || !meta->acl_bound) {
+		/* Backward-compatible path for legacy unbound config files without acl_present. */
+		return acl_policy_load_file_checked(acl_path, 0, out, present, err, err_sz);
+	}
+
+	if (!meta->acl_present) {
+		/* Config explicitly bound to empty ACL. Still fail closed if <conf>.acl.json exists
+		 * and is corrupt/unparseable; otherwise enforce empty policy cleanly. */
+		struct lapis_acl_policy *tmp = calloc(1, sizeof(*tmp));
+		if (!tmp) return -ENOMEM;
+		int tmp_present = 0;
+		int lrc = acl_policy_load_file_checked(acl_path, 0, tmp, &tmp_present, err, err_sz);
+		free(tmp);
+		if (lrc) return lrc;
+		acl_policy_init(out);
+		return 0;
+	}
+
+	/* Config explicitly bound to a non-empty ACL: verify immutable digest blob first,
+	 * then fall back to <conf>.acl.json (still enforcing exact byte length + SHA-256). */
+	char digest_path[PATH_MAX];
+	if (snprintf(digest_path, sizeof(digest_path), "%s.acl.%.16s.json", conf_path, meta->acl_sha256) >=
+	    (int)sizeof(digest_path))
+		return -ENAMETOOLONG;
+
+	int found = 0;
+	int drc = read_verified_acl_candidate(digest_path, meta->acl_bytes, meta->acl_sha256,
+	                                      out, &found, err, err_sz);
+	if (drc == 0 && found) {
+		if (present) *present = 1;
+		return 0;
+	}
+	int mrc = read_verified_acl_candidate(acl_path, meta->acl_bytes, meta->acl_sha256,
+	                                      out, &found, err, err_sz);
+	if (mrc == 0 && found) {
+		if (present) *present = 1;
+		return 0;
+	}
+	if (err && err_sz && !err[0])
+		snprintf(err, err_sz, "missing or mismatched bound ACL policy for generation digest %.16s",
+		         meta->acl_sha256);
+	return drc ? drc : (mrc ? mrc : -ENOENT);
+}
+
+int load_config_with_meta(struct lapis_cfg *c, struct rev_meta *meta_out, int *present)
 {
 	struct rev_meta meta;
 	memset(&meta, 0, sizeof(meta));
@@ -1065,8 +1335,14 @@ int load_config(struct lapis_cfg *c, int *present)
 		snprintf(rollback_label, sizeof(rollback_label), "%s", meta.label);
 		candidate_label[0] = '\0';
 		trial_history = HISTORY_SAVE;
+		if (meta_out) *meta_out = meta;
 	}
 	return rc;
+}
+
+int load_config(struct lapis_cfg *c, int *present)
+{
+	return load_config_with_meta(c, NULL, present);
 }
 
 struct ctl_svc *find_service(struct ctl_svc *services, const struct svc_key *key)

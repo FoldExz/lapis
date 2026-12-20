@@ -8,6 +8,9 @@
 /* Evaluate RFC 10065 schedules against UTC wall-clock time_t -> u64 active_sched_mask. */
 __u64 acl_eval_schedules_utc(const struct lapis_acl_policy *pol, time_t now_utc);
 
+/* Evaluate UTC schedules in memory only without writing BPF maps (D03 safe pre-recovery). */
+void acl_dynamic_eval_mask_only(const struct lapis_acl_policy *pol);
+
 /* Recompute & sync active_sched_mask to both BPF slots under acl_sched_lock. */
 int acl_dynamic_sync_schedules(const struct lapis_acl_policy *pol, struct lapis_acl_map_fds *fds);
 

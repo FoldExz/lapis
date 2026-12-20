@@ -1,4 +1,4 @@
-/* Restore operator timed blocks between ABI 15 namespaces on the same boot.
+/* Restore operator timed blocks between LAPIS pin namespaces on the same boot.
  * Migrates consolidated ops_blocks (kind=0 manual, kind=1 ingress, kind=2 v6)
  * and double-buffered ops_block_ctrl (active prefix bank + gate_word). */
 #define _GNU_SOURCE

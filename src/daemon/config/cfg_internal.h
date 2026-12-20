@@ -19,6 +19,7 @@ int cfg_save_history_snapshot_protected_acl(const struct lapis_cfg *c,
                                             __u64 rev, const struct rev_meta *meta,
                                             __u64 protected_revision);
 void cfg_clean_generation_records(const struct lapis_tx_ctrl *tx);
+void cfg_clean_generation_records_async(const struct lapis_tx_ctrl *tx);
 struct rev_meta cfg_running_meta(void);
 
 #endif

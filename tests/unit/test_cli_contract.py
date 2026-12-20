@@ -544,11 +544,11 @@ with socket.socket(socket.AF_UNIX) as peer:
         ro = self.run_cli("--socket", str(self.sock), "net", "attach", "eth0", "eth1", "--xdp-mode", "native", "--strict-offload")
         self.assertNotEqual(ro.returncode, 2, ro.stderr.decode())
 
-        # 4. Sealed SCM_RIGHTS memfd bulk transfer (> 32 KB) via acl import-json
+        # 4. Sealed SCM_RIGHTS memfd bulk transfer (> 32 KB) via acl import-json (D02 requires version=1)
         bulk_file = self.root / "bulk_policy.json"
         # Pad valid empty ACL policy JSON with whitespace > 32 KB
         pad = " " * 34000
-        bulk_file.write_text('{"acls":[]' + pad + '}')
+        bulk_file.write_text('{"version":1,"acls":[]' + pad + '}')
         rb = self.run_cli("--socket", str(self.sock), "acl", "import-json", str(bulk_file))
         self.assertEqual(rb.returncode, 0, rb.stdout.decode() + rb.stderr.decode())
         self.assertIn("OK ", rb.stdout.decode())

@@ -43,6 +43,10 @@ struct rev_meta {
 	char label[LAPIS_LABEL_MAX];
 	char saved_boot_id[37];
 	__u64 saved_mono_ns;
+	int acl_bound;
+	int acl_present;
+	__u64 acl_bytes;
+	char acl_sha256[65];
 };
 
 extern volatile sig_atomic_t stop_req;
@@ -121,6 +125,12 @@ extern enum trial_history trial_history;
 extern int control_fault;
 extern uid_t webui_uid;
 extern gid_t webui_gid;
+extern gid_t ctl_socket_gid;
+extern int ctl_socket_gid_set;
+extern gid_t telemetry_log_gid;
+extern int telemetry_log_gid_set;
+extern gid_t audit_log_gid;
+extern int audit_log_gid_set;
 extern char *captured_reply;
 extern FILE *audit_file;
 extern struct ctl_svc running_services[LAPIS_CTL_MAX_SERVICES];

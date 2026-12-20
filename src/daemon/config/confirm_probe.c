@@ -259,6 +259,23 @@ int confirm_probe_active(__u64 tx_id)
 	return (listener >= 0 || verified) && tx_id && tx_id == transaction && boot_ns() < until;
 }
 
+int confirm_probe_can_extend(__u64 tx_id, __u64 new_deadline)
+{
+	if (!enabled) return 0;
+	if (!tx_id || tx_id != transaction || new_deadline <= boot_ns()) return -EINVAL;
+	if (!confirm_probe_active(tx_id)) return -ESTALE;
+	return 0;
+}
+
+int confirm_probe_set_deadline(__u64 tx_id, __u64 new_deadline)
+{
+	if (!enabled) return 0;
+	int rc = confirm_probe_can_extend(tx_id, new_deadline);
+	if (rc) return rc;
+	until = new_deadline;
+	return 0;
+}
+
 int confirm_probe_verified(__u64 tx_id)
 {
 	return verified && confirm_probe_active(tx_id);

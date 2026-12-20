@@ -146,6 +146,15 @@ __u64 acl_eval_schedules_utc(const struct lapis_acl_policy *pol, time_t now_utc)
 	return mask;
 }
 
+void acl_dynamic_eval_mask_only(const struct lapis_acl_policy *pol)
+{
+	if (!pol) return;
+	__u64 mask = acl_eval_schedules_utc(pol, time(NULL));
+	pthread_mutex_lock(&acl_sched_lock);
+	acl_active_sched_mask = mask;
+	pthread_mutex_unlock(&acl_sched_lock);
+}
+
 int acl_dynamic_sync_schedules(const struct lapis_acl_policy *pol, struct lapis_acl_map_fds *fds)
 {
 	static int initialized;

@@ -268,7 +268,7 @@ const char *ctl_confirmation_probe_status(void)
 	return confirm_probe_verified(bundle_gen) ? "verified" : "waiting";
 }
 
-static const char *activate_commit_trial(struct lapis_admin_tx *trial, __u32 seconds, int direct_mode, int followup)
+static const char *activate_commit_trial(struct lapis_admin_tx *trial, __u32 seconds, int direct_mode)
 {
 	char why[512];
 	if (reconcile_services(candidate_services)) {
@@ -276,16 +276,6 @@ static const char *activate_commit_trial(struct lapis_admin_tx *trial, __u32 sec
 	}
 	if (attachment_ready(why, sizeof(why), NULL)) {
 		restore_running_services(); return "XDP attachment pair unavailable";
-	}
-	if (followup && confirm_pending) {
-		/* RFC 6241 §8.4.1 follow-up confirmed commit: expire current pending trial
-		 * so kernel transitions to TX_EXPIRED while preserving original fallback_slot,
-		 * then arm the follow-up trial with the new deadline. */
-		struct lapis_admin_tx exp_req = {.tx_id = bundle_gen};
-		int erc = generation_command(ADMIN_EXPIRE_TX, &exp_req);
-		if (erc && erc != -ESTALE) {
-			restore_running_services(); return "follow-up trial transition failed";
-		}
 	}
 	trial->deadline_boot_ns = boot_ns() + (__u64)seconds * L_NS;
 	if (generation_command(ADMIN_ARM_TX, trial)) {
@@ -346,7 +336,7 @@ static int finish_confirmation(void)
 		return saved;
 	}
 	struct lapis_tx_ctrl tx_clean;
-	if (!generation_status(&tx_clean)) cfg_clean_generation_records(&tx_clean);
+	if (!generation_status(&tx_clean)) cfg_clean_generation_records_async(&tx_clean);
 	confirm_pending = 0;
 	pending_persist_id[0] = '\0';
 	pending_persist_required = 0;
@@ -392,9 +382,10 @@ void sync_pending_commit(void)
 	if (!failure && (!logger_audit_ready() || (g_xdp_attached && runtime_ready(why, sizeof(why), NULL))))
 		failure = "runtime-unavailable";
 	if (!failure && publish_commit_generation(&commit_preparation.meta, &trial)) failure = "staging-failed";
+	/* D17: Re-check the 60s preparation budget immediately before arming so delayed finalization cannot arm late. */
+	if (!failure && mono_ns() - commit_preparation.started_ns >= 60 * L_NS) failure = "timeout";
 	if (!failure) failure = activate_commit_trial(&trial, commit_preparation.seconds,
-	                                              commit_preparation.direct_mode,
-	                                              commit_preparation.followup);
+	                                              commit_preparation.direct_mode);
 	if (failure) {
 		commit_preparation.error = "failed";
 		audit_commit_completion(failure);
@@ -475,7 +466,14 @@ int sync_pending_trial(void)
 {
 	if (!confirm_pending) return 0;
 	struct lapis_tx_ctrl tx;
-	if (generation_status(&tx) || tx.tx_id != bundle_gen) return -1;
+	if (generation_status(&tx)) return -1;
+	if (tx.tx_id != bundle_gen) {
+		/* D10: Reconcile explicit stale mismatch instead of leaving confirm_pending silently wedged. */
+		if (tx.state == TX_CONFIRMED && tx.active_gen_id == bundle_gen)
+			return finish_confirmation() < 0 ? -1 : 0;
+		audit("transaction", "tx-id-mismatch");
+		return -1;
+	}
 	if (tx.state == TX_CONFIRMED) return finish_confirmation() < 0 ? -1 : 0;
 	if (tx.state == TX_PENDING) {
 		if (boot_ns() < tx.deadline_boot_ns) return 0;
@@ -504,7 +502,7 @@ int sync_pending_trial(void)
 	running_parent_rev = rollback_parent_rev;
 	bundle_gen = rollback_gen;
 	__atomic_store_n(&g_last_switch_mono_ns, mono_ns(), __ATOMIC_RELEASE);
-	cfg_clean_generation_records(&tx);
+	cfg_clean_generation_records_async(&tx);
 	candidate_base_rev = rollback_rev;
 	snprintf(running_tree_id, sizeof(running_tree_id), "%s", rollback_tree_id[0] ? rollback_tree_id : "1");
 	snprintf(running_label, sizeof(running_label), "%s", rollback_label);
@@ -903,6 +901,68 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 		}
 		if (seconds == 0) seconds = LAPIS_CTL_DEFAULT_CONFIRM_S;
 		if (seconds > 3600) { ctl_reply("ERR confirmation timeout must be <= 3600\n"); return 1; }
+		if (is_followup) {
+			/* A01: Two bundle slots (active + fallback); replacing trial policy in-place
+			 * would require expiring cur_slot first (briefly exposing fallback_slot).
+			 * Keep follow-up COMMIT atomic as deadline-only via ADMIN_EXTEND_TX, and require
+			 * explicit ROLLBACK or CANCEL-COMMIT before replacing policy. */
+			if (candidate_policy_dirty() || req_label[0]) {
+				ctl_reply("ERR follow-up COMMIT extends the active trial deadline only; ROLLBACK or CANCEL-COMMIT first to replace trial policy\n");
+				return 1;
+			}
+			if (g_xdp_attached && runtime_ready(why, why_sz, NULL)) {
+				audit("commit", "runtime-degraded"); snprintf(c, sizeof(c), "ERR %.500s\n", why); ctl_reply(c); return 1;
+			}
+			struct lapis_tx_ctrl tx;
+			if (ctl_read_operational_tx(&tx)) {
+				ctl_reply("ERR tx status unavailable\n"); return 1;
+			}
+			if (tx.state != TX_PENDING || tx.tx_id != bundle_gen) {
+				(void)sync_pending_trial();
+				ctl_reply("ERR pending trial already expired or changed\n"); return 1;
+			}
+			__u64 new_deadline = boot_ns() + (__u64)seconds * L_NS;
+			if (!direct_mode && g_xdp_attached && confirm_probe_enabled() &&
+			    confirm_probe_can_extend(bundle_gen, new_deadline)) {
+				ctl_reply("ERR confirmation probe is no longer active for pending trial\n");
+				return 1;
+			}
+			struct lapis_admin_tx ext_req = {
+				.tx_id = bundle_gen,
+				.gen_id = tx.deadline_boot_ns,
+				.deadline_boot_ns = new_deadline,
+			};
+			int erc = generation_command(ADMIN_EXTEND_TX, &ext_req);
+			if (erc) {
+				(void)sync_pending_trial();
+				audit("commit", "extend-failed");
+				ctl_reply(erc == -ESTALE ? "ERR pending trial already expired or changed\n"
+				                         : "ERR failed to extend trial deadline\n");
+				return 1;
+			}
+			if (!direct_mode && g_xdp_attached && confirm_probe_enabled()) {
+				int prc = confirm_probe_set_deadline(bundle_gen, new_deadline);
+				if (prc) {
+					/* B21: Probe died/expired concurrently; expire trial so kernel never holds an orphan. */
+					struct lapis_admin_tx exp_req = {.tx_id = bundle_gen, .gen_id = bundle_gen};
+					(void)generation_command(ADMIN_EXPIRE_TX, &exp_req);
+					(void)sync_pending_trial();
+					audit("commit", "extend-probe-failed");
+					ctl_reply("ERR confirmation probe expired during deadline extend; trial rolled back\n");
+					return 1;
+				}
+			}
+			confirm_deadline = (double)new_deadline / L_NS;
+			if (persist_requested && req_persist_id[0]) {
+				snprintf(pending_persist_id, sizeof(pending_persist_id), "%s", req_persist_id);
+				pending_persist_required = persist_requested;
+			}
+			audit("commit", "extended");
+			snprintf(c, sizeof(c), "OK confirmed-commit-extended timeout=%u persist_id=%s\n",
+			         seconds, pending_persist_id);
+			ctl_reply(c);
+			return 1;
+		}
 		if (validate_config(proposed, why, why_sz) ||
 		    (!mode_only && acl_validate_policy_rules(&candidate_acl_policy, why, why_sz)) ||
 		    acl_validate_antilockout(proposed, mode_only ? &running_acl_policy : &candidate_acl_policy, why, why_sz) ||
@@ -921,7 +981,7 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 			audit("commit", "runtime-degraded"); snprintf(c, sizeof(c), "ERR %.500s\n", why); ctl_reply(c); return 1;
 		}
 
-		/* RFC 6241 §8.4.1: preserve original rollback target on follow-up confirmed commit. */
+		/* B21: is_followup returned above; below handles initial confirmed-commit only. */
 		__u64 prev_rev = revision;
 		__u64 prev_parent_rev = running_parent_rev;
 		enum trial_history prev_trial_history = trial_history;
@@ -930,21 +990,19 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 		snprintf(prev_tree_id, sizeof(prev_tree_id), "%s", running_tree_id[0] ? running_tree_id : "1");
 		snprintf(prev_label, sizeof(prev_label), "%s", running_label);
 
-		if (!is_followup) {
-			*rollback_cfg = *running_cfg;
-			rollback_acl_policy = running_acl_policy;
-			rollback_acl_rule_count = running_acl_rule_count;
-			if (rollback_acl_rule_count)
-				memcpy(rollback_acl_origins, running_acl_origins,
-				       rollback_acl_rule_count * sizeof(rollback_acl_origins[0]));
-			memcpy(rollback_services, running_services, sizeof(rollback_services));
-			rollback_rev = revision;
-			rollback_gen = bundle_gen;
-			rollback_parent_rev = running_parent_rev;
-			snprintf(rollback_tree_id, sizeof(rollback_tree_id), "%s",
-			         running_tree_id[0] ? running_tree_id : "1");
-			snprintf(rollback_label, sizeof(rollback_label), "%s", running_label);
-		}
+		*rollback_cfg = *running_cfg;
+		rollback_acl_policy = running_acl_policy;
+		rollback_acl_rule_count = running_acl_rule_count;
+		if (rollback_acl_rule_count)
+			memcpy(rollback_acl_origins, running_acl_origins,
+			       rollback_acl_rule_count * sizeof(rollback_acl_origins[0]));
+		memcpy(rollback_services, running_services, sizeof(rollback_services));
+		rollback_rev = revision;
+		rollback_gen = bundle_gen;
+		rollback_parent_rev = running_parent_rev;
+		snprintf(rollback_tree_id, sizeof(rollback_tree_id), "%s",
+		         running_tree_id[0] ? running_tree_id : "1");
+		snprintf(rollback_label, sizeof(rollback_label), "%s", running_label);
 		const char *label = req_label[0] ? req_label : candidate_label;
 
 		/* A mode switch publishes a new bundle under the existing policy revision. */
@@ -974,15 +1032,15 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 			}
 		}
 		if (!pure_checkout && !mode_only) {
-			__u64 base_rev = is_followup ? prev_rev : rollback_rev;
+			__u64 base_rev = rollback_rev;
 			__u64 next_rev = next_history_rev(base_rev + 1);
 			if (next_rev <= base_rev) {
-				trial_history = is_followup ? prev_trial_history : HISTORY_SAVE;
+				trial_history = HISTORY_SAVE;
 				audit("commit", "cannot allocate a history revision");
 				ctl_reply("ERR cannot allocate a history revision\n");
 				return 1;
 			}
-			if (!is_followup && !async_commits && config_path[0] && !history_has_snapshot(rollback_rev)) {
+			if (!async_commits && config_path[0] && !history_has_snapshot(rollback_rev)) {
 				struct rev_meta rmeta = {
 					.rev = rollback_rev,
 					.parent_rev = rollback_parent_rev, .bundle_gen = rollback_gen,
@@ -993,7 +1051,7 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 			}
 			__u64 parent_rev = candidate_base_rev ? candidate_base_rev : base_rev;
 			char parent_tree[LAPIS_TREE_ID_MAX];
-			snprintf(parent_tree, sizeof(parent_tree), "%s", is_followup ? prev_tree_id : rollback_tree_id);
+			snprintf(parent_tree, sizeof(parent_tree), "%s", rollback_tree_id);
 			if (parent_rev != base_rev && config_path[0]) {
 				char ppath[PATH_MAX];
 				struct rev_meta pmeta;
@@ -1031,7 +1089,7 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 			running_parent_rev = prev_parent_rev;
 			snprintf(running_tree_id, sizeof(running_tree_id), "%s", prev_tree_id);
 			snprintf(running_label, sizeof(running_label), "%s", prev_label);
-			trial_history = is_followup ? prev_trial_history : HISTORY_SAVE;
+			trial_history = HISTORY_SAVE;
 			commit_preparation.error = NULL;
 			if (begin_commit_generation(proposed, &meta, history)) {
 				commit_preparation.error = "failed";
@@ -1042,7 +1100,7 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 			commit_preparation.pending = 1;
 			commit_preparation.cancelled = 0;
 			commit_preparation.direct_mode = direct_mode;
-			commit_preparation.followup = is_followup;
+			commit_preparation.followup = 0;
 			commit_preparation.history = history;
 			commit_preparation.flags = proposed->flags;
 			commit_preparation.meta = meta;
@@ -1059,10 +1117,11 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 			snprintf(commit_preparation.operation, sizeof(commit_preparation.operation), "%s", ctl_operation);
 			snprintf(commit_preparation.persist_id, sizeof(commit_preparation.persist_id), "%s", req_persist_id);
 			commit_preparation.persist_requested = persist_requested;
-			audit("commit", is_followup ? "preparing-followup" : "preparing");
+			audit("commit", "preparing");
 			if (mode_only) {
-				snprintf(c, sizeof(c), "OK preparing-commit generation=%llu\n",
-				         (unsigned long long)(candidate_generation + 1));
+				snprintf(c, sizeof(c), "OK preparing-commit generation=%llu job_generation=%llu\n",
+				         (unsigned long long)(candidate_generation + 1),
+				         (unsigned long long)candidate_generation);
 				ctl_reply(c);
 			} else if (persist_requested) {
 				snprintf(c, sizeof(c), "OK preparing-commit persist_id=%s\n", req_persist_id);
@@ -1077,14 +1136,14 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 		                            &meta, &trial, 0)) {
 			failure = "bundle staging failed";
 		} else {
-			failure = activate_commit_trial(&trial, seconds, 0, is_followup);
+			failure = activate_commit_trial(&trial, seconds, 0);
 		}
 		if (failure) {
 			revision = prev_rev;
 			running_parent_rev = prev_parent_rev;
 			snprintf(running_tree_id, sizeof(running_tree_id), "%s", prev_tree_id);
 			snprintf(running_label, sizeof(running_label), "%s", prev_label);
-			trial_history = is_followup ? prev_trial_history : HISTORY_SAVE;
+			trial_history = HISTORY_SAVE;
 			audit("commit", failure);
 			snprintf(c, sizeof(c), "ERR %s\n", failure);
 			ctl_reply(c);
@@ -1113,7 +1172,7 @@ int ctl_dispatch_tx(char *line, char *why, size_t why_sz)
 		candidate_generation++;
 		confirm_deadline = (double)trial.deadline_boot_ns / L_NS;
 		confirm_pending = 1;
-		audit("commit", is_followup ? "accepted-followup" : "accepted");
+		audit("commit", "accepted");
 		if (mode_only) {
 			snprintf(c, sizeof(c), "OK committed-confirmed generation=%llu\n",
 			         (unsigned long long)candidate_generation);

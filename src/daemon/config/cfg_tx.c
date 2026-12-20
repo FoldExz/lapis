@@ -82,6 +82,13 @@ static int read_generation_ref(int dir, const char *name, __u64 *gen, int allow_
 
 /* Before creating another candidate, remove only files owned by this journal.
  * A generation may still be needed by a kernel route or the persisted config. */
+/* B19: Serialize staging directory pruning vs commit_writer/stage_generation_policy I/O
+ * and protect newly written staging generations before ADMIN_ARM_TX publishes them.
+ * Lock order (always): staging_fs_mu -> cleanup_worker.mu. */
+static pthread_mutex_t staging_fs_mu = PTHREAD_MUTEX_INITIALIZER;
+static __u64 protected_staging_gen;
+
+/* Caller must hold staging_fs_mu. */
 static int prune_generation_records(const struct lapis_tx_ctrl *tx, __u64 running_gen)
 {
 	char parent[PATH_MAX], prefix[PATH_MAX];
@@ -119,11 +126,23 @@ static int prune_generation_records(const struct lapis_tx_ctrl *tx, __u64 runnin
 		if (!cfg_numbered_file(item->d_name, prefix, &gen, &suffix) || gen > LAPIS_GEN_MAX) continue;
 		if (!strncmp(suffix, ".conf", 5)) suffix += 5;
 		else continue;
-		if (!strncmp(suffix, ".acl.json", 9)) suffix += 9;
+		if (!strncmp(suffix, ".acl.json", 9)) {
+			suffix += 9;
+		} else if (!strncmp(suffix, ".acl.", 5)) {
+			const char *h = suffix + 5;
+			int hex_ok = 1;
+			for (size_t hi = 0; hi < 16; hi++) {
+				char ch = h[hi];
+				if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) { hex_ok = 0; break; }
+			}
+			if (!hex_ok || strncmp(h + 16, ".json", 5)) continue;
+			suffix = h + 21;
+		}
 		int temp = strncmp(suffix, ".tmp.", 5) == 0 && strlen(suffix + 5) == 6 &&
 		           strspn(suffix + 5, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == 6;
 		if (*suffix && !temp) continue;
 		if (!temp && (gen == disk_gen || gen == running_gen ||
+		    (protected_staging_gen && gen == protected_staging_gen) ||
 		    gen == tx->fallback_gen_id ||
 		    (tx->state != TX_EXPIRED && gen == tx->active_gen_id))) continue;
 		struct stat st;
@@ -156,10 +175,10 @@ static int save_generation(const struct lapis_gen_bundle *bundle, const struct c
 	return save_config_to_with_acl(path, desired_cfg, services, acl_pol, meta->rev, meta);
 }
 
-/* Saturating CLOCK_REALTIME -> microsecond generation ID conversion (A07-8). */
+/* Saturating CLOCK_REALTIME -> microsecond generation ID conversion (A07-8, D10). */
 static __u64 next_generation(__u64 base)
 {
-	if (base >= LAPIS_GEN_MAX) return 0;
+	if (base >= LAPIS_GEN_MAX) { errno = EOVERFLOW; return 0; }
 	struct timespec now;
 	if (clock_gettime(CLOCK_REALTIME, &now)) return 0;
 	__u64 gen = 0;
@@ -176,15 +195,16 @@ static __u64 next_generation(__u64 base)
 	while (config_path[0] && gen && gen <= LAPIS_GEN_MAX) {
 		char path[PATH_MAX];
 		struct stat st;
-		if (generation_file(path, sizeof(path), gen, "conf")) return 0;
+		if (generation_file(path, sizeof(path), gen, "conf")) { errno = ENAMETOOLONG; return 0; }
 		if (lstat(path, &st)) {
 			if (errno != ENOENT) return 0;
 			break;
 		}
-		if (gen == LAPIS_GEN_MAX) return 0;
+		if (gen == LAPIS_GEN_MAX) { errno = EOVERFLOW; return 0; }
 		gen++;
 	}
-	return (gen && gen <= LAPIS_GEN_MAX) ? gen : 0;
+	if (!gen || gen > LAPIS_GEN_MAX) { errno = EOVERFLOW; return 0; }
+	return gen;
 }
 
 static int prepare_bundle(struct lapis_gen_bundle *b, __u64 gen, const struct lapis_cfg *cfg,
@@ -345,12 +365,134 @@ int cfg_commit_writer_active(void)
 	return commit_writer.active;
 }
 
+/* D09 + B19: Coalesced background cleanup worker synchronized with commit_writer via
+ * staging_fs_mu and inhibit flag so active .tmp/.staging files are never unlinked. */
+static struct {
+	pthread_mutex_t mu;
+	pthread_cond_t cv;
+	pthread_t thread;
+	int started;
+	int stop;
+	int pending;
+	int inhibit;
+	struct lapis_tx_ctrl tx;
+	__u64 running_gen;
+	_Atomic int last_error;
+} cleanup_worker = {
+	.mu = PTHREAD_MUTEX_INITIALIZER,
+	.cv = PTHREAD_COND_INITIALIZER,
+};
+
+static void commit_writer_clear_active(void)
+{
+	commit_writer.active = 0;
+	pthread_mutex_lock(&cleanup_worker.mu);
+	cleanup_worker.inhibit = 0;
+	pthread_cond_signal(&cleanup_worker.cv);
+	pthread_mutex_unlock(&cleanup_worker.mu);
+}
+
+static void *cleanup_worker_main(void *unused)
+{
+	(void)unused;
+	for (;;) {
+		struct lapis_tx_ctrl tx;
+		__u64 running_gen;
+		pthread_mutex_lock(&cleanup_worker.mu);
+		while ((!cleanup_worker.pending || cleanup_worker.inhibit) && !cleanup_worker.stop)
+			pthread_cond_wait(&cleanup_worker.cv, &cleanup_worker.mu);
+		if (cleanup_worker.stop) {
+			pthread_mutex_unlock(&cleanup_worker.mu);
+			break;
+		}
+		tx = cleanup_worker.tx;
+		running_gen = cleanup_worker.running_gen;
+		cleanup_worker.pending = 0;
+		pthread_mutex_unlock(&cleanup_worker.mu);
+
+		pthread_mutex_lock(&staging_fs_mu);
+		pthread_mutex_lock(&cleanup_worker.mu);
+		int skip = cleanup_worker.inhibit || cleanup_worker.stop;
+		pthread_mutex_unlock(&cleanup_worker.mu);
+		if (!skip && config_path[0]) {
+			if (prune_generation_records(&tx, running_gen))
+				atomic_store(&cleanup_worker.last_error, errno ? errno : EIO);
+			else
+				atomic_store(&cleanup_worker.last_error, 0);
+		}
+		pthread_mutex_unlock(&staging_fs_mu);
+	}
+	return NULL;
+}
+
 void cfg_clean_generation_records(const struct lapis_tx_ctrl *tx)
 {
-	/* A07-2: Never prune staging temp files while commit_writer is actively writing. */
-	if (commit_writer.active) return;
-	if (config_path[0] && prune_generation_records(tx, bundle_gen))
+	/* A07-2 / B19: Never prune staging temp files while commit_writer is actively writing. */
+	if (commit_writer.active || !config_path[0]) return;
+	pthread_mutex_lock(&staging_fs_mu);
+	pthread_mutex_lock(&cleanup_worker.mu);
+	int skip = cleanup_worker.inhibit || commit_writer.active;
+	pthread_mutex_unlock(&cleanup_worker.mu);
+	int rc = 0;
+	if (!skip)
+		rc = prune_generation_records(tx, bundle_gen);
+	pthread_mutex_unlock(&staging_fs_mu);
+	if (rc)
 		fprintf(stderr, "could not prune obsolete LAPIS generation records\n");
+}
+
+void cfg_clean_generation_records_async(const struct lapis_tx_ctrl *tx)
+{
+	if (!tx || !config_path[0] || commit_writer.active) return;
+	pthread_mutex_lock(&cleanup_worker.mu);
+	if (cleanup_worker.inhibit) {
+		pthread_mutex_unlock(&cleanup_worker.mu);
+		return;
+	}
+	if (!cleanup_worker.started) {
+		cleanup_worker.stop = 0;
+		if (pthread_create(&cleanup_worker.thread, NULL, cleanup_worker_main, NULL) == 0) {
+			cleanup_worker.started = 1;
+		} else {
+			pthread_mutex_unlock(&cleanup_worker.mu);
+			return;
+		}
+	}
+	cleanup_worker.tx = *tx;
+	cleanup_worker.running_gen = bundle_gen;
+	cleanup_worker.pending = 1;
+	pthread_cond_signal(&cleanup_worker.cv);
+	pthread_mutex_unlock(&cleanup_worker.mu);
+}
+
+int stop_cleanup_worker(unsigned timeout_ms)
+{
+	pthread_mutex_lock(&cleanup_worker.mu);
+	if (!cleanup_worker.started) {
+		pthread_mutex_unlock(&cleanup_worker.mu);
+		return 0;
+	}
+	cleanup_worker.stop = 1;
+	pthread_cond_signal(&cleanup_worker.cv);
+	pthread_mutex_unlock(&cleanup_worker.mu);
+	__u64 deadline = saturating_add_u64(mono_ns(), (__u64)timeout_ms * 1000000ULL);
+	for (;;) {
+		int rc = pthread_tryjoin_np(cleanup_worker.thread, NULL);
+		if (!rc) {
+			cleanup_worker.started = 0;
+			return 0;
+		}
+		if (rc != EBUSY) {
+			cleanup_worker.started = 0;
+			errno = rc;
+			return -1;
+		}
+		if (mono_ns() >= deadline) break;
+		struct timespec delay = {.tv_nsec = 1000000};
+		nanosleep(&delay, NULL);
+	}
+	errno = ETIMEDOUT;
+	return -1;
 }
 
 int stage_generation_policy(const struct lapis_cfg *cfg, const struct ctl_svc *services,
@@ -362,19 +504,35 @@ int stage_generation_policy(const struct lapis_cfg *cfg, const struct ctl_svc *s
 	struct lapis_tx_ctrl tx;
 	if (generation_status(&tx)) return -1;
 	if (tx.state == TX_PENDING) return -EBUSY;
-	cfg_clean_generation_records(&tx);
 	__u32 slot = lapis_staging_slot(&tx);
 	if (slot >= LAPIS_BUNDLE_SLOTS) return -EPROTO;
-	__u64 gen = next_generation(tx.active_gen_id);
-	if (!gen) return -EOVERFLOW;
 	struct lapis_gen_bundle b;
-	meta->bundle_gen = gen;
-	if (prepare_bundle(&b, gen, cfg, services)) return -1;
-	/* A07-6: Ensure F_PASSIVE never leaks into an active staged bundle. */
-	if (passive) b.cfg.flags = (b.cfg.flags & ~F_ENFORCE) | F_PASSIVE;
-	else b.cfg.flags &= ~F_PASSIVE;
 	const struct lapis_acl_policy *eff_acl = acl_pol ? acl_pol : &running_acl_policy;
-	if (save_generation(&b, services, eff_acl, meta, cfg) ||
+	pthread_mutex_lock(&staging_fs_mu);
+	pthread_mutex_lock(&cleanup_worker.mu);
+	cleanup_worker.pending = 0;
+	pthread_mutex_unlock(&cleanup_worker.mu);
+	protected_staging_gen = 0;
+	if (config_path[0] && prune_generation_records(&tx, bundle_gen))
+		fprintf(stderr, "could not prune obsolete LAPIS generation records\n");
+	__u64 gen = next_generation(tx.active_gen_id);
+	if (!gen) {
+		int err = errno ? errno : EOVERFLOW;
+		pthread_mutex_unlock(&staging_fs_mu);
+		return -err;
+	}
+	meta->bundle_gen = gen;
+	int prep_rc = prepare_bundle(&b, gen, cfg, services);
+	if (!prep_rc) {
+		/* A07-6: Ensure F_PASSIVE never leaks into an active staged bundle. */
+		if (passive) b.cfg.flags = (b.cfg.flags & ~F_ENFORCE) | F_PASSIVE;
+		else b.cfg.flags &= ~F_PASSIVE;
+		protected_staging_gen = gen;
+		prep_rc = save_generation(&b, services, eff_acl, meta, cfg);
+		if (prep_rc) protected_staging_gen = 0;
+	}
+	pthread_mutex_unlock(&staging_fs_mu);
+	if (prep_rc ||
 	    sync_excluded_slot(g_xdp_attached) ||
 	    lapis_stage_generation(bundle_fd, &policy_maps, lapis_active_slot(&tx), slot, &b) ||
 	    stage_acl_for_slot(&b.cfg, eff_acl, slot,
@@ -422,24 +580,31 @@ static void *write_commit_journal(void *unused)
 	(void)unused;
 	errno = 0;
 	int rc = 0;
+	pthread_mutex_lock(&staging_fs_mu);
+	protected_staging_gen = 0;
 	if (config_path[0]) {
 		/* Pruning is best effort, as on the synchronous startup path. */
 		(void)prune_generation_records(&commit_writer.tx, commit_writer.old_meta.bundle_gen);
-		if (commit_writer.history != HISTORY_SKIP && !history_has_snapshot(commit_writer.old_meta.rev))
+		if (commit_writer.history != HISTORY_SKIP && !history_has_valid_snapshot(commit_writer.old_meta.rev))
 			rc = cfg_save_history_snapshot_protected_acl(&commit_writer.old_cfg, commit_writer.old_services,
 			        &commit_writer.old_acl_policy, commit_writer.old_meta.rev,
 			        &commit_writer.old_meta, commit_writer.old_meta.rev);
 	}
 	__u64 gen = rc ? 0 : next_generation(commit_writer.tx.active_gen_id);
-	if (!rc && !gen) { errno = EOVERFLOW; rc = -1; }
+	if (!rc && !gen) { if (!errno) errno = EOVERFLOW; rc = -1; }
 	commit_writer.meta.bundle_gen = gen;
 	if (!rc) {
 		rc = prepare_bundle(&commit_writer.bundle, gen, &commit_writer.cfg, commit_writer.services);
 		if (!rc) commit_writer.bundle.cfg.flags &= ~F_PASSIVE;
 	}
-	if (!rc) rc = save_generation(&commit_writer.bundle, commit_writer.services,
-	                              &commit_writer.acl_policy,
-	                              &commit_writer.meta, &commit_writer.cfg);
+	if (!rc) {
+		protected_staging_gen = gen;
+		rc = save_generation(&commit_writer.bundle, commit_writer.services,
+		                     &commit_writer.acl_policy,
+		                     &commit_writer.meta, &commit_writer.cfg);
+		if (rc) protected_staging_gen = 0;
+	}
+	pthread_mutex_unlock(&staging_fs_mu);
 	int error = rc ? (errno ? errno : EIO) : 0;
 	cfg_set_persistence_errno(error);
 	atomic_store(&commit_writer.error, error);
@@ -472,8 +637,16 @@ int begin_commit_generation(const struct lapis_cfg *cfg, const struct rev_meta *
 	commit_writer.stage_error = 0;
 	atomic_store(&commit_writer.done, 0);
 	atomic_store(&commit_writer.error, 0);
+	pthread_mutex_lock(&cleanup_worker.mu);
+	cleanup_worker.inhibit = 1;
+	cleanup_worker.pending = 0;
+	pthread_mutex_unlock(&cleanup_worker.mu);
 	int rc = pthread_create(&commit_writer.thread, NULL, write_commit_journal, NULL);
-	if (rc) { errno = rc; return -1; }
+	if (rc) {
+		commit_writer_clear_active();
+		errno = rc;
+		return -1;
+	}
 	commit_writer.active = 1;
 	return 0;
 }
@@ -484,7 +657,7 @@ int poll_commit_generation(void)
 	if (!atomic_load_explicit(&commit_writer.done, memory_order_acquire)) return 1;
 	int rc = pthread_tryjoin_np(commit_writer.thread, NULL);
 	if (rc == EBUSY) return 1;
-	commit_writer.active = 0;
+	commit_writer_clear_active();
 	if (rc) { errno = rc; return -1; }
 	if (atomic_load(&commit_writer.error)) { errno = atomic_load(&commit_writer.error); return -1; }
 	return 0;
@@ -519,17 +692,17 @@ int stop_commit_writer(unsigned timeout_ms)
 		/* A07-7: Deterministic pthread_join once worker signals done. */
 		if (atomic_load_explicit(&commit_writer.done, memory_order_acquire)) {
 			int rc = pthread_join(commit_writer.thread, NULL);
-			commit_writer.active = 0;
+			commit_writer_clear_active();
 			if (rc) { errno = rc; return -1; }
 			return 0;
 		}
 		int rc = pthread_tryjoin_np(commit_writer.thread, NULL);
 		if (!rc) {
-			commit_writer.active = 0;
+			commit_writer_clear_active();
 			return 0;
 		}
 		if (rc != EBUSY) {
-			commit_writer.active = 0;
+			commit_writer_clear_active();
 			errno = rc;
 			return -1;
 		}
@@ -539,7 +712,7 @@ int stop_commit_writer(unsigned timeout_ms)
 	}
 	if (atomic_load_explicit(&commit_writer.done, memory_order_acquire)) {
 		int rc = pthread_join(commit_writer.thread, NULL);
-		commit_writer.active = 0;
+		commit_writer_clear_active();
 		if (rc) { errno = rc; return -1; }
 		return 0;
 	}
@@ -549,7 +722,15 @@ int stop_commit_writer(unsigned timeout_ms)
 
 int persist_generation(int snapshot)
 {
-	if (config_path[0] && save_config(running_cfg, running_services)) return -1;
+	if (config_path[0]) {
+		if (save_config(running_cfg, running_services)) {
+			int err = errno ? errno : EIO;
+			cfg_set_persistence_errno(err);
+			errno = err;
+			return -1;
+		}
+		cfg_set_persistence_errno(0);
+	}
 	__u32 zero = 0;
 	struct lapis_runtime_meta rmeta;
 	if (bpf_map_lookup_elem(meta_fd, &zero, &rmeta)) return -1;
@@ -557,7 +738,12 @@ int persist_generation(int snapshot)
 	if (bpf_map_update_elem(meta_fd, &zero, &rmeta, BPF_ANY)) return -1;
 	if (!config_path[0]) return 0;
 	struct rev_meta meta = cfg_running_meta();
-	if (snapshot && save_history_snapshot(running_cfg, running_services, revision, &meta)) return -1;
+	if (snapshot && save_history_snapshot(running_cfg, running_services, revision, &meta)) {
+		int err = errno ? errno : EIO;
+		cfg_set_persistence_errno(err);
+		errno = err;
+		return -1;
+	}
 	return 0;
 }
 
@@ -591,7 +777,7 @@ static void *write_confirmation(void *unused)
 		                             &confirmation_writer.acl_policy,
 		                             confirmation_writer.meta.rev, &confirmation_writer.meta);
 		if (!rc && (confirmation_writer.history == HISTORY_SAVE ||
-		    (confirmation_writer.history == HISTORY_ENSURE && !history_has_snapshot(confirmation_writer.meta.rev)))) {
+		    (confirmation_writer.history == HISTORY_ENSURE && !history_has_valid_snapshot(confirmation_writer.meta.rev)))) {
 			rc = cfg_save_history_snapshot_protected_acl(&confirmation_writer.cfg,
 			        confirmation_writer.services, &confirmation_writer.acl_policy,
 			        confirmation_writer.meta.rev, &confirmation_writer.meta,
@@ -631,8 +817,19 @@ static int finish_confirmation_writer(void)
 {
 	struct lapis_tx_ctrl tx;
 	__u64 expected = confirmation_writer.meta.bundle_gen;
-	if (expected != bundle_gen || generation_status(&tx) || tx.state != TX_CONFIRMED ||
-	    tx.active_gen_id != expected || tx.tx_id != expected) {
+	if (expected != bundle_gen) {
+		confirmation_writer.files_ready = 0;
+		confirmation_writer.started_ns = 0;
+		atomic_store(&confirmation_writer.error, 0);
+		errno = ESTALE;
+		return -1;
+	}
+	if (generation_status(&tx)) {
+		/* D10: Keep files_ready intact on transient BPF read failure instead of discarding as ESTALE. */
+		errno = errno ? errno : EIO;
+		return -1;
+	}
+	if (tx.state != TX_CONFIRMED || tx.active_gen_id != expected || tx.tx_id != expected) {
 		/* A13-5: Reset files_ready on ESTALE so control plane is never permanently locked. */
 		confirmation_writer.files_ready = 0;
 		confirmation_writer.started_ns = 0;
@@ -656,7 +853,7 @@ int persist_confirmed_generation(enum trial_history history)
 {
 	if (!confirmation_writer.enabled) {
 		int snapshot = history == HISTORY_SAVE ||
-		               (history == HISTORY_ENSURE && config_path[0] && !history_has_snapshot(revision));
+		               (history == HISTORY_ENSURE && config_path[0] && !history_has_valid_snapshot(revision));
 		return persist_generation(snapshot);
 	}
 	if (confirmation_writer.active) {
@@ -696,6 +893,7 @@ int persist_confirmed_generation(enum trial_history history)
 	if (rc) {
 		confirmation_writer.files_ready = 0;
 		atomic_store(&confirmation_writer.error, rc);
+		cfg_set_persistence_errno(rc);
 		confirmation_writer.retry_after_ns = saturating_add_u64(mono_ns(), L_NS);
 		errno = rc;
 		return -1;
@@ -861,20 +1059,15 @@ int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 		    load_config_file(path, &disk, services, &rev, &meta, &present) ||
 		    !present || meta.bundle_gen != gen) return -1;
 		{
-			char acl_path[PATH_MAX], acl_err[256] = "";
+			char acl_err[256] = "";
 			int acl_present = 0;
-			if (snprintf(acl_path, sizeof(acl_path), "%s.acl.json", path) >= (int)sizeof(acl_path)) {
-				errno = ENAMETOOLONG;
-				return -1;
-			}
 			struct lapis_acl_policy *rec_acl = calloc(1, sizeof(*rec_acl));
 			if (!rec_acl) return -1;
-			if (acl_policy_load_file_checked(acl_path, 0, rec_acl, &acl_present, acl_err, sizeof(acl_err))) {
+			if (cfg_load_bound_acl_policy(path, &meta, rec_acl, &acl_present, acl_err, sizeof(acl_err))) {
 				free(rec_acl);
 				return -1;
 			}
-			if (acl_present) running_acl_policy = *rec_acl;
-			else acl_policy_init(&running_acl_policy);
+			running_acl_policy = *rec_acl;
 			candidate_acl_policy = running_acl_policy;
 			rollback_acl_policy = running_acl_policy;
 			free(rec_acl);
@@ -895,38 +1088,40 @@ int init_generation(struct lapis_cfg *cfg, struct ctl_svc *services)
 			return -1;
 	}
 	bundle_gen = gen;
+	/* D02: Validate recovered ACL compilation and dynamic EP recovery BEFORE any repair persist_generation(). */
+	{
+		struct lapis_acl_compiled *dry = calloc(1, sizeof(*dry));
+		if (!dry) return -1;
+		char err[256] = "";
+		if (!acl_compile(cfg, &running_acl_policy, dry, err, sizeof(err))) {
+			running_acl_rule_count = dry->rule_count <= LAPIS_ACL_MAX_RULES ?
+			                         dry->rule_count : LAPIS_ACL_MAX_RULES;
+			if (running_acl_rule_count)
+				memcpy(running_acl_origins, dry->origins,
+				       running_acl_rule_count * sizeof(running_acl_origins[0]));
+			acl_map_fds.slot_redirect_count[slot] = dry->redirect_count;
+			memcpy(acl_map_fds.slot_redirect_targets[slot], dry->redirect_targets,
+			       dry->redirect_count * sizeof(__u32));
+			int recovered = recover_acl_ep4(slot, dry);
+			acl_compiled_free(dry);
+			free(dry);
+			if (recovered) return -1;
+		} else {
+			free(dry);
+			return -1;
+		}
+	}
 	__u32 zero = 0;
 	struct lapis_runtime_meta rmeta;
 	if (bpf_map_lookup_elem(meta_fd, &zero, &rmeta)) return -1;
 	if (config_path[0]) {
-		int snapshot = !history_has_snapshot(revision);
+		int snapshot = !history_has_valid_snapshot(revision);
 		if ((repaired || snapshot || rmeta.active_gen_id != gen) && persist_generation(snapshot))
 			return -1;
 	} else if (rmeta.active_gen_id != gen && persist_generation(0)) {
 		return -1;
 	}
 	cfg_clean_generation_records(&tx);
-	/* Reconstruct running_acl_origins/rule_count after warm-start/recovery so GET acl-stats is accurate. */
-	{
-		struct lapis_acl_compiled *dry = calloc(1, sizeof(*dry));
-		char err[256] = "";
-		if (dry) {
-			if (!acl_compile(cfg, &running_acl_policy, dry, err, sizeof(err))) {
-				running_acl_rule_count = dry->rule_count <= LAPIS_ACL_MAX_RULES ?
-				                         dry->rule_count : LAPIS_ACL_MAX_RULES;
-				if (running_acl_rule_count)
-					memcpy(running_acl_origins, dry->origins,
-					       running_acl_rule_count * sizeof(running_acl_origins[0]));
-				acl_map_fds.slot_redirect_count[slot] = dry->redirect_count;
-				memcpy(acl_map_fds.slot_redirect_targets[slot], dry->redirect_targets,
-				       dry->redirect_count * sizeof(__u32));
-				int recovered = recover_acl_ep4(slot, dry);
-				acl_compiled_free(dry);
-				if (recovered) { free(dry); return -1; }
-			} else { free(dry); return -1; }
-			free(dry);
-		}
-	}
 	return 0;
 }
 
@@ -1060,11 +1255,9 @@ int activate_recovered_bundle(unsigned ifindex, unsigned inside)
 		rollback_cfg->outside_if = ifindex;
 		rollback_cfg->inside_if = inside;
 	}
-	/* A07-6: Check persist_generation() result instead of discarding it. */
-	if (persist_generation(0)) {
-		cfg_set_persistence_errno(errno ? errno : EIO);
-		return -EIO;
-	}
+	/* A07-6/D10: Check persist_generation() without misattributing BPF meta_fd failures to storage. */
+	if (persist_generation(0))
+		return -(errno ? errno : EIO);
 	return 0;
 }
 

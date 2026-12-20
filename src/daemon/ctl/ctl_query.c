@@ -156,23 +156,77 @@ static void format_v5_status(char *why, size_t why_sz)
 		cfg ? cfg->rebaseline_seq : 0U, (unsigned)override_triggered);
 }
 
-static void format_v5_sources(char *why, size_t why_sz)
+static void format_v5_sources(const char *args, char *why, size_t why_sz)
 {
 	if (v5_src_policy_fd < 0) {
 		snprintf(why, why_sz, "ERR v5_src_policy map unavailable\n");
 		return;
 	}
-	__u64 now = boot_ns(), deadline = now + 5 * 1000000ULL;
-	if (!why || why_sz <= sizeof("(truncated)\n")) return;
-	size_t cap = why_sz - sizeof("(truncated)\n");
-	size_t used = 0;
-	int truncated = 0;
-	why[0] = '\0';
-	(void)lapis_appendf(why, cap, &used, &truncated, "OK\n");
+	int paged = (args && args[0]) ? 1 : 0;
 	__u32 key = 0, next = 0;
 	int have = 0;
+	__u32 limit = paged ? 256U : 0U;
+	if (paged) {
+		char abuf[160];
+		int asn = snprintf(abuf, sizeof(abuf), "%s", args);
+		if (asn < 0 || (size_t)asn >= sizeof(abuf)) {
+			snprintf(why, why_sz, "ERR usage: GET v5-sources [cursor=<ip>] [limit=1..1024]\n");
+			return;
+		}
+		char *save = NULL;
+		for (char *tok = strtok_r(abuf, " \t", &save); tok; tok = strtok_r(NULL, " \t", &save)) {
+			if (!strncmp(tok, "cursor=", 7)) {
+				const char *cval = tok + 7;
+				if (!strcmp(cval, "none") || !strcmp(cval, "0")) {
+					have = 0;
+					key = 0;
+				} else {
+					struct in_addr caddr;
+					if (inet_pton(AF_INET, cval, &caddr) != 1) {
+						snprintf(why, why_sz, "ERR usage: GET v5-sources [cursor=<ip>] [limit=1..1024]\n");
+						return;
+					}
+					key = caddr.s_addr;
+					have = 1;
+				}
+			} else if (!strncmp(tok, "limit=", 6)) {
+				if (parse_u32_decimal(tok + 6, 1, 1024, &limit)) {
+					snprintf(why, why_sz, "ERR usage: GET v5-sources [cursor=<ip>] [limit=1..1024]\n");
+					return;
+				}
+			} else {
+				snprintf(why, why_sz, "ERR usage: GET v5-sources [cursor=<ip>] [limit=1..1024]\n");
+				return;
+			}
+		}
+	}
+
+	__u64 now = boot_ns(), deadline = now + 5 * 1000000ULL;
+	size_t reserve = paged ? 64U : sizeof("(truncated)\n");
+	if (!why || why_sz <= reserve) return;
+	size_t cap = why_sz - reserve;
+	size_t used = 0;
+	int truncated = 0;
+	int has_more = 0;
+	int have_cursor_out = 0;
+	__u32 cursor_out = 0;
+	__u32 emitted = 0;
+	why[0] = '\0';
+	(void)lapis_appendf(why, cap, &used, &truncated, "OK\n");
+
 	while (!truncated && !bpf_map_get_next_key(v5_src_policy_fd, have ? &key : NULL, &next)) {
-		if (boot_ns() >= deadline) { truncated = 1; break; }
+		if (boot_ns() >= deadline) {
+			if (paged) {
+				has_more = 1;
+				cursor_out = key;
+				have_cursor_out = have;
+			} else {
+				truncated = 1;
+			}
+			break;
+		}
+		__u32 prev_key = key;
+		int had_prev = have;
 		key = next;
 		have = 1;
 		struct v5_src_policy_ent ent;
@@ -182,13 +236,55 @@ static void format_v5_sources(char *why, size_t why_sz)
 		char ipbuf[INET_ADDRSTRLEN];
 		inet_ntop(AF_INET, &addr, ipbuf, sizeof(ipbuf));
 		__u64 rem_s = (ent.exp_ns - now + L_NS - 1) / L_NS;
-		(void)lapis_appendf(why, cap, &used, &truncated,
-			"ip=%s action=%s loda_score=%u cusum=%u ttl_rem_s=%llu\n",
+		char linebuf[256];
+		int llen = snprintf(linebuf, sizeof(linebuf),
+			"ip=%s action=%s loda_score=%u cusum=%u ttl_rem_s=%llu enforcement=%s\n",
 			ipbuf, v5_src_action_name(ent.action),
-			(unsigned)ent.last_score, ent.cusum, (unsigned long long)rem_s);
+			(unsigned)ent.last_score, ent.cusum, (unsigned long long)rem_s,
+			ent.pad ? "enforced" : "shadow");
+		if (llen < 0 || (size_t)llen >= sizeof(linebuf)) continue;
+		if (used + (size_t)llen >= cap) {
+			if (paged) {
+				has_more = 1;
+				cursor_out = prev_key;
+				have_cursor_out = had_prev;
+			} else {
+				truncated = 1;
+			}
+			break;
+		}
+		memcpy(why + used, linebuf, (size_t)llen);
+		used += (size_t)llen;
+		why[used] = '\0';
+		emitted++;
+		if (paged && limit && emitted >= limit) {
+			__u32 peek = 0;
+			if (!bpf_map_get_next_key(v5_src_policy_fd, &key, &peek)) {
+				has_more = 1;
+				cursor_out = key;
+				have_cursor_out = 1;
+			}
+			break;
+		}
 	}
-	if (truncated) (void)snprintf(why + used, why_sz - used, "(truncated)\n");
-	else if (used == 3) (void)snprintf(why + used, why_sz - used, "(none)\n");
+
+	if (paged) {
+		if (has_more && have_cursor_out) {
+			struct in_addr caddr = {.s_addr = cursor_out};
+			char cbuf[INET_ADDRSTRLEN];
+			inet_ntop(AF_INET, &caddr, cbuf, sizeof(cbuf));
+			(void)snprintf(why + used, why_sz - used, "next_cursor=%s\n", cbuf);
+		} else if (has_more) {
+			(void)snprintf(why + used, why_sz - used, "(truncated)\n");
+		} else {
+			if (emitted == 0)
+				used += (size_t)snprintf(why + used, why_sz - used, "(none)\n");
+			(void)snprintf(why + used, why_sz - used, "next_cursor=none\n");
+		}
+	} else {
+		if (truncated) (void)snprintf(why + used, why_sz - used, "(truncated)\n");
+		else if (emitted == 0) (void)snprintf(why + used, why_sz - used, "(none)\n");
+	}
 }
 
 static char hist_json_cache[LAPIS_CTL_MAX_RESPONSE];
@@ -199,9 +295,40 @@ static char diff_json_cache[LAPIS_CTL_MAX_RESPONSE];
 static __u64 diff_cache_run_gen = UINT64_MAX, diff_cache_cand_gen = UINT64_MAX;
 static __u64 diff_cache_rev = UINT64_MAX, diff_cache_base_rev = UINT64_MAX, diff_cache_fqdn_epoch = UINT64_MAX;
 
+static struct {
+	char *buf;
+	size_t len;
+	__u64 snapshot_gen;
+	int valid;
+} acl_json_page_cache[2];
+
 void ctl_invalidate_history_cache(void)
 {
 	hist_json_cache_ns = 0;
+	acl_json_page_cache[0].valid = 0;
+	acl_json_page_cache[1].valid = 0;
+}
+
+static int parse_cursor_limit_args(const char *args, __u32 max_cursor, __u32 max_limit,
+                                   __u32 default_limit, __u32 *cursor_out, __u32 *limit_out)
+{
+	*cursor_out = 0;
+	*limit_out = default_limit;
+	if (!args || !args[0]) return 0;
+	char abuf[128];
+	int asn = snprintf(abuf, sizeof(abuf), "%s", args);
+	if (asn < 0 || (size_t)asn >= sizeof(abuf)) return -1;
+	char *save = NULL;
+	for (char *tok = strtok_r(abuf, " \t", &save); tok; tok = strtok_r(NULL, " \t", &save)) {
+		if (!strncmp(tok, "cursor=", 7)) {
+			if (parse_u32_decimal(tok + 7, 0, max_cursor, cursor_out)) return -1;
+		} else if (!strncmp(tok, "limit=", 6)) {
+			if (parse_u32_decimal(tok + 6, 1, max_limit, limit_out)) return -1;
+		} else {
+			return -1;
+		}
+	}
+	return 0;
 }
 
 static void reply_acl_policy_json(const struct lapis_acl_policy *pol, char *why, size_t why_sz)
@@ -212,11 +339,115 @@ static void reply_acl_policy_json(const struct lapis_acl_policy *pol, char *why,
 	int n = acl_policy_to_json(pol, jbuf, cap);
 	if (n < 0) {
 		free(jbuf);
-		ctl_reply("ERR policy too large for inline reply; use GET [candidate-]acl-policy file=/run/lapis/...\n");
+		ctl_reply("ERR policy too large for inline reply; use cursor=<N> limit=<M> or GET [candidate-]acl-policy file=/run/lapis/...\n");
 		return;
 	}
 	snprintf(why, why_sz, "OK %s", jbuf);
 	free(jbuf);
+	ctl_reply(why);
+}
+
+/* B24: Resolve authoritative running ACL policy honoring kernel TX_EXPIRED fallback. */
+static int ctl_resolve_running_acl(const struct lapis_acl_policy **pol_out,
+                                   __u64 *gen_out, __u32 *rule_cnt_out)
+{
+	struct lapis_tx_ctrl tx;
+	if (ctl_read_operational_tx(&tx)) {
+		ctl_reply("ERR tx status unavailable\n");
+		return -1;
+	}
+	int use_rollback = (tx.state == TX_EXPIRED && confirm_pending);
+	if (pol_out) *pol_out = use_rollback ? &rollback_acl_policy : &running_acl_policy;
+	if (gen_out) *gen_out = use_rollback ? rollback_gen : bundle_gen;
+	if (rule_cnt_out) *rule_cnt_out = use_rollback ? rollback_acl_rule_count : running_acl_rule_count;
+	return 0;
+}
+
+/* B07 + B24: Deterministic paginated canonical JSON chunking using a frozen per-slot
+ * snapshot buffer so ticking saved_wall_ns / ttl_rem_ns never shifts byte offsets
+ * between pages, and snapshot_gen mismatches fail cleanly instead of splicing JSON. */
+static void reply_acl_policy_json_paged(const struct lapis_acl_policy *pol, int is_candidate,
+                                        __u64 snapshot_gen, __u32 cursor, __u32 limit,
+                                        char *why, size_t why_sz)
+{
+	int slot = is_candidate ? 1 : 0;
+	if (cursor > 0 && acl_json_page_cache[slot].valid &&
+	    acl_json_page_cache[slot].snapshot_gen != snapshot_gen) {
+		ctl_reply("ERR snapshot_gen changed; restart pagination from cursor=0\n");
+		return;
+	}
+	if (cursor == 0 || !acl_json_page_cache[slot].valid) {
+		if (!acl_json_page_cache[slot].buf) {
+			acl_json_page_cache[slot].buf = malloc(LAPIS_ACL_JSON_MAX_BYTES);
+			if (!acl_json_page_cache[slot].buf) {
+				ctl_reply("ERR out of memory\n");
+				return;
+			}
+		}
+		int total = acl_policy_to_json(pol, acl_json_page_cache[slot].buf,
+		                               LAPIS_ACL_JSON_MAX_BYTES);
+		if (total < 0) {
+			acl_json_page_cache[slot].valid = 0;
+			ctl_reply("ERR failed to serialize ACL policy\n");
+			return;
+		}
+		size_t tlen = (size_t)total;
+		while (tlen > 0 && (acl_json_page_cache[slot].buf[tlen - 1] == '\n' ||
+		                    acl_json_page_cache[slot].buf[tlen - 1] == '\r'))
+			tlen--;
+		acl_json_page_cache[slot].buf[tlen] = '\0';
+		acl_json_page_cache[slot].len = tlen;
+		acl_json_page_cache[slot].snapshot_gen = snapshot_gen;
+		acl_json_page_cache[slot].valid = 1;
+	}
+	const char *full = acl_json_page_cache[slot].buf;
+	size_t total_len = acl_json_page_cache[slot].len;
+	if (cursor > total_len) {
+		ctl_reply("ERR cursor out of range\n");
+		return;
+	}
+	if (limit > 12288U) limit = 12288U;
+	size_t cap = why_sz > 256 ? why_sz - 256 : 0;
+	size_t used = 0;
+	int trunc = 0;
+	why[0] = '\0';
+	/* Build JSON-escaped chunk up to limit raw bytes and available wire budget. */
+	char *esc = malloc(cap ? cap : 1);
+	if (!esc) { ctl_reply("ERR out of memory\n"); return; }
+	size_t eused = 0;
+	size_t raw_pos = cursor;
+	size_t raw_end = cursor + limit;
+	if (raw_end > total_len) raw_end = total_len;
+	while (raw_pos < raw_end) {
+		unsigned char ch = (unsigned char)full[raw_pos];
+		char tmp[8];
+		size_t tlen = 0;
+		if (ch == '"' || ch == '\\') { tmp[0] = '\\'; tmp[1] = (char)ch; tlen = 2; }
+		else if (ch == '\n') { tmp[0] = '\\'; tmp[1] = 'n'; tlen = 2; }
+		else if (ch == '\r') { tmp[0] = '\\'; tmp[1] = 'r'; tlen = 2; }
+		else if (ch == '\t') { tmp[0] = '\\'; tmp[1] = 't'; tlen = 2; }
+		else if (ch < 0x20) { tlen = (size_t)snprintf(tmp, sizeof(tmp), "\\u%04x", (unsigned)ch); }
+		else { tmp[0] = (char)ch; tlen = 1; }
+		if (eused + tlen + 1 >= cap) break;
+		memcpy(esc + eused, tmp, tlen);
+		eused += tlen;
+		raw_pos++;
+	}
+	esc[eused] = '\0';
+	int complete = (raw_pos >= total_len);
+	if (complete) {
+		(void)lapis_appendf(why, why_sz, &used, &trunc,
+			"OK {\"snapshot_gen\":\"%llu\",\"cursor\":%u,\"next_cursor\":null,"
+			"\"total_bytes\":%zu,\"complete\":true,\"chunk\":\"%s\"}\n",
+			(unsigned long long)snapshot_gen, cursor, total_len, esc);
+	} else {
+		(void)lapis_appendf(why, why_sz, &used, &trunc,
+			"OK {\"snapshot_gen\":\"%llu\",\"cursor\":%u,\"next_cursor\":%zu,"
+			"\"total_bytes\":%zu,\"complete\":false,\"chunk\":\"%s\"}\n",
+			(unsigned long long)snapshot_gen, cursor, raw_pos, total_len, esc);
+	}
+	free(esc);
+	if (trunc) { ctl_reply("ERR policy page reply truncated\n"); return; }
 	ctl_reply(why);
 }
 
@@ -563,68 +794,128 @@ static const char *rule_apply_state(const struct lapis_acl_policy *pol,
 	return "applied";
 }
 
-static void reply_acl_effective_json(char *why, size_t why_sz)
+static void reply_acl_effective_json_impl(int paged, __u32 cursor, __u32 limit, char *why, size_t why_sz)
 {
-	__u64 utc_mask = acl_eval_schedules_utc(&running_acl_policy, time(NULL));
+	/* N07: Read authoritative operational tx state so expired trials report rollback_acl_policy. */
+	struct lapis_tx_ctrl tx;
+	if (ctl_read_operational_tx(&tx)) {
+		ctl_reply("ERR tx status unavailable\n");
+		return;
+	}
+	int use_rollback = (tx.state == TX_EXPIRED && confirm_pending);
+	const struct lapis_acl_policy *pol = use_rollback ? &rollback_acl_policy : &running_acl_policy;
+	__u64 eff_rev = use_rollback ? rollback_rev : revision;
+	__u64 eff_gen = use_rollback ? rollback_gen : bundle_gen;
+
+	__u64 utc_mask = acl_eval_schedules_utc(pol, time(NULL));
 	pthread_mutex_lock(&acl_sched_lock);
 	__u64 live_mask = acl_active_sched_mask;
 	pthread_mutex_unlock(&acl_sched_lock);
 	__u64 eff_mask = utc_mask | live_mask;
+
+	/* Count total rules for pagination metadata. */
+	__u32 total_rules = 0;
+	for (__u32 a = 0; a < LAPIS_ACL_MAX_ACLS; a++) {
+		const struct lapis_acl_def *d = &pol->acls[a];
+		if (!d->used) continue;
+		total_rules += d->rule_count < LAPIS_ACL_MAX_RULES_DEF ? d->rule_count : LAPIS_ACL_MAX_RULES_DEF;
+	}
+	if (paged && cursor > total_rules) {
+		ctl_reply("ERR cursor out of range\n");
+		return;
+	}
+
 	size_t used = 0;
-	size_t cap = why_sz > 64 ? why_sz - 64 : why_sz;
+	size_t cap = why_sz > 128 ? why_sz - 128 : why_sz;
 	int trunc = 0;
 	why[0] = '\0';
 	(void)lapis_appendf(why, cap, &used, &trunc,
 		"OK {\"running_revision\":\"%llu\",\"running_gen\":\"%llu\","
-		"\"active_sched_mask\":\"0x%llx\",\"rules\":[",
-		(unsigned long long)revision, (unsigned long long)bundle_gen,
-		(unsigned long long)eff_mask);
-	unsigned rn = 0;
-	for (__u32 a = 0; a < LAPIS_ACL_MAX_ACLS && !trunc; a++) {
-		const struct lapis_acl_def *d = &running_acl_policy.acls[a];
+		"\"snapshot_gen\":\"%llu\",\"active_sched_mask\":\"0x%llx\",\"rules\":[",
+		(unsigned long long)eff_rev, (unsigned long long)eff_gen,
+		(unsigned long long)eff_gen, (unsigned long long)eff_mask);
+	__u32 idx = 0, emitted = 0, next_cursor = total_rules;
+	int page_full = 0;
+	for (__u32 a = 0; a < LAPIS_ACL_MAX_ACLS && !trunc && !page_full; a++) {
+		const struct lapis_acl_def *d = &pol->acls[a];
 		if (!d->used) continue;
-		for (__u32 i = 0; i < d->rule_count && i < LAPIS_ACL_MAX_RULES_DEF && !trunc; i++) {
+		for (__u32 i = 0; i < d->rule_count && i < LAPIS_ACL_MAX_RULES_DEF && !trunc; i++, idx++) {
+			if (paged && idx < cursor) continue;
+			if (paged && emitted >= limit) {
+				next_cursor = idx;
+				page_full = 1;
+				break;
+			}
 			const struct lapis_acl_rule_spec *r = &d->rules[i];
-			const char *st = rule_apply_state(&running_acl_policy, r, eff_mask);
-			(void)lapis_appendf(why, cap, &used, &trunc,
+			const char *st = rule_apply_state(pol, r, eff_mask);
+			char entry[256];
+			int elen = snprintf(entry, sizeof(entry),
 				"%s{\"acl_id\":%u,\"seq\":%u,\"action\":%u,"
 				"\"sched_mask\":\"0x%llx\",\"apply_state\":\"%s\"}",
-				rn++ ? "," : "", d->acl_id, r->seq, (unsigned)r->action,
+				emitted ? "," : "", d->acl_id, r->seq, (unsigned)r->action,
 				(unsigned long long)r->sched_mask, st);
+			if (elen < 0 || (size_t)elen >= sizeof(entry)) { trunc = 1; break; }
+			/* In paged mode, stop before exhausting wire buffer so page stays valid. */
+			if (paged && used + (size_t)elen + 4096U >= cap && emitted > 0) {
+				next_cursor = idx;
+				page_full = 1;
+				break;
+			}
+			(void)lapis_appendf(why, cap, &used, &trunc, "%s", entry);
+			emitted++;
 		}
 	}
 	(void)lapis_appendf(why, cap, &used, &trunc, "],\"fqdns\":[");
-	unsigned fn = 0;
-	for (__u32 i = 0; i < LAPIS_ACL_MAX_FQDNS && !trunc; i++) {
-		const struct lapis_acl_fqdn_def *fq = &running_acl_policy.fqdns[i];
-		if (!fq->used) continue;
-		__u32 cnt = 0;
-		if (fq->pfx_set_idx < LAPIS_ACL_MAX_SETS) {
-			cnt = fq->is_v6 ? running_acl_policy.pfx6_sets[fq->pfx_set_idx].count
-			                : running_acl_policy.pfx_sets[fq->pfx_set_idx].count;
+	if (!paged || cursor == 0) {
+		unsigned fn = 0;
+		for (__u32 i = 0; i < LAPIS_ACL_MAX_FQDNS && !trunc; i++) {
+			const struct lapis_acl_fqdn_def *fq = &pol->fqdns[i];
+			if (!fq->used) continue;
+			__u32 cnt = 0;
+			if (fq->pfx_set_idx < LAPIS_ACL_MAX_SETS) {
+				cnt = fq->is_v6 ? pol->pfx6_sets[fq->pfx_set_idx].count
+				                : pol->pfx_sets[fq->pfx_set_idx].count;
+			}
+			char esc_host[sizeof(fq->hostname) * 2 + 1];
+			size_t eh = 0;
+			for (size_t hi = 0; fq->hostname[hi] && eh + 2 < sizeof(esc_host); hi++) {
+				unsigned char ch = (unsigned char)fq->hostname[hi];
+				if (ch == '"' || ch == '\\') { esc_host[eh++] = '\\'; esc_host[eh++] = (char)ch; }
+				else if (ch >= 0x20 && ch < 0x7f) esc_host[eh++] = (char)ch;
+			}
+			esc_host[eh] = '\0';
+			(void)lapis_appendf(why, cap, &used, &trunc,
+				"%s{\"idx\":%u,\"hostname\":\"%s\",\"pfx_set\":%u,\"family\":\"%s\","
+				"\"resolved_count\":%u,\"stale\":%s,\"truncated\":%s}",
+				fn++ ? "," : "", i, esc_host, (unsigned)fq->pfx_set_idx + 1U,
+				fq->is_v6 ? "v6" : "v4", cnt,
+				(fq->flags & LAPIS_FQDN_F_STALE) ? "true" : "false",
+				(fq->flags & LAPIS_FQDN_F_TRUNCATED) ? "true" : "false");
 		}
-		char esc_host[sizeof(fq->hostname) * 2 + 1];
-		size_t eh = 0;
-		for (size_t hi = 0; fq->hostname[hi] && eh + 2 < sizeof(esc_host); hi++) {
-			unsigned char ch = (unsigned char)fq->hostname[hi];
-			if (ch == '"' || ch == '\\') { esc_host[eh++] = '\\'; esc_host[eh++] = (char)ch; }
-			else if (ch >= 0x20 && ch < 0x7f) esc_host[eh++] = (char)ch;
-		}
-		esc_host[eh] = '\0';
-		(void)lapis_appendf(why, cap, &used, &trunc,
-			"%s{\"idx\":%u,\"hostname\":\"%s\",\"pfx_set\":%u,\"family\":\"%s\","
-			"\"resolved_count\":%u,\"stale\":%s,\"truncated\":%s}",
-			fn++ ? "," : "", i, esc_host, (unsigned)fq->pfx_set_idx + 1U,
-			fq->is_v6 ? "v6" : "v4", cnt,
-			(fq->flags & LAPIS_FQDN_F_STALE) ? "true" : "false",
-			(fq->flags & LAPIS_FQDN_F_TRUNCATED) ? "true" : "false");
 	}
 	if (trunc) {
 		ctl_reply("ERR effective ACL reply truncated\n");
 		return;
 	}
-	snprintf(why + used, why_sz - used, "]}\n");
+	if (paged) {
+		if (page_full) {
+			snprintf(why + used, why_sz - used,
+			         "],\"cursor\":%u,\"next_cursor\":%u,\"total_rules\":%u,\"complete\":false}\n",
+			         cursor, next_cursor, total_rules);
+		} else {
+			snprintf(why + used, why_sz - used,
+			         "],\"cursor\":%u,\"next_cursor\":null,\"total_rules\":%u,\"complete\":true}\n",
+			         cursor, total_rules);
+		}
+	} else {
+		snprintf(why + used, why_sz - used, "]}\n");
+	}
 	ctl_reply(why);
+}
+
+static void reply_acl_effective_json(char *why, size_t why_sz)
+{
+	reply_acl_effective_json_impl(0, 0, LAPIS_ACL_MAX_RULES, why, why_sz);
 }
 
 
@@ -814,8 +1105,11 @@ int ctl_dispatch_query(char *line, char *why, size_t why_sz)
 		ctl_reply(why);
 		return 1;
 	}
-	if (!strcmp(line, "GET ddos-sources") || !strcmp(line, "GET v5-sources")) {
-		format_v5_sources(why, why_sz);
+	if (!strcmp(line, "GET ddos-sources") || !strcmp(line, "GET v5-sources") ||
+	    !strncmp(line, "GET ddos-sources ", 17) || !strncmp(line, "GET v5-sources ", 15)) {
+		const char *sargs = !strncmp(line, "GET ddos-sources ", 17) ? line + 17 :
+		                    !strncmp(line, "GET v5-sources ", 15) ? line + 15 : NULL;
+		format_v5_sources(sargs, why, why_sz);
 		ctl_reply(why);
 		return 1;
 	}
@@ -955,13 +1249,16 @@ int ctl_dispatch_query(char *line, char *why, size_t why_sz)
 		}
 		__u64 cls_pass[C_N + 1] = {0};
 		__u64 cls_drop[C_N + 1] = {0};
+		__u64 failopen_cas = 0, failopen_full = 0;
 		for (int cpu = 0; cpu < ncpu; cpu++) {
 			for (int k = 0; k <= C_N; k++) {
 				const __u64 *wc = &w[cpu].c[k * W_N];
+				/* A13: Keep diagnostic fail-open counters out of terminal pass totals. */
+				failopen_cas += wc[W_FAILOPEN_CAS];
+				failopen_full += wc[W_FAILOPEN_FULL];
 				cls_pass[k] += wc[W_PASS_VERIFIED] + wc[W_PASS_BUDGET] + wc[W_PASS_DNS_MATCH] +
 				               wc[W_PASS_REVERSE] + wc[W_PASS_FLOW] + wc[W_PASS_DNS_BUDGET] +
-				               wc[W_PASS_MGMT] + wc[W_UNSUPPORTED] + wc[W_OUT_OF_SCOPE] +
-				               wc[W_FAILOPEN_CAS] + wc[W_FAILOPEN_FULL];
+				               wc[W_PASS_MGMT] + wc[W_UNSUPPORTED] + wc[W_OUT_OF_SCOPE];
 				cls_drop[k] += wc[W_DROP_MALFORMED] + wc[W_DROP_SPOOF] + wc[W_DROP_BOGON] +
 				               wc[W_DROP_FLAGS] + wc[W_DROP_ICMPT] + wc[W_DROP_FRAG] +
 				               wc[W_DROP_BLOCKED] + wc[W_DROP_GUARD] + wc[W_DROP_DNS_UNM] +
@@ -972,6 +1269,7 @@ int ctl_dispatch_query(char *line, char *why, size_t why_sz)
 			}
 		}
 		free(w);
+		unsigned enf = (running_cfg && (running_cfg->flags & F_ENFORCE)) ? 1U : 0U;
 		snprintf(why, why_sz,
 		         "OK sample_ns=%llu "
 		         "arp_pass=%llu arp_drop=%llu "
@@ -979,14 +1277,16 @@ int ctl_dispatch_query(char *line, char *why, size_t why_sz)
 		         "tcp_pass=%llu tcp_drop=%llu "
 		         "udp_pass=%llu udp_drop=%llu "
 		         "dns_pass=%llu dns_drop=%llu "
-		         "other_pass=%llu other_drop=%llu\n",
+		         "other_pass=%llu other_drop=%llu "
+		         "scope=why_cnt_diagnostic enforce=%u failopen_cas=%llu failopen_full=%llu\n",
 		         (unsigned long long)mono_ns(),
 		         (unsigned long long)cls_pass[C_ARP],  (unsigned long long)cls_drop[C_ARP],
 		         (unsigned long long)cls_pass[C_ICMP], (unsigned long long)cls_drop[C_ICMP],
 		         (unsigned long long)cls_pass[C_TCP],  (unsigned long long)cls_drop[C_TCP],
 		         (unsigned long long)cls_pass[C_UDP],  (unsigned long long)cls_drop[C_UDP],
 		         (unsigned long long)cls_pass[C_DNS],  (unsigned long long)cls_drop[C_DNS],
-		         (unsigned long long)cls_pass[C_N],    (unsigned long long)cls_drop[C_N]);
+		         (unsigned long long)cls_pass[C_N],    (unsigned long long)cls_drop[C_N],
+		         enf, (unsigned long long)failopen_cas, (unsigned long long)failopen_full);
 		ctl_reply(why);
 		return 1;
 	}
@@ -1100,7 +1400,10 @@ int ctl_dispatch_query(char *line, char *why, size_t why_sz)
 		if (end > rule_cnt || end < offset) end = rule_cnt;
 		for (__u32 i = offset; i < end && !truncated; i++) {
 			struct lapis_acl_stats st = {};
-			if (acl_writer_read_stats(&acl_map_fds, slot, i, ncpu, &st)) continue;
+			if (acl_writer_read_stats(&acl_map_fds, slot, i, ncpu, &st)) {
+				ctl_reply("ERR acl-stats lookup failed\n");
+				return 1;
+			}
 			const struct lapis_acl_rule_origin *o = &origins[i];
 			(void)lapis_appendf(why, cap, &used, &truncated,
 			                    "rule=%u acl_id=%u seq=%u dir=%s stage=%s if=%u act=%u pkts=%llu bytes=%llu rl_drops=%llu last_ns=%llu\n",
@@ -1118,11 +1421,27 @@ int ctl_dispatch_query(char *line, char *why, size_t why_sz)
 		ctl_reply(why); return 1;
 	}
 	if (!strncmp(line, "GET acl-policy file=", 20)) {
-		reply_acl_policy_file(&running_acl_policy, line + 20, running_acl_rule_count, why, why_sz);
+		const struct lapis_acl_policy *eff_pol = NULL;
+		__u32 eff_cnt = 0;
+		if (!ctl_resolve_running_acl(&eff_pol, NULL, &eff_cnt))
+			reply_acl_policy_file(eff_pol, line + 20, eff_cnt, why, why_sz);
 		return 1;
 	}
 	if (!strcmp(line, "GET acl-policy json")) {
-		reply_acl_policy_json(&running_acl_policy, why, why_sz);
+		const struct lapis_acl_policy *eff_pol = NULL;
+		if (!ctl_resolve_running_acl(&eff_pol, NULL, NULL))
+			reply_acl_policy_json(eff_pol, why, why_sz);
+		return 1;
+	}
+	if (!strncmp(line, "GET acl-policy json ", 20)) {
+		__u32 cursor = 0, limit = 12288;
+		if (parse_cursor_limit_args(line + 20, LAPIS_ACL_JSON_MAX_BYTES, 12288, 12288, &cursor, &limit)) {
+			ctl_reply("ERR usage: GET acl-policy json [cursor=N limit=M]\n"); return 1;
+		}
+		const struct lapis_acl_policy *eff_pol = NULL;
+		__u64 eff_gen = 0;
+		if (!ctl_resolve_running_acl(&eff_pol, &eff_gen, NULL))
+			reply_acl_policy_json_paged(eff_pol, 0, eff_gen, cursor, limit, why, why_sz);
 		return 1;
 	}
 	if (!strncmp(line, "GET candidate-acl-policy file=", 30)) {
@@ -1133,8 +1452,24 @@ int ctl_dispatch_query(char *line, char *why, size_t why_sz)
 		reply_acl_policy_json(&candidate_acl_policy, why, why_sz);
 		return 1;
 	}
+	if (!strncmp(line, "GET candidate-acl-policy json ", 30)) {
+		__u32 cursor = 0, limit = 12288;
+		if (parse_cursor_limit_args(line + 30, LAPIS_ACL_JSON_MAX_BYTES, 12288, 12288, &cursor, &limit)) {
+			ctl_reply("ERR usage: GET candidate-acl-policy json [cursor=N limit=M]\n"); return 1;
+		}
+		reply_acl_policy_json_paged(&candidate_acl_policy, 1, candidate_generation, cursor, limit, why, why_sz);
+		return 1;
+	}
 	if (!strcmp(line, "GET acl-policy effective json")) {
 		reply_acl_effective_json(why, why_sz);
+		return 1;
+	}
+	if (!strncmp(line, "GET acl-policy effective json ", 30)) {
+		__u32 cursor = 0, limit = 128;
+		if (parse_cursor_limit_args(line + 30, LAPIS_ACL_MAX_RULES, 512, 128, &cursor, &limit)) {
+			ctl_reply("ERR usage: GET acl-policy effective json [cursor=N limit=M]\n"); return 1;
+		}
+		reply_acl_effective_json_impl(1, cursor, limit, why, why_sz);
 		return 1;
 	}
 	if (!strcmp(line, "GET acl-analyze") || !strcmp(line, "GET acl-analyze candidate") ||

@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -572,22 +573,63 @@ static int probe_state_path(char *out, size_t out_sz)
 	return (n <= 0 || (size_t)n >= out_sz) ? -1 : 0;
 }
 
-static void probe_save_persisted(int enabled, unsigned interval_ms, unsigned timeout_ms)
+static int probe_save_persisted(int enabled, unsigned interval_ms, unsigned timeout_ms)
 {
 	char path[PATH_MAX];
-	char tmp[PATH_MAX];
-	if (probe_state_path(path, sizeof(path)) != 0)
-		return;
-	if (ensure_parent_dir(path, 0755) != 0)
-		return;
-	int tn = snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
-	if (tn <= 0 || (size_t)tn >= sizeof(tmp))
-		return;
+	if (!config_path[0])
+		return 0; /* Running store disabled */
+	if (probe_state_path(path, sizeof(path)) != 0) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
+	if (ensure_parent_dir(path, 0750) != 0)
+		return -1;
 
-	(void)unlink(tmp);
-	int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-	if (fd < 0)
-		return;
+	char parent[PATH_MAX];
+	const char *slash = strrchr(path, '/');
+	const char *base = slash ? slash + 1 : path;
+	if (!slash) strcpy(parent, ".");
+	else if (slash == path) strcpy(parent, "/");
+	else {
+		size_t plen = (size_t)(slash - path);
+		while (plen > 1 && path[plen - 1] == '/') plen--;
+		if (plen >= sizeof(parent)) { errno = ENAMETOOLONG; return -1; }
+		memcpy(parent, path, plen);
+		parent[plen] = '\0';
+	}
+	int dirfd = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+	if (dirfd < 0) return -1;
+
+	/* D08: Exclusive randomized temp file anchored at O_NOFOLLOW dirfd, checked write/fsync/rename/dir-fsync. */
+	static const char alpha[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+	char tmp_base[NAME_MAX + 1] = "";
+	int fd = -1;
+	for (int attempt = 0; attempt < 64; attempt++) {
+		unsigned char rnd[6];
+		if (getentropy(rnd, sizeof(rnd)) != 0) {
+			int saved = errno;
+			close(dirfd);
+			errno = saved;
+			return -1;
+		}
+		char suffix[7];
+		for (size_t i = 0; i < 6; i++) suffix[i] = alpha[rnd[i] % (sizeof(alpha) - 1)];
+		suffix[6] = '\0';
+		if (snprintf(tmp_base, sizeof(tmp_base), "%s.tmp.%s", base, suffix) >= (int)sizeof(tmp_base)) {
+			close(dirfd);
+			errno = ENAMETOOLONG;
+			return -1;
+		}
+		fd = openat(dirfd, tmp_base, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+		if (fd >= 0) break;
+		if (errno != EEXIST) {
+			int saved = errno;
+			close(dirfd);
+			errno = saved;
+			return -1;
+		}
+	}
+	if (fd < 0) { close(dirfd); errno = EEXIST; return -1; }
 
 	char buf[160];
 	int len = snprintf(buf, sizeof(buf),
@@ -595,32 +637,51 @@ static void probe_save_persisted(int enabled, unsigned interval_ms, unsigned tim
 	                   enabled ? 1 : 0, interval_ms, timeout_ms);
 	if (len <= 0 || (size_t)len >= sizeof(buf)) {
 		close(fd);
-		(void)unlink(tmp);
-		return;
+		(void)unlinkat(dirfd, tmp_base, 0);
+		close(dirfd);
+		errno = EINVAL;
+		return -1;
 	}
 
 	size_t off = 0;
 	while (off < (size_t)len) {
 		ssize_t wn = write(fd, buf + off, (size_t)len - off);
-		if (wn < 0) {
-			if (errno == EINTR) continue;
+		if (wn < 0 && errno == EINTR) continue;
+		if (wn <= 0) {
+			int saved = wn < 0 ? errno : EIO;
 			close(fd);
-			(void)unlink(tmp);
-			return;
+			(void)unlinkat(dirfd, tmp_base, 0);
+			close(dirfd);
+			errno = saved;
+			return -1;
 		}
 		off += (size_t)wn;
 	}
 	int sync_rc = fsync(fd);
+	int saved = errno;
 	int close_rc = close(fd);
+	if (!sync_rc && close_rc) saved = errno;
 	if (sync_rc || close_rc) {
-		(void)unlink(tmp);
-		return;
+		(void)unlinkat(dirfd, tmp_base, 0);
+		close(dirfd);
+		errno = saved ? saved : EIO;
+		return -1;
 	}
-	if (rename(tmp, path) != 0) {
-		(void)unlink(tmp);
-		return;
+	if (renameat(dirfd, tmp_base, dirfd, base) != 0) {
+		saved = errno;
+		(void)unlinkat(dirfd, tmp_base, 0);
+		close(dirfd);
+		errno = saved;
+		return -1;
 	}
-	(void)fsync_parent_dir(path);
+	if (fsync(dirfd) != 0) {
+		saved = errno;
+		close(dirfd);
+		errno = saved;
+		return -1;
+	}
+	close(dirfd);
+	return 0;
 }
 
 static int latency_probe_apply(int enable, unsigned interval_ms, unsigned timeout_ms,
@@ -639,6 +700,9 @@ static int latency_probe_apply(int enable, unsigned interval_ms, unsigned timeou
 		}
 		latency_sync_targets_from_main();
 		pthread_mutex_lock(&lat_lock);
+		int prev_enabled = probe_enabled;
+		unsigned prev_interval_ms = probe_interval_ms;
+		unsigned prev_timeout_ms = probe_timeout_ms;
 		probe_interval_ms = interval_ms;
 		probe_timeout_ms = timeout_ms;
 		probe_enabled = 1;
@@ -656,7 +720,9 @@ static int latency_probe_apply(int enable, unsigned interval_ms, unsigned timeou
 		if (need_start) {
 			if (pthread_create(&probe_thread, NULL, probe_worker_main, NULL) != 0) {
 				pthread_mutex_lock(&lat_lock);
-				probe_enabled = 0;
+				probe_enabled = prev_enabled;
+				probe_interval_ms = prev_interval_ms;
+				probe_timeout_ms = prev_timeout_ms;
 				if (probe_wake_fd >= 0) {
 					close(probe_wake_fd);
 					probe_wake_fd = -1;
@@ -671,21 +737,48 @@ static int latency_probe_apply(int enable, unsigned interval_ms, unsigned timeou
 		} else {
 			probe_wake_signal_fd(wake_fd);
 		}
-		if (persist)
-			probe_save_persisted(1, interval_ms, timeout_ms);
+		if (persist && probe_save_persisted(1, interval_ms, timeout_ms) != 0) {
+			int saved_err = errno ? errno : EIO;
+			/* B25: Roll back in-memory probe state (and newly started worker) on persist failure. */
+			if (!prev_enabled) {
+				latency_probe_stop();
+				pthread_mutex_lock(&lat_lock);
+				probe_interval_ms = prev_interval_ms;
+				probe_timeout_ms = prev_timeout_ms;
+				pthread_mutex_unlock(&lat_lock);
+			} else {
+				pthread_mutex_lock(&lat_lock);
+				probe_enabled = prev_enabled;
+				probe_interval_ms = prev_interval_ms;
+				probe_timeout_ms = prev_timeout_ms;
+				int wfd = probe_wake_fd;
+				pthread_mutex_unlock(&lat_lock);
+				probe_wake_signal_fd(wfd);
+			}
+			snprintf(why, why_sz, "ERR failed to persist active probe state (reverted): %s\n",
+			         strerror(saved_err));
+			return -1;
+		}
 		snprintf(why, why_sz, "OK active_probe=enabled interval_ms=%u timeout_ms=%u\n",
 		         interval_ms, timeout_ms);
 		return 0;
 	}
 
-	latency_probe_stop();
+	/* B25: Persist disabled state before mutating/stopping in-memory worker so persist
+	 * failures never leave disk and memory out of sync. */
 	if (persist) {
 		pthread_mutex_lock(&lat_lock);
 		unsigned iv = probe_interval_ms;
 		unsigned to = probe_timeout_ms;
 		pthread_mutex_unlock(&lat_lock);
-		probe_save_persisted(0, iv, to);
+		if (probe_save_persisted(0, iv, to) != 0) {
+			int saved_err = errno ? errno : EIO;
+			snprintf(why, why_sz, "ERR failed to persist disabled probe state (unchanged): %s\n",
+			         strerror(saved_err));
+			return -1;
+		}
 	}
+	latency_probe_stop();
 	snprintf(why, why_sz, "OK active_probe=disabled\n");
 	return 0;
 }
@@ -701,9 +794,14 @@ void latency_probe_restore_persisted(void)
 	char path[PATH_MAX];
 	if (probe_state_path(path, sizeof(path)) != 0)
 		return;
-	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0)
 		return;
+	struct stat st;
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 4096) {
+		close(fd);
+		return;
+	}
 
 	char buf[256];
 	ssize_t rn;
