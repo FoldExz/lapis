@@ -41,7 +41,7 @@ Read these design notes to understand the durability, concurrency, and crash-rec
 - [Shared storage recovery](operations/reliability_notes/shared_storage_recovery.md): Handling concurrent lock files and shared storage directories safely across restarts.
 - [Storage exhaustion handling](operations/reliability_notes/storage_exhaustion.md): Preserving emergency recovery commands (`CONFIRM`, `ROLLBACK`, `CANCEL-COMMIT`) when disk space runs out.
 - [Storage integrity and framing](operations/reliability_notes/storage_integrity.md): Storage format v2 framing, CRC32 verification, and atomic companion `.acl.json` pairing.
-- [Storage namespaces and path isolation](operations/reliability_notes/storage_namespaces.md): Per-ABI namespace isolation (`-abi15`), `O_NOFOLLOW` traversal checks, and inode overlap rejection.
+- [Storage namespaces and path isolation](operations/reliability_notes/storage_namespaces.md): Configuration storage namespace isolation (`<CONFIG>`), `O_NOFOLLOW` traversal checks, and inode overlap rejection.
 
 ## Artifact evaluation and paper reports
 

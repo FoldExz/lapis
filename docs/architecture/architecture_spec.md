@@ -11,7 +11,7 @@ For companion specifications, see the [Programmable eBPF ACL architecture](acl_a
 
 ## binary schema contract and design invariants
 
-LAPIS 0.x pins all shared BPF state under `LAPIS_PIN_DIR` (`"/sys/fs/bpf/lapis"`) and enforces a lockstep ABI version (`LAPIS_SCHEMA_VERSION == 1`) with configuration directory suffix `LAPIS_VERSION_STR` (`"-abi15"`) and build profile `LAPIS_BUILD_PROFILE` (`"v5"`). The daemon validates `LAPIS_SCHEMA_VERSION`, `LAPIS_SCHEMA_HASH`, and map flags in `runtime_meta` (`struct lapis_runtime_meta`, 40 bytes) before reusing pinned maps.
+LAPIS 0.x pins all shared BPF state under `LAPIS_PIN_DIR` (`"/sys/fs/bpf/lapis"`) and enforces a lockstep binary schema (`LAPIS_SCHEMA_VERSION == 1` and `LAPIS_SCHEMA_HASH`) with release version string `LAPIS_VERSION_STR` (`"0.1.0"`) and build profile `LAPIS_BUILD_PROFILE` (`"v5"`). The daemon validates `LAPIS_SCHEMA_VERSION`, `LAPIS_SCHEMA_HASH`, and map flags in `runtime_meta` (`struct lapis_runtime_meta`, 40 bytes) before reusing pinned maps.
 
 Three architectural invariants govern every dataplane subsystem:
 
@@ -25,9 +25,9 @@ All ABI-critical structures carry compile-time `_Static_assert` checks in `inclu
 
 | Constant or structure | Verified LAPIS 0.x value | Source anchor |
 | :--- | :--- | :--- |
-| `LAPIS_SCHEMA_VERSION` | `15` | `include/lapis/types.h` |
+| `LAPIS_SCHEMA_VERSION` | `1` | `include/lapis/types.h` |
 | `LAPIS_PIN_BASE` / `LAPIS_PIN_DIR` | `"/sys/fs/bpf/lapis"` | `include/lapis/types.h` |
-| `LAPIS_VERSION_STR` | `"-abi15"` | `include/lapis/types.h` |
+| `LAPIS_VERSION_STR` | `"0.1.0"` | `include/lapis/types.h` |
 | `LAPIS_MAXCPU` | `128` | `include/lapis/types.h` |
 | `LAPIS_BUNDLE_SLOTS` | `2` | `include/lapis/types.h` |
 | `METER_POOL_TOTAL` | `458,816` (`64 B` per `lapis_meter`) | `include/lapis/types.h` |

@@ -144,7 +144,7 @@ LAPIS 0.x publishes configuration and programmable ACL updates locklessly across
 | `struct lapis_cfg` | `7712` | Core daemon and data-plane configuration block. |
 | `struct lapis_gen_bundle` | `7728` | One generation slot in `cfg_bundles[2]` (`lapis_cfg` plus generation metadata). |
 | `struct lapis_tx_ctrl` | `64` | Atomic transaction router and trial deadline state. |
-| `struct lapis_runtime_meta` | `40` | Pinned ABI version (`15`) and confirmed `active_gen_id` metadata. |
+| `struct lapis_runtime_meta` | `40` | Pinned dataplane schema version (`LAPIS_SCHEMA_VERSION = 1`), `LAPIS_SCHEMA_HASH`, and confirmed `active_gen_id` metadata. |
 | `struct lapis_ops_block_ctrl` | `1040` | Operational prefix blocklist controller (`LAPIS_PREFIX_BLOCK_MAX = 32` entries). |
 | `struct lapis_ops_block_key` | `24` | Key for unified operational blocklist (`LAPIS_OPS_BLOCK_MAX = 69760`: `65536` IPv4 + `4096` IPv6 + `128` ports). |
 | `struct lapis_ops_block_val` | `32` | Value for operational blocklist entries (TTL, reason, `created_gen_id`). |
@@ -165,13 +165,14 @@ route = (gen << 5) | ((first & 1) << 4) | ((state & 3) << 2) | (slot & 3)
 - `first` (`bit 4`): First-attachment flag for standby-to-attached transitions.
 - `gen` (`bits 5..63`): Monotonic microsecond generation identifier (up to `LAPIS_GEN_MAX = (~0ULL >> 5)`).
 
-Userspace transitions `tx_ctrl` exclusively by invoking the `lapis_admin` BPF program through `BPF_PROG_TEST_RUN` with one of five `enum lapis_admin_cmd` values:
+Userspace transitions `tx_ctrl` exclusively by invoking the `lapis_admin` BPF program through `BPF_PROG_TEST_RUN` with one of six `enum lapis_admin_cmd` values:
 
 1. `ADMIN_TIMER_START = 1`: Starts the per-window kernel timer.
 2. `ADMIN_TIMER_STOP = 2`: Stops the kernel timer on detach.
 3. `ADMIN_ARM_TX = 3`: Publishes a staged slot as `TX_PENDING` with `tx_id = gen_id` and a `CLOCK_BOOTTIME` expiry deadline (`deadline_boot_ns`).
 4. `ADMIN_CONFIRM_TX = 4`: Transitions `TX_PENDING` to `TX_CONFIRMED` and promotes the active slot to `fallback_slot`.
 5. `ADMIN_EXPIRE_TX = 5`: Reverts `TX_PENDING` to `fallback_slot` (`TX_EXPIRED`).
+6. `ADMIN_EXTEND_TX = 6`: Atomically extends `deadline_boot_ns` in-place under `tx->lock` while `tx->state == TX_PENDING` (CAS-checked against `tx_id` and the expected prior deadline in `req->gen_id`), preserving both `cur_slot` and `fallback_slot` with zero fallback exposure.
 
 ### Bank-switch sequence and 20 ms RCU cooldown
 
@@ -220,7 +221,7 @@ COMMIT [seconds] [IF <GEN>] [PERSIST [<ID>]] [persist-id=<ID>] [LABEL <TEXT>]
 - **Session-bound versus persistent commits (RFC 6241 Section 8.4.1)**:
   - Without `PERSIST`, the trial commit is bound to the originating control socket session and automatically rolls back if that session disconnects before confirmation.
   - With `PERSIST [<ID>]`, the trial decouples from the originating session. If `<ID>` is omitted, the daemon generates `p-<24-HEX>` via `getrandom()`. Explicit IDs MUST be 1 to 32 characters from `[0-9A-Za-z._-]`. Subsequent `CONFIRM`, `ROLLBACK`, and `CANCEL-COMMIT` commands MUST supply the matching `PERSIST <ID>` or `persist-id=<ID>` token (verified in constant time).
-- **Follow-up confirmed commits**: Issuing a new `COMMIT ... persist-id=<ID>` while a persistent trial is active extends or replaces the trial policy while preserving the original `rollback_cfg` and `fallback_slot`.
+- **Follow-up confirmed commits**: Issuing a new `COMMIT [seconds] persist-id=<ID>` with a clean candidate while a persistent trial is active atomically extends the active trial deadline in-place via `ADMIN_EXTEND_TX` while preserving `cur_slot`, `rollback_cfg`, and `fallback_slot` without exposing the fallback policy. Because the dataplane uses two bundle slots (active + fallback), replacing the trial policy requires an explicit `ROLLBACK` or `CANCEL-COMMIT` before staging and committing the replacement candidate.
 - **Asynchronous confirmation persistence**: `CONFIRM` immediately arms `ADMIN_CONFIRM_TX` in the kernel and returns `OK confirmed persistence=pending` while `confirmation_writer` atomically writes the running `.conf`, `.acl.json`, and revision history snapshot to disk and updates `runtime_meta.active_gen_id`. Clients waiting for durable storage completion MUST poll until `pending_confirm=0`.
 - **Out-of-band mode switch**: When `lapis_run` starts with both `--oob-mode-switch` and `--control-user`, a trusted caller with a `WITH <INSTANCE_HEX> <OP_HEX>` envelope and a clean candidate MAY issue `COMMIT MODE observe|enforce IF <GEN>` directly (`direct_mode`; bare `COMMIT MODE observe` and `PERSIST` still require `ADMIN` tier).
 
@@ -238,7 +239,7 @@ To prevent operators from locking themselves out during a trial or normal operat
 
 ## Storage namespace layout and boot reconciliation
 
-Packaged deployments store persistent state under `/var/lib/lapis/config` (generated at install time by `Makefile` from `deploy/systemd/lapisd.service` using `UNIT_CONFIG_SUFFIX = -abi15`). When you invoke `lapis_run` manually without `--config`, the daemon defaults to `/run/lapis/lapisd.conf` (or `/run/lapis/lapisd-production.conf` in builds without proposal extensions).
+Packaged deployments store persistent state under `/var/lib/lapis/config` (configured in `deploy/systemd/lapisd.service` and installed by `Makefile`). When you invoke `lapis_run` manually without `--config`, the daemon defaults to `/run/lapis/lapisd.conf` (or `/run/lapis/lapisd-production.conf` in builds without proposal extensions).
 
 ### Namespace files and path isolation
 

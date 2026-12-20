@@ -19,10 +19,14 @@ Every `.conf` file written by `save_config_to_with_acl()` in `src/daemon/config/
 
 ```text
 storage_format=2
-version=15
+version=1
 mode=enforce
 window_ms=1000
 revision=1
+topology=inline
+acl_present=1
+acl_bytes=148
+acl_sha256=<64_LOWERCASE_HEX_DIGITS>
 ...
 record_crc32=<8_LOWERCASE_HEX_DIGITS>
 ```
@@ -68,7 +72,7 @@ After parsing, `validate_config()` in `src/daemon/config/cfg_validate.c` checks 
 LAPIS strictly separates record framing compatibility from ABI version enforcement:
 
 - **Unframed legacy record opt-in (`LAPIS_ALLOW_LEGACY_CONFIG=1`)**: By default, `cfg_open_config_record()` rejects any `.conf` file that lacks `storage_format=2` framing and a valid `record_crc32` trailer, preventing silent downgrade from checksummed records to unframed text. Setting `LAPIS_ALLOW_LEGACY_CONFIG=1` in the daemon environment (or calling `cfg_set_allow_legacy_config(1)`) opts in to reading unframed legacy text records only. Even with this opt-in active, stray `storage_format` or `record_crc32` lines without valid framing are rejected.
-- **Unconditional LAPIS 0.x enforcement**: Regardless of whether `LAPIS_ALLOW_LEGACY_CONFIG=1` is set, `config_field()` (`src/daemon/config/cfg_store.c`, line 892) unconditionally requires `version == LAPIS_SCHEMA_VERSION` (`version == 15`). Any configuration file specifying a different `version` value is rejected with `-EINVAL`.
+- **Unconditional LAPIS 0.x enforcement**: Regardless of whether `LAPIS_ALLOW_LEGACY_CONFIG=1` is set, `config_field()` (`src/daemon/config/cfg_store.c`) unconditionally requires `version == LAPIS_SCHEMA_VERSION` (`version == 1`). Any configuration file specifying a different `version` value is rejected with `-EINVAL`.
 
 Unframed legacy records have no checksum protection, so trailing truncation or in-range field edits cannot be detected until the daemon writes a new framed record.
 

@@ -68,7 +68,7 @@ If disk persistence fails during confirmation:
 
 1. The kernel keeps enforcing the newly confirmed policy generation while the on-disk running file retains the previous valid policy.
 2. `confirmation_writer` records the failing `errno` via `cfg_set_persistence_errno()`, reports the `retrying` state, and schedules a retry after `1` second (`retry_after_ns`).
-3. Once storage becomes writable again, the next retry writes the running `.conf`, companion `.acl.json`, and history snapshot, updates `abi.active_gen_id`, and resets `persistence_errno` to `0`.
+3. Once storage becomes writable again, the next retry writes the running `.conf`, bound `.acl.<sha256>.json` / `.acl.json`, and history snapshot, updates `runtime_meta.active_gen_id`, and resets `persistence_errno` to `0`.
 
 Note that on small volumes (such as constrained dedicated partitions), `config.state` may return to `warning` rather than `ok` after recovery if free space remains below the `64` MiB warning threshold, even though `persistence_errno` is `0` and `persistence_error` is `none`.
 

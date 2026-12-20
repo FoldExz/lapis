@@ -214,7 +214,7 @@ All six engines share the identical sequential controller inside `v4_mode_step()
    - Escalation rises by at most one mode level per epoch (`M_NORMAL -> M_SUSPECT -> M_ATTACK`) and resets `calm = 0`.
    - De-escalation increments `calm` and steps down one level only after `calm >= 3` consecutive calmer windows.
 5. **Universal hard capacity saturation override ([RFC4732]):**
-   - Applies to all five classes unconditionally: if `obs->l3_rate > 0 && r_pps >= obs->floor_pps && z10[3] >= 13107` (unverified demand `>= 4x l3_rate`), `v4_mode_step()` forces `st->mode = M_ATTACK`, sets `st->calm = 0`, enforces `st->cusum >= 850` (anti-flapping), and sets `override_triggered = 1`.
+   - Applies to all five classes unconditionally: if `obs->l3_rate > 0 && r_pps >= obs->floor_pps && z10[3] >= 13107` (exact encoded Q14 threshold `13107/16384`, corresponding to `r_unv / l3_rate >= 13107/3277 ≈ 3.999695` before PPS quantization, nominally ~`4x l3_rate`), `v4_mode_step()` forces `st->mode = M_ATTACK`, sets `st->calm = 0`, enforces `st->cusum >= 850` (anti-flapping), and sets `override_triggered = 1`.
 6. **Poison-safe gated online update:**
    - `v4_online_update_post()` updates `OnlineRobustNormalizer` (and, for `HST` and `LODA`, updates `cur_mass` or `cur_hist` using the post-update normalized `z_after[6..9]`) **ONLY** when all seven predicates hold:
      ```c
@@ -226,7 +226,18 @@ All six engines share the identical sequential controller inside `v4_mode_step()
      !ver_overload &&
      st->diag.z10[3] < 4096U
      ```
-   - Requiring `z10[3] < 4096U` (`X_POOL_UNV < 25%` of `l3_rate`) prevents elevated unverified pool pressure from poisoning the baseline even when protocol violation scores remain low.
+   - Requiring `z10[3] < 4096U` (exact encoded Q14 pool share `< 25%`, corresponding to `r_unv < l3_rate / 3`) prevents elevated unverified pool pressure from poisoning the baseline even when protocol violation scores remain low.
+
+### 4.1 Known fixed-point and model-boundary invariants
+
+The following properties are intentional design boundaries verified by regression tests in [ml/pipelines/test_ml_invariants.py](../../ml/pipelines/test_ml_invariants.py):
+
+- **Macro boiling-frog gate vs. permanent benign size migration (`S04`):** Because `v4_online_update_post()` requires `mode == M_NORMAL`, `cusum == 0`, and `a_score < 250` with asymmetric step clamping `[-16, +8]` per accepted window, an abrupt permanent benign packet-size migration can hold `HST` or `LODA` in `SUSPECT` (and freeze learning) until an operator explicitly triggers `rebaseline_seq` reset. This gate is intentionally preserved to prevent slow-poisoning attacks.
+- **Micro moving anchor slew and rejection freeze (`S05`):** After locking at `V5_WARMUP_MIN = 128` accepted observations, `v5_norm_update()` nudges `anchor_mu` by at most `±16` every `64` accepted observations (`|mu - anchor_mu| <= 2048`, `mad <= min(6144, 2 * anchor_mad)`). Rejected observations produce zero anchor movement; displacement from the original locked anchor is bounded by `min(16384, 16 * k, 2048 + 16 * floor(k / 64))` over `k` accepted post-lock observations.
+- **Micro branchless histogram decay (`S10`):** On each 128-observation rotation, `v5_loda_update()` blends `base_hist` via `(7 * b + c + 4 * I(c > 0)) >> 3`. This avoids division/remainder state in BPF and has per-bin fixed points in `[max(0, c - 3), c + 4]` (so per-projection mass can vary slightly, e.g., `128 -> 129`, bounded by `b <= 132` and `total <= 1184`). Scoring recomputes the exact per-projection denominator (`total_ref + sum(base_hist[j])`).
+- **Micro reciprocal time-binning and 12-bit sub-window saturation (`S14`):** Both macro and micro dataplane observers compute sub-window bin `min(15, (delta_ns * recip_sub) >> 32)` where `recip_sub = (16 << 32) / window_ns` (`68` at `1 s`). In micro observation (`src/bpf/ml/observe.h`), per-bin counts fit in 12 bits (`<= 4095`); overflows above `4095` increment `sub_max_pkts` across the window, so multiple bins exceeding `4095` packets in one second overestimate the single-bin peak (e.g., two `5000`-packet bins produce `4095 + 905 + 905 = 5905`).
+- **Q14 saturated-sum overflow fallback (`S15`):** When `a + b` overflows `uint64`, `v4_q_sat()` halves operands `(a >> 1) / ((a >> 1) + (b >> 1) + ((a & 1) & (b & 1)))`. Host C and Python agree bit-for-bit; relative to unbounded rational `floor(16384 * a / (a + b))`, the fallback differs by at most `±1` Q14 unit.
+- **Readiness saturation and counter-width domain (`S16`):** Both C (`include/lapis/ml/macro_detector.h`) and Python (`ml/pipelines/macro/verify_parity.py`) saturate `ready_wins` at `UINT32_MAX` (`0xFFFFFFFF`). Per-bin size (`szh[8]`) and sub-window (`sub_unv[16]`) counters are `__u32` (sufficient for `> 4 × 10^9` packets per window, far above the `10 Mpps` design domain), while aggregate `off_pkts` is `__u64`.
 
 ## 5. BPF memory layout and verifier compliance
 
