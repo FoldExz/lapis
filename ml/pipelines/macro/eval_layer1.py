@@ -38,6 +38,8 @@ import numpy as np
 from sklearn.metrics import average_precision_score, f1_score, precision_score, recall_score, roc_auc_score
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "ml" / "pipelines" / "macro"))
 sys.path.insert(0, str(ROOT / "experiments" / "testbed" / "common"))
 
