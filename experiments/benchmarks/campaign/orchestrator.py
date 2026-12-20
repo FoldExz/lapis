@@ -351,6 +351,7 @@ def parser():
     cli.add_argument("--profile", choices=("smoke", "core", "extended", "soak"), default="smoke")
     cli.add_argument("--groups", help="comma-separated scenario groups")
     cli.add_argument("--scenarios", help="comma-separated scenario IDs (e.g. S1.1,S1.3)")
+    cli.add_argument("--engines", help="comma-separated engine names (e.g. none,nftables,lapis-two-tier-rule)")
     cli.add_argument("--repeats", type=int)
     cli.add_argument("--repeat-indices",
                      help="slice 1-based repeat indices from the full plan without changing run_id/seed (e.g. 1 or 2-5)")
@@ -420,7 +421,15 @@ def main(argv=None):
             if unknown:
                 raise ValueError(f"unknown scenarios: {unknown}")
             runs = [r for r in runs if r["scenario"] in wanted_scenarios]
-        sliced = bool(args.repeat_indices or args.scenarios or (args.groups and args.resume))
+        if args.engines:
+            wanted_engines = {e.strip() for e in args.engines.split(",") if e.strip()}
+            unknown_engines = sorted(wanted_engines - set(protocol["engines"]))
+            if unknown_engines:
+                raise ValueError(f"unknown engines: {unknown_engines}")
+            runs = [r for r in runs if r["engine"] in wanted_engines]
+            if not runs:
+                raise ValueError("profile and engine selection has no scheduled runs")
+        sliced = bool(args.repeat_indices or args.scenarios or args.engines or (args.groups and args.resume))
         comparison_plan = full_plan if sliced else None
         if args.repeat_indices:
             max_rep = max((r["repeat"] for r in runs), default=repeats)
