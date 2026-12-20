@@ -1290,6 +1290,7 @@ def run_live(args) -> dict:
         raw_sock.close()
     host_after = node1_gen.read_host_metrics()
 
+    attacker_ips = list(SAFE_LAB_IPS[:24]) if args.regime in ("low_and_slow_ramp", "pulsing_on_off_evasion") else []
     return {
         "mode": "live",
         "regime": args.regime,
@@ -1302,6 +1303,7 @@ def run_live(args) -> dict:
         "recovery_s": args.recovery_s,
         "l3_rate": args.l3_rate,
         "promoted_udp_5tuples": promoted_tuples,
+        "attacker_ips": attacker_ips,
         **stats,
         "host_before": host_before,
         "host_after": host_after,
@@ -1356,6 +1358,7 @@ def main(argv=None) -> int:
         "offered_pps_drift_pct": res["offered_pps_drift_pct"],
         "max_abs_drift_pct": res["max_abs_drift_pct"],
         "send_errors": res["send_errors"],
+        "attacker_ips": res.get("attacker_ips", []),
     }))
     return 0
 

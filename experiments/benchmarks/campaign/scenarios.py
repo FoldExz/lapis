@@ -63,6 +63,29 @@ def frame_sweep_trial_seconds(spec, families, profile, sustain_s, *, rates=None)
     return max(minimum, -(-sustain_s // trials)), trials
 
 
+def family_stratum(run_or_family_status):
+    """Canonical eligibility stratum: 'ipv4', 'ipv6', 'dual_stack', or 'none' (S01)."""
+    if isinstance(run_or_family_status, dict) and "family_status" in run_or_family_status:
+        supported = set(supported_families(run_or_family_status))
+    elif isinstance(run_or_family_status, dict):
+        supported = {fam for fam, st in run_or_family_status.items() if st == "supported"}
+    else:
+        supported = set(run_or_family_status)
+    if supported == {"ipv4", "ipv6"}:
+        return "dual_stack"
+    if supported == {"ipv4"}:
+        return "ipv4"
+    if supported == {"ipv6"}:
+        return "ipv6"
+    return "none"
+
+
+def workload_fingerprint(*, scenario, variant, family, seed, target_pps, schedule):
+    """Deterministic SHA-256 fingerprint over the planned workload parameters (S03)."""
+    payload = repr((scenario, variant, family, int(seed), target_pps, sorted(schedule.items())))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def shared_seed(*keys):
     return int.from_bytes(hashlib.sha256(repr(keys).encode()).digest()[:8], "big")
 
@@ -128,13 +151,14 @@ def build_plan(protocol, profile_name, *, groups=None, repeats=None, seed=2026,
     # Interleave all competing engines for a case before advancing to the next pair.
     for (scenario, variant, index, schedule), engines in grouped.items():
         pair_seed = shared_seed(seed, scenario, variant, index)
+        block_id = f"{profile_name}:{scenario}:{variant}:r{index}:{pair_seed:016x}"
         engines = sorted(engines)
         random.Random(pair_seed).shuffle(engines)
         spec = protocol["scenarios"][scenario]
         timing = dict(protocol["schedules"][schedule])
         if soak_seconds is not None:
             timing["sustain_s"] = soak_seconds
-        for engine in engines:
+        for block_order, engine in enumerate(engines):
             flags = capabilities.get(engine, dict.fromkeys(("inline", "host", "ipv4", "ipv6"), True))
             family_status = {
                 family: "supported" if flags[family] and flags.get(spec["topology"], True) else "unsupported"
@@ -155,19 +179,28 @@ def build_plan(protocol, profile_name, *, groups=None, repeats=None, seed=2026,
                 engine_timing["sustain_s"] = trial_s * trials
             labels = spec.get("supervised_labels", {})
             macro = protocol["engines"][engine].get("macro_engine")
+            fam_stratum = family_stratum(family_status)
+            target_pps = protocol["wire_max"]["target_pps"] if (scenario == "S1.3" and variant.startswith("wire_max")) else None
             run = {
                 "run_id": f"{scenario}-{shared_seed(profile_name, pair_seed, engine, schedule, soak_seconds):016x}",
                 "profile": profile_name, "scenario": scenario, "group": scenario.split(".")[0],
                 "variant": variant, "engine": engine, "track": tracks.get(engine, "comparator"),
-                "topology": spec["topology"], "family_status": family_status, "status": status,
-                "repeat": index, "seed": pair_seed, "schedule": engine_timing,
+                "topology": spec["topology"], "family_status": family_status,
+                "family": fam_stratum, "status": status,
+                "repeat": index, "seed": pair_seed,
+                "block_id": block_id, "block_order": block_order,
+                "workload_fingerprint": workload_fingerprint(
+                    scenario=scenario, variant=variant, family=fam_stratum,
+                    seed=pair_seed, target_pps=target_pps, schedule=engine_timing,
+                ),
+                "schedule": engine_timing,
                 "allow_supervised_engines": allow_supervised_engines,
                 "requires_supervised_engines": engine in supervised,
             }
             if macro in labels:
                 run["model_evaluation"] = labels[macro]
-            if scenario == "S1.3" and variant.startswith("wire_max"):
-                run["target_pps"] = protocol["wire_max"]["target_pps"]
+            if target_pps is not None:
+                run["target_pps"] = target_pps
             rows.append(run)
     return rows
 
@@ -237,6 +270,17 @@ def evaluate_measurements(protocol, run, evidence):
                     and observations.get("ml_ready") is True, "micro warm-up evidence is required")
     if scenario == "S8.2":
         require(observations.get("kernel_evidence") is True, "kernel evidence is required")
+        scope = observations.get("evaluation_scope")
+        if scope is not None:
+            require(
+                scope in {"synthetic_unseen_attacks", "cross_dataset_ood_pcap"},
+                f"invalid S8.2 evaluation_scope: {scope!r}",
+            )
+            if scope == "cross_dataset_ood_pcap":
+                require(
+                    bool(observations.get("ood_manifest_sha256")),
+                    "cross_dataset_ood_pcap requires digested external OOD PCAP manifest",
+                )
     if scenario == "S8.1b":
         require(observations.get("model_evaluation") == "in_domain_retrained_offline"
                 and observations.get("model_bundle_sha256"), "in-domain training evidence is required")
@@ -288,8 +332,13 @@ def evaluate_measurements(protocol, run, evidence):
                     size: metrics.observed_rate_limits(samples) for size, samples in searches.items()
                 }
         elif key == "service_latency":
+            def _has_latency_data(entry):
+                if isinstance(entry, dict):
+                    return bool(entry.get("samples_ms") or entry.get("censored_latency_ms") or (entry.get("attempted") or 0) > 0)
+                return bool(entry)
+
             require(isinstance(arguments, dict) and bool(arguments)
-                    and any(bool(samples) for samples in arguments.values()),
+                    and any(_has_latency_data(samples) for samples in arguments.values()),
                     "empty service latency measurements")
             result[key] = {
                 service: metrics.latency_summary(samples) for service, samples in arguments.items()
@@ -308,7 +357,11 @@ def evaluate_measurements(protocol, run, evidence):
                 require(len(arguments["macro_epoch"]["labels"]) > 0,
                         "empty macro classification observations")
             elif key == "macro_drift":
-                require(len(arguments["baseline"]) >= 2,
+                sample_count = (
+                    len(arguments["samples"]) if "samples" in arguments and arguments["samples"] is not None
+                    else len(arguments.get("baseline") or ())
+                )
+                require(sample_count >= 2,
                         "insufficient macro_drift baseline samples")
             elif key == "micro_drift":
                 require(len(arguments["samples"]) > 0,

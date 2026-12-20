@@ -612,7 +612,24 @@ def _parse_xdp_filter_status(text):
     return out
 
 
-def collect_baseline_diag(engine, cfg_dir):
+def read_suricata_stats(cfg_dir):
+    """Read current cumulative Suricata stats.log counters for before/after delta accounting (B12)."""
+    return _parse_suricata_stats_log(Path(cfg_dir) / "stats.log")
+
+
+def suricata_stats_delta(before, after):
+    """Compute non-negative counter deltas between pre-window and post-window Suricata stats snapshots (B12)."""
+    after_map = dict(after or {})
+    if not before:
+        return after_map
+    delta = {}
+    for k, v_after in after_map.items():
+        v_before = int(before.get(k, 0))
+        delta[k] = max(0, int(v_after) - v_before)
+    return delta
+
+
+def collect_baseline_diag(engine, cfg_dir, *, before_diag=None):
     """Collect post-run diagnostic stats (alert log bytes, NFQ overflow/bypass, IPS/nft counters)."""
     d = Path(cfg_dir)
     if not d.exists():
@@ -647,7 +664,11 @@ def collect_baseline_diag(engine, cfg_dir):
     if engine == "suricata":
         s_stats = _parse_suricata_stats_log(d / "stats.log")
         if s_stats:
-            diag["suricata_stats"] = s_stats
+            s_before = (before_diag or {}).get("suricata_stats") if isinstance(before_diag, dict) else None
+            diag["suricata_stats"] = suricata_stats_delta(s_before, s_stats)
+            if s_before:
+                diag["suricata_stats_before"] = dict(s_before)
+                diag["suricata_stats_after"] = dict(s_stats)
     elif engine == "snort3":
         sn_stats = _parse_snort3_stdout_stats(d / "snort3-stdout.txt")
         if sn_stats:
@@ -669,41 +690,64 @@ def collect_baseline_diag(engine, cfg_dir):
     return diag
 
 
-def _read_xdpfw_map_stats(runner):
-    """Read xdpfw's pinned per-CPU map_stats (/sys/fs/bpf/xdpfw/map_stats) via bpftool."""
-    res = runner.run(
-        ["sudo", "-n", "bpftool", "-j", "map", "dump", "pinned", "/sys/fs/bpf/xdpfw/map_stats"],
-        timeout=10,
-    )
-    if res.returncode != 0 or not (res.stdout or "").strip():
-        return None
-    try:
-        entries = json.loads(res.stdout)
-    except ValueError:
-        return None
-    if not isinstance(entries, list):
-        return None
-    allowed = dropped = passed = 0
-    found = False
-    for row in entries:
-        values = row.get("values") if isinstance(row, dict) else None
-        if not isinstance(values, list):
+def _read_xdpfw_map_stats(runner, *, outside_if=None):
+    """Read xdpfw's pinned per-CPU map_stats via bpftool (BTF or raw), with ethtool xdp_drop fallback (B13)."""
+    for map_path in ("/sys/fs/bpf/xdpfw/map_stats", "/sys/fs/bpf/xdpfw/stats_map"):
+        res = runner.run(
+            ["sudo", "-n", "bpftool", "-j", "map", "dump", "pinned", map_path],
+            timeout=10,
+        )
+        if res.returncode != 0 or not (res.stdout or "").strip():
             continue
-        for cpu_entry in values:
-            val = cpu_entry.get("value") if isinstance(cpu_entry, dict) else None
-            if isinstance(val, dict):
-                allowed += int(val.get("allowed", 0))
-                dropped += int(val.get("dropped", 0))
-                passed += int(val.get("passed", 0))
-                found = True
-            elif isinstance(val, list) and len(val) >= 24:
-                raw = bytes(int(b, 16) if isinstance(b, str) else int(b) for b in val[:24])
-                a, dr, pa = struct.unpack("<3Q", raw)
-                allowed += a
-                dropped += dr
-                passed += pa
-                found = True
-    return {"allowed": allowed, "dropped": dropped, "passed": passed} if found else None
+        try:
+            entries = json.loads(res.stdout)
+        except ValueError:
+            continue
+        if not isinstance(entries, list):
+            continue
+        allowed = dropped = passed = 0
+        found = False
+        for row in entries:
+            if not isinstance(row, dict):
+                continue
+            fmt = row.get("formatted") if isinstance(row.get("formatted"), dict) else {}
+            values = fmt.get("values", row.get("values"))
+            if not isinstance(values, list):
+                continue
+            for cpu_entry in values:
+                val = cpu_entry.get("value") if isinstance(cpu_entry, dict) else None
+                if isinstance(val, dict):
+                    allowed += int(val.get("allowed", 0))
+                    dropped += int(val.get("dropped", 0))
+                    passed += int(val.get("passed", 0))
+                    found = True
+                elif isinstance(val, list) and len(val) >= 24:
+                    raw = bytes(int(b, 16) if isinstance(b, str) else int(b) for b in val[:24])
+                    a, dr, pa = struct.unpack("<3Q", raw)
+                    allowed += a
+                    dropped += dr
+                    passed += pa
+                    found = True
+        if found:
+            return {"allowed": allowed, "dropped": dropped, "passed": passed, "source": map_path}
+    if outside_if:
+        eth = runner.run(["ethtool", "-S", outside_if], timeout=10)
+        if eth.returncode == 0 and eth.stdout:
+            xdp_drop = 0
+            q_drop = 0
+            saw_direct = saw_q = False
+            for name, value in re.findall(r"^\s*([A-Za-z0-9_.-]+):\s*(\d+)\s*$", eth.stdout, re.M):
+                v = int(value)
+                if name in {"xdp_drop", "rx_xdp_drop"}:
+                    xdp_drop = max(xdp_drop, v)
+                    saw_direct = True
+                elif re.fullmatch(r"rx_queue_\d+_xdp_drops?", name):
+                    q_drop += v
+                    saw_q = True
+            if saw_direct or saw_q:
+                return {"allowed": 0, "dropped": xdp_drop if saw_direct else q_drop, "passed": 0,
+                        "source": f"ethtool:{outside_if}"}
+    return None
 
 
 def _kill_proc_tree(runner, pid, sig_flag):
@@ -1122,7 +1166,7 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
         yield files
     finally:
         if xdp_loaded and not dry_run and engine == "xdpfw":
-            xw_stats = _read_xdpfw_map_stats(runner)
+            xw_stats = _read_xdpfw_map_stats(runner, outside_if=outside_if)
             if xw_stats:
                 save(d / "xdpfw-stats.json", xw_stats)
         if nfq_loaded:

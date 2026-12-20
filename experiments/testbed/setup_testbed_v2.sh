@@ -149,6 +149,12 @@ TRANSIT_OUT_V6_N2="${LAPIS_TRANSIT_OUT_V6_NODE2:-2001:2:0:1::2}"
 TRANSIT_IN_V6_N2="${LAPIS_TRANSIT_IN_V6_NODE2:-2001:2:0:2::2}"
 TRANSIT_IN_V6_N3="${LAPIS_TRANSIT_IN_V6_NODE3:-2001:2:0:2::3}"
 
+NODE1_MAC="${LAPIS_NODE1_MAC:-}"
+NODE2_OUT_MAC="${LAPIS_NODE2_OUTSIDE_MAC:-}"
+NODE2_IN_MAC="${LAPIS_NODE2_INSIDE_MAC:-}"
+NODE3_MAC="${LAPIS_NODE3_MAC:-}"
+STATIC_NEIGHBORS="${LAPIS_STATIC_NEIGHBORS:-1}"
+
 VIP_V4="${LAPIS_VIP_V4:-198.18.20.10}"
 VIP_V4_PREFIX="${LAPIS_VIP_V4_PREFIX:-198.18.20.0/24}"
 VIP_V6="${LAPIS_VIP_V6:-2001:2:0:20::10}"
@@ -1500,12 +1506,40 @@ EOS
 	printf '\nPREFLIGHT PASS (%s): dual-stack IPv4+IPv6 transit, VIP target services, OOB isolation, and LAPIS config verified.\n' "${active_mode}"
 }
 
+configure_static_neighbors() {
+	local mode="$1"
+	if [ "${STATIC_NEIGHBORS}" = "0" ] || [ "${STATIC_NEIGHBORS}" = "false" ]; then
+		return 0
+	fi
+	log_step "Configuring static ARP/ND neighbor entries for ${mode} (B05 anti-confounder)"
+	if [ -n "${NODE1_MAC}" ]; then
+		sudo -n ip -4 neigh replace "${TRANSIT_OUT_V4_N1}" lladdr "${NODE1_MAC}" dev "${NODE2_OUT_IF}" nud permanent || true
+		sudo -n ip -6 neigh replace "${TRANSIT_OUT_V6_N1}" lladdr "${NODE1_MAC}" dev "${NODE2_OUT_IF}" nud permanent || true
+	fi
+	if [ -n "${NODE2_OUT_MAC}" ]; then
+		ssh "${SSH_OPTS[@]}" "${NODE1_SSH}" \
+			"sudo -n ip -4 neigh replace '${TRANSIT_OUT_V4_N2}' lladdr '${NODE2_OUT_MAC}' dev '${NODE1_IF}' nud permanent && sudo -n ip -6 neigh replace '${TRANSIT_OUT_V6_N2}' lladdr '${NODE2_OUT_MAC}' dev '${NODE1_IF}' nud permanent" || true
+	fi
+	if [ "${mode}" = "inline-3vm" ]; then
+		if [ -n "${NODE3_MAC}" ]; then
+			sudo -n ip -4 neigh replace "${TRANSIT_IN_V4_N3}" lladdr "${NODE3_MAC}" dev "${NODE2_IN_IF}" nud permanent || true
+			sudo -n ip -6 neigh replace "${TRANSIT_IN_V6_N3}" lladdr "${NODE3_MAC}" dev "${NODE2_IN_IF}" nud permanent || true
+		fi
+		if [ -n "${NODE2_IN_MAC}" ]; then
+			ssh "${SSH_OPTS[@]}" "${NODE3_SSH}" \
+				"sudo -n ip -4 neigh replace '${TRANSIT_IN_V4_N2}' lladdr '${NODE2_IN_MAC}' dev '${NODE3_IF}' nud permanent && sudo -n ip -6 neigh replace '${TRANSIT_IN_V6_N2}' lladdr '${NODE2_IN_MAC}' dev '${NODE3_IF}' nud permanent" || true
+		fi
+	fi
+	log_ok "Static ARP/ND neighbors applied for ${mode}"
+}
+
 require_local_dut
 case "${MODE}" in
 	inline-3vm)
 		provision_node1
 		provision_node2_inline
 		provision_node3
+		configure_static_neighbors "${MODE}"
 		if [ "${ALIGN_LAPIS}" -eq 1 ]; then
 			align_lapis_config_local "${MODE}"
 		fi
@@ -1515,6 +1549,7 @@ case "${MODE}" in
 		stop_node3_bench_services
 		provision_node1
 		provision_node2_host2vm
+		configure_static_neighbors "${MODE}"
 		if [ "${ALIGN_LAPIS}" -eq 1 ]; then
 			align_lapis_config_local "${MODE}"
 		fi

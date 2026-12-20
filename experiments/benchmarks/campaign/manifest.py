@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -16,6 +17,7 @@ from experiments.benchmarks import baselines, engine_names
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_PROTOCOL = ROOT / "experiments/protocols/eval_protocol.json"
+ANALYZER_VERSION = "2026-12-cohort-audit"
 GROUPS = tuple(f"S{i}" for i in range(1, 12))
 CAPABILITY_KEYS = {"inline", "host", "ipv4", "ipv6"}
 SUPERVISED = {"dt", "rf", "mlp"}
@@ -269,14 +271,49 @@ def runtime_provenance(cfg, runner):
 
     dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True)
     uname = runner.run(["uname", "-a"], timeout=5)
+    artifacts = {}
+    for name, cfg_key in (
+        ("lapis.bpf.o", "lapis_obj"),
+        ("lapis_run", "lapis_run_bin"),
+        ("lapisctl", "lapisctl_bin"),
+    ):
+        path = cfg.get(cfg_key)
+        artifacts[name] = sha256_file(path) if path and Path(path).is_file() else None
     return {
         "git_dirty": bool(dirty.strip()),
         "uname": uname.stdout.strip() if uname.returncode == 0 else None,
-        "artifact_sha256": {
-            name: sha256_file(path) if Path(path).is_file() else None
-            for name, path in (("lapis.bpf.o", cfg["lapis_obj"]), ("lapis_run", cfg["lapis_run_bin"]))
+        "artifact_sha256": artifacts,
+    }
+
+
+def acquisition_fingerprint(run, *, hardware_profile, protocol_sha256, git_head_sha,
+                            provenance=None, xdp_attach_mode=None, nic_configuration=None):
+    """Deterministic SHA-256 over acquisition environment, build identity, and planned workload."""
+    prov = provenance if isinstance(provenance, dict) else {}
+    payload = {
+        "protocol_sha256": protocol_sha256,
+        "hardware_profile": hardware_profile,
+        "git_head": git_head_sha,
+        "artifact_sha256": prov.get("artifact_sha256") or {},
+        "uname": prov.get("uname"),
+        "xdp_attach_mode": xdp_attach_mode,
+        "nic_configuration": nic_configuration,
+        "run_identity": {
+            "profile": run.get("profile"),
+            "scenario": run.get("scenario"),
+            "variant": run.get("variant"),
+            "engine": run.get("engine"),
+            "topology": run.get("topology"),
+            "family": run.get("family"),
+            "seed": run.get("seed"),
+            "block_id": run.get("block_id"),
+            "block_order": run.get("block_order"),
+            "workload_fingerprint": run.get("workload_fingerprint"),
+            "target_pps": run.get("target_pps"),
         },
     }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def write_json(path, data):

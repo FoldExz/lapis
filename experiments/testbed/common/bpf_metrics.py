@@ -6,7 +6,6 @@ without depending on any retired legacy runner script.
 
 from __future__ import annotations
 
-import csv
 from datetime import datetime, timezone
 import math
 from pathlib import Path
@@ -110,81 +109,124 @@ def _hex_bytes_to_bytes(val) -> bytes:
     raise ValueError(f"unexpected hex payload: {val!r}")
 
 
-def _decode_u32(raw_key) -> int:
+def _decode_u32(raw_key, byteorder: str = "little") -> int:
     if isinstance(raw_key, int):
         return raw_key
     b = _hex_bytes_to_bytes(raw_key)
-    return int.from_bytes(b[:4], sys.byteorder)
+    if len(b) != 4:
+        raise ValueError(f"expected 4-byte u32 BPF payload, got {len(b)} bytes")
+    return int.from_bytes(b, byteorder)
 
 
-def _decode_u64(raw_val) -> int:
+def _decode_u64(raw_val, byteorder: str = "little") -> int:
     if isinstance(raw_val, int):
         return raw_val
     b = _hex_bytes_to_bytes(raw_val)
-    return int.from_bytes(b[:8], sys.byteorder)
+    if len(b) != 8:
+        raise ValueError(f"expected 8-byte u64 BPF payload, got {len(b)} bytes")
+    return int.from_bytes(b, byteorder)
 
 
-def parse_verdict_dump_directional(dump_obj) -> dict[str, dict[str, int]]:
+def parse_verdict_dump_directional(dump_obj, byteorder: str = "little", strict: bool = False,
+                                   *, topology: str | None = None) -> dict[str, dict[str, int]]:
     """Decode ABI 15 verdict_stats totals and direction slots without double counting."""
+    if not isinstance(dump_obj, list):
+        raise ValueError(f"expected list for verdict_stats dump, got {type(dump_obj).__name__}")
     actions = ("aborted", "drop", "pass", "tx", "redirect")
     slots = {base + i: (name, action)
              for base, name in ((0, "total"), (8, "outside"), (16, "inside"))
              for i, action in enumerate(actions)}
     totals = {side: dict.fromkeys(actions, 0) for side in ("total", "outside", "inside")}
-    for row in dump_obj if isinstance(dump_obj, list) else ():
+    matched_slots = 0
+    seen_by_side: dict[str, set[str]] = {side: set() for side in ("total", "outside", "inside")}
+    for row in dump_obj:
         if not isinstance(row, dict):
             continue
         fmt = row.get("formatted") if isinstance(row.get("formatted"), dict) else {}
         key_raw = fmt.get("key", row.get("key"))
         if key_raw is None:
             continue
-        slot = slots.get(_decode_u32(key_raw))
+        slot = slots.get(_decode_u32(key_raw, byteorder=byteorder))
         if slot is None:
             continue
+        matched_slots += 1
         side, action = slot
+        seen_by_side[side].add(action)
         values = fmt.get("values", row.get("values"))
         if isinstance(values, list):
-            totals[side][action] += sum(_decode_u64(entry["value"]) for entry in values
+            totals[side][action] += sum(_decode_u64(entry["value"], byteorder=byteorder) for entry in values
                                         if isinstance(entry, dict) and "value" in entry)
         elif "value" in fmt or "value" in row:
-            totals[side][action] += _decode_u64(fmt.get("value", row.get("value")))
+            totals[side][action] += _decode_u64(fmt.get("value", row.get("value")), byteorder=byteorder)
+    if matched_slots == 0:
+        raise ValueError("verdict_stats dump contained no valid ABI 15 verdict slots")
+    if strict:
+        # Audit F20 / B18: verify required direction slots per topology so truncated outside/inside dumps fail closed.
+        required_sides = ("total", "outside", "inside") if topology == "inline" else (
+            ("total", "outside") if topology == "host" else ("total",)
+        )
+        for req_side in required_sides:
+            if len(seen_by_side[req_side]) < len(actions):
+                raise ValueError(
+                    f"verdict_stats dump incomplete for {req_side}: "
+                    f"{len(seen_by_side[req_side])}/{len(actions)} slots"
+                )
+        for opt_side in ("outside", "inside"):
+            if opt_side not in required_sides and 0 < len(seen_by_side[opt_side]) < len(actions):
+                raise ValueError(
+                    f"verdict_stats dump partial for {opt_side}: "
+                    f"{len(seen_by_side[opt_side])}/{len(actions)} slots"
+                )
     return {side: {"rx": sum(counts.values()), **counts} for side, counts in totals.items()}
 
 
-def parse_verdict_dump(dump_obj) -> dict[str, int]:
+def parse_verdict_dump(dump_obj, byteorder: str = "little") -> dict[str, int]:
     """Return the aggregate ABI 15 verdict counters."""
-    return parse_verdict_dump_directional(dump_obj)["total"]
+    return parse_verdict_dump_directional(dump_obj, byteorder=byteorder)["total"]
 
 
-def parse_why_lookup(lookup_obj) -> dict[str, dict[str, int]]:
+def parse_why_lookup(lookup_obj, byteorder: str = "little") -> dict[str, dict[str, int]]:
     """Parse `bpftool -j map lookup` output of `why_cnt` PERCPU_ARRAY (key 0)."""
     out = {cls_name: {} for cls_name in CLS_NAMES}
     if not isinstance(lookup_obj, dict):
-        return out
+        raise ValueError(f"expected dict for why_cnt lookup, got {type(lookup_obj).__name__}")
     fmt = lookup_obj.get("formatted") if isinstance(lookup_obj.get("formatted"), dict) else {}
     values = fmt.get("values", lookup_obj.get("values"))
-    if not isinstance(values, list):
-        return out
+    if not isinstance(values, list) or not values:
+        raise ValueError("why_cnt lookup missing per-CPU values list")
     n_slots = len(CLS_NAMES) * len(WHY_NAMES)
+    expected_bytes = n_slots * 8
+    endian_prefix = "<" if byteorder == "little" else ">"
     acc = [0] * n_slots
+    decoded_cpus = 0
     for cpu_ent in values:
         if not isinstance(cpu_ent, dict):
             continue
         v = cpu_ent.get("value")
         if isinstance(v, dict) and isinstance(v.get("c"), list):
             arr = v["c"]
-            for idx in range(min(n_slots, len(arr))):
+            if len(arr) != n_slots:
+                raise ValueError(f"why_cnt formatted array length mismatch: expected {n_slots}, got {len(arr)}")
+            for idx in range(n_slots):
                 acc[idx] += int(arr[idx])
+            decoded_cpus += 1
         elif isinstance(v, list):
             if v and isinstance(v[0], int):
-                for idx in range(min(n_slots, len(v))):
+                if len(v) != n_slots:
+                    raise ValueError(f"why_cnt int array length mismatch: expected {n_slots}, got {len(v)}")
+                for idx in range(n_slots):
                     acc[idx] += int(v[idx])
+                decoded_cpus += 1
             else:
                 raw = _hex_bytes_to_bytes(v)
-                count = min(n_slots, len(raw) // 8)
-                unpacked = struct.unpack(f"<{count}Q", raw[:count * 8])
-                for idx in range(count):
+                if len(raw) != expected_bytes:
+                    raise ValueError(f"why_cnt raw byte length mismatch: expected {expected_bytes}, got {len(raw)}")
+                unpacked = struct.unpack(f"{endian_prefix}{n_slots}Q", raw)
+                for idx in range(n_slots):
                     acc[idx] += unpacked[idx]
+                decoded_cpus += 1
+    if decoded_cpus == 0:
+        raise ValueError("why_cnt lookup contained no decodable per-CPU entries")
     for c_idx, cls_name in enumerate(CLS_NAMES):
         base = c_idx * len(WHY_NAMES)
         for w_idx, why_name in enumerate(WHY_NAMES):
@@ -194,11 +236,17 @@ def parse_why_lookup(lookup_obj) -> dict[str, dict[str, int]]:
     return out
 
 
-def parse_verified_dump(dump_obj, dst_ip: str = DEFAULT_HOST, dport: int = SERVER_PORT) -> dict[str, int]:
+def parse_verified_dump(
+    dump_obj,
+    dst_ip: str = DEFAULT_HOST,
+    dport: int = SERVER_PORT,
+    byteorder: str = "little",
+) -> dict[str, int]:
     """Parse `bpftool -j map dump` of `verified` LRU_HASH into `{src_ip: exp_ns}` for TCP dst_ip:dport."""
     grants: dict[str, int] = {}
     if not isinstance(dump_obj, list):
-        return grants
+        raise ValueError(f"expected list for verified dump, got {type(dump_obj).__name__}")
+    endian_prefix = "<" if byteorder == "little" else ">"
     dst_be_u32 = struct.unpack("=I", socket.inet_aton(dst_ip))[0]
     for row in dump_obj:
         if not isinstance(row, dict):
@@ -214,9 +262,16 @@ def parse_verified_dump(dump_obj, dst_ip: str = DEFAULT_HOST, dport: int = SERVE
             pad = int(key_obj.get("pad", 0))
         else:
             raw_k = _hex_bytes_to_bytes(key_obj)
-            if len(raw_k) < 16:
-                continue
-            skey_id, cls, pad = struct.unpack("<QII", raw_k[:16])
+            if len(raw_k) != 16:
+                raise ValueError(f"expected 16-byte struct skey, got {len(raw_k)} bytes")
+            skey_id, cls, pad = struct.unpack(f"{endian_prefix}QII", raw_k)
+        if isinstance(val_obj, dict):
+            exp_ns = int(val_obj.get("exp_ns", 0))
+        else:
+            raw_v = _hex_bytes_to_bytes(val_obj)
+            if len(raw_v) != 24:
+                raise ValueError(f"expected 24-byte struct verified_ent, got {len(raw_v)} bytes")
+            exp_ns = struct.unpack(f"{endian_prefix}Q", raw_v[:8])[0]
         if cls != 2 or pad != dport:
             continue
         row_dst = (skey_id >> 32) & 0xFFFFFFFF
@@ -224,13 +279,6 @@ def parse_verified_dump(dump_obj, dst_ip: str = DEFAULT_HOST, dport: int = SERVE
             continue
         src_u32 = skey_id & 0xFFFFFFFF
         src_ip = socket.inet_ntoa(struct.pack("=I", src_u32))
-        if isinstance(val_obj, dict):
-            exp_ns = int(val_obj.get("exp_ns", 0))
-        else:
-            raw_v = _hex_bytes_to_bytes(val_obj)
-            if len(raw_v) < 8:
-                continue
-            exp_ns = struct.unpack("<Q", raw_v[:8])[0]
         if exp_ns > 0:
             grants[src_ip] = exp_ns
     return grants
@@ -537,18 +585,6 @@ def evaluate_run_gates(summary: dict, thresholds: dict) -> dict:
         "passed": all_ok,
         "gates": gates,
     }
-
-
-def _write_raw_csv(path: Path, rows: list[dict]):
-    fieldnames = [
-        "run_seq", "phase", "peer_group", "tx_class", "src_ip", "grant_cycle",
-        "ts_start_utc", "ts_end_utc", "mono_start_s", "mono_end_s", "rtt_ms", "ok", "error",
-    ]
-    with path.open("w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fieldnames)
-        writer.writeheader()
-        for r in rows:
-            writer.writerow({k: r.get(k, "") for k in fieldnames})
 
 
 # Exact little-endian layout of struct v4_cls_state (712 bytes) from include/lapis/ml/macro_detector.h

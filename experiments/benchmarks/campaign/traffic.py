@@ -335,6 +335,7 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
     http_timings = {svc: {"ttfb": [], "transfer": []} for svc in ("http", "https")}
     service_timeouts = dict.fromkeys(SERVICES, 0)
     service_counts = {svc: [0, 0] for svc in SERVICES}
+    family_counts = {fam: [0, 0, 0] for fam in active_families}
     attempted_total = 0
     completed_total = 0
     latest_iperf = None
@@ -358,6 +359,11 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
                 service_counts[svc][0] += int(row.get("attempted", 1))
                 service_counts[svc][1] += int(row.get("completed", 0))
                 service_timeouts[svc] += int(row.get("timed_out", False))
+            fam = row.get("family")
+            if fam in family_counts and (probe_fn is not probe_once or svc != "iperf3"):
+                family_counts[fam][0] += int(row.get("attempted", 1))
+                family_counts[fam][1] += int(row.get("completed", 0))
+                family_counts[fam][2] += int(row.get("timed_out", False))
             timings = http_timings.get(svc)
             if timings is not None and row.get("ttfb_ms") is not None and row.get("transfer_ms") is not None:
                 timings["ttfb"].append(row["ttfb_ms"])
@@ -388,6 +394,15 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
         }
         for svc, (att, comp) in service_counts.items()
     }
+    per_family = {
+        fam: {
+            "attempted": att,
+            "completed": comp,
+            "timeouts": tos,
+            "bsr_pct": round(100.0 * comp / att, 3) if att else 0.0,
+        }
+        for fam, (att, comp, tos) in family_counts.items()
+    }
     return {
         "families": list(active_families),
         "start_wall_s": round(start_wall, 3),
@@ -396,6 +411,7 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
         "completed": completed_total,
         "bsr_pct": (100.0 * completed_total / attempted_total) if attempted_total else 0.0,
         "per_service": per_service,
+        "per_family": per_family,
         "service_latency": {k: v for k, v in service_latency.items() if v},
         "censored_latency_ms": {k: v for k, v in censored_latency.items() if v},
         "http_timings": http_timings,
@@ -1328,7 +1344,17 @@ def main(argv=None):
         stats = send_raw_frames(args.iface, pool, repeat=repeat, pps=args.pps,
                                 isolated_confirmed=args.isolated_confirmed,
                                 duration_s=args.duration_s)
-        result = {"mode": "domain-shift", "subcase": args.subcase, "families": list(fams), **stats}
+        attacker_ips = (
+            sorted({
+                (BOTNET_V6_SAMPLE if fam == "ipv6" else BOTNET_V4_SAMPLE)[i % 32]
+                for fam in fams for i in range(32)
+            })
+            if is_bf else []
+        )
+        result = {
+            "mode": "domain-shift", "subcase": args.subcase, "families": list(fams),
+            "attacker_ips": attacker_ips, **stats,
+        }
 
     _write_out(args.out, result)
     print(json.dumps(result))

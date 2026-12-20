@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from contextlib import suppress
+import errno
 import json
 import math
 import os
@@ -207,6 +208,20 @@ def _percentile(sorted_vals: list[float], pct: float) -> float | None:
     return round(val, 3)
 
 
+# Local resource exhaustion on the load generator is NOT a DUT effect (audit F26). Timeouts and
+# peer resets stay counted as failed benign operations; these errnos are tallied separately.
+_CLIENT_ERRNOS = frozenset({errno.EMFILE, errno.ENFILE, errno.EADDRNOTAVAIL, errno.ENOBUFS,
+                            errno.ENOMEM, errno.EADDRINUSE})
+CLIENT_ERRORS = {"count": 0}
+
+
+def _note_client_error(exc: BaseException) -> bool:
+    if isinstance(exc, OSError) and exc.errno in _CLIENT_ERRNOS:
+        CLIENT_ERRORS["count"] += 1
+        return True
+    return False
+
+
 class OpTracker:
     """Tracks per-phase, per-group, per-protocol ops and RFC 9411 deadline-censored latencies."""
 
@@ -215,6 +230,14 @@ class OpTracker:
         self.counts: dict[tuple[str, str, str], list[int]] = {}  # [att, ok]
         self.censored_lat: dict[tuple[str, str], list[float]] = {}
         self.per_ip_counts: dict[tuple[str, str], list[int]] = {}  # (phase, ip) -> [att, ok]
+        self.client_errors: int = 0
+        self.client_errors_by_key: dict[tuple[str, str, str], int] = {}
+
+    def record_client_error(self, phase: str, group: str, proto: str, ip: str) -> None:
+        """Record generator-side resource exhaustion separately without polluting BSR denominator (F26)."""
+        self.client_errors += 1
+        k = (phase, group, proto)
+        self.client_errors_by_key[k] = self.client_errors_by_key.get(k, 0) + 1
 
     def record(self, phase: str, group: str, proto: str, ip: str, ok: bool, rtt_ms: float | None):
         k = (phase, group, proto)
@@ -371,7 +394,7 @@ class _DnsProto(asyncio.DatagramProtocol):
 
 
 async def _do_http_req(src_ip: str, dst_ip: str, port: int, path: str, expected_len: int,
-                       timeout_s: float, ssl_ctx: ssl.SSLContext | None) -> tuple[bool, float]:
+                       timeout_s: float, ssl_ctx: ssl.SSLContext | None) -> tuple[bool | None, float]:
     t0 = time.monotonic()
     writer = None
     try:
@@ -398,7 +421,9 @@ async def _do_http_req(src_ip: str, dst_ip: str, port: int, path: str, expected_
         rtt_ms = (time.monotonic() - t0) * 1000.0
         ok = b"200 OK" in data[:64] and total_len >= expected_len
         return ok, rtt_ms
-    except Exception:
+    except Exception as exc:
+        if _note_client_error(exc):
+            return None, (time.monotonic() - t0) * 1000.0
         return False, (time.monotonic() - t0) * 1000.0
     finally:
         if writer is not None:
@@ -407,7 +432,7 @@ async def _do_http_req(src_ip: str, dst_ip: str, port: int, path: str, expected_
                 await asyncio.wait_for(writer.wait_closed(), timeout=0.1)
 
 
-def _do_icmp_sync(src_ip: str, dst_ip: str, ident: int, seq: int, timeout_s: float) -> tuple[bool, float]:
+def _do_icmp_sync(src_ip: str, dst_ip: str, ident: int, seq: int, timeout_s: float) -> tuple[bool | None, float]:
     t0 = time.monotonic()
     sock = None
     try:
@@ -432,7 +457,9 @@ def _do_icmp_sync(src_ip: str, dst_ip: str, ident: int, seq: int, timeout_s: flo
             itype, icode, _cs, r_id, r_seq = struct.unpack_from("!BBHHH", raw, ihl)
             if itype == 0 and icode == 0 and r_id == (ident & 0xFFFF) and r_seq == (seq & 0xFFFF):
                 return True, (time.monotonic() - t0) * 1000.0
-    except Exception:
+    except Exception as exc:
+        if _note_client_error(exc):
+            return None, (time.monotonic() - t0) * 1000.0
         return False, (time.monotonic() - t0) * 1000.0
     finally:
         if sock is not None:
@@ -490,9 +517,12 @@ async def _benign_client_worker(
             u_trans.sendto(body, (dst_ip, port))
             await asyncio.wait_for(fut, timeout=deadline_s)
             tracker.record(ph, group, "udp", src_ip, True, (time.monotonic() - t0) * 1000.0)
-        except Exception:
+        except Exception as exc:
             u_proto.waiters.pop(cur_seq, None)
-            tracker.record(ph, group, "udp", src_ip, False, None)
+            if _note_client_error(exc):
+                tracker.record_client_error(ph, group, "udp", src_ip)
+            else:
+                tracker.record(ph, group, "udp", src_ip, False, None)
 
     async def _run_dns(ph: str, txid: int):
         t0 = time.monotonic()
@@ -504,19 +534,29 @@ async def _benign_client_worker(
             d_trans.sendto(pkt, (dst_ip, DNS_PORT))
             await asyncio.wait_for(fut, timeout=deadline_s)
             tracker.record(ph, group, "dns", src_ip, True, (time.monotonic() - t0) * 1000.0)
-        except Exception:
+        except Exception as exc:
             d_proto.waiters.pop(txid, None)
-            tracker.record(ph, group, "dns", src_ip, False, None)
+            if _note_client_error(exc):
+                tracker.record_client_error(ph, group, "dns", src_ip)
+            else:
+                tracker.record(ph, group, "dns", src_ip, False, None)
 
     async def _run_http(ph: str, path: str, exp_len: int, use_tls: bool):
         port = HTTPS_PORT if use_tls else HTTP_PORT
         ok, rtt_ms = await _do_http_req(src_ip, dst_ip, port, path, exp_len, deadline_s,
                                         ssl_ctx if use_tls else None)
-        tracker.record(ph, group, "https" if use_tls else "http", src_ip, ok, rtt_ms if ok else None)
+        proto_name = "https" if use_tls else "http"
+        if ok is None:
+            tracker.record_client_error(ph, group, proto_name, src_ip)
+        else:
+            tracker.record(ph, group, proto_name, src_ip, ok, rtt_ms if ok else None)
 
     async def _run_icmp(ph: str, cur_seq: int):
         ok, rtt_ms = await asyncio.to_thread(_do_icmp_sync, src_ip, dst_ip, icmp_ident, cur_seq, deadline_s)
-        tracker.record(ph, group, "icmp", src_ip, ok, rtt_ms if ok else None)
+        if ok is None:
+            tracker.record_client_error(ph, group, "icmp", src_ip)
+        else:
+            tracker.record(ph, group, "icmp", src_ip, ok, rtt_ms if ok else None)
 
     try:
         # Stagger initial start slightly so all IPs don't synchronize artificially
@@ -710,6 +750,7 @@ async def _verified_bot_worker(
 
 
 async def run_generator(args) -> dict:
+    CLIENT_ERRORS["count"] = 0
     clock = PhaseClock(
         sustain_s=args.sustain_s,
         recovery_s=args.recovery_s,
@@ -857,6 +898,7 @@ async def run_generator(args) -> dict:
             "flash_crowd_ips": list(FLASH_CROWD_IPS) if args.scenario == "s3_benign_stress" else [],
             "bot_ips": list(BOT_IPS) if args.scenario != "s3_benign_stress" else [],
         },
+        "client_errors": max(CLIENT_ERRORS["count"], tracker.client_errors),
         "pure_benign": pure_stats,
         "cgnat_benign": cgnat_stats,
         "benign": benign_summary,

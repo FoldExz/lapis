@@ -294,6 +294,8 @@ def main():
     args = p.parse_args()
     if not args.isolated_confirmed:
         raise SystemExit("Refusing to transmit without --isolated-confirmed")
+    if args.seed is None:
+        raise SystemExit("Refusing to transmit without explicit --seed (reproducibility gate F25)")
     res = run_burst(args.iface, args.dst_mac, args.profile, args.pps, args.seconds,
                     batch=args.batch, ip_mode=args.ip_mode, seed=args.seed,
                     dst_ip=args.dst_ip, backend=args.backend, threads=args.threads,

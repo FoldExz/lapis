@@ -627,6 +627,8 @@ def run_multi_attack(args):
     """Run the 5-vector adaptive randomized DDoS stress test inside the isolated lab testbed."""
     if not args.isolated_confirmed:
         raise SystemExit("Refusing to transmit without --isolated-confirmed")
+    if args.seed is None:
+        raise SystemExit("Refusing to transmit without explicit --seed (reproducibility gate F25)")
     if os.geteuid() != 0:
         os.execvp("sudo", ["sudo", "-n", "-E", sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])
 
@@ -675,6 +677,7 @@ def run_multi_attack(args):
     state_lock = threading.Lock()
     state_ref = {"snapshot": (cur_profile, active_bank)}
     stop_ev = threading.Event()
+    used_attacker_ips = set(cur_profile["active_ips"])
     epoch_history = [_epoch_summary_record(cur_profile, active_bank, "init", 0.0)]
     print(json.dumps({"seed": run_seed, **epoch_history[0]}), flush=True)
 
@@ -789,6 +792,7 @@ def run_multi_attack(args):
             state_ref["snapshot"] = (prof, new_bank)
             rec = _epoch_summary_record(prof, new_bank, ev_name, elapsed)
             with state_lock:
+                used_attacker_ips.update(prof["active_ips"])
                 epoch_history.append(rec)
             print(json.dumps(rec), flush=True)
 
@@ -829,6 +833,7 @@ def run_multi_attack(args):
                     state_ref["snapshot"] = (new_prof, new_bank)
                     rec = _epoch_summary_record(new_prof, new_bank, ev_name, round((now - t_start) / 1e9, 3))
                     with state_lock:
+                        used_attacker_ips.update(new_prof["active_ips"])
                         epoch_history.append(rec)
                     print(json.dumps(rec), flush=True)
                     try:
@@ -895,11 +900,13 @@ def run_multi_attack(args):
     host_after = node1_gen.read_host_metrics()
     with state_lock:
         hist_snap = list(epoch_history)
+        actual_attacker_ips = sorted(used_attacker_ips)
     report = {
         "mode": "multi_attack_adaptive_random",
         "ip_mode": ip_mode,
         "unique_pool_ips": len(ip_pool),
         "unique_pool_slash24s": pool_slash24s,
+        "attacker_ips": actual_attacker_ips,
         "seed": run_seed,
         "morph_mode": morph_mode,
         "iface": args.iface,
@@ -927,6 +934,9 @@ def run_multi_attack(args):
         save(args.out, report)
     print(json.dumps({
         "seed": run_seed,
+        "ip_mode": ip_mode,
+        "unique_pool_ips": len(ip_pool),
+        "attacker_ips": actual_attacker_ips,
         "duration_s": report["duration_s"],
         "raw_tx_packets": sent_raw,
         "raw_achieved_pps": report["raw_achieved_pps"],
@@ -947,7 +957,7 @@ def build_parser():
     p.add_argument("--src-mac", default=None)
     p.add_argument("--seconds", type=float, default=600.0, help="Total test duration in seconds (default: 600 = 10 min)")
     p.add_argument("--pps", type=int, default=0, help="Target raw-TX PPS across ARP/ICMP/TCP/UDP (0 = wire max)")
-    p.add_argument("--seed", type=int, default=None, help="Optional fixed RNG seed (default: random OS entropy)")
+    p.add_argument("--seed", type=int, default=None, help="Required fixed RNG seed for reproducible runs")
     p.add_argument("--morph-min-s", type=float, default=5.0, help="Min seconds before full parameter re-randomization")
     p.add_argument("--morph-max-s", type=float, default=10.0, help="Max seconds before full parameter re-randomization")
     p.add_argument("--ip-rot-min-s", type=float, default=0.3, help="Min seconds between random source-IP rotations")

@@ -146,7 +146,8 @@ def _conntrack_cleanup(cfg: dict) -> list[list[str]]:
 
 DEFAULT_INTER_RUN_COOLDOWN_VM_S = 10.0
 DEFAULT_INTER_RUN_COOLDOWN_BAREMETAL_S = 20.0
-DEFAULT_QUIESCENCE_TIMEOUT_S = 30.0
+# Linux TIME_WAIT lasts 2*MSL = 60 s (RFC 9293 3.3.2); cooldown(10)+timeout must exceed it (audit F1-F3).
+DEFAULT_QUIESCENCE_TIMEOUT_S = 70.0
 DEFAULT_QUIESCENCE_POLL_S = 1.0
 DEFAULT_QUIESCENCE_MAX_IDLE_PPS = 50.0
 DEFAULT_QUIESCENCE_MAX_CPU_BUSY_PCT = 20.0
@@ -425,6 +426,9 @@ def wait_for_quiescence(
         tw_ok = tw_val is None or tw_val <= max_time_wait
         sr_ok = sr_val is None or sr_val <= max_syn_recv
         waited_real = round(max(waited_logical, float(monotonic()) - t_loop_start), 3)
+        last_fail = [name for name, ok in (
+            ("link_pps", link_ok), ("cpu_busy_pct", cpu_ok), ("softirq_pct", si_ok), ("steal_pct", st_ok),
+            ("conntrack_entries", ct_ok), ("tcp_time_wait", tw_ok), ("tcp_syn_recv", sr_ok)) if not ok]
         if local_ok and tw_ok and sr_ok:
             return {
                 "quiescence_ok": True,
@@ -438,6 +442,7 @@ def wait_for_quiescence(
                 "quiescence_waited_s": waited_real,
                 "polls": poll_idx,
                 "checks": last_checks,
+                "fail_reasons": last_fail,
             }
         # If SSH ran during this poll, re-baseline `prev` AFTER SSH completes so SSH CPU/packets
         # never contaminate the next poll's node2 delta (zero observer-effect bias).

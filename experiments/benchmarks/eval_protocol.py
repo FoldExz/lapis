@@ -48,6 +48,14 @@ def validate_protocol(cfg: dict[str, Any]) -> list[str]:
     """
     errors: list[str] = []
 
+    if "scenarios" in cfg and "profiles" in cfg and "pillar2_network_3vm" not in cfg:
+        from experiments.benchmarks.campaign import manifest as campaign_manifest
+        try:
+            campaign_manifest.validate_protocol(cfg)
+        except ValueError as exc:
+            errors.append(str(exc))
+        return errors
+
     gates = cfg.get("standards_and_gates") or {}
     stats = cfg.get("statistics") or {}
     p2 = cfg.get("pillar2_network_3vm") or {}

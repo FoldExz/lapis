@@ -8,6 +8,7 @@ import env as _env  # noqa: E402
 import copy
 import json
 from pathlib import Path
+import signal
 import struct
 import subprocess
 import sys
@@ -86,7 +87,24 @@ class LifecycleTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name); self.forward=self.root/'forward'; self.forward.write_text('1\n')
         self.kernel=Kernel()
-        self.patches=[patch.object(life,'FORWARD',self.forward),patch.object(life,'_identity',self.kernel.identity),patch.object(life.os,'geteuid',return_value=0)]
+        # B29/F27: Isolate reflector_lifecycle's SIGTERM handler per test so process-wide
+        # signal handlers never leak across tests or trigger spurious InterruptedError.
+        self._sigterm_handler=signal.SIG_DFL
+        def _fake_getsignal(sig):
+            return self._sigterm_handler if sig==signal.SIGTERM else signal.getsignal(sig)
+        def _fake_signal(sig,handler):
+            if sig==signal.SIGTERM:
+                prev=self._sigterm_handler
+                self._sigterm_handler=handler
+                return prev
+            return signal.signal(sig,handler)
+        fake_sig=SimpleNamespace(SIGTERM=signal.SIGTERM,getsignal=_fake_getsignal,signal=_fake_signal)
+        self.patches=[
+            patch.object(life,'FORWARD',self.forward),
+            patch.object(life,'_identity',self.kernel.identity),
+            patch.object(life.os,'geteuid',return_value=0),
+            patch.object(life,'signal',fake_sig),
+        ]
         for p in self.patches:p.start();self.addCleanup(p.stop)
     def setup(self):
         return life.setup(self.root,'boot',self.kernel.run,self.root/'reflector.py')
@@ -114,7 +132,9 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):self.setup()
         self.assertFalse(self.kernel.rules);self.assertFalse(self.journal().exists())
     def test_stale_boot_never_mutates(self):
-        self.setup();record=json.loads(self.journal().read_text());record['boot_id']='other';life.save(self.journal(),record)
+        self.setup()
+        self.assertEqual(self._sigterm_handler,signal.SIG_DFL)
+        record=json.loads(self.journal().read_text());record['boot_id']='other';life.save(self.journal(),record)
         self.kernel.commands=[]
         with self.assertRaises(ValueError):self.remove()
         self.assertEqual(self.kernel.commands,[])

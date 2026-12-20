@@ -76,7 +76,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
             release_gates.assess(self.plan_path, evidence)
 
     def test_complete_artifacts_for_profile_d(self):
-        checks = {f"V{i}": {case: {"status": "pass", **self.write(f"{case}.json", {"test": case})}
+        checks = {f"V{i}": {case: {"status": "pass", **self.write(f"{case}.json", {"test": case, "status": "pass"})}
                             for case in release_gates.CASES[i] + (("promotion_rollback",) if i == 6 else ())}
                   for i in (6, 9, 10)}
         manifest = {"plan_sha256": self.plan_ref["sha256"], "gen_id": 22, "deployment": self.plan["deployment"],
@@ -91,6 +91,19 @@ class ReleaseEvidenceTests(unittest.TestCase):
         self.assertEqual(output["gates"]["V14"]["load_minima"], dict(pps=10, bps=100, cps=1, sessions=2))
         self.write("coherent_bundle.json", "changed artifact")
         self.assertEqual(release_gates.assess(self.plan_path, evidence)["gates"]["V6"]["status"], "incomplete")
+
+    def test_claimed_status_must_match_artifact_verdict(self):
+        # Audit F17: evidence cannot declare "pass" for an artifact whose own verdict is "fail".
+        cases = release_gates.CASES[10]
+        rec = {case: {"status": "pass", **self.write(f"{case}.json", {"status": "fail"})} for case in cases}
+        with self.assertRaisesRegex(ValueError, "claimed pass but artifact says fail"):
+            release_gates.check_cases("D", 10, rec, self.root)
+        ok = {case: {"status": "pass", **self.write(f"{case}.json", {"status": "pass"})} for case in cases}
+        self.assertEqual(release_gates.check_cases("D", 10, ok, self.root)["status"], "pass")
+        # Audit F17 / B15: JSON artifact lacking a 'status' key must fail-closed, never trust manifest claim.
+        no_status = {case: {"status": "pass", **self.write(f"{case}_nostat.json", {"test": case})} for case in cases}
+        with self.assertRaisesRegex(ValueError, "missing valid verdict 'status'"):
+            release_gates.check_cases("D", 10, no_status, self.root)
 
     def test_release_requires_600_seconds_and_inline_native_evidence(self):
         self.plan["profile"] = "E"

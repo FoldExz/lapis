@@ -205,8 +205,8 @@ class MultiAttackGenTests(unittest.TestCase):
                  mock.patch.object(mag.socket, "socket", return_value=FakeSock()), \
                  mock.patch.object(mag._LIBC, "sendmmsg", side_effect=fake_sendmmsg), \
                  mock.patch.object(mag.node1_gen, "read_host_metrics", return_value={}):
-                self.assertEqual(mag.run_multi_attack(mag.build_parser().parse_args([*argv_base, "--out", str(out1)])), 0)
-                self.assertEqual(mag.run_multi_attack(mag.build_parser().parse_args([*argv_base, "--out", str(out2)])), 0)
+                self.assertEqual(mag.run_multi_attack(mag.build_parser().parse_args([*argv_base, "--seed", "101", "--out", str(out1)])), 0)
+                self.assertEqual(mag.run_multi_attack(mag.build_parser().parse_args([*argv_base, "--seed", "102", "--out", str(out2)])), 0)
 
             d1 = json.loads(out1.read_text())
             d2 = json.loads(out2.read_text())

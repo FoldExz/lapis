@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,9 +43,48 @@ _KV_INT_RE = re.compile(r"([A-Za-z0-9_]+)=(\d+)")
 _KV_STR_RE = re.compile(r"([A-Za-z0-9_]+)=([^\s]+)")
 _V5_POP_NORM_STRUCT = struct.Struct("<I2B2x6i6I6i6I")
 _V5_MAX_MAD = 6144
+_TSTATE_WINDOW_GEN_OFFSET = 64  # struct tstate: 4*u32 (16B) + 6*u64 (48B) -> window_gen_id at byte 64
+_CLS_INDEX = {"arp": 0, "icmp": 1, "tcp": 2, "udp": 3, "dns": 4}
+_CLS_NAMES = ("arp", "icmp", "tcp", "udp", "dns")
 _MACRO_ENGINE_INDEX = {"rule": 0, "dt": 1, "rf": 2, "mlp": 3, "hst": 4, "loda": 5}
 _MACRO_REPORT_NAMES = ("LAPIS-R+", "v4-DT", "v4-RF", "v4-MLP", "v4A-HST", "v4A-LODA")
 _MODE_NUM_TO_STATE = {0: "NORMAL", 1: "SUSPECT", 2: "ATTACK"}
+
+
+def _is_macro_only_engine(engine: str) -> bool:
+    return str(engine).startswith("lapis-macro-only-")
+
+
+def _build_disjoint_attacker_pool(count: int = 4096) -> tuple[str, ...]:
+    """Build the deterministic disjoint RFC 2544 botnet IP pool matching multi_attack_gen.py."""
+    count = int(count)
+    if count < 1 or count > 254 * 254:
+        raise ValueError(f"disjoint pool size out of range: {count}")
+    ips = []
+    for host in range(1, 255):
+        for third in range(1, 255):
+            ips.append(f"198.19.{third}.{host}")
+            if len(ips) >= count:
+                return tuple(ips)
+    return tuple(ips)
+
+
+def _extract_generator_attacker_ips(stdout: str, *, fallback_ips: tuple[str, ...] = ()) -> tuple[str, ...]:
+    """Read actual attacker source IPs reported by a generator's JSON stdout, falling back deterministically."""
+    try:
+        info = _parse_json_stdout(stdout, "generator")
+    except RuntimeError:
+        return tuple(fallback_ips)
+    raw_ips = info.get("attacker_ips") or info.get("source_ips")
+    if isinstance(raw_ips, list) and raw_ips:
+        cleaned = [str(ip).strip() for ip in raw_ips if str(ip).strip()]
+        if cleaned:
+            return tuple(dict.fromkeys(cleaned))
+    if info.get("ip_mode") == "disjoint":
+        pool_n = info.get("unique_pool_ips")
+        if isinstance(pool_n, int) and pool_n > 0:
+            return _build_disjoint_attacker_pool(pool_n)
+    return tuple(fallback_ips)
 
 
 class LapisCtlError(RuntimeError):
@@ -104,12 +144,22 @@ def load_testbed_config(config_path=None, *, environ=None, ssh_user=None, ssh_ke
         "outside_if": get("LAPIS_NODE2_OUTSIDE_IF", ""),
         "inside_if": get("LAPIS_NODE2_INSIDE_IF", ""),
         "node3_if": get("LAPIS_NODE3_IFACE", ""),
+        "node1_mac": get("LAPIS_NODE1_MAC", ""),
         "node2_outside_mac": get("LAPIS_NODE2_OUTSIDE_MAC", "bc:24:11:62:80:25"),
+        "node2_inside_mac": get("LAPIS_NODE2_INSIDE_MAC", ""),
+        "node3_mac": get("LAPIS_NODE3_MAC", ""),
         "vip_v4": get("LAPIS_VIP_V4", baselines.BENCH_VIP_V4),
         "vip_v6": get("LAPIS_VIP_V6", baselines.BENCH_VIP_V6),
         "gateway_inline": get("LAPIS_GATEWAY_IP", "192.168.10.2"),
         "gateway_host": get("LAPIS_NODE1_OUTBOUND_IP", "192.168.10.100"),
+        "node1_outbound_ip": get("LAPIS_NODE1_OUTBOUND_IP", "192.168.10.100"),
         "node2_inside_ip": get("LAPIS_NODE2_INSIDE_IP", "192.168.20.2"),
+        "node3_transit_ip": get("LAPIS_NODE3_TRANSIT_IP", "192.168.20.3"),
+        "transit_out_v6_node1": get("LAPIS_TRANSIT_OUT_V6_NODE1", "2001:2:0:1::1"),
+        "transit_out_v6_node2": get("LAPIS_TRANSIT_OUT_V6_NODE2", "2001:2:0:1::2"),
+        "transit_in_v6_node2": get("LAPIS_TRANSIT_IN_V6_NODE2", "2001:2:0:2::2"),
+        "transit_in_v6_node3": get("LAPIS_TRANSIT_IN_V6_NODE3", "2001:2:0:2::3"),
+        "static_neighbors": get("LAPIS_STATIC_NEIGHBORS", "1").lower() in {"1", "true", "yes"},
         "benign_primary_v4": get("LAPIS_BENIGN_PRIMARY_V4", traffic.BENIGN_SOURCE["ipv4"]),
         "benign_primary_v6": get("LAPIS_BENIGN_PRIMARY_V6", traffic.BENIGN_SOURCE["ipv6"]),
         "known_hosts": Path(get("LAPIS_BENCH_KNOWN_HOSTS", str(traffic.DEFAULT_KNOWN_HOSTS))),
@@ -143,7 +193,7 @@ def load_testbed_config(config_path=None, *, environ=None, ssh_user=None, ssh_ke
             if env_map.get("LAPIS_INTER_RUN_COOLDOWN_S")
             else None
         ),
-        "quiescence_timeout_s": float(get("LAPIS_QUIESCENCE_TIMEOUT_S", "30.0")),
+        "quiescence_timeout_s": float(get("LAPIS_QUIESCENCE_TIMEOUT_S", "70.0")),
         "step_drain_s": float(get("LAPIS_STEP_DRAIN_S", "2.0")),
         "reset_bench_services": get("LAPIS_RESET_BENCH_SERVICES", "1").lower() in {"1", "true", "yes"},
     }
@@ -458,29 +508,95 @@ def _source_ip_ground_truth(ip_str: str) -> int:
     return 1
 
 
-def _build_micro_source_classification(ddos_srcs: list[dict], families: list[str]) -> dict:
-    """Build honest per-source classification from inspect ddos sources without turning FPs into TPs."""
+def _build_micro_source_classification(ddos_srcs: list[dict], families: list[str], *,
+                                       cohort_roster: dict[str, int] | None = None,
+                                       truncated: bool = False,
+                                       ev_v5_src: list[dict] | None = None) -> dict:
+    """Build honest per-source classification via left-join onto an independent cohort roster."""
+    _act_rank = {"pass": 0, "probation": 1, "block": 2}
+    detections: dict[str, dict] = {}
+    for row in ddos_srcs:
+        ip_s = str(row.get("ip") or "").strip()
+        if not ip_s:
+            continue
+        detections[ip_s] = {
+            "ip": ip_s,
+            "action": str(row.get("action") or "pass"),
+            "loda_score": float(row.get("loda_score", 0)),
+        }
+    for row in ev_v5_src or ():
+        ip_s = str(row.get("src_ip") or row.get("ip") or "").strip()
+        act = str(row.get("src_action") or row.get("action") or "").strip()
+        if not ip_s or act not in _act_rank:
+            continue
+        score = float(row.get("loda_score", 0))
+        prev = detections.get(ip_s)
+        if prev is None:
+            detections[ip_s] = {"ip": ip_s, "action": act, "loda_score": score}
+        else:
+            if _act_rank.get(act, 0) > _act_rank.get(prev["action"], 0):
+                prev["action"] = act
+            if score > prev["loda_score"]:
+                prev["loda_score"] = score
+
     micro_labels: list[int] = []
     micro_preds: list[int] = []
     micro_scores: list[float] = []
+    unknown_due_to_truncation = 0
+    unattributed_sources: list[str] = []
+
+    if cohort_roster is not None:
+        roster = dict(cohort_roster)
+        for fam in families:
+            benign_ip = traffic.BENIGN_SOURCE.get(fam)
+            if benign_ip and benign_ip not in roster:
+                roster[benign_ip] = 0
+        for ip_s, label in sorted(roster.items()):
+            det = detections.get(ip_s)
+            if det is None:
+                if truncated:
+                    unknown_due_to_truncation += 1
+                    continue
+                micro_labels.append(int(label))
+                micro_preds.append(0)
+                micro_scores.append(0.0)
+            else:
+                micro_labels.append(int(label))
+                micro_preds.append(1 if det["action"] in {"block", "probation"} else 0)
+                micro_scores.append(det["loda_score"] / 1000.0)
+        unattributed_sources = sorted(ip_s for ip_s in detections if ip_s not in roster)
+        eligible = len(roster)
+        observed = len(micro_labels)
+        return {
+            "labels": micro_labels,
+            "predictions": micro_preds,
+            "scores": micro_scores,
+            "truncated": bool(truncated),
+            "eligible_sources": eligible,
+            "observed_sources": observed,
+            "coverage": (observed / eligible) if eligible > 0 else None,
+            "unknown_due_to_truncation": unknown_due_to_truncation,
+            "unattributed_sources": unattributed_sources,
+        }
+
     flagged_ips: set[str] = set()
-    for row in ddos_srcs:
-        ip_s = str(row.get("ip") or "")
-        if not ip_s:
-            continue
+    for ip_s, det in detections.items():
         flagged_ips.add(ip_s)
         micro_labels.append(_source_ip_ground_truth(ip_s))
-        pred = 1 if row.get("action") in {"block", "probation"} else 0
-        micro_preds.append(pred)
-        micro_scores.append(float(row.get("loda_score", 0)) / 1000.0)
-    # Include unflagged active benign probe sources as true negatives (label=0, pred=0).
+        micro_preds.append(1 if det["action"] in {"block", "probation"} else 0)
+        micro_scores.append(det["loda_score"] / 1000.0)
     for fam in families:
         benign_ip = traffic.BENIGN_SOURCE.get(fam)
         if benign_ip and benign_ip not in flagged_ips:
             micro_labels.append(0)
             micro_preds.append(0)
             micro_scores.append(0.0)
-    return {"labels": micro_labels, "predictions": micro_preds, "scores": micro_scores}
+    return {
+        "labels": micro_labels,
+        "predictions": micro_preds,
+        "scores": micro_scores,
+        "truncated": bool(truncated),
+    }
 
 
 def sync_node1_bundle(runner: Runner, cfg: dict, *, root: Path = manifest.ROOT) -> dict:
@@ -805,6 +921,20 @@ def capture_ethtool_k(runner: Runner, cfg: dict, topology: str) -> dict[str, str
     return snapshots
 
 
+def _parse_int_lines_strict(text: str, keys: tuple[str, ...]) -> tuple[dict[str, int], list[str], list[str]]:
+    values = [int(tok) for tok in re.findall(r"\d+", text or "")]
+    parsed: dict[str, int] = {}
+    present: list[str] = []
+    errors: list[str] = []
+    for i, k in enumerate(keys):
+        if i < len(values):
+            parsed[k] = values[i]
+            present.append(k)
+        else:
+            errors.append(f"missing_field:{k}")
+    return parsed, present, errors
+
+
 def _parse_int_lines(text: str, keys: tuple[str, ...]) -> dict[str, int]:
     values = [int(tok) for tok in re.findall(r"\d+", text or "")]
     return {k: (values[i] if i < len(values) else 0) for i, k in enumerate(keys)}
@@ -816,6 +946,7 @@ def _parse_tc_qdisc_drops(text: str) -> int:
 
 def read_node1_tx_snapshot(runner: Runner, cfg: dict) -> dict:
     iface = cfg["node1_if"]
+    ts = time.monotonic()
     stat_res = runner.ssh(
         cfg["node1_ssh"],
         [
@@ -826,11 +957,29 @@ def read_node1_tx_snapshot(runner: Runner, cfg: dict) -> dict:
         ],
         timeout=15,
     )
-    stats = _parse_int_lines(stat_res.stdout, ("tx_packets", "tx_bytes", "tx_dropped"))
+    errors: list[str] = []
+    stats, present, parse_err = _parse_int_lines_strict(
+        stat_res.stdout if stat_res.returncode == 0 else "",
+        ("tx_packets", "tx_bytes", "tx_dropped"),
+    )
+    if stat_res.returncode != 0:
+        errors.append(f"node1_sysfs_rc={stat_res.returncode}")
+    errors.extend(f"node1:{e}" for e in parse_err)
     tc_res = runner.ssh(cfg["node1_ssh"], ["tc", "-s", "qdisc", "show", "dev", iface], timeout=15)
     eth_res = runner.ssh(cfg["node1_ssh"], ["ethtool", "-S", iface], timeout=15)
-    stats["qdisc_dropped"] = _parse_tc_qdisc_drops(tc_res.stdout)
+    if tc_res.returncode == 0:
+        stats["qdisc_dropped"] = _parse_tc_qdisc_drops(tc_res.stdout)
+        present.append("qdisc_dropped")
+    else:
+        errors.append(f"node1_qdisc_rc={tc_res.returncode}")
     stats["ethtool_s"] = (eth_res.stdout or "")[:2000]
+    stats["_meta"] = {
+        "ok": not errors,
+        "errors": errors,
+        "present_fields": present,
+        "source_id": f"node1:{iface}",
+        "monotonic_s": ts,
+    }
     return stats
 
 
@@ -884,6 +1033,9 @@ def _udp_queue_drops(output, ports):
 def read_node2_snapshot(runner: Runner, cfg: dict, *, is_lapis: bool, topology: str) -> dict:
     out_if = cfg["outside_if"]
     in_if = cfg["inside_if"]
+    ts = time.monotonic()
+    errors: list[str] = []
+    present: list[str] = []
     out_res = runner.run(
         [
             "cat",
@@ -893,9 +1045,17 @@ def read_node2_snapshot(runner: Runner, cfg: dict, *, is_lapis: bool, topology: 
         ],
         timeout=10,
     )
-    snap = {"outside": _parse_int_lines(out_res.stdout, ("rx_packets", "rx_bytes", "rx_dropped"))}
+    out_vals, out_present, out_err = _parse_int_lines_strict(
+        out_res.stdout if out_res.returncode == 0 else "",
+        ("rx_packets", "rx_bytes", "rx_dropped"),
+    )
+    if out_res.returncode != 0:
+        errors.append(f"node2_outside_rc={out_res.returncode}")
+    errors.extend(f"node2_outside:{e}" for e in out_err)
+    present.extend(f"outside.{k}" for k in out_present)
+    snap: dict = {"outside": out_vals}
     eth = runner.run(["ethtool", "-S", out_if], timeout=10)
-    snap["nic_stats"] = _parse_driver_stats(eth.stdout)
+    snap["nic_stats"] = _parse_driver_stats(eth.stdout) if eth.returncode == 0 else {}
     if topology == "inline":
         in_res = runner.run(
             [
@@ -905,34 +1065,74 @@ def read_node2_snapshot(runner: Runner, cfg: dict, *, is_lapis: bool, topology: 
             ],
             timeout=10,
         )
-        snap["inside"] = _parse_int_lines(in_res.stdout, ("tx_packets", "tx_bytes"))
+        in_vals, in_present, in_err = _parse_int_lines_strict(
+            in_res.stdout if in_res.returncode == 0 else "",
+            ("tx_packets", "tx_bytes"),
+        )
+        if in_res.returncode != 0:
+            errors.append(f"node2_inside_rc={in_res.returncode}")
+        errors.extend(f"node2_inside:{e}" for e in in_err)
+        present.extend(f"inside.{k}" for k in in_present)
+        snap["inside"] = in_vals
     else:
         snap["inside"] = {"tx_packets": 0, "tx_bytes": 0}
     proc_res = runner.run(["cat", "/proc/stat"], timeout=10)
     snap["proc_stat"] = proc_res.stdout or ""
+    verdict_ok = True
+    why_ok = True
     if is_lapis:
         v_res = runner.run(
             ["sudo", "-n", "bpftool", "-j", "map", "dump", "pinned", f"{cfg['pin_dir']}/maps/verdict_stats"],
             timeout=10,
         )
         try:
-            snap["verdict"] = bpf_metrics.parse_verdict_dump_directional(json.loads(v_res.stdout)) if v_res.returncode == 0 and v_res.stdout.strip() else {}
-        except ValueError:
+            if v_res.returncode == 0 and (v_res.stdout or "").strip():
+                snap["verdict"] = bpf_metrics.parse_verdict_dump_directional(
+                    json.loads(v_res.stdout), strict=True, topology=topology,
+                )
+                present.append("verdict")
+            else:
+                snap["verdict"] = {}
+                verdict_ok = False
+                errors.append(f"node2_verdict_rc={v_res.returncode}")
+        except ValueError as exc:
             snap["verdict"] = {}
+            verdict_ok = False
+            errors.append(f"node2_verdict_parse:{exc}")
         w_res = runner.run(
             ["sudo", "-n", "bpftool", "-j", "map", "lookup", "pinned", f"{cfg['pin_dir']}/maps/why_cnt", "key", "0", "0", "0", "0"],
             timeout=10,
         )
         try:
-            snap["why"] = bpf_metrics.parse_why_lookup(json.loads(w_res.stdout)) if w_res.returncode == 0 and w_res.stdout.strip() else {}
-        except ValueError:
+            if w_res.returncode == 0 and (w_res.stdout or "").strip():
+                snap["why"] = bpf_metrics.parse_why_lookup(json.loads(w_res.stdout))
+                present.append("why")
+            else:
+                snap["why"] = {}
+                why_ok = False
+                errors.append(f"node2_why_rc={w_res.returncode}")
+        except ValueError as exc:
             snap["why"] = {}
+            why_ok = False
+            errors.append(f"node2_why_parse:{exc}")
+    snap["_meta"] = {
+        "ok": not errors,
+        "errors": errors,
+        "present_fields": present,
+        "source_id": f"node2:{out_if}:{in_if if topology == 'inline' else 'host'}",
+        "monotonic_s": ts,
+        "verdict_ok": verdict_ok,
+        "why_ok": why_ok,
+    }
     return snap
 
 
 def read_node3_snapshot(runner: Runner, cfg: dict, topology: str) -> dict:
     oob_ip = cfg["mgmt_node2_ip"] if topology == "host" else cfg["mgmt_node3_ip"]
-    snap = {"oob_ip": oob_ip}
+    ts = time.monotonic()
+    errors: list[str] = []
+    present: list[str] = []
+    snap: dict = {"oob_ip": oob_ip}
     if topology == "inline":
         iface = cfg["node3_if"]
         rx_res = runner.ssh(
@@ -945,17 +1145,34 @@ def read_node3_snapshot(runner: Runner, cfg: dict, topology: str) -> dict:
             ],
             timeout=15,
         )
-        snap["nic"] = _parse_int_lines(rx_res.stdout, ("rx_packets", "rx_bytes", "rx_dropped"))
+        nic_vals, nic_present, nic_err = _parse_int_lines_strict(
+            rx_res.stdout if rx_res.returncode == 0 else "",
+            ("rx_packets", "rx_bytes", "rx_dropped"),
+        )
+        if rx_res.returncode != 0:
+            errors.append(f"node3_nic_rc={rx_res.returncode}")
+        errors.extend(f"node3_nic:{e}" for e in nic_err)
+        present.extend(f"nic.{k}" for k in nic_present)
+        snap["nic"] = nic_vals
         stat_res = runner.ssh(cfg["node3_ssh"], ["cat", "/proc/stat"], timeout=15)
         snap["proc_stat"] = stat_res.stdout or ""
         eth_res = runner.ssh(cfg["node3_ssh"], ["ethtool", "-S", iface], timeout=15)
-        snap["nic_stats"] = _parse_driver_stats(eth_res.stdout)
+        snap["nic_stats"] = _parse_driver_stats(eth_res.stdout) if eth_res.returncode == 0 else {}
         udp_res = runner.ssh(cfg["node3_ssh"], ["cat", "/proc/net/udp", "/proc/net/udp6"], timeout=10)
         snap["udp_drops"] = _udp_queue_drops(udp_res.stdout, cfg["udp_echo_ports"])
+        source_id = f"node3:{iface}"
     else:
         snap["nic"] = {"rx_packets": 0, "rx_bytes": 0, "rx_dropped": 0}
         snap["proc_stat"] = ""
+        source_id = "node3:host"
     snap["services"] = read_oob_service_telemetry(runner, cfg, oob_ip)
+    snap["_meta"] = {
+        "ok": not errors,
+        "errors": errors,
+        "present_fields": present,
+        "source_id": source_id,
+        "monotonic_s": ts,
+    }
     return snap
 
 
@@ -1049,16 +1266,144 @@ def parse_acl_stats(text: str) -> dict:
     return {"header": header, "rules": rules, "total_pkts": total_pkts, "total_bytes": total_bytes}
 
 
-def parse_ddos_sources(text: str) -> list[dict]:
-    """Parse `inspect ddos sources` lines, strictly ignoring OK/(none)/(truncated)."""
+def parse_ddos_sources_page(text: str) -> tuple[list[dict], bool, str | None]:
+    """Parse one page of `inspect ddos sources` output, returning (rows, truncated, next_cursor)."""
     rows = []
+    truncated = False
+    next_cursor: str | None = None
     for ln in (text or "").splitlines():
         s = ln.strip()
-        if not s or s == "OK" or s in {"(none)", "(truncated)"}:
+        if not s or s == "OK" or s == "(none)":
+            continue
+        if s == "(truncated)":
+            truncated = True
+            continue
+        if s.startswith("next_cursor="):
+            cval = s.split("=", 1)[1].strip()
+            next_cursor = None if (not cval or cval == "none") else cval
             continue
         if s.startswith("ip="):
             rows.append(parse_ddos_status(s))
+    return rows, truncated, next_cursor
+
+
+def parse_ddos_sources_with_meta(text: str) -> tuple[list[dict], bool]:
+    """Parse `inspect ddos sources` lines while preserving truncation state."""
+    rows, truncated, _ = parse_ddos_sources_page(text)
+    return rows, truncated
+
+
+def parse_ddos_sources(text: str) -> list[dict]:
+    """Parse `inspect ddos sources` lines."""
+    rows, _ = parse_ddos_sources_with_meta(text)
     return rows
+
+
+def fetch_all_ddos_sources(runner: Runner, cfg: dict, *, limit: int = 256,
+                           max_pages: int = 256) -> tuple[list[dict], bool]:
+    """Fetch complete v5_src_policy table via B07 key-cursor pagination (`cursor=<ip> limit=N`)."""
+    if not (1 <= int(limit) <= 1024):
+        raise ValueError(f"limit must be in 1..1024, got {limit!r}")
+    if max_pages < 1:
+        raise ValueError(f"max_pages must be >= 1, got {max_pages!r}")
+    merged: dict[str, dict] = {}
+    order: list[str] = []
+    cursor = "0"
+    seen_cursors: set[str] = set()
+    truncated = False
+
+    for _ in range(max_pages):
+        res = run_lapisctl(
+            runner, cfg, "inspect", "ddos", "sources",
+            f"cursor={cursor}", f"limit={int(limit)}", check=True,
+        )
+        page_rows, page_trunc, next_cursor = parse_ddos_sources_page(res.stdout)
+        for row in page_rows:
+            ip_s = str(row.get("ip") or "").strip()
+            if not ip_s:
+                continue
+            if ip_s not in merged:
+                order.append(ip_s)
+            merged[ip_s] = row
+        if page_trunc:
+            truncated = True
+            break
+        if next_cursor is None:
+            break
+        if next_cursor in seen_cursors:
+            truncated = True
+            break
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+    else:
+        truncated = True
+
+    return [merged[ip_s] for ip_s in order], truncated
+
+
+def ensure_static_neighbors(runner: Runner, cfg: dict, topology: str) -> dict:
+    """Install permanent ARP/ND neighbor entries on transit links to eliminate ARP/ND confounders (B05)."""
+    if topology == "offline" or isinstance(runner, DryRunner) or not cfg.get("static_neighbors", True):
+        return {"applied": False, "entries": [], "errors": []}
+    entries: list[str] = []
+    errors: list[str] = []
+
+    def _apply(remote: str | None, family_flag: str, ip_addr: str, mac: str, iface: str, label: str) -> None:
+        if not ip_addr or not mac or not iface:
+            return
+        cmd = ["sudo", "-n", "ip", family_flag, "neigh", "replace", ip_addr,
+               "lladdr", mac, "dev", iface, "nud", "permanent"]
+        res = runner.ssh(remote, cmd, timeout=10) if remote else runner.run(cmd, timeout=10)
+        if res.returncode == 0:
+            entries.append(f"{label}:{ip_addr}->{mac}@{iface}")
+        else:
+            errors.append(f"{label}:{ip_addr}@{iface}:rc={res.returncode}")
+
+    _apply(None, "-4", cfg.get("node1_outbound_ip", ""), cfg.get("node1_mac", ""), cfg["outside_if"], "node2")
+    _apply(None, "-6", cfg.get("transit_out_v6_node1", ""), cfg.get("node1_mac", ""), cfg["outside_if"], "node2")
+    _apply(cfg["node1_ssh"], "-4", cfg.get("gateway_inline", ""), cfg.get("node2_outside_mac", ""), cfg["node1_if"], "node1")
+    _apply(cfg["node1_ssh"], "-6", cfg.get("transit_out_v6_node2", ""), cfg.get("node2_outside_mac", ""), cfg["node1_if"], "node1")
+    if topology == "inline":
+        _apply(None, "-4", cfg.get("node3_transit_ip", ""), cfg.get("node3_mac", ""), cfg["inside_if"], "node2")
+        _apply(None, "-6", cfg.get("transit_in_v6_node3", ""), cfg.get("node3_mac", ""), cfg["inside_if"], "node2")
+        _apply(cfg["node3_ssh"], "-4", cfg.get("node2_inside_ip", ""), cfg.get("node2_inside_mac", ""), cfg["node3_if"], "node3")
+        _apply(cfg["node3_ssh"], "-6", cfg.get("transit_in_v6_node2", ""), cfg.get("node2_inside_mac", ""), cfg["node3_if"], "node3")
+    return {"applied": bool(entries) and not errors, "entries": entries, "errors": errors}
+
+
+def read_v5_window_gen_id(runner: Runner, cfg: dict, *, log_path: Path | None = None) -> int | None:
+    """Read real window_gen_id from pinned BPF tstate map, falling back to daemon window telemetry (B05)."""
+    res = runner.run(
+        ["sudo", "-n", "bpftool", "-j", "map", "lookup", "pinned", f"{cfg['pin_dir']}/maps/tstate",
+         "key", "0", "0", "0", "0"],
+        timeout=10,
+    )
+    if res.returncode == 0 and (res.stdout or "").strip():
+        try:
+            obj = json.loads(res.stdout)
+            if isinstance(obj, dict) and isinstance(obj.get("formatted"), dict):
+                fmt_val = obj["formatted"].get("value")
+                if isinstance(fmt_val, dict) and fmt_val.get("window_gen_id") is not None:
+                    return int(fmt_val["window_gen_id"])
+            val = obj.get("value") if isinstance(obj, dict) else None
+            if val is not None:
+                raw = bpf_metrics._decode_bpftool_bytes(val)
+                if len(raw) >= _TSTATE_WINDOW_GEN_OFFSET + 8:
+                    return int(struct.unpack_from("<Q", raw, _TSTATE_WINDOW_GEN_OFFSET)[0])
+        except (ValueError, TypeError, KeyError, struct.error):
+            pass
+    if log_path is not None:
+        lines = _read_jsonl_lines(log_path, runner=runner)
+        for raw_ln in reversed(lines):
+            try:
+                entry = json.loads(raw_ln)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and entry.get("ev") == "window":
+                for k in ("window_gen_id", "running_gen", "gen_id"):
+                    if entry.get(k) is not None:
+                        return int(entry[k])
+    return None
 
 
 def read_verified_host_count(runner: Runner, cfg: dict) -> int:
@@ -1117,11 +1462,11 @@ def read_v5_pop_norm(runner: Runner, cfg: dict) -> dict | None:
         return None
 
 
-def read_v5_macro_baseline(runner: Runner, cfg: dict, engine: str, cls_idx: int = 2) -> int | None:
-    """Read real macro normalizer mu[0] for (engine, cls_idx) from pinned v5_macro_state."""
+def read_v5_macro_baseline_state(runner: Runner, cfg: dict, engine: str, cls_idx: int = _CLS_INDEX["udp"]) -> dict | None:
+    """Read full coherent macro normalizer state (mu, ready_wins, initialized) from pinned v5_macro_state."""
     _, macro_name = engine_names.LAPIS_ENGINE_SPECS.get(engine, ("macro-only", "rule"))
     eng_idx = _MACRO_ENGINE_INDEX.get(macro_name, 0)
-    map_idx = eng_idx * 5 + cls_idx
+    map_idx = eng_idx * 5 + int(cls_idx)
     kbytes = [f"0x{b:02x}" for b in struct.pack("<I", map_idx)]
     res = runner.run(
         ["sudo", "-n", "bpftool", "-j", "map", "lookup", "pinned", f"{cfg['pin_dir']}/maps/v5_macro_state",
@@ -1135,9 +1480,25 @@ def read_v5_macro_baseline(runner: Runner, cfg: dict, engine: str, cls_idx: int 
         val = obj.get("value") if isinstance(obj, dict) else None
         raw = bpf_metrics._decode_bpftool_bytes(val)
         unpacked = bpf_metrics.unpack_v4_cls_state(raw)
-        return int(unpacked["norm"]["mu"][0])
+        norm = unpacked["norm"]
+        cls_name = _CLS_NAMES[int(cls_idx)] if 0 <= int(cls_idx) < len(_CLS_NAMES) else str(cls_idx)
+        return {
+            "cls_idx": int(cls_idx),
+            "cls_name": cls_name,
+            "mu": int(norm["mu"][0]),
+            "mu_vec": [int(x) for x in norm["mu"]],
+            "normalizer_count": int(norm["ready_wins"]),
+            "initialized": int(norm["initialized"]),
+            "eval_count": int(unpacked.get("eval_count", 0)),
+        }
     except (ValueError, TypeError, KeyError, struct.error):
         return None
+
+
+def read_v5_macro_baseline(runner: Runner, cfg: dict, engine: str, cls_idx: int = _CLS_INDEX["udp"]) -> int | None:
+    """Read real macro normalizer mu[0] for (engine, cls_idx) from pinned v5_macro_state."""
+    state = read_v5_macro_baseline_state(runner, cfg, engine, cls_idx=cls_idx)
+    return state["mu"] if state is not None else None
 
 
 def _parse_json_stdout(stdout: str, label: str) -> dict:
@@ -1170,36 +1531,92 @@ def _extract_tx_packets(stdout: str, label: str) -> int:
     raise RuntimeError(f"{label} JSON missing raw_tx_packets/tx_packets: {sorted(info.keys())}")
 
 
+def capture_boundary_snapshots(runner: Runner, cfg: dict, *, is_lapis: bool, topology: str) -> tuple[dict, dict, dict]:
+    """Capture node1, node2, and node3 counter snapshots in parallel to minimize inter-VM read skew (B12)."""
+    if topology == "offline":
+        return {}, {}, {}
+    if isinstance(runner, DryRunner) or not cfg.get("parallel_snapshots", True):
+        return (
+            read_node1_tx_snapshot(runner, cfg),
+            read_node2_snapshot(runner, cfg, is_lapis=is_lapis, topology=topology),
+            read_node3_snapshot(runner, cfg, topology),
+        )
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f1 = pool.submit(read_node1_tx_snapshot, runner, cfg)
+        f2 = pool.submit(read_node2_snapshot, runner, cfg, is_lapis=is_lapis, topology=topology)
+        f3 = pool.submit(read_node3_snapshot, runner, cfg, topology)
+        return f1.result(), f2.result(), f3.result()
+
+
 def build_packet_reconciliation(n1_before: dict, n1_after: dict,
                                 n2_before: dict, n2_after: dict,
                                 n3_before: dict, n3_after: dict,
                                 *, seconds: float, topology: str,
                                 is_lapis: bool, baseline_diag: dict | None = None) -> tuple[dict, dict]:
-    """Reconcile node1 TX, node2 RX/drops, and node3 RX into metrics packet & generator structs."""
+    """Reconcile node1 TX, node2 RX/drops, and node3 RX with strict snapshot and reset validation."""
     dur = max(0.001, float(seconds))
-    tx_pkts = max(0, n1_after["tx_packets"] - n1_before["tx_packets"])
-    tx_bytes = max(0, n1_after["tx_bytes"] - n1_before["tx_bytes"])
-    tx_drop = max(0, n1_after["tx_dropped"] - n1_before["tx_dropped"])
-    qdisc_drop = max(0, n1_after["qdisc_dropped"] - n1_before["qdisc_dropped"])
+    snapshot_errors: list[str] = []
 
-    rx_nic = max(0, n2_after["outside"]["rx_packets"] - n2_before["outside"]["rx_packets"])
-    rx_bytes = max(0, n2_after["outside"]["rx_bytes"] - n2_before["outside"]["rx_bytes"])
+    def _check_pair(label: str, before: dict, after: dict) -> None:
+        mb = before.get("_meta") if isinstance(before, dict) else None
+        ma = after.get("_meta") if isinstance(after, dict) else None
+        if isinstance(mb, dict) and not mb.get("ok", True):
+            snapshot_errors.extend(f"{label}_before:{e}" for e in mb.get("errors", ("capture_failed",)))
+        if isinstance(ma, dict) and not ma.get("ok", True):
+            snapshot_errors.extend(f"{label}_after:{e}" for e in ma.get("errors", ("capture_failed",)))
+        if isinstance(mb, dict) and isinstance(ma, dict):
+            if mb.get("source_id") and ma.get("source_id") and mb["source_id"] != ma["source_id"]:
+                snapshot_errors.append(
+                    f"{label}_source_mismatch:{mb['source_id']}!={ma['source_id']}"
+                )
+            if mb.get("boot_id") and ma.get("boot_id") and mb["boot_id"] != ma["boot_id"]:
+                snapshot_errors.append(f"{label}_boot_id_reset")
 
-    def difference(before, after, key):
-        return max(0, after.get(key, 0) - before.get(key, 0))
+    _check_pair("node1", n1_before, n1_after)
+    _check_pair("node2", n2_before, n2_after)
+    _check_pair("node3", n3_before, n3_after)
+
+    def strict_delta(before: dict, after: dict, key: str, label: str, *, required: bool = False) -> int:
+        if key not in before or key not in after:
+            if required:
+                snapshot_errors.append(f"missing_boundary:{label}.{key}")
+            return 0
+        delta = int(after[key]) - int(before[key])
+        if delta < 0:
+            snapshot_errors.append(f"counter_reset:{label}.{key}({before[key]}->{after[key]})")
+            return 0
+        return delta
+
+    tx_pkts = strict_delta(n1_before, n1_after, "tx_packets", "node1", required=True)
+    tx_bytes = strict_delta(n1_before, n1_after, "tx_bytes", "node1", required=True)
+    tx_drop = strict_delta(n1_before, n1_after, "tx_dropped", "node1", required=True)
+    qdisc_drop = strict_delta(n1_before, n1_after, "qdisc_dropped", "node1", required=False)
+
+    out_b = n2_before.get("outside") or {}
+    out_a = n2_after.get("outside") or {}
+    rx_nic = strict_delta(out_b, out_a, "rx_packets", "node2.outside", required=True)
+    rx_bytes = strict_delta(out_b, out_a, "rx_bytes", "node2.outside", required=True)
 
     dut_drop, dut_tx = 0, 0
-    rx = max(rx_nic, difference(n2_before.get("nic_stats", {}), n2_after.get("nic_stats", {}), "rx_packets"))
-    if is_lapis and n2_after.get("verdict"):
-        vb, va = n2_before.get("verdict") or {}, n2_after.get("verdict") or {}
-        side = "outside" if topology == "inline" else "total"
-        # Legacy readouts contain only aggregate counters. Their inline RX
-        # includes reverse traffic, so use NIC RX when direction is absent.
-        if side in va or topology == "host":
-            vb, va = vb.get(side, vb), va.get(side, va)
-            rx = max(rx, difference(vb, va, "rx"))
-            dut_drop = difference(vb, va, "drop")
-            dut_tx = difference(vb, va, "tx")
+    drv_rx = strict_delta(n2_before.get("nic_stats", {}), n2_after.get("nic_stats", {}), "rx_packets", "node2.ethtool")
+    rx_candidates: dict[str, int | None] = {"sysfs": rx_nic, "ethtool": drv_rx or None, "verdict": None}
+    # B12: select ONE consistent authoritative RX source per engine class instead of taking max() across sources.
+    rx = rx_nic
+    rx_source = "node2.sysfs"
+    if is_lapis:
+        vb_all, va_all = n2_before.get("verdict") or {}, n2_after.get("verdict") or {}
+        if not vb_all or not va_all:
+            snapshot_errors.append("missing_boundary:node2.verdict")
+        else:
+            side = "outside" if topology == "inline" else "total"
+            if side in va_all or topology == "host":
+                vb, va = vb_all.get(side, vb_all), va_all.get(side, va_all)
+                v_rx = strict_delta(vb, va, "rx", f"node2.verdict.{side}", required=True)
+                rx_candidates["verdict"] = v_rx
+                rx = v_rx
+                rx_source = f"node2.verdict.{side}"
+                dut_drop = strict_delta(vb, va, "drop", f"node2.verdict.{side}", required=True)
+                dut_tx = strict_delta(vb, va, "tx", f"node2.verdict.{side}", required=False)
     elif isinstance(baseline_diag, dict):
         nft = baseline_diag.get("nft") or {}
         suricata = baseline_diag.get("suricata_stats") or {}
@@ -1211,23 +1628,30 @@ def build_packet_reconciliation(n1_before: dict, n1_after: dict,
                     max(int(suricata.get("ips.dropped", 0)), int(suricata.get("ips.blocked", 0))) +
                     int(snort.get("daq_block", 0)))
         if engine_name in {"xdpfw", "xdp-filter", "ebpf-firewall"}:
-            drv_drop = difference(n2_before.get("nic_stats", {}), n2_after.get("nic_stats", {}), "xdp_drop")
+            if drv_rx > 0:
+                rx = drv_rx
+                rx_source = "node2.ethtool"
+            drv_drop = strict_delta(n2_before.get("nic_stats", {}), n2_after.get("nic_stats", {}), "xdp_drop", "node2.ethtool")
             xf_drop = int(xdp_filter.get("xdp_drop", 0))
             xw_drop = int(xdpfw_stats.get("dropped", 0))
             dut_drop += max(xf_drop, xw_drop, drv_drop)
-            dut_tx = difference(n2_before.get("nic_stats", {}), n2_after.get("nic_stats", {}), "xdp_tx")
+            dut_tx = strict_delta(n2_before.get("nic_stats", {}), n2_after.get("nic_stats", {}), "xdp_tx", "node2.ethtool")
 
     target_rx = None
     byte_deltas = {"offered": tx_bytes, "rx": rx_bytes}
     if topology == "inline":
-        target_rx = difference(n3_before["nic"], n3_after["nic"], "rx_packets")
+        target_rx = strict_delta(n3_before.get("nic", {}), n3_after.get("nic", {}), "rx_packets", "node3.nic", required=True)
         inside_old, inside_new = n2_before.get("inside", {}), n2_after.get("inside", {})
-        forwarded = difference(inside_old, inside_new, "tx_packets") if "tx_packets" in inside_new else target_rx
-        byte_deltas["forwarded"] = (difference(inside_old, inside_new, "tx_bytes")
-                                     if "tx_bytes" in inside_new else
-                                     difference(n3_before["nic"], n3_after["nic"], "rx_bytes"))
+        if "tx_packets" in inside_old and "tx_packets" in inside_new:
+            forwarded = strict_delta(inside_old, inside_new, "tx_packets", "node2.inside", required=True)
+        else:
+            forwarded = target_rx
+        if "tx_bytes" in inside_old and "tx_bytes" in inside_new:
+            byte_deltas["forwarded"] = strict_delta(inside_old, inside_new, "tx_bytes", "node2.inside", required=True)
+        else:
+            byte_deltas["forwarded"] = strict_delta(n3_before.get("nic", {}), n3_after.get("nic", {}), "rx_bytes", "node3.nic", required=False)
     else:
-        nic_rx_drop = difference(n2_before.get("outside", {}), n2_after.get("outside", {}), "rx_dropped")
+        nic_rx_drop = strict_delta(out_b, out_a, "rx_dropped", "node2.outside", required=False)
         forwarded = max(0, rx - dut_drop - dut_tx - nic_rx_drop)
 
     packet_args = {
@@ -1239,9 +1663,24 @@ def build_packet_reconciliation(n1_before: dict, n1_after: dict,
         "target_rx": target_rx,
         "dut_overload_loss": max(0, rx - forwarded - dut_drop - dut_tx),
         "nic_delta": max(0, tx_pkts - rx),
+        # Independent attribution of pre-DUT loss (audit F4'): node1 TX drops + node2 RX drops/misses.
+        "nic_drop_attributed": (tx_drop + qdisc_drop
+                                + strict_delta(out_b, out_a, "rx_dropped", "node2.outside", required=False)
+                                + strict_delta(n2_before.get("nic_stats", {}), n2_after.get("nic_stats", {}),
+                                               "rx_missed_errors", "node2.ethtool")),
         "seconds": dur,
         "byte_deltas": byte_deltas,
+        "counter_provenance": {
+            "rx_source": rx_source,
+            "rx_candidates": rx_candidates,
+            "topology": topology,
+            "node1_source": (n1_after.get("_meta") or {}).get("source_id"),
+            "node2_source": (n2_after.get("_meta") or {}).get("source_id"),
+            "node3_source": (n3_after.get("_meta") or {}).get("source_id"),
+        },
     }
+    if snapshot_errors:
+        packet_args["snapshot_errors"] = snapshot_errors
     generator_cal = {
         "tx_dropped": tx_drop,
         "qdisc_dropped": qdisc_drop,
@@ -1279,9 +1718,11 @@ def _extract_cb_jsonl_lines(path: Path | None, runner: Runner | None = None) -> 
     return out
 
 
-def _extract_daemon_window_records(lines: list[str], *, target_cls: int | None = None) -> list[dict]:
-    """Parse real daemon telemetry JSONL (telemetry.c EV_WINDOW/EV_MODE and structured logs)."""
-    records = {}
+def _extract_daemon_window_records(lines: list[str], *, target_cls: int | None = None,
+                                   include_invalid: bool = False,
+                                   collapse_classes: bool = True) -> list[dict]:
+    """Parse real daemon telemetry JSONL preserving window_gen_id, valid, start/end, and override."""
+    per_class: dict[tuple, dict] = {}
     for index, raw in enumerate(lines):
         try:
             entry = json.loads(raw)
@@ -1290,6 +1731,8 @@ def _extract_daemon_window_records(lines: list[str], *, target_cls: int | None =
         if not isinstance(entry, dict):
             continue
         ev = str(entry.get("ev") or "")
+        if ev != "window":
+            continue
         state = None
         if isinstance(entry.get("mode"), int) and entry["mode"] in _MODE_NUM_TO_STATE:
             state = _MODE_NUM_TO_STATE[entry["mode"]]
@@ -1299,7 +1742,8 @@ def _extract_daemon_window_records(lines: list[str], *, target_cls: int | None =
             state = entry["mode"].upper()
         if state is None:
             continue
-        if ev != "window":
+        valid = int(entry.get("valid", 1))
+        if not include_invalid and valid == 0:
             continue
         traffic_class = entry.get("cls")
         if target_cls is not None and traffic_class != target_cls:
@@ -1310,8 +1754,6 @@ def _extract_daemon_window_records(lines: list[str], *, target_cls: int | None =
         elif "score" in entry:
             score = float(entry["score"])
         elif "macro_cusum" in entry or "macro_r_score" in entry:
-            # macro_r_score is rule-only and may be 0 during ML-driven M_ATTACK;
-            # macro_cusum (0..2000) is the active sequential decision statistic across all engines.
             cusum_norm = float(entry.get("macro_cusum", 0.0)) / 2000.0
             r_norm = float(entry.get("macro_r_score", 0.0)) / 1000.0
             score = max(cusum_norm, r_norm)
@@ -1320,15 +1762,33 @@ def _extract_daemon_window_records(lines: list[str], *, target_cls: int | None =
         off_pkts = int(entry.get("off_pkts", 0))
         would_drop = int(entry.get("would_drop", 0))
         enforce = int(entry.get("enforce", 1))
-        adr_pct = (100.0 * min(off_pkts, would_drop) / off_pkts) if (off_pkts > 0 and enforce) else 0.0
+        adr_pct = (
+            (100.0 * min(off_pkts, would_drop) / off_pkts)
+            if (off_pkts > 0 and enforce and state in {"SUSPECT", "ATTACK"})
+            else 0.0
+        )
+        window_gen_id = entry.get("window_gen_id")
+        if window_gen_id is None:
+            window_gen_id = entry.get("running_gen")
+        if window_gen_id is None:
+            window_gen_id = entry.get("gen_id")
         rec = {
             "t": float(entry["t"]) if isinstance(entry.get("t"), (int, float)) else None,
+            "wall_ms": int(entry["wall_ms"]) if isinstance(entry.get("wall_ms"), (int, float)) else None,
+            "start_ns": int(entry["start_ns"]) if isinstance(entry.get("start_ns"), int) else None,
+            "end_ns": int(entry["end_ns"]) if isinstance(entry.get("end_ns"), int) else None,
             "epoch": int(entry["epoch"]) if isinstance(entry.get("epoch"), int) else None,
+            "window_gen_id": window_gen_id,
+            "cls": traffic_class,
+            "valid": valid,
+            "override_triggered": int(entry.get("override_triggered", 0)),
+            "ml_ready": int(entry.get("ml_ready", 0)),
             "state": state,
             "pred": pred,
             "score": score,
             "off_pkts": off_pkts,
             "would_drop": would_drop,
+            "enforce": enforce,
             "adr_pct": adr_pct,
         }
         if "ewma_base" in entry and isinstance(entry["ewma_base"], (int, float)):
@@ -1336,12 +1796,20 @@ def _extract_daemon_window_records(lines: list[str], *, target_cls: int | None =
         elif "mu" in entry and isinstance(entry["mu"], (int, float)):
             rec["baseline"] = int(entry["mu"])
         epoch = rec["epoch"]
-        key = (entry.get("gen_id"), epoch) if epoch is not None else (None, index)
-        current = records.get(key)
-        rank = rec["pred"], rec["state"] == "ATTACK", rec["score"]
-        if current is None or rank > (current["pred"], current["state"] == "ATTACK", current["score"]):
-            records[key] = rec
-    return list(records.values())
+        cls_key = (window_gen_id, epoch, traffic_class) if epoch is not None else (window_gen_id, index, traffic_class)
+        per_class[cls_key] = rec
+
+    if not collapse_classes or target_cls is not None:
+        return list(per_class.values())
+
+    by_epoch: dict[tuple, dict] = {}
+    for (_, ep_or_idx, _), rec in per_class.items():
+        key = (rec["window_gen_id"], ep_or_idx)
+        current = by_epoch.get(key)
+        rank = (rec["valid"], rec["pred"], rec["state"] == "ATTACK", rec["score"])
+        if current is None or rank > (current["valid"], current["pred"], current["state"] == "ATTACK", current["score"]):
+            by_epoch[key] = rec
+    return list(by_epoch.values())
 
 
 def _extract_daemon_epochs(lines: list[str]) -> tuple[list[int], list[float], list[int]]:
@@ -1464,7 +1932,33 @@ def _require_iperf_report(probe_data: dict) -> dict:
 
 
 def _require_service_latency(probe_data: dict) -> dict:
+    """Connect successful RTTs, censored deadline latencies, and attempt/complete/timeout counts (S07)."""
     lat = probe_data.get("service_latency")
+    censored = probe_data.get("censored_latency_ms")
+    per_service = probe_data.get("per_service")
+    if isinstance(per_service, dict) or isinstance(censored, dict):
+        lat_map = lat if isinstance(lat, dict) else {}
+        cens_map = censored if isinstance(censored, dict) else {}
+        svc_map = per_service if isinstance(per_service, dict) else {}
+        all_svcs = sorted(set(lat_map) | set(cens_map) | set(svc_map))
+        structured = {}
+        for svc in all_svcs:
+            samples = [float(v) for v in (lat_map.get(svc) or ())]
+            cens_vals = [float(v) for v in (cens_map.get(svc) or ())]
+            counts = svc_map.get(svc) if isinstance(svc_map.get(svc), dict) else {}
+            attempted = int(counts.get("attempted", len(samples) + len(cens_vals)))
+            completed = int(counts.get("completed", len(samples)))
+            timeouts = int(counts.get("timeouts", len(cens_vals)))
+            if samples or cens_vals or attempted > 0:
+                structured[svc] = {
+                    "samples_ms": samples,
+                    "censored_latency_ms": cens_vals,
+                    "attempted": attempted,
+                    "completed": completed,
+                    "timeouts": timeouts,
+                }
+        if structured:
+            return structured
     if not isinstance(lat, dict) or not any(bool(v) for v in lat.values()):
         raise RuntimeError("missing benign service latency samples (zero-fabrication gate)")
     return lat
@@ -1474,17 +1968,107 @@ def _run_node1_script(runner: Runner, cfg: dict, script_name: str, args: list[st
                       *, sudo: bool = True, timeout: int = 180):
     script_path = f"{cfg['remote_node1_dir']}/{script_name}"
     cmd = (["sudo", "-n"] if sudo else []) + ["python3", script_path, *args]
-    return runner.ssh(cfg["node1_ssh"], cmd, timeout=timeout)
+    needs_seed = (
+        script_name in _SEEDED_GENERATORS
+        or (script_name == "ablation_gen.py" and "run" in args)
+    )
+    if needs_seed and "--seed" not in args:
+        # Audit F25 / B10: an OS-entropy seed makes the run irreproducible.
+        raise RuntimeError(f"{script_name} must be invoked with an explicit --seed")
+    res = runner.ssh(cfg["node1_ssh"], cmd, timeout=timeout)
+    if script_name in _SEEDED_GENERATORS:
+        _record_generator_report(cfg, script_name, res)
+    return res
+
+
+_SEEDED_GENERATORS = frozenset({"paced_gen.py", "multi_attack_gen.py", "burst_sender.py"})
+_TRAFFIC_UNSEEDED_MODES = frozenset({"acl-service-probe"})
+_BURST_MAX_DRIFT_PCT = 15.0
+_BURST_MAX_SEND_ERR_FRAC = 0.05
+
+
+def _record_generator_report(cfg: dict, script_name: str, res) -> None:
+    """Keep the generator's self-reported drift/send_errors so validity can gate on them (audit F13 / B10)."""
+    if getattr(res, "returncode", 0) != 0:
+        return
+    out = getattr(res, "stdout", "") or ""
+    parsed_rep = None
+    for line in reversed(str(out).splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            rep = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rep, dict):
+            parsed_rep = rep
+            break
+    if parsed_rep is None:
+        # B10: fail-closed when a seeded generator emits non-JSON or empty stdout.
+        cfg.setdefault("_gen_reports", []).append({
+            "script": script_name,
+            "gated": True,
+            "report_missing": True,
+            "tx_packets": 0,
+            "send_errors": 0,
+        })
+        return
+    rep = parsed_rep
+    if "offered_pps_drift_pct" in rep:  # paced_gen: strict per-second pacing contract -> gated
+        cfg.setdefault("_gen_reports", []).append({
+            "script": script_name,
+            "gated": True,
+            "tx_packets": int(rep.get("tx_packets", 0)),
+            "offered_pps_drift_pct": float(rep["offered_pps_drift_pct"]),
+            "max_abs_drift_pct": float(rep.get("max_abs_drift_pct", 0.0)),
+            "send_errors": int(rep.get("send_errors") or 0),
+        })
+    elif "raw_achieved_pps" in rep or "achieved_pps" in rep or "raw_tx_packets" in rep or "tx_packets" in rep:
+        # B10: enforce realistic pacing/error contract on multi_attack_gen & burst_sender instead of gated=False.
+        ach = float(rep.get("raw_achieved_pps", rep.get("achieved_pps", 0.0)) or 0.0)
+        tgt = float(rep.get("target_pps", 0) or 0)
+        tx = int(rep.get("raw_tx_packets", rep.get("tx_packets", 0)) or 0)
+        errs = int(rep.get("raw_send_errors") or rep.get("send_errors") or 0)
+        cfg.setdefault("_gen_reports", []).append({
+            "script": script_name,
+            "gated": True,
+            "tx_packets": tx,
+            "achieved_pps": ach,
+            "target_pps": tgt,
+            "offered_pps_drift_pct": round(100.0 * (ach - tgt) / tgt, 3) if tgt > 0 else 0.0,
+            "max_drift_pct": _BURST_MAX_DRIFT_PCT,
+            "max_send_error_frac": _BURST_MAX_SEND_ERR_FRAC,
+            "send_errors": errs,
+        })
+    else:
+        cfg.setdefault("_gen_reports", []).append({
+            "script": script_name,
+            "gated": True,
+            "report_missing": True,
+            "tx_packets": 0,
+            "send_errors": 0,
+        })
 
 
 def _run_node1_traffic(runner: Runner, cfg: dict, args: list[str], *, sudo: bool = True,
                           timeout: int = 180):
+    mode = None
+    if "--mode" in args:
+        idx = args.index("--mode")
+        if idx + 1 < len(args):
+            mode = args[idx + 1]
+    if mode not in _TRAFFIC_UNSEEDED_MODES and "--seed" not in args:
+        raise RuntimeError(f"traffic.py (mode={mode}) must be invoked with an explicit --seed")
     prefix = "sudo -n " if sudo else ""
     shell_cmd = (
         f"cd {shlex.quote(cfg['remote_repo'])} && "
         f"{prefix}python3 -m experiments.benchmarks.campaign.traffic {shlex.join(args)}"
     )
-    return runner.ssh(cfg["node1_ssh"], ["bash", "-lc", shell_cmd], timeout=timeout)
+    res = runner.ssh(cfg["node1_ssh"], ["bash", "-lc", shell_cmd], timeout=timeout)
+    if mode not in _TRAFFIC_UNSEEDED_MODES and mode != "probe-loop":
+        _record_generator_report(cfg, f"traffic.py:{mode or 'default'}", res)
+    return res
 
 
 @contextmanager
@@ -1520,48 +2104,91 @@ def _reflectors_active(runner: Runner, cfg: dict):
 
 def _collect_security_timing(handle: EngineHandle, *, attack_onset_s: float, attack_stop_s: float,
                              probe_data: dict, run_start_mono: float,
-                             runner: Runner | None = None) -> dict:
-    """Build real per-second TTD/TTM/TTR samples from concurrent probe buckets + daemon JSONL."""
+                             runner: Runner | None = None,
+                             target_cls: int | None = None,
+                             clock_offset_s: float = 0.0,
+                             lookahead_s: float = 0.25,
+                             max_age_s: float = 2.0) -> dict:
+    """Build synchronized per-second TTD/TTM/TTR samples with fresh state matching and honest comparator TTR."""
     buckets = probe_data.get("buckets") or []
     if not buckets:
         raise RuntimeError("missing per-second probe buckets for security_timing")
-    win_records = _extract_daemon_window_records(_read_jsonl_lines(handle.log_path, runner=runner)) if handle.is_lapis else []
+    win_records = (
+        _extract_daemon_window_records(
+            _read_jsonl_lines(handle.log_path, runner=runner),
+            target_cls=target_cls,
+        )
+        if handle.is_lapis
+        else []
+    )
     if handle.is_lapis and not win_records:
         raise RuntimeError("empty daemon JSONL telemetry for security_timing")
 
-    # Normalize daemon record timestamps relative to run_start_mono (or sequential 1s if mock omits t)
+    probe_wall_start = probe_data.get("start_wall_s")
+    bucket_times = [float(b["time_s"]) for b in buckets]
+    min_bt, max_bt = min(bucket_times), max(bucket_times)
     timed_wins: list[tuple[float, dict]] = []
     if win_records:
-        has_t = any(r["t"] is not None for r in win_records)
-        if has_t:
+        use_wall = (
+            isinstance(probe_wall_start, (int, float))
+            and all(r.get("wall_ms") is not None for r in win_records)
+        )
+        wall_aligned: list[tuple[float, dict]] = []
+        if use_wall:
+            for r in win_records:
+                rel_t = (float(r["wall_ms"]) / 1000.0) - float(probe_wall_start) - float(clock_offset_s)
+                wall_aligned.append((rel_t, r))
+            wall_overlaps = any((min_bt - max_age_s) <= wt <= (max_bt + lookahead_s) for wt, _ in wall_aligned)
+            if wall_overlaps:
+                timed_wins = wall_aligned
+        if not timed_wins and any(r["t"] is not None for r in win_records):
             t_vals = [r["t"] for r in win_records if r["t"] is not None]
             t_base = run_start_mono if (t_vals and t_vals[0] >= run_start_mono - 5.0) else t_vals[0]
-            for idx, r in enumerate(win_records):
-                rel_t = (r["t"] - t_base) if r["t"] is not None else float(idx)
-                timed_wins.append((max(0.0, rel_t), r))
-        else:
+            for r in win_records:
+                if r["t"] is not None:
+                    timed_wins.append((r["t"] - t_base, r))
+        elif not timed_wins and wall_aligned:
+            timed_wins = wall_aligned
+        elif not timed_wins:
             for idx, r in enumerate(win_records):
                 timed_wins.append((float(idx), r))
+        timed_wins.sort(key=lambda item: item[0])
 
     samples = []
     for b in buckets:
         t = float(b["time_s"])
         bsr = float(b["bsr_pct"])
         if handle.is_lapis:
-            # Find latest daemon window/mode record at or before t (or nearest within 1.5s)
+            # Require a fresh daemon window covering this bucket with calibrated NTP/jitter tolerance (B17).
             matched = None
             for wt, rec in timed_wins:
-                if wt <= t + 0.5:
-                    matched = rec
+                if wt <= t + lookahead_s:
+                    if t - wt <= max_age_s:
+                        matched = rec
                 else:
                     break
             state = matched["state"] if matched else None
-            cur_adr = matched["adr_pct"] if matched else None
+            state_fresh = matched is not None
+            cur_adr = (
+                matched["adr_pct"]
+                if (matched and matched["state"] in {"SUSPECT", "ATTACK"} and matched.get("enforce", 1))
+                else None
+            )
+            samples.append({
+                "time_s": t,
+                "state": state,
+                "state_fresh": state_fresh,
+                "adr_pct": cur_adr,
+                "bsr_pct": bsr,
+            })
         else:
-            state = None
-            cur_adr = None
-        samples.append({"time_s": t, "state": state, "adr_pct": cur_adr, "bsr_pct": bsr})
-    return {"samples": samples, "attack_onset_s": attack_onset_s, "attack_stop_s": attack_stop_s}
+            samples.append({"time_s": t, "state": None, "state_fresh": False, "adr_pct": None, "bsr_pct": bsr})
+    return {
+        "samples": samples,
+        "attack_onset_s": attack_onset_s,
+        "attack_stop_s": attack_stop_s,
+        "stateful": handle.is_lapis,
+    }
 
 
 def _exec_s1_1(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
@@ -1842,10 +2469,19 @@ def _exec_s2(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         runner.sleep(recovery_s)
     finally:
         probe = _finish_remote_probe_loop(runner, cfg, probe_h)
+    target_cls_map = {
+        "S2.1": 0,  # C_ARP
+        "S2.2": 1,  # C_ICMP
+        "S2.3": 2,  # C_TCP
+        "S2.4": 3,  # C_UDP
+        "S2.5": 4,  # C_DNS
+        "S2.6": 3,  # C_UDP (NTP amp)
+    }
     return {
         "probe": probe,
-        "observations": {"vector": vec, "attack_pps": attack_pps},
+        "observations": {"vector": vec, "attack_pps": attack_pps, "target_cls": target_cls_map[scenario]},
         "needs_security_timing": True,
+        "target_cls": target_cls_map[scenario],
         "attack_onset_s": attack_onset_s,
         "attack_stop_s": attack_stop_s,
         "run_start_mono": t0,
@@ -2362,6 +2998,8 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     probe_h = None
     gen_proc = None
     ddos_sources_sustain: list[dict] = []
+    ddos_sources_truncated = False
+    is_macro_only = _is_macro_only_engine(run["engine"])
     try:
         runner.ssh(cfg["node1_ssh"], ["rm", "-f", trigger_path], timeout=10)
         probe_h = _start_remote_probe_loop(runner, cfg, ["ipv4"], total_probe_s, run["seed"], work_dir, scenario)
@@ -2406,9 +3044,8 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             snapshot_time = t_sustain_start + 0.8 * sched["sustain_s"]
             runner.sleep(max(0.0, snapshot_time - monotonic()))
             if monotonic() < t_sustain_end:
-                ddos_sources_sustain = parse_ddos_sources(
-                    run_lapisctl(runner, cfg, "inspect", "ddos", "sources", check=True).stdout
-                )
+                if not is_macro_only:
+                    ddos_sources_sustain, ddos_sources_truncated = fetch_all_ddos_sources(runner, cfg)
                 verified_sources = max(verified_sources, read_verified_host_count(runner, cfg))
         if gen_proc is not None:
             rc = gen_proc.wait(timeout=max(60, sched["sustain_s"] + sched["recovery_s"] + 60))
@@ -2435,6 +3072,13 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         raise RuntimeError(f"{scenario} corrupt ablation_out.json: {exc}") from exc
 
     pure = ablation_data.get("pure_benign") or ablation_data.get("benign") or {}
+    cfg.setdefault("_gen_reports", []).append({  # audit F26: client-side failures are not DUT effects
+        "script": "ablation_gen.py",
+        "tx_packets": int((ablation_data.get("pure_benign") or {}).get("attempted", 0))
+                      + int((ablation_data.get("cgnat_benign") or {}).get("attempted", 0)),
+        "offered_pps_drift_pct": 0.0, "max_abs_drift_pct": 0.0,
+        "send_errors": int(ablation_data.get("client_errors", 0)),
+    })
     cgnat = ablation_data.get("cgnat_benign") or {}
     bots = ablation_data.get("bots") or {}
     benign_ok = int(pure.get("succeeded", 0))
@@ -2485,33 +3129,68 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     src_preds: list[int] = []
     src_scores: list[float] = []
     collateral_blocked = 0
+    collateral_probation = 0
+    cgnat_degraded = 0
+    enforced_bot_blocked = 0
+    enforced_bot_probation = 0
     for ip, st in sorted(cgnat_per_ip.items()):
         src_labels.append(0)
         flagged = flagged_by_ip.get(ip)
         att_i = int(st.get("attempted", 0))
         ok_i = int(st.get("succeeded", 0))
-        is_blocked = bool(flagged and flagged.get("action") in {"block", "probation"}) or (att_i > 0 and (ok_i / att_i) < 0.5)
-        if is_blocked:
+        if att_i > 0 and (ok_i / att_i) < 0.5:
+            cgnat_degraded += 1
+        act = str(flagged.get("action") or "pass") if flagged else "pass"
+        if act == "block":
             collateral_blocked += 1
-        src_preds.append(1 if is_blocked else 0)
-        src_scores.append(float(flagged["loda_score"]) / 1000.0 if flagged and "loda_score" in flagged else (1.0 if is_blocked else 0.0))
+        elif act == "probation":
+            collateral_probation += 1
+        # Micro prediction reflects actual detector output only (never client service failure).
+        is_flagged = act in {"block", "probation"}
+        src_preds.append(1 if is_flagged else 0)
+        src_scores.append(float(flagged["loda_score"]) / 1000.0 if flagged and "loda_score" in flagged else 0.0)
     for ip, st in sorted(bot_per_ip.items()):
         src_labels.append(1)
         flagged = flagged_by_ip.get(ip)
-        tx_i = int(st.get("tx_pkts", 0))
-        rx_i = int(st.get("rx_pkts", 0))
-        drop_frac = ((tx_i - rx_i) / tx_i) if tx_i > 0 else 0.0
-        is_blocked = bool(flagged and flagged.get("action") in {"block", "probation"}) or drop_frac >= 0.5
-        src_preds.append(1 if is_blocked else 0)
-        src_scores.append(float(flagged["loda_score"]) / 1000.0 if flagged and "loda_score" in flagged else round(drop_frac, 4))
+        act = str(flagged.get("action") or "pass") if flagged else "pass"
+        if act == "block":
+            enforced_bot_blocked += 1
+        elif act == "probation":
+            enforced_bot_probation += 1
+        # Micro prediction reflects actual detector output only (never client TX-RX loss).
+        is_flagged = act in {"block", "probation"}
+        src_preds.append(1 if is_flagged else 0)
+        src_scores.append(float(flagged["loda_score"]) / 1000.0 if flagged and "loda_score" in flagged else 0.0)
     collateral_total = int(cgnat.get("total_ips", len(cgnat_per_ip)))
     if not cgnat_per_ip:
-        collateral_blocked = int(cgnat.get("blocked_ips", 0))
+        cgnat_degraded = int(cgnat.get("degraded_ips", cgnat.get("blocked_ips", 0)))
+        collateral_blocked = int(cgnat.get("blocked_ips", 0)) if handle.is_lapis else 0
+    # PLAN Butir 3 (B06): cgnat_degraded_ips_pct (delivery <50%) is the primary symmetric collateral
+    # metric across ALL engines; enforced_disposition remains a LAPIS diagnostic.
     measurements = {"security": {
         "pure_benign": [benign_ok, benign_att],
         "cgnat_benign": [cgnat_ok, cgnat_att],
         "attack": [bot_drop, bot_att],
-        "collateral": [collateral_blocked, collateral_total],
+        "collateral": [cgnat_degraded, collateral_total],
+        "cgnat_degraded": [cgnat_degraded, collateral_total],
+        "attack_attribution": "end_to_end_loss",
+        "cohort_delivery": {
+            "pure_benign": {"succeeded": benign_ok, "attempted": benign_att},
+            "cgnat_benign": {
+                "succeeded": cgnat_ok,
+                "attempted": cgnat_att,
+                "degraded_ips": cgnat_degraded,
+                "total_ips": collateral_total,
+            },
+            "bots_client_loss": {"unreplied_packets": bot_drop, "tx_packets": bot_att},
+        },
+        "enforced_disposition": {
+            "cgnat_blocked_ips": collateral_blocked,
+            "cgnat_probation_ips": collateral_probation,
+            "bot_blocked_ips": enforced_bot_blocked,
+            "bot_probation_ips": enforced_bot_probation,
+            "bot_total_ips": len(bot_per_ip),
+        },
     }}
     if handle.is_lapis:
         if not cgnat_per_ip or not bot_per_ip:
@@ -2520,13 +3199,26 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         timed = [rec for rec in records if rec["t"] is not None]
         if not timed:
             raise RuntimeError(f"{scenario} missing timestamped daemon telemetry for macro classification")
+        micro_entry = (
+            {"status": "N/A", "applicable": False, "reason": "macro_only_engine"}
+            if is_macro_only
+            else {
+                "labels": src_labels,
+                "predictions": src_preds,
+                "scores": src_scores,
+                "truncated": bool(ddos_sources_truncated),
+                "eligible_sources": len(src_labels),
+                "observed_sources": len(src_labels),
+                "coverage": 1.0 if src_labels else None,
+            }
+        )
         measurements["classification"] = {
             "macro_epoch": {
                 "labels": [int(t_sustain_start <= rec["t"] < t_sustain_end) for rec in timed],
                 "predictions": [rec["pred"] for rec in timed],
                 "scores": [rec["score"] for rec in timed],
             },
-            "micro_source": {"labels": src_labels, "predictions": src_preds, "scores": src_scores},
+            "micro_source": micro_entry,
         }
 
     return {
@@ -2614,15 +3306,41 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         l_obj = json.loads(metrics_json.read_text(encoding="utf-8"))
         _, macro_name = engine_names.LAPIS_ENGINE_SPECS.get(run["engine"], ("macro-only", "rule"))
         eng_key = _MACRO_REPORT_NAMES[_MACRO_ENGINE_INDEX[macro_name]]
-        suite_ood = l_obj.get("suite_1b_unseen_attacks") or l_obj.get("suite_1a_in_dist") or {}
-        eng_summary = suite_ood.get(eng_key)
-        if not isinstance(eng_summary, dict):
-            raise RuntimeError(f"S8.2 metrics.json missing engine summary for {eng_key}")
+        ood_manifest = cfg.get("ood_pcap_manifest")
+        if ood_manifest is not None:
+            ood_path = Path(ood_manifest)
+            if not ood_path.is_file():
+                raise RuntimeError(f"S8.2 external OOD PCAP manifest not found: {ood_path}")
+            suite_ood = l_obj.get("suite_1d_real_pcaps") or {}
+            eng_summary = suite_ood.get(eng_key)
+            if not isinstance(eng_summary, dict) or not {"tp", "tn", "fp", "fn"} <= eng_summary.keys():
+                raise RuntimeError(f"S8.2 missing external OOD PCAP confusion counts for {eng_key} (no synthetic fallback)")
+            evaluation_scope = "cross_dataset_ood_pcap"
+            ood_sha256 = labutil.sha256_file(ood_path)
+            fixed_corpus_warning = False
+        else:
+            suite_ood = l_obj.get("suite_1b_unseen_attacks")
+            if not isinstance(suite_ood, dict):
+                raise RuntimeError("S8.2 metrics.json missing suite_1b_unseen_attacks (no silent fallback to suite_1a_in_dist)")
+            eng_summary = suite_ood.get(eng_key)
+            if not isinstance(eng_summary, dict):
+                raise RuntimeError(f"S8.2 metrics.json missing suite_1b_unseen_attacks summary for {eng_key}")
+            evaluation_scope = "synthetic_unseen_attacks"
+            ood_sha256 = None
+            fixed_corpus_warning = True
         macro_cls = _classification_from_layer1_summary(eng_summary)
-        micro_cls = {"labels": [], "predictions": []}
+        micro_cls = (
+            {"status": "N/A", "applicable": False, "reason": "macro_only_engine"}
+            if _is_macro_only_engine(run["engine"])
+            else {"labels": [], "predictions": []}
+        )
         return {
             "observations": {
                 "kernel_evidence": kernel_ok,
+                "evaluation_scope": evaluation_scope,
+                "ood_manifest_sha256": ood_sha256,
+                "fixed_corpus_warning": fixed_corpus_warning,
+                "metrics_json_sha256": labutil.sha256_file(metrics_json),
                 "parity_rc": p_res.returncode,
                 "layer1_rc": l_res.returncode,
                 "layer1_engine": eng_key,
@@ -2711,25 +3429,52 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         finally:
             probe = _finish_remote_probe_loop(runner, cfg, probe_h)
 
-        win_records = _extract_daemon_window_records(_read_jsonl_lines(handle.log_path, runner=runner))
+        raw_tel_lines = _read_jsonl_lines(handle.log_path, runner=runner)
+        win_records = _extract_daemon_window_records(raw_tel_lines)
         if not win_records:
             raise RuntimeError(f"{scenario} empty daemon JSONL telemetry (zero-fabrication gate)")
-        labels = []
-        preds = []
-        scores = []
-        for idx, rec in enumerate(win_records):
-            if rec["t"] is not None:
-                lbl = 1 if (t_atk_start <= rec["t"] <= t_atk_end) else 0
-            else:
-                lbl = 1 if idx >= (len(win_records) // 2) else 0
-            labels.append(lbl)
-            preds.append(rec["pred"])
-            scores.append(rec["score"])
-        ddos_srcs = parse_ddos_sources(run_lapisctl(runner, cfg, "inspect", "ddos", "sources", check=True).stdout) if handle.is_lapis else []
-        micro_cls = _build_micro_source_classification(ddos_srcs, families)
+        timed_records = [rec for rec in win_records if rec["t"] is not None]
+        if not timed_records:
+            raise RuntimeError(f"{scenario} missing timestamped daemon windows (no ordinal 50/50 fallback)")
+        labels = [1 if (t_atk_start <= rec["t"] <= t_atk_end) else 0 for rec in timed_records]
+        preds = [rec["pred"] for rec in timed_records]
+        scores = [rec["score"] for rec in timed_records]
+        ev_v5_src = []
+        for raw_ln in raw_tel_lines:
+            try:
+                e = json.loads(raw_ln)
+            except ValueError:
+                continue
+            if isinstance(e, dict) and e.get("ev") == "v5_src":
+                ev_v5_src.append(e)
+        actual_attacker_ips = _extract_generator_attacker_ips(
+            p3.stdout, fallback_ips=_build_disjoint_attacker_pool(4096)
+        )
+        if _is_macro_only_engine(run["engine"]):
+            micro_cls = {"status": "N/A", "applicable": False, "reason": "macro_only_engine"}
+        else:
+            ddos_srcs, srcs_truncated = (
+                fetch_all_ddos_sources(runner, cfg)
+                if handle.is_lapis
+                else ([], False)
+            )
+            cohort_roster = {traffic.BENIGN_SOURCE[f]: 0 for f in families if f in traffic.BENIGN_SOURCE}
+            for ip_s in actual_attacker_ips:
+                cohort_roster[ip_s] = 1
+            micro_cls = _build_micro_source_classification(
+                ddos_srcs, families,
+                cohort_roster=cohort_roster,
+                truncated=srcs_truncated,
+                ev_v5_src=ev_v5_src,
+            )
         return {
             "probe": probe,
-            "observations": {"phases": ["domain_a", "flash_crowd_domain_b", "post_shift_attack"]},
+            "observations": {
+                "phases": ["domain_a", "flash_crowd_domain_b", "post_shift_attack"],
+                "attack_start_monotonic_s": t_atk_start,
+                "attack_end_monotonic_s": t_atk_end,
+                "attacker_roster_size": len(actual_attacker_ips),
+            },
             "extra_measurements": {
                 "classification": {
                     "macro_epoch": {"labels": labels, "predictions": preds, "scores": scores},
@@ -2739,8 +3484,10 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             "omit_default_packet_security": True,
         }
 
-    # S8.3 Boiling-Frog gradual drift
+    # S8.3 Boiling-Frog gradual drift (PLAN Butir 2 / B05)
+    static_neigh = ensure_static_neighbors(runner, cfg, run["topology"])
     baseline_samples: list[dict] = []
+    per_class_samples: dict[str, list[dict]] = {name: [] for name in _CLS_NAMES}
     micro_samples: list[dict] = []
     stop_sampling = threading.Event()
 
@@ -2748,17 +3495,38 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         if not handle.is_lapis:
             return
         sampled_at = monotonic()
-        mu0 = read_v5_macro_baseline(runner, cfg, run["engine"])
-        if mu0 is not None:
-            baseline_samples.append({"monotonic_s": sampled_at, "mu": mu0})
+        win_gen = read_v5_window_gen_id(runner, cfg, log_path=handle.log_path)
+        for cls_name in _CLS_NAMES:
+            cls_idx = _CLS_INDEX[cls_name]
+            cls_st = read_v5_macro_baseline_state(runner, cfg, run["engine"], cls_idx=cls_idx)
+            if cls_st is None:
+                continue
+            sample = {
+                "monotonic_s": sampled_at,
+                "window_gen_id": win_gen,
+                "cls": cls_name,
+                "mu": cls_st["mu"],
+                "normalizer_count": cls_st["normalizer_count"],
+                "initialized": cls_st["initialized"],
+                "eval_count": cls_st["eval_count"],
+            }
+            per_class_samples[cls_name].append(sample)
+            if cls_idx == _CLS_INDEX["udp"]:
+                baseline_samples.append(sample)
         if run["engine"].startswith("lapis-two-tier-"):
             pop = read_v5_pop_norm(runner, cfg)
             if pop and pop.get("mu") and pop.get("anchor_mu") and pop.get("mad") and pop.get("anchor_mad"):
+                locked = int(pop.get("anchor_locked", 0))
+                initialized = int(pop.get("initialized", 0))
+                ready_obs = int(pop.get("ready_obs", 0))
                 for feature, values in enumerate(zip(pop["mu"], pop["anchor_mu"], pop["mad"], pop["anchor_mad"])):
                     mu_v, amu_v, mad_v, amad_v = values
                     micro_samples.append({
                         "monotonic_s": sampled_at,
                         "feature": feature,
+                        "anchor_locked": locked,
+                        "initialized": initialized,
+                        "ready_obs": ready_obs,
                         "mu": int(mu_v),
                         "anchor_mu": int(amu_v),
                         "mad": int(mad_v),
@@ -2774,7 +3542,10 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
 
     probe_h = _start_remote_probe_loop(runner, cfg, families, float(total_s), run["seed"], work_dir, "s8_3")
     t_ramp_start = monotonic()
+    t_post_ramp_start = t_ramp_start
     t_ramp_end = t_ramp_start
+    r1_stdout = ""
+    r2_stdout = ""
     sampler = threading.Thread(target=_sample_drift_until_stopped) if handle.is_lapis else None
     try:
         _capture_drift_point()
@@ -2802,6 +3573,8 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         )
         if r1.returncode != 0:
             raise RuntimeError(f"S8.3 paced_gen.py failed (rc={r1.returncode})")
+        r1_stdout = r1.stdout or ""
+        t_post_ramp_start = monotonic()
         r2 = _run_node1_traffic(
             runner, cfg,
             [
@@ -2816,6 +3589,7 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         t_ramp_end = monotonic()
         if r2.returncode != 0:
             raise RuntimeError(f"S8.3 boiling_frog traffic failed (rc={r2.returncode})")
+        r2_stdout = r2.stdout or ""
     finally:
         stop_sampling.set()
         if sampler is not None and sampler.ident is not None:
@@ -2823,30 +3597,67 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         probe = _finish_remote_probe_loop(runner, cfg, probe_h)
     _capture_drift_point()
 
-    win_records = _extract_daemon_window_records(_read_jsonl_lines(handle.log_path, runner=runner))
+    raw_tel_lines = _read_jsonl_lines(handle.log_path, runner=runner)
+    win_records = _extract_daemon_window_records(raw_tel_lines)
     if not win_records:
         raise RuntimeError("S8.3 empty daemon JSONL telemetry (zero-fabrication gate)")
+    timed_records = [rec for rec in win_records if rec["t"] is not None]
+    if not timed_records:
+        raise RuntimeError("S8.3 missing timestamped daemon windows (no ordinal 50/50 fallback)")
     baseline = [sample["mu"] for sample in baseline_samples]
-    if len(baseline) < 2:
+    if len(baseline_samples) < 2:
         raise RuntimeError("S8.3 insufficient real macro baseline samples (zero-fabrication gate)")
 
-    labels = []
-    preds = []
-    scores = []
-    for idx, rec in enumerate(win_records):
-        if rec["t"] is not None:
-            lbl = 1 if (t_ramp_start <= rec["t"] <= t_ramp_end) else 0
-        else:
-            lbl = 1 if idx >= (len(win_records) // 2) else 0
-        labels.append(lbl)
-        preds.append(rec["pred"])
-        scores.append(rec["score"])
-    pos_total = sum(labels)
-    pos_tp = sum(1 for y, p in zip(labels, preds) if y == 1 and p == 1)
-    post_ramp_tpr = (pos_tp / pos_total) if pos_total > 0 else None
+    # B05: report ramp_tpr (low_and_slow_ramp) separately from post_ramp_tpr (boiling_frog),
+    # and label both gradual attack phases as positive instead of marking the ramp phase as benign (0).
+    ramp_records = [rec for rec in timed_records if t_ramp_start <= rec["t"] < t_post_ramp_start]
+    post_ramp_records = [rec for rec in timed_records if t_post_ramp_start <= rec["t"] <= t_ramp_end]
+    ramp_tpr = (
+        sum(1 for rec in ramp_records if rec["pred"] == 1) / len(ramp_records)
+        if ramp_records else None
+    )
+    post_ramp_tpr = (
+        sum(1 for rec in post_ramp_records if rec["pred"] == 1) / len(post_ramp_records)
+        if post_ramp_records else None
+    )
+    labels = [1 if (t_ramp_start <= rec["t"] <= t_ramp_end) else 0 for rec in timed_records]
+    preds = [rec["pred"] for rec in timed_records]
+    scores = [rec["score"] for rec in timed_records]
 
-    ddos_srcs = parse_ddos_sources(run_lapisctl(runner, cfg, "inspect", "ddos", "sources", check=True).stdout) if handle.is_lapis else []
-    micro_cls = _build_micro_source_classification(ddos_srcs, families)
+    ev_v5_src = []
+    for raw_ln in raw_tel_lines:
+        try:
+            e = json.loads(raw_ln)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get("ev") == "v5_src":
+            ev_v5_src.append(e)
+    r1_fallback_ips = tuple(f"198.19.1.{i}" for i in range(1, 25))
+    r2_fallback_ips = tuple(
+        ip_s
+        for fam in families
+        for ip_s in (traffic.BOTNET_V6_SAMPLE[:32] if fam == "ipv6" else traffic.BOTNET_V4_SAMPLE[:32])
+    )
+    r1_ips = _extract_generator_attacker_ips(r1_stdout, fallback_ips=r1_fallback_ips)
+    r2_ips = _extract_generator_attacker_ips(r2_stdout, fallback_ips=r2_fallback_ips)
+    actual_attacker_ips = tuple(dict.fromkeys((*r1_ips, *r2_ips)))
+    if _is_macro_only_engine(run["engine"]):
+        micro_cls = {"status": "N/A", "applicable": False, "reason": "macro_only_engine"}
+    else:
+        ddos_srcs, srcs_truncated = (
+            fetch_all_ddos_sources(runner, cfg)
+            if handle.is_lapis
+            else ([], False)
+        )
+        cohort_roster = {traffic.BENIGN_SOURCE[f]: 0 for f in families if f in traffic.BENIGN_SOURCE}
+        for ip_s in actual_attacker_ips:
+            cohort_roster[ip_s] = 1
+        micro_cls = _build_micro_source_classification(
+            ddos_srcs, families,
+            cohort_roster=cohort_roster,
+            truncated=srcs_truncated,
+            ev_v5_src=ev_v5_src,
+        )
 
     extra = {
         "classification": {
@@ -2855,9 +3666,13 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         },
         "macro_drift": {
             "baseline": baseline,
+            "samples": baseline_samples,
+            "ramp_tpr": ramp_tpr,
             "post_ramp_tpr": post_ramp_tpr,
             "in_domain_recall": None,
             "ood_recall": None,
+            "target_class": "udp",
+            "per_class_samples": per_class_samples,
         },
     }
     if run["engine"].startswith("lapis-two-tier-"):
@@ -2869,7 +3684,18 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         }
     return {
         "probe": probe,
-        "observations": {"drift_pattern": "boiling_frog", "macro_baseline_samples": baseline_samples},
+        "observations": {
+            "drift_pattern": "boiling_frog",
+            "macro_drift_target_class": "udp",
+            "macro_baseline_samples": baseline_samples,
+            "ramp_start_monotonic_s": t_ramp_start,
+            "post_ramp_start_monotonic_s": t_post_ramp_start,
+            "ramp_end_monotonic_s": t_ramp_end,
+            "ramp_windows": len(ramp_records),
+            "post_ramp_windows": len(post_ramp_records),
+            "attacker_roster_size": len(actual_attacker_ips),
+            "static_neighbors": static_neigh,
+        },
         "extra_measurements": extra,
         "omit_default_packet_security": True,
     }
@@ -3263,7 +4089,26 @@ def _max_core_utilization(before, after):
                 if label != "cpu" and cpu["total"] is not None), default=None)
 
 
-def target_saturation(n2_before, n2_after, n3_before, n3_after):
+def _max_core_steal(before, after):
+    """Largest per-core hypervisor steal % over the measured window (audit F19); None if unavailable."""
+    samples = metrics.cpu_utilization(
+        metrics.parse_proc_stat(before.get("proc_stat", "")),
+        metrics.parse_proc_stat(after.get("proc_stat", "")),
+    )
+    return max((cpu["steal"] for label, cpu in samples.items()
+                if label != "cpu" and cpu["steal"] is not None), default=None)
+
+
+def target_saturation(n2_before, n2_after, n3_before, n3_after, *, topology="inline"):
+    # Audit F22 / B03: topology-aware CPU observability (inline: node2+node3, host: node2, offline: skip).
+    if topology == "offline":
+        cpu_observable = None
+    elif topology == "host":
+        cpu_observable = all(bool(metrics.parse_proc_stat(s.get("proc_stat", "")))
+                             for s in (n2_before, n2_after))
+    else:
+        cpu_observable = all(bool(metrics.parse_proc_stat(s.get("proc_stat", "")))
+                             for s in (n2_before, n2_after, n3_before, n3_after))
     dut_load = _max_core_utilization(n2_before, n2_after)
     target_load = _max_core_utilization(n3_before, n3_after)
     cpu_saturation = dut_load is not None and target_load is not None and target_load >= 90 and dut_load < 75
@@ -3274,7 +4119,10 @@ def target_saturation(n2_before, n2_after, n3_before, n3_after):
     queue_saturation = (nic_drops and before_miss is not None and before_miss == after_miss
                         and previous_drops is not None and current_drops is not None and current_drops > previous_drops)
     return {"target_saturated_first": cpu_saturation or queue_saturation,
-            "dut_max_core_pct": dut_load, "target_max_core_pct": target_load}
+            "dut_max_core_pct": dut_load, "target_max_core_pct": target_load,
+            "cpu_observable": cpu_observable,
+            "dut_max_steal_pct": _max_core_steal(n2_before, n2_after),
+            "target_max_steal_pct": _max_core_steal(n3_before, n3_after)}
 
 
 def capture_nic_provenance(runner, cfg, topology):
@@ -3361,7 +4209,7 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                     "topology": topology,
                     "hardware_profile": hardware_profile,
                     "cooldown_s": cooldown_s,
-                    "quiescence_timeout_s": float(cfg.get("quiescence_timeout_s", 30.0)),
+                    "quiescence_timeout_s": float(cfg.get("quiescence_timeout_s", 70.0)),
                     "reset_services": bool(cfg.get("reset_bench_services", True)),
                 },
                 runner,
@@ -3380,6 +4228,7 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                 "observations": {}, "measurements": {},
             }
 
+        cfg.pop("_gen_reports", None)
         t_start = monotonic()
         n1_b: dict = {}
         n2_b: dict = {}
@@ -3421,11 +4270,14 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                 if s44_drain_s > 0:
                     runner.sleep(s44_drain_s)
                 set_gro("on")
+            suricata_before: dict = {}
             with activate_engine(protocol, run, work_dir=work_dir, cfg=cfg, runner=runner) as handle:
                 lapis_log_path = handle.log_path
-                n1_b = read_node1_tx_snapshot(runner, cfg) if topology != "offline" else {}
-                n2_b = read_node2_snapshot(runner, cfg, is_lapis=is_lapis, topology=topology) if topology != "offline" else {}
-                n3_b = read_node3_snapshot(runner, cfg, topology) if topology != "offline" else {}
+                n1_b, n2_b, n3_b = capture_boundary_snapshots(
+                    runner, cfg, is_lapis=is_lapis, topology=topology,
+                )
+                if run["engine"] == "suricata" and topology != "offline":
+                    suricata_before = baselines.read_suricata_stats(work_dir)
                 t_start = monotonic()
                 if scenario == "S1.1":
                     payload = _exec_s1_1(protocol, run, handle, cfg, runner, work_dir, monotonic=monotonic)
@@ -3492,17 +4344,27 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                 if not payload.get("expected_chaos_restart"):
                     handle.check_alive()
                 engine_crash = handle.unexpected_crash
-                n1_a = read_node1_tx_snapshot(runner, cfg) if topology != "offline" else {}
-                n2_a = read_node2_snapshot(runner, cfg, is_lapis=is_lapis, topology=topology) if topology != "offline" else {}
-                n3_a = read_node3_snapshot(runner, cfg, topology) if topology != "offline" else {}
+                # B12: brief drain delay before reading boundary 'after' snapshots in parallel.
+                snapshot_drain_s = float(cfg.get("snapshot_drain_s", 0.25))
+                if topology != "offline" and snapshot_drain_s > 0:
+                    runner.sleep(snapshot_drain_s)
+                n1_a, n2_a, n3_a = capture_boundary_snapshots(
+                    runner, cfg, is_lapis=is_lapis, topology=topology,
+                )
         finally:
             if original_gro is not None:
                 set_gro(original_gro)
 
         elapsed = max(0.001, t_work_end - t_start)
-        baseline_diag = None if is_lapis or topology == "offline" else baselines.collect_baseline_diag(run["engine"], work_dir)
+        baseline_diag = (
+            None if is_lapis or topology == "offline"
+            else baselines.collect_baseline_diag(
+                run["engine"], work_dir,
+                before_diag={"suricata_stats": suricata_before} if suricata_before else None,
+            )
+        )
         measurements = dict(payload.get("extra_measurements") or {})
-        calibration = {**target_saturation(n2_b, n2_a, n3_b, n3_a), "unexpected_crash": engine_crash}
+        calibration = {**target_saturation(n2_b, n2_a, n3_b, n3_a, topology=topology), "unexpected_crash": engine_crash}
 
         if topology != "offline":
             pkt_args, gen_cal = build_packet_reconciliation(
@@ -3510,6 +4372,7 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                 seconds=elapsed, topology=topology, is_lapis=is_lapis, baseline_diag=baseline_diag,
             )
             calibration["generator"] = gen_cal
+            calibration["generator_reports"] = list(cfg.pop("_gen_reports", []))
             if is_lapis:
                 cb_lines = _extract_cb_jsonl_lines(lapis_log_path, runner=runner)
                 if not cb_lines:
@@ -3518,6 +4381,19 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
             if not payload.get("omit_default_packet_security"):
                 if pkt_args["offered"] <= 0:
                     raise RuntimeError("zero offered packets observed during live run (zero-fabrication gate)")
+                if run["scenario"] == "S2.1" and int(payload.get("attack_offered", 0)) > 0:
+                    # Audit F5 / B13: estimate L2-local ARP frames arriving at node2 using node2 ARP RX counter
+                    # when available, or node2 RX/offered arrival ratio (never raw node1 TX which lets pre-DUT
+                    # loss mask L3 benign overload).
+                    arp_rx_est = None
+                    if isinstance(n2_b.get("arp_rx_packets"), int) and isinstance(n2_a.get("arp_rx_packets"), int):
+                        d_arp = n2_a["arp_rx_packets"] - n2_b["arp_rx_packets"]
+                        if d_arp >= 0:
+                            arp_rx_est = d_arp
+                    if arp_rx_est is None:
+                        rx_frac = min(1.0, pkt_args["rx"] / pkt_args["offered"]) if pkt_args["offered"] > 0 else 1.0
+                        arp_rx_est = min(pkt_args["rx"], int(round(int(payload["attack_offered"]) * rx_frac)))
+                    pkt_args["l2_local_offered"] = arp_rx_est
                 measurements.setdefault("packet", pkt_args)
                 if not payload.get("omit_default_security"):
                     probe = payload.get("probe") or {}
@@ -3527,12 +4403,15 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                         raise RuntimeError("zero benign probe attempts recorded (zero-fabrication gate)")
                     atk_off = int(payload.get("attack_offered", 0))
                     atk_drop = min(atk_off, pkt_args["dut_dropped"]) if atk_off > 0 else 0
-                    measurements.setdefault("security", {
+                    sec_entry = {
                         "pure_benign": [benign_ok, benign_att],
                         "cgnat_benign": [0, 0],
                         "attack": [atk_drop, atk_off],
                         "collateral": [0, 0],
-                    })
+                    }
+                    if atk_off > 0:
+                        sec_entry["attack_attribution"] = "pooled_diagnostic"
+                    measurements.setdefault("security", sec_entry)
                 if payload.get("needs_security_timing"):
                     sched = run["schedule"]
                     onset = float(payload.get("attack_onset_s", sched["baseline_s"]))
@@ -3544,6 +4423,7 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                         probe_data=payload.get("probe") or {},
                         run_start_mono=float(payload.get("run_start_mono", t_start)),
                         runner=runner,
+                        target_cls=payload.get("target_cls"),
                     )
             if n2_b.get("proc_stat") and n2_a.get("proc_stat"):
                 cpu_entry = {"node2": {"before": n2_b["proc_stat"], "after": n2_a["proc_stat"]}}
@@ -3551,10 +4431,19 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                     cpu_entry["node3"] = {"before": n3_b["proc_stat"], "after": n3_a["proc_stat"]}
                 measurements.setdefault("cpu", cpu_entry)
 
+        obs_out = dict(payload.get("observations") or {})
+        probe_out = payload.get("probe") if isinstance(payload.get("probe"), dict) else None
+        if probe_out and isinstance(probe_out.get("per_family"), dict) and "per_family_bsr" not in obs_out:
+            obs_out["per_family_bsr"] = probe_out["per_family"]
+
         return {
             "run_id": run["run_id"],
             "seed": run["seed"],
             "engine": run["engine"],
+            "family": run.get("family") or scenarios.family_stratum(run),
+            **({"block_id": run["block_id"]} if run.get("block_id") is not None else {}),
+            **({"block_order": run["block_order"]} if run.get("block_order") is not None else {}),
+            **({"workload_fingerprint": run["workload_fingerprint"]} if run.get("workload_fingerprint") else {}),
             "git_head": git_sha,
             "hardware_profile": hardware_profile,
             "preflight": preflight,
@@ -3564,7 +4453,7 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
             "xdp_attach_mode": handle.xdp_attach_mode,
             **({"cooldown": cooldown_report} if cooldown_report is not None else {}),
             "calibration": calibration,
-            "observations": payload.get("observations") or {},
+            "observations": obs_out,
             "measurements": measurements,
         }
     finally:
@@ -3599,7 +4488,16 @@ def run_live_campaign(protocol: dict, plans: list[dict], *, out_dir: Path, resum
         if run["status"] != "ready":
             continue
         target = out_dir / run["run_id"] / "run_manifest.json"
-        existing = orchestrator.resume_result(target, run, digest) if resume else None
+        existing = (
+            orchestrator.resume_result(
+                target, run, digest,
+                hardware_profile=hardware_profile,
+                expected_git_head=analyzer_head,
+                expected_analyzer_version=manifest.ANALYZER_VERSION,
+            )
+            if resume
+            else None
+        )
         if existing is None and run["topology"] != "offline":
             pending_live.append(run)
 
@@ -3632,7 +4530,16 @@ def run_live_campaign(protocol: dict, plans: list[dict], *, out_dir: Path, resum
             if run["status"] != "ready":
                 continue
             target = out_dir / run["run_id"] / "run_manifest.json"
-            existing = orchestrator.resume_result(target, run, digest) if resume else None
+            existing = (
+                orchestrator.resume_result(
+                    target, run, digest,
+                    hardware_profile=hardware_profile,
+                    expected_git_head=analyzer_head,
+                    expected_analyzer_version=manifest.ANALYZER_VERSION,
+                )
+                if resume
+                else None
+            )
             if existing is not None:
                 skipped += 1
                 rows.append({**run, **existing})
@@ -3676,12 +4583,17 @@ def run_live_campaign(protocol: dict, plans: list[dict], *, out_dir: Path, resum
     finally:
         restore_system_lapisd(runner, lapisd_was_active)
 
-    rows = orchestrator.comparison_rows(rows, comparison_plan, out_dir=out_dir, digest=digest,
-                                        hardware_profile=hardware_profile)
+    rows = orchestrator.comparison_rows(
+        rows, comparison_plan, out_dir=out_dir, digest=digest,
+        hardware_profile=hardware_profile, expected_git_head=analyzer_head,
+    )
+    expected_pairs = int(protocol["statistics"]["minimum_paired_repeats"])
     comparisons = [
         row for metric in orchestrator.COMPARISON_METRICS
         for row in metrics.paired_comparisons(rows, ref_engine="lapis-two-tier-rule",
-                                                 metric=f"metrics.{metric}", protocol=protocol)
+                                                 metric=f"metrics.{metric}", protocol=protocol,
+                                                 planned_runs=comparison_plan or plans,
+                                                 expected_pairs=expected_pairs)
     ]
     manifest.write_json(out_dir / "analysis.json", {
         "completed": completed, "resumed": skipped, "invalid": invalid, "comparisons": comparisons,

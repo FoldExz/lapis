@@ -187,6 +187,19 @@ def check_cases(profile, gate, records, root):
             continue
         verify_artifact(root, item)
         require(item["status"] in ("pass", "fail"), f"invalid result for {name}")
+        # Audit F17 / B15: fail-closed — JSON artifacts MUST carry a valid verdict 'status'
+        # matching the manifest claim; non-JSON artifacts rely on SHA-256 digest verification above.
+        try:
+            body = read_artifact(root, item)
+        except ValueError:
+            body = None  # not a JSON artifact: digest check above is all that can be verified
+        if isinstance(body, dict):
+            require("status" in body and body["status"] in ("pass", "fail"),
+                    f"{name} JSON artifact missing valid verdict 'status'")
+            require(body["status"] == item["status"],
+                    f"{name} claimed {item['status']} but artifact says {body['status']}")
+        elif body is not None:
+            raise ValueError(f"{name} JSON artifact must be an object with 'status'")
         if item["status"] == "fail":
             failed.append(name)
     return outcome("fail" if failed else "incomplete" if missing else "pass", missing=missing, failed=failed)

@@ -87,6 +87,23 @@ class TestBpfMapParsers(unittest.TestCase):
         grants = bpf_metrics.parse_verified_dump(dump, dst_ip="192.168.10.3", dport=19002)
         self.assertEqual(grants, {"198.20.10.10": 123456789000, "198.21.11.10": 987654321000})
 
+    def test_a06_strict_bpf_parser_guards(self):
+        with self.assertRaises(ValueError):
+            bpf_metrics.parse_verdict_dump([])
+        with self.assertRaises(ValueError):
+            bpf_metrics.parse_verdict_dump([{"key": ["0x01", "0x00"], "values": [{"value": 1}]}])
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            bpf_metrics.parse_verdict_dump_directional(
+                [{"key": 1, "values": [{"value": 1}]}], strict=True)
+        with self.assertRaises(ValueError):
+            bpf_metrics.parse_why_lookup({})
+        with self.assertRaises(ValueError):
+            bpf_metrics.parse_why_lookup({"values": [{"cpu": 0, "value": ["0x01", "0x00"]}]})
+        with self.assertRaises(ValueError):
+            bpf_metrics.parse_verified_dump([{"key": ["0x01"] * 8, "value": ["0x00"] * 24}])
+        with self.assertRaises(ValueError):
+            bpf_metrics.parse_verified_dump([{"key": ["0x01"] * 16, "value": ["0x00"] * 8}])
+
 
 
 class TestBaselinesAndFrames(unittest.TestCase):

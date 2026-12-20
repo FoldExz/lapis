@@ -5,6 +5,7 @@ import os
 import stat
 import subprocess
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -131,6 +132,16 @@ class MetricsTests(unittest.TestCase):
                                          dut_dropped=85, nic_delta=15, seconds=2)
         self.assertEqual(result["offered_residual"], 0)
         self.assertEqual(result["dut_difference"], 0)
+        # Audit F5: same L2-local accounting for engines that drop explicitly and those that do not.
+        for drop, fwd, ovl in ((0, 13_468, 6_000_000), (6_000_000, 13_468, 0)):
+            r = m.packet_reconciliation(offered=6_013_468, rx=6_013_468, forwarded=fwd, dut_dropped=drop,
+                                        nic_delta=0, seconds=10, l2_local_offered=6_000_000)
+            self.assertEqual(r["dut_overload_loss"], ovl if drop == 0 else 0)
+            self.assertEqual(r["dut_overload_loss_excl_l2"], 0)
+        # Hidden benign loss must stay visible: 5000 benign L3 frames lost on top of the ARP flood.
+        r = m.packet_reconciliation(offered=6_013_468, rx=6_013_468, forwarded=8_468, dut_dropped=0,
+                                    nic_delta=0, seconds=10, l2_local_offered=6_000_000)
+        self.assertEqual(r["dut_overload_loss_excl_l2"], 5_000)
         self.assertEqual(result["pps"]["offered"], 500)
         self.assertEqual(m.generator_loss_pct(tx_dropped=1, qdisc_dropped=2, tx_attempted=3000), 0.1)
         flags = dict(target_saturated_first=False, preflight_ok=True)
@@ -140,6 +151,50 @@ class MetricsTests(unittest.TestCase):
         invalid = m.validity(generator_tx_loss_pct=0, target_saturated_first=True, preflight_ok=False,
                              lock_acquired=False, unexpected_crash=True)
         self.assertEqual(len(invalid["invalid_reasons"]), 4)
+        # Audit F1: a testbed that never reached quiescence must not yield a valid run.
+        q = m.validity(generator_tx_loss_pct=0, quiescence_ok=False, **flags)
+        self.assertEqual((q["status"], q["invalid_reasons"]), ("invalid", ["testbed_not_quiescent"]))
+        self.assertEqual(m.validity(generator_tx_loss_pct=0, quiescence_ok=True, **flags)["status"], "valid")
+        self.assertEqual(m.validity(generator_tx_loss_pct=0, **flags)["status"], "valid")  # no cooldown evidence
+        st = m.validity(generator_tx_loss_pct=0, max_steal_pct=7.5, **flags)  # audit F19
+        self.assertEqual(st["invalid_reasons"], ["hypervisor_steal"])
+        self.assertEqual(m.validity(generator_tx_loss_pct=0, max_steal_pct=5.0, **flags)["status"], "valid")
+        # Audit F13: the live hook must parse paced_gen's stdout JSON (noise lines before it are ignored).
+        cfg = {}
+        live_exec._record_generator_report(cfg, "paced_gen.py", subprocess.CompletedProcess(
+            [], 0, 'warn\n{"mode": "live", "tx_packets": 900, "offered_pps_drift_pct": -11.5, '
+                   '"max_abs_drift_pct": 20.0, "send_errors": 3}\n', ""))
+        self.assertEqual(cfg["_gen_reports"][0]["offered_pps_drift_pct"], -11.5)
+        self.assertEqual(m.validity(generator_tx_loss_pct=0, generator_reports=cfg["_gen_reports"],
+                                    **flags)["invalid_reasons"], ["generator_underdelivery"])
+        # Audit F13 / F25 / B10: multi_attack_gen is gated with realistic burst contract; unseeded calls refused.
+        cfg2 = {}
+        live_exec._record_generator_report(cfg2, "multi_attack_gen.py", subprocess.CompletedProcess(
+            [], 0, '{"seed": 1, "raw_tx_packets": 500, "raw_achieved_pps": 50.0, "target_pps": 100, '
+                   '"raw_send_errors": 400}\n', ""))
+        self.assertIs(cfg2["_gen_reports"][0]["gated"], True)
+        self.assertEqual(m.validity(generator_tx_loss_pct=0, generator_reports=cfg2["_gen_reports"],
+                                    **flags)["invalid_reasons"], ["generator_underdelivery"])
+        with self.assertRaisesRegex(RuntimeError, "explicit --seed"):
+            live_exec._run_node1_script(None, {"remote_node1_dir": "/x", "node1_ssh": "n1"},
+                                        "multi_attack_gen.py", ["--pps", "1"])
+        # Audit F26: client-side resource exhaustion (ablation_gen) is reported as send_errors.
+        abl = [{"script": "ablation_gen.py", "tx_packets": 1000, "offered_pps_drift_pct": 0.0, "send_errors": 50}]
+        self.assertEqual(m.validity(generator_tx_loss_pct=0, generator_reports=abl, **flags)["invalid_reasons"],
+                         ["generator_underdelivery"])
+        # Audit B10: non-JSON stdout from a seeded generator must fail-closed (report_missing -> invalid).
+        live_exec._record_generator_report(cfg, "paced_gen.py", subprocess.CompletedProcess([], 0, "not json", ""))
+        self.assertEqual(len(cfg["_gen_reports"]), 2)
+        self.assertTrue(cfg["_gen_reports"][-1]["report_missing"])
+        self.assertEqual(m.validity(generator_tx_loss_pct=0, generator_reports=[cfg["_gen_reports"][-1]],
+                                    **flags)["invalid_reasons"], ["generator_underdelivery"])
+        good = [{"tx_packets": 1000, "offered_pps_drift_pct": -4.9, "send_errors": 0}]
+        bad = [{"tx_packets": 1000, "offered_pps_drift_pct": -30.0, "send_errors": 0}]
+        err = [{"tx_packets": 1000, "offered_pps_drift_pct": 0.0, "send_errors": 5}]
+        self.assertEqual(m.validity(generator_tx_loss_pct=0, generator_reports=good, **flags)["status"], "valid")
+        for rep in (bad, err):  # audit F13: generator under-delivery / send errors must invalidate
+            self.assertEqual(m.validity(generator_tx_loss_pct=0, generator_reports=rep, **flags)["invalid_reasons"],
+                             ["generator_underdelivery"])
 
     def test_capacity(self):
         limits = m.observed_rate_limits([
@@ -177,7 +232,7 @@ class MetricsTests(unittest.TestCase):
             {"time_s": 12, "state": "ATTACK", "adr_pct": 90, "bsr_pct": 95},
             {"time_s": 23, "state": "NORMAL", "adr_pct": 0, "bsr_pct": 98},
         ], attack_onset_s=10, attack_stop_s=20)
-        self.assertEqual(result, {"ttd_s": 1, "ttm_s": 2, "ttr_s": 3})
+        self.assertEqual(result, {"ttd_s": 1, "ttm_s": 2, "ttr_s": 3, "service_ttr_s": 3})
 
     def test_resources(self):
         before = m.parse_proc_stat("cpu 10 0 10 70 0 0 10 0 1 0\ncpu0 10 0 10 70 0 0 10 0 1 0")
@@ -231,10 +286,173 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual({r["cmp_engine"] for r in comparisons}, {"nftables", "suricata"})
         for row in comparisons:
             self.assertEqual(row["n_paired"], 10)
-            self.assertEqual(row["p_raw"], 0.001953)
-            self.assertEqual(row["p_holm"], 0.003906)
+            self.assertAlmostEqual(row["p_raw"], 2 / (1 << 10), places=12)
+            # S02: "short" is excluded (9 valid pairs < 10) but planned_family_size stays 3.
+            self.assertEqual(row["planned_family_size"], 3)
+            self.assertEqual(row["surviving_family_size"], 2)
+            self.assertAlmostEqual(row["p_holm"], 3 * (2 / (1 << 10)), places=12)
+            self.assertEqual(row["planned_members"], ["nftables", "short", "suricata"])
+            self.assertEqual([e["engine"] for e in row["excluded_members"]], ["short"])
+            self.assertEqual(row["excluded_members"][0]["reason"], "insufficient_paired_repeats")
             self.assertEqual(row["cliffs_delta"], -1)
             self.assertTrue(row["significant_alpha"])
+
+    def test_s01_family_stratum_and_acquisition_env_isolation(self):
+        protocol = manifest.load_protocol()
+        # Dual-stack reference vs IPv4-only comparator must NOT pair on pooled metrics.
+        rows = [
+            {"status": "valid", "engine": "lapis-two-tier-rule", "seed": s, "variant": "v",
+             "scenario": "S3.1", "profile": "core",
+             "family_status": {"ipv4": "supported", "ipv6": "supported"},
+             "hardware_profile": "virtio_single_queue", "protocol_sha256": "p1",
+             "git_head": "a" * 40, "xdp_attach_mode": {"outside": "xdpgeneric"},
+             "metric": 90.0}
+            for s in range(1, 11)
+        ] + [
+            {"status": "valid", "engine": "ebpf-firewall", "seed": s, "variant": "v",
+             "scenario": "S3.1", "profile": "core",
+             "family_status": {"ipv4": "supported", "ipv6": "unsupported"},
+             "hardware_profile": "virtio_single_queue", "protocol_sha256": "p1",
+             "git_head": "a" * 40, "xdp_attach_mode": {"outside": "xdpgeneric"},
+             "metric": 100.0}
+            for s in range(1, 11)
+        ]
+        self.assertEqual(
+            m.paired_comparisons(rows, ref_engine="lapis-two-tier-rule", metric="metric", protocol=protocol),
+            [],
+        )
+        # Mismatched git_head or xdp_attach_mode must also prevent pairing.
+        bad_git = [
+            {"status": "valid", "engine": "lapis-two-tier-rule", "seed": s, "variant": "v",
+             "scenario": "S3.1", "profile": "core", "family": "dual_stack",
+             "hardware_profile": "virtio_single_queue", "protocol_sha256": "p1",
+             "git_head": "a" * 40, "xdp_attach_mode": {"outside": "xdpgeneric"},
+             "metric": 90.0}
+            for s in range(1, 11)
+        ] + [
+            {"status": "valid", "engine": "lapis-two-tier-loda", "seed": s, "variant": "v",
+             "scenario": "S3.1", "profile": "core", "family": "dual_stack",
+             "hardware_profile": "virtio_single_queue", "protocol_sha256": "p1",
+             "git_head": "b" * 40, "xdp_attach_mode": {"outside": "xdpgeneric"},
+             "metric": 95.0}
+            for s in range(1, 11)
+        ]
+        self.assertEqual(
+            m.paired_comparisons(bad_git, ref_engine="lapis-two-tier-rule", metric="metric", protocol=protocol),
+            [],
+        )
+        bad_xdp = [
+            {**r, "git_head": "a" * 40,
+             "xdp_attach_mode": {"outside": "xdpdrv"} if r["engine"] == "lapis-two-tier-loda" else r["xdp_attach_mode"]}
+            for r in bad_git
+        ]
+        self.assertEqual(
+            m.paired_comparisons(bad_xdp, ref_engine="lapis-two-tier-rule", metric="metric", protocol=protocol),
+            [],
+        )
+
+    def test_s02_missing_comparator_preserves_planned_holm_family_size(self):
+        protocol = manifest.load_protocol()
+        # Audit S02 counterexample: A has 6 diffs of +1 and 4 zeros (raw p=0.03125);
+        # B has 1 missing metric so only 9 valid pairs (<10). Holm must stay 2*0.03125=0.0625.
+        rows = []
+        for s in range(1, 11):
+            rows.append({"status": "valid", "engine": "none", "seed": s, "variant": "v",
+                         "scenario": "S3.1", "profile": "core", "family": "ipv4", "metric": 10.0})
+            rows.append({"status": "valid", "engine": "cmp_a", "seed": s, "variant": "v",
+                         "scenario": "S3.1", "profile": "core", "family": "ipv4",
+                         "metric": 9.0 if s <= 6 else 10.0})
+            rows.append({"status": "valid", "engine": "cmp_b", "seed": s, "variant": "v",
+                         "scenario": "S3.1", "profile": "core", "family": "ipv4",
+                         "metric": None if s == 1 else 10.0})
+        res = m.paired_comparisons(rows, ref_engine="none", metric="metric", protocol=protocol)
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]["cmp_engine"], "cmp_a")
+        self.assertAlmostEqual(res[0]["p_raw"], 0.03125, places=12)
+        self.assertAlmostEqual(res[0]["p_holm"], 0.0625, places=12)
+        self.assertFalse(res[0]["significant_alpha"])
+        self.assertEqual(res[0]["planned_family_size"], 2)
+        self.assertEqual(res[0]["excluded_members"][0]["engine"], "cmp_b")
+
+    def test_s03_block_level_aggregation_prevents_pseudoreplication(self):
+        cfg = manifest.load_protocol()
+        cfg["statistics"]["bootstrap_resamples"] = 200
+        # 10 seeds sharing 1 reset block -> 1 independent block -> p_raw = 1.0
+        one_block = []
+        ten_blocks = []
+        for s in range(1, 11):
+            one_block.append({"status": "valid", "engine": "ref", "seed": s, "block_id": "blk-shared", "m": 2.0})
+            one_block.append({"status": "valid", "engine": "cmp", "seed": s, "block_id": "blk-shared", "m": 1.0})
+            ten_blocks.append({"status": "valid", "engine": "ref", "seed": s, "block_id": f"blk-{s}", "m": 2.0})
+            ten_blocks.append({"status": "valid", "engine": "cmp", "seed": s, "block_id": f"blk-{s}", "m": 1.0})
+        res1 = eval_stats.compare_engines(one_block, "ref", "m", cfg)
+        res10 = eval_stats.compare_engines(ten_blocks, "ref", "m", cfg)
+        self.assertEqual(res1[0]["inference_unit"], "block")
+        self.assertEqual(res1[0]["n_blocks"], 1)
+        self.assertEqual(res1[0]["n_paired_seeds"], 10)
+        self.assertEqual(res1[0]["p_raw"], 1.0)
+        self.assertEqual(res10[0]["n_blocks"], 10)
+        self.assertAlmostEqual(res10[0]["p_raw"], 2 / (1 << 10), places=12)
+
+    def test_s06_s18_full_precision_alpha_propagation_and_strict_validation(self):
+        cfg = manifest.load_protocol()
+        cfg["statistics"]["alpha"] = 0.10
+        cfg["statistics"]["bootstrap_resamples"] = 200
+        # S06: 22 same-sign pairs -> 2^-21 must NOT round to 0.0
+        rows22 = [
+            {"status": "valid", "engine": "ref", "seed": s, "m": float(s + 1)}
+            for s in range(1, 23)
+        ] + [
+            {"status": "valid", "engine": "cmp", "seed": s, "m": float(s)}
+            for s in range(1, 23)
+        ]
+        res22 = eval_stats.compare_engines(rows22, "ref", "m", cfg)
+        self.assertGreater(res22[0]["p_raw"], 0.0)
+        self.assertAlmostEqual(res22[0]["p_raw"], 2 ** -21, places=15)
+        self.assertEqual(res22[0]["n_total"], 22)
+        self.assertEqual(res22[0]["n_nonzero"], 22)
+        self.assertEqual(res22[0]["n_zero"], 0)
+        self.assertEqual(res22[0]["n_ties"], 21)
+        self.assertEqual(res22[0]["attainable_p_floor"], 2 ** -21)
+        self.assertEqual(res22[0]["alpha"], 0.10)
+        self.assertIn("shift", res22[0]["estimands"])
+        self.assertIn("mean_diff", res22[0]["estimands"])
+        self.assertAlmostEqual(res22[0]["estimands"]["mean_diff"]["confidence_level"], 0.90)
+
+        # S18: reject unequal lengths, mixed strata, and invalid status
+        with self.assertRaises(ValueError):
+            eval_stats.wilcoxon_signed_rank_two_sided([1.0, 2.0], [1.0])
+        with self.assertRaises(ValueError):
+            eval_stats.bootstrap_ci_mean_diff([1.0, 2.0], [1.0])
+        with self.assertRaises(ValueError):
+            eval_stats.compare_engines([
+                {"status": "invalid", "engine": "ref", "seed": 1, "m": 1.0},
+                {"status": "valid", "engine": "cmp", "seed": 1, "m": 2.0},
+            ], "ref", "m", cfg)
+        with self.assertRaises(ValueError):
+            eval_stats.compare_engines([
+                {"status": "valid", "engine": "ref", "scenario": "S1.1", "seed": 1, "m": 1.0},
+                {"status": "valid", "engine": "cmp", "scenario": "S1.1", "seed": 1, "m": 2.0},
+                {"status": "valid", "engine": "ref", "scenario": "S2.1", "seed": 2, "m": 1.0},
+                {"status": "valid", "engine": "cmp", "scenario": "S2.1", "seed": 2, "m": 2.0},
+            ], "ref", "m", cfg)
+
+    def test_s07_censored_latency_and_attempt_coverage_wired(self):
+        probe_data = {
+            "service_latency": {"http": [1.0]},
+            "censored_latency_ms": {"http": [1000.0] * 99},
+            "per_service": {"http": {"attempted": 100, "completed": 1, "timeouts": 99, "bsr_pct": 1.0}},
+        }
+        structured = live_exec._require_service_latency(probe_data)
+        summary = m.latency_summary(structured["http"])
+        self.assertEqual(summary["p95"], 1.0)
+        self.assertEqual(summary["n_attempted"], 100)
+        self.assertEqual(summary["n_completed"], 1)
+        self.assertEqual(summary["n_timeouts"], 99)
+        self.assertAlmostEqual(summary["success_coverage_pct"], 1.0)
+        self.assertAlmostEqual(summary["timeout_pct"], 99.0)
+        self.assertAlmostEqual(summary["restricted_mean_ms"], (1.0 + 99 * 1000.0) / 100.0)
+        self.assertEqual(summary["restricted_p95_ms"], 1000.0)
 
 
 class ArtifactTests(unittest.TestCase):
@@ -382,14 +600,22 @@ class _FakeProc:
         self.killed = False
         if log_path is not None:
             Path(log_path).parent.mkdir(parents=True, exist_ok=True)
-            Path(log_path).write_text(
-                '{"ev":"window","t":1.0,"mode":0,"enforce":1,"off_pkts":100,"would_drop":0,"macro_r_score":100,"ewma_base":100,"cb_ns":10000}\n'
-                '{"ev":"window","t":2.0,"mode":0,"enforce":1,"off_pkts":120,"would_drop":0,"macro_r_score":150,"ewma_base":104,"cb_ns":11000}\n'
-                '{"ev":"window","t":35.0,"mode":2,"enforce":1,"off_pkts":50000,"would_drop":49500,"macro_r_score":900,"ewma_base":108,"cb_ns":12000}\n'
-                '{"ev":"window","t":45.0,"mode":2,"enforce":1,"off_pkts":50000,"would_drop":49800,"macro_r_score":950,"ewma_base":110,"cb_ns":13000}\n'
-                '{"ev":"window","t":95.0,"mode":0,"enforce":1,"off_pkts":100,"would_drop":0,"macro_r_score":120,"ewma_base":108,"cb_ns":10500}\n',
-                encoding="utf-8",
-            )
+            rows = []
+            for ep, (t_v, mode_v, off_v, wd_v, rs_v, base_v, cb_v) in enumerate((
+                (1.0, 0, 100, 0, 100, 100, 10000),
+                (2.0, 0, 120, 0, 150, 104, 11000),
+                (35.0, 2, 50000, 49500, 900, 108, 12000),
+                (45.0, 2, 50000, 49800, 950, 110, 13000),
+                (95.0, 0, 100, 0, 120, 108, 10500),
+            ), start=1):
+                for cls_id in range(5):
+                    rows.append(json.dumps({
+                        "ev": "window", "t": t_v, "epoch": ep, "window_gen_id": 1,
+                        "cls": cls_id, "valid": 1, "mode": mode_v, "enforce": 1,
+                        "off_pkts": off_v, "would_drop": wd_v, "macro_r_score": rs_v,
+                        "ewma_base": base_v, "cb_ns": cb_v,
+                    }))
+            Path(log_path).write_text("\n".join(rows) + "\n", encoding="utf-8")
         if stdout_path is not None and stdout_text is not None:
             Path(stdout_path).parent.mkdir(parents=True, exist_ok=True)
             Path(stdout_path).write_text(stdout_text, encoding="utf-8")
@@ -443,6 +669,9 @@ class _MockLiveRunner(live_exec.Runner):
         self._ddos_status_calls = 0
         self._gro_on = False
         self._tick = 0
+        self._mock_pkts = 10000
+        self._n1_tx_calls = 0
+        self._lock = threading.Lock()
         self._clock = 0.0
         self._next_pid = 5000
         self._active_rules = 0
@@ -538,34 +767,61 @@ class _MockLiveRunner(live_exec.Runner):
         if "qdisc" in joined:
             return self._ok(cmd, "qdisc fq_codel 0: root Sent 1000 bytes 1000 pkt (dropped 0, overlimits 0)\n")
         if "/sys/class/net/" in joined and "tx_packets" in joined:
-            self._tick += 1
-            base = 10000 * self._tick
-            drops = self.tx_drop_delta if self._tick >= 2 else 0
-            return self._ok(cmd, f"{base}\n{base * 128}\n{drops}\n")
+            with self._lock:
+                self._tick += 1
+                pkts = self._mock_pkts
+                if "ssh" in cmd[0]:
+                    self._n1_tx_calls += 1
+                    drops = self.tx_drop_delta if self._n1_tx_calls >= 2 else 0
+                    return self._ok(cmd, f"{pkts}\n{pkts * 128}\n{drops}\n")
+                fwd = (pkts * 8) // 10
+                return self._ok(cmd, f"{fwd}\n{fwd * 128}\n")
         if "/sys/class/net/" in joined and "rx_packets" in joined:
-            self._tick += 1
-            if self.zero_fwd and "ssh" in cmd[0]:
-                return self._ok(cmd, "0\n0\n0\n")
-            base = 8000 * self._tick
-            return self._ok(cmd, f"{base}\n{base * 128}\n0\n")
-        if "/sys/class/net/" in joined and "inside" not in joined and "tx_bytes" in joined:
-            return self._ok(cmd, f"{6000 * (self._tick + 1)}\n{6000 * 128 * (self._tick + 1)}\n")
+            with self._lock:
+                self._tick += 1
+                pkts = self._mock_pkts
+            if "ssh" in cmd[0]:
+                if self.zero_fwd:
+                    return self._ok(cmd, "0\n0\n0\n")
+                fwd = (pkts * 8) // 10
+                return self._ok(cmd, f"{fwd}\n{fwd * 128}\n0\n")
+            return self._ok(cmd, f"{pkts}\n{pkts * 128}\n0\n")
         if "/proc/stat" in joined:
-            t = self._tick * 10
+            with self._lock:
+                t = (self._mock_pkts - 10000) // 1000
             return self._ok(cmd, f"cpu {100 + t} 0 {50 + t} {800 + t * 5} 0 0 {20 + t} 0 0 0\n"
                                  f"cpu0 {50 + t} 0 {25 + t} {400 + t * 2} 0 0 {10 + t} 0 0 0\n")
         if "bpftool" in cmd and "verdict_stats" in joined:
-            self._tick += 1
-            rx = 10000 * self._tick
-            drop = 2000 * self._tick
+            with self._lock:
+                self._tick += 1
+                rx = self._mock_pkts
+                drop = (rx * 2) // 10
+                redir = getattr(self, "acl_redirects", 0)
+            passed = max(0, rx - drop - redir)
             dump = [
+                # total (0..4)
+                {"formatted": {"key": 0, "values": [{"value": 0}]}},
                 {"formatted": {"key": 1, "values": [{"value": drop}]}},
-                {"formatted": {"key": 2, "values": [{"value": rx - drop}]}},
-                {"formatted": {"key": 12, "values": [{"value": getattr(self, "acl_redirects", 0)}]}},
+                {"formatted": {"key": 2, "values": [{"value": passed}]}},
+                {"formatted": {"key": 3, "values": [{"value": 0}]}},
+                {"formatted": {"key": 4, "values": [{"value": redir}]}},
+                # outside (8..12)
+                {"formatted": {"key": 8, "values": [{"value": 0}]}},
+                {"formatted": {"key": 9, "values": [{"value": drop}]}},
+                {"formatted": {"key": 10, "values": [{"value": passed}]}},
+                {"formatted": {"key": 11, "values": [{"value": 0}]}},
+                {"formatted": {"key": 12, "values": [{"value": redir}]}},
+                # inside (16..20)
+                {"formatted": {"key": 16, "values": [{"value": 0}]}},
+                {"formatted": {"key": 17, "values": [{"value": 0}]}},
+                {"formatted": {"key": 18, "values": [{"value": passed}]}},
+                {"formatted": {"key": 19, "values": [{"value": 0}]}},
+                {"formatted": {"key": 20, "values": [{"value": 0}]}},
             ]
             return self._ok(cmd, json.dumps(dump))
         if "bpftool" in cmd and "why_cnt" in joined:
-            return self._ok(cmd, json.dumps({"formatted": {"values": [{"value": [0] * 10}]}}))
+            n_why = len(live_exec.bpf_metrics.CLS_NAMES) * len(live_exec.bpf_metrics.WHY_NAMES)
+            return self._ok(cmd, json.dumps({"formatted": {"values": [{"value": [0] * n_why}]}}))
         if "bpftool" in cmd and "verified_host" in joined:
             return self._ok(cmd, json.dumps([{"key": [100, 64, 24, 10]}, {"key": [100, 64, 24, 100]}]))
         if "bpftool" in cmd and "v5_macro_state" in joined:
@@ -654,8 +910,12 @@ class _MockLiveRunner(live_exec.Runner):
         if "probe-loop" in joined:
             if self.probe_fail:
                 return self._ok(cmd, "", "probe failed\n", rc=1)
+            with self._lock:
+                self._mock_pkts += 10000
             return self._ok(cmd, json.dumps(self._probe_payload()))
         if "iperf3 -4 -B" in joined or "iperf3 -6 -B" in joined:
+            with self._lock:
+                self._mock_pkts += 10000
             return self._ok(cmd, json.dumps({"end": {"sum_sent": {"bytes": 300_000},
                                                       "sum_received": {"bytes": 300_000}}}, indent=2))
         if "--xdp-buffer-parity-json" in cmd:
@@ -678,12 +938,24 @@ class _MockLiveRunner(live_exec.Runner):
                 outcomes.update({"30": "timeout", "40": "refused", "50": "timeout", "60": "timeout"})
                 self.acl_redirects = self._acl_hits
             return self._ok(cmd, json.dumps(outcomes))
+        if "paced_gen.py" in joined:
+            with self._lock:
+                self._mock_pkts += 10000
+            return self._ok(cmd, json.dumps({
+                "mode": "live", "tx_packets": 10000, "achieved_pps": 1000.0,
+                "offered_pps_drift_pct": 0.0, "max_abs_drift_pct": 0.5, "send_errors": 0,
+            }))
         if "multi_attack_gen.py" in joined:
+            with self._lock:
+                self._mock_pkts += 10000
             return self._ok(cmd, json.dumps({"raw_tx_packets": 50000, "raw_achieved_pps": 50000}))
         if (
             "burst_sender.py" in joined or "frag-suite" in joined or "ipv6-suite" in joined
             or "single-vector" in joined or "acl-hit-probe" in joined
+            or "frame-sweep" in joined or "domain-shift" in joined
         ):
+            with self._lock:
+                self._mock_pkts += 10000
             return self._ok(cmd, json.dumps({"tx_packets": 50000, "achieved_pps": 50000}))
         if "verify_parity.py" in joined:
             if "--out-json" in cmd:
@@ -724,6 +996,8 @@ class _MockLiveRunner(live_exec.Runner):
                 rc = 1
                 stdout_text = ""
             else:
+                with self._lock:
+                    self._mock_pkts += 10000
                 stdout_text = json.dumps(self._probe_payload()) + "\n"
         elif "tcpdump" in joined and not self.zero_non_linear:
             stdout_text = "\n".join(
@@ -1646,6 +1920,11 @@ class LiveExecutionTests(unittest.TestCase):
         })
         self.assertEqual(cfg_custom["inter_run_cooldown_s"], 15.5)
         self.assertEqual(cfg_custom["quiescence_timeout_s"], 45.0)
+        # Audit F1-F3: default drain must outlast Linux TIME_WAIT (60 s), else tcp_time_wait<=32 is unreachable.
+        cfg_default = live_exec.load_testbed_config(environ={
+            "LAPIS_NODE1_SSH": "lab@10.0.0.101", "LAPIS_NODE3_SSH": "lab@10.0.0.103"})
+        self.assertGreater(10.0 + cfg_default["quiescence_timeout_s"], 60.0)
+        self.assertGreater(10.0 + runner_util.DEFAULT_QUIESCENCE_TIMEOUT_S, 60.0)
         self.assertEqual(cfg_custom["step_drain_s"], 1.5)
         self.assertFalse(cfg_custom["reset_bench_services"])
         with self.assertRaises(ValueError):
@@ -1941,7 +2220,7 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertNotIn("acl_path", ev_nft["observations"])
         self.assertTrue(an_nft["metrics"]["gro_delivery_parity"]["delivered_both_passes"])
 
-        # 3. security_timing computes ttr_s for stateless non-LAPIS comparators (state=None)
+        # 3. N02: stateless non-LAPIS comparators (state=None) must NOT get mitigation ttr_s; report service_ttr_s
         st = m.security_timing([
             {"time_s": 5, "state": None, "adr_pct": None, "bsr_pct": 100.0},
             {"time_s": 12, "state": None, "adr_pct": None, "bsr_pct": 60.0},
@@ -1950,7 +2229,8 @@ class LiveExecutionTests(unittest.TestCase):
         ], attack_onset_s=10, attack_stop_s=20)
         self.assertIsNone(st["ttd_s"])
         self.assertIsNone(st["ttm_s"])
-        self.assertEqual(st["ttr_s"], 3)
+        self.assertIsNone(st["ttr_s"])
+        self.assertEqual(st["service_ttr_s"], 3)
 
         # 4. Degenerate single-class labels return None for macro_average_recall and macro_f1 (never fake 1.0)
         self.assertIsNone(m.macro_average_recall([0, 0, 0], [0, 0, 0]))
@@ -2051,3 +2331,765 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertAlmostEqual(by_ep[2]["score"], 0.226)
         self.assertAlmostEqual(by_ep[3]["score"], 1.0)
         self.assertGreater(by_ep[3]["score"], by_ep[1]["score"])
+
+
+class P1AuditRegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.protocol = manifest.load_protocol()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.cfg = live_exec.load_testbed_config(None)
+        self.cfg["lapis_obj"] = str(self.root / "lapis.bpf.o")
+        self.cfg["lapis_run_bin"] = str(self.root / "lapis_run")
+        self.cfg["lapisctl_bin"] = str(self.root / "lapisctl")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _run_spec(self, scenario, engine="lapis-two-tier-rule", variant="default",
+                  profile="smoke", allow_supervised=False):
+        spec = self.protocol["scenarios"][scenario]
+        caps = manifest.capability_contract(self.protocol)
+        tracks, supervised = manifest.engine_contract(self.protocol)
+        flags = caps.get(engine, dict.fromkeys(("inline", "host", "ipv4", "ipv6"), True))
+        family_status = {
+            fam: "supported" if flags[fam] and flags.get(spec["topology"], True) else "unsupported"
+            for fam in spec["families"]
+        }
+        if spec["topology"] == "offline" and engine in caps:
+            family_status = dict.fromkeys(family_status, "unsupported")
+        return {
+            "run_id": f"{scenario}-{engine}-{variant}",
+            "profile": profile,
+            "scenario": scenario,
+            "group": scenario.split(".")[0],
+            "variant": variant,
+            "engine": engine,
+            "track": tracks.get(engine, "comparator"),
+            "topology": spec["topology"],
+            "family_status": family_status,
+            "status": "ready",
+            "repeat": 1,
+            "seed": 2026,
+            "schedule": dict(self.protocol["schedules"]["smoke"]),
+            "allow_supervised_engines": allow_supervised,
+            "requires_supervised_engines": engine in supervised,
+        }
+
+    def test_a02_pooled_drops_not_reported_as_cohort_adr(self):
+        rates = m.security_rates(
+            pure_benign=(99, 100), cgnat_benign=(0, 0),
+            attack=(9500, 10000), collateral=(0, 0),
+            attack_attribution="pooled_diagnostic",
+        )
+        self.assertIsNone(rates["adr_pct"])
+        self.assertEqual(rates["attack_attribution"], "pooled_diagnostic")
+        self.assertAlmostEqual(rates["pooled_drop_upper_bound_pct"], 95.0)
+
+    def test_a03_snapshot_reset_missing_and_100_vs_1090_rejected(self):
+        with self.assertRaises(ValueError):
+            m.packet_reconciliation(
+                offered=100, rx=1090, forwarded=1050, dut_dropped=40, nic_delta=0, seconds=1.0,
+            )
+        n1_b = {"tx_packets": 500, "tx_bytes": 50000, "tx_dropped": 0, "qdisc_dropped": 0,
+                "_meta": {"ok": True, "errors": [], "source_id": "node1:ens21"}}
+        n1_a = {"tx_packets": 100, "tx_bytes": 10000, "tx_dropped": 0, "qdisc_dropped": 0,
+                "_meta": {"ok": True, "errors": [], "source_id": "node1:ens21"}}
+        n2_b = {"outside": {"rx_packets": 100, "rx_bytes": 10000, "rx_dropped": 0},
+                "inside": {"tx_packets": 100, "tx_bytes": 10000},
+                "verdict": {"outside": {"rx": 100, "drop": 0, "tx": 0}},
+                "_meta": {"ok": True, "errors": [], "source_id": "node2:ens18:ens20"}}
+        n2_a = {"outside": {"rx_packets": 200, "rx_bytes": 20000, "rx_dropped": 0},
+                "inside": {"tx_packets": 200, "tx_bytes": 20000},
+                "verdict": {"outside": {"rx": 200, "drop": 0, "tx": 0}},
+                "_meta": {"ok": True, "errors": [], "source_id": "node2:ens18:ens20"}}
+        n3_b = {"nic": {"rx_packets": 100, "rx_bytes": 10000, "rx_dropped": 0},
+                "_meta": {"ok": True, "errors": [], "source_id": "node3:ens18"}}
+        n3_a = {"nic": {"rx_packets": 200, "rx_bytes": 20000, "rx_dropped": 0},
+                "_meta": {"ok": True, "errors": [], "source_id": "node3:ens18"}}
+        pkt_args, _ = live_exec.build_packet_reconciliation(
+            n1_b, n1_a, n2_b, n2_a, n3_b, n3_a, seconds=1.0, topology="inline", is_lapis=True,
+        )
+        self.assertIn("snapshot_errors", pkt_args)
+        self.assertTrue(any("counter_reset:node1.tx_packets" in e for e in pkt_args["snapshot_errors"]))
+        with self.assertRaises(ValueError):
+            m.packet_reconciliation(**pkt_args)
+        n2_missing_v = {**n2_b, "verdict": {}}
+        n1_ok_a = {**n1_b, "tx_packets": 600, "tx_bytes": 60000}
+        pkt_mv, _ = live_exec.build_packet_reconciliation(
+            n1_b, n1_ok_a, n2_missing_v, n2_a, n3_b, n3_a, seconds=1.0, topology="inline", is_lapis=True,
+        )
+        self.assertTrue(any("missing_boundary:node2.verdict" in e for e in pkt_mv.get("snapshot_errors", [])))
+        pkt_zero, _ = live_exec.build_packet_reconciliation(
+            n1_b, n1_ok_a, n2_b, n2_a, n3_b, n3_a, seconds=1.0, topology="inline", is_lapis=True,
+        )
+        self.assertNotIn("snapshot_errors", pkt_zero)
+        rec_zero = m.packet_reconciliation(**pkt_zero)
+        self.assertEqual(rec_zero["dut_dropped_explicit"], 0)
+
+    def test_a04_resume_and_paired_comparison_provenance_isolation(self):
+        run = scenarios.build_plan(self.protocol, "smoke")[0]
+        digest = orchestrator.protocol_digest(self.protocol)
+        mf_path = self.root / "run_manifest.json"
+        manifest.write_json(mf_path, {
+            "status": "valid", "run": run, "protocol_sha256": digest,
+            "hardware_profile": "virtio_single_queue",
+            "git_head": "a" * 40, "analyzer_version": manifest.ANALYZER_VERSION,
+            "acquisition_fingerprint": "f" * 64, "metrics": {"security": {}},
+        })
+        self.assertIsNotNone(orchestrator.resume_result(
+            mf_path, run, digest, hardware_profile="virtio_single_queue",
+            expected_git_head="a" * 40, expected_analyzer_version=manifest.ANALYZER_VERSION,
+        ))
+        self.assertIsNone(orchestrator.resume_result(mf_path, run, digest, hardware_profile="bare_metal_multi_queue"))
+        self.assertIsNone(orchestrator.resume_result(mf_path, run, digest, expected_git_head="b" * 40))
+        self.assertIsNone(orchestrator.resume_result(mf_path, run, digest, expected_analyzer_version="other"))
+        mixed_rows = [
+            {"status": "valid", "engine": "none", "seed": s, "variant": "v", "scenario": "S3.1",
+             "profile": "core", "hardware_profile": "virtio_single_queue", "metric": 10 + s}
+            for s in range(1, 11)
+        ] + [
+            {"status": "valid", "engine": "nftables", "seed": s, "variant": "v", "scenario": "S3.1",
+             "profile": "core", "hardware_profile": "bare_metal_multi_queue", "metric": 20 + s}
+            for s in range(1, 11)
+        ]
+        self.assertEqual(
+            m.paired_comparisons(mixed_rows, ref_engine="none", metric="metric", protocol=self.protocol),
+            [],
+        )
+
+    def test_a09_macro_and_micro_drift_guards_identifiable(self):
+        samples = [
+            {"window_gen_id": 1, "initialized": 1, "normalizer_count": 3, "mu": 100},
+            {"window_gen_id": 1, "initialized": 1, "normalizer_count": 5, "mu": 150},
+            {"window_gen_id": 1, "initialized": 1, "normalizer_count": 6, "mu": 158},
+            {"window_gen_id": 1, "initialized": 1, "normalizer_count": 8, "mu": 174},
+            {"window_gen_id": 1, "initialized": 1, "normalizer_count": 9, "mu": 158},
+        ]
+        res_ok = m.macro_drift(samples=samples)
+        self.assertEqual(res_ok["step_cap_violations"], 0)
+        self.assertEqual(res_ok["eligible_adjacent_pairs"], 2)
+        self.assertEqual(res_ok["skipped_update_gaps"], 1)
+        samples_bad = samples + [{"window_gen_id": 1, "initialized": 1, "normalizer_count": 10, "mu": 170}]
+        res_bad = m.macro_drift(samples=samples_bad)
+        self.assertEqual(res_bad["step_cap_violations"], 1)
+        micro = m.micro_drift([
+            {"anchor_locked": 0, "initialized": 1, "mu": 9000, "anchor_mu": 0, "mad": 5000, "anchor_mad": 100},
+            {"anchor_locked": 1, "initialized": 1, "mu": 1000, "anchor_mu": 0, "mad": 150, "anchor_mad": 100},
+        ], max_mad=6144)
+        self.assertEqual(micro["anchor_mu_violations"], 0)
+        self.assertEqual(micro["anchor_mad_violations"], 0)
+        self.assertEqual(micro["locked_samples"], 1)
+        self.assertEqual(micro["unlocked_samples"], 1)
+
+    def test_n01_micro_classification_left_joins_roster_and_tracks_truncation(self):
+        roster = {"198.18.10.10": 0, "198.19.1.1": 1, "198.19.1.2": 1}
+        res = live_exec._build_micro_source_classification(
+            [{"ip": "198.19.1.1", "action": "block", "loda_score": 900}],
+            ["ipv4"], cohort_roster=roster, truncated=False,
+        )
+        cls = m.classification(res["labels"], res["predictions"], res["scores"])
+        self.assertAlmostEqual(cls["recall"], 0.5)
+        self.assertEqual(cls["fn"], 1)
+        res_trunc = live_exec._build_micro_source_classification(
+            [{"ip": "198.19.1.1", "action": "block", "loda_score": 900}],
+            ["ipv4"], cohort_roster=roster, truncated=True,
+        )
+        self.assertTrue(res_trunc["truncated"])
+        self.assertEqual(res_trunc["unknown_due_to_truncation"], 2)
+        self.assertAlmostEqual(res_trunc["coverage"], 1 / 3)
+        rows, is_trunc = live_exec.parse_ddos_sources_with_meta("OK\nip=198.19.1.1 action=block\n(truncated)\n")
+        self.assertTrue(is_trunc)
+        self.assertEqual(len(rows), 1)
+
+    def test_n02_ttm_cannot_precede_detection_and_missing_lapis_state_cannot_recover(self):
+        res = m.security_timing([
+            {"time_s": 11, "state": "NORMAL", "state_fresh": True, "adr_pct": 99.0, "bsr_pct": 100.0},
+            {"time_s": 15, "state": "ATTACK", "state_fresh": True, "adr_pct": 99.0, "bsr_pct": 100.0},
+            {"time_s": 21, "state": None, "state_fresh": False, "adr_pct": None, "bsr_pct": 100.0},
+            {"time_s": 25, "state": "NORMAL", "state_fresh": True, "adr_pct": 0.0, "bsr_pct": 100.0},
+        ], attack_onset_s=10, attack_stop_s=20, stateful=True)
+        self.assertEqual(res["ttd_s"], 5)
+        self.assertEqual(res["ttm_s"], 5)
+        self.assertEqual(res["ttr_s"], 5)
+
+    def test_n03_window_parser_preserves_window_gen_id_and_excludes_invalid(self):
+        lines = [
+            json.dumps({"ev": "window", "window_gen_id": 100, "epoch": 1, "cls": 0, "valid": 1,
+                        "mode": 0, "t": 10.0, "start_ns": 100, "end_ns": 200, "override_triggered": 0}),
+            json.dumps({"ev": "window", "window_gen_id": 200, "epoch": 1, "cls": 0, "valid": 0,
+                        "mode": 2, "t": 11.0, "start_ns": 200, "end_ns": 300, "override_triggered": 1}),
+            json.dumps({"ev": "window", "window_gen_id": 200, "epoch": 1, "cls": 0, "valid": 1,
+                        "mode": 0, "t": 12.0, "start_ns": 300, "end_ns": 400, "override_triggered": 0}),
+        ]
+        recs = live_exec._extract_daemon_window_records(lines, target_cls=0)
+        self.assertEqual(len(recs), 2)
+        self.assertEqual({r["window_gen_id"] for r in recs}, {100, 200})
+        self.assertTrue(all(r["state"] == "NORMAL" and r["valid"] == 1 for r in recs))
+        self.assertEqual(recs[0]["start_ns"], 100)
+        self.assertEqual(recs[0]["end_ns"], 200)
+
+    def test_n04_s7_separates_client_loss_from_detector_predictions(self):
+        runner = _MockLiveRunner(s7_warmup_polls=1)
+        cfg = live_exec.load_testbed_config(None)
+        cfg["lapis_obj"] = str(self.root / "lapis.bpf.o")
+        cfg["lapis_run_bin"] = str(self.root / "lapis_run")
+        cfg["lapisctl_bin"] = str(self.root / "lapisctl")
+        run = {
+            "run_id": "S7.1-n04test", "profile": "core", "scenario": "S7.1", "group": "S7",
+            "variant": "default", "engine": "lapis-two-tier-loda", "track": "adaptive_inline_ml",
+            "topology": "inline", "family_status": {"ipv4": "supported", "ipv6": "supported"},
+            "status": "ready", "repeat": 1, "seed": 2026,
+            "schedule": {"baseline_s": 2, "sustain_s": 5, "recovery_s": 2, "overhead_s": 0},
+            "allow_supervised_engines": False, "requires_supervised_engines": False,
+        }
+        orig_run = runner.run
+
+        def _no_flags(argv, timeout=120):
+            if "inspect" in argv and "ddos" in argv and "sources" in argv:
+                return runner._ok(argv, "OK\n(none)\n")
+            return orig_run(argv, timeout=timeout)
+
+        runner.run = _no_flags
+        with patch.dict(os.environ, {"LAPIS_BENCHMARK_HISTORY_DIR": ""}):
+            ev = live_exec.execute_live_run(
+                self.protocol, run, work_dir=self.root / "s7_honest", cfg=cfg,
+                runner=runner, monotonic=runner.clock,
+            )
+        an = orchestrator.analyze_run(self.protocol, run, ev)
+        self.assertEqual(an["status"], "valid", an)
+        self.assertIsNone(an["metrics"]["security"]["adr_pct"])
+        self.assertEqual(an["metrics"]["security"]["attack_attribution"], "end_to_end_loss")
+        self.assertIn("cohort_delivery", an["metrics"]["security"])
+        self.assertIn("enforced_disposition", an["metrics"]["security"])
+        self.assertEqual(an["metrics"]["classification"]["micro_source"]["tp"], 0)
+
+    def test_n05_s8_2_refuses_silent_fallback_to_suite_1a(self):
+        runner = _MockLiveRunner()
+        orig_run = runner.run
+
+        def _no_1b(argv, timeout=120):
+            res = orig_run(argv, timeout=timeout)
+            if "eval_layer1.py" in " ".join(str(a) for a in argv):
+                out_d = Path(argv[argv.index("--out-dir") + 1])
+                (out_d / "metrics.json").write_text(json.dumps({
+                    "suite_1a_in_dist": {"v4A-LODA": {"tp": 95, "tn": 98, "fp": 2, "fn": 5}},
+                }), encoding="utf-8")
+            return res
+
+        runner.run = _no_1b
+        cfg = live_exec.load_testbed_config(None)
+        run = {
+            "run_id": "S8.2-n05test", "profile": "core", "scenario": "S8.2", "group": "S8",
+            "variant": "default", "engine": "lapis-two-tier-loda", "track": "adaptive_inline_ml",
+            "topology": "offline", "family_status": {"ipv4": "supported"},
+            "status": "ready", "repeat": 1, "seed": 2026,
+            "schedule": {"baseline_s": 0, "sustain_s": 1, "recovery_s": 0, "overhead_s": 0},
+            "allow_supervised_engines": False, "requires_supervised_engines": False,
+        }
+        with self.assertRaisesRegex(RuntimeError, "missing suite_1b_unseen_attacks"):
+            live_exec.execute_live_run(
+                self.protocol, run, work_dir=self.root / "s8_2_no1b", cfg=cfg,
+                runner=runner, monotonic=runner.clock,
+            )
+
+    def test_b03_cpu_observable_per_topology(self):
+        stat_ok = "cpu 100 0 50 800 0 0 20 0 0 0\ncpu0 50 0 25 400 0 0 10 0 0 0\n"
+        stat_after = "cpu 120 0 60 850 0 0 30 0 0 0\ncpu0 60 0 30 425 0 0 15 0 0 0\n"
+        n2_b, n2_a = {"proc_stat": stat_ok}, {"proc_stat": stat_after}
+        n3_empty = {"proc_stat": ""}
+        n3_b, n3_a = {"proc_stat": stat_ok}, {"proc_stat": stat_after}
+
+        # inline requires both node2 and node3 proc_stat
+        inline_missing = live_exec.target_saturation(n2_b, n2_a, n3_empty, n3_empty, topology="inline")
+        self.assertFalse(inline_missing["cpu_observable"])
+        self.assertIn(
+            "cpu_unobservable",
+            m.validity(generator_tx_loss_pct=0, target_saturated_first=False, preflight_ok=True,
+                       cpu_observable=inline_missing["cpu_observable"], topology="inline")["invalid_reasons"],
+        )
+        inline_ok = live_exec.target_saturation(n2_b, n2_a, n3_b, n3_a, topology="inline")
+        self.assertTrue(inline_ok["cpu_observable"])
+
+        # host requires node2 only (node3 proc_stat is empty by design)
+        host_ok = live_exec.target_saturation(n2_b, n2_a, n3_empty, n3_empty, topology="host")
+        self.assertTrue(host_ok["cpu_observable"])
+        host_missing = live_exec.target_saturation({"proc_stat": ""}, {"proc_stat": ""}, n3_empty, n3_empty, topology="host")
+        self.assertFalse(host_missing["cpu_observable"])
+
+        # offline skips cpu_observable entirely
+        offline_sat = live_exec.target_saturation({}, {}, {}, {}, topology="offline")
+        self.assertIsNone(offline_sat["cpu_observable"])
+        self.assertEqual(
+            m.validity(generator_tx_loss_pct=0, target_saturated_first=False, preflight_ok=True,
+                       cpu_observable=False, topology="offline")["status"],
+            "valid",
+        )
+
+    def test_b01_xdp_mode_shared_iface_and_f16_expected_pairs(self):
+        # B01: 2-interface LAPIS inline vs 1-interface XDP baseline compares shared outside interface
+        self.assertTrue(m._xdp_mode_compatible({"ens18": "native", "ens20": "native"}, {"ens18": "native"}))
+        self.assertFalse(m._xdp_mode_compatible({"ens18": "native", "ens20": "native"}, {"ens18": "generic"}))
+        self.assertFalse(m._xdp_mode_compatible({"ens18": "native"}, {"ens20": "native"}))
+        self.assertTrue(m._xdp_mode_compatible({"ens18": "native", "ens20": "native"}, None))
+
+        protocol = manifest.load_protocol()
+        rows = [
+            {"status": "valid", "engine": "lapis-two-tier-rule", "seed": s, "variant": "v",
+             "scenario": "S3.1", "profile": "core", "family": "dual_stack",
+             "hardware_profile": "virtio_single_queue", "protocol_sha256": "p1",
+             "git_head": "a" * 40, "xdp_attach_mode": {"ens18": "native", "ens20": "native"},
+             "metrics": {"security": {"pooled_drop_upper_bound_pct": 99.0}}}
+            for s in range(1, 11)
+        ] + [
+            {"status": "valid", "engine": "xdpfw", "seed": s, "variant": "v",
+             "scenario": "S3.1", "profile": "core", "family": "dual_stack",
+             "hardware_profile": "virtio_single_queue", "protocol_sha256": "p1",
+             "git_head": "a" * 40, "xdp_attach_mode": {"ens18": "native"},
+             "metrics": {"security": {"pooled_drop_upper_bound_pct": 80.0}}}
+            for s in range(1, 11)
+        ]
+        with patch.object(eval_stats, "compare_engines", wraps=eval_stats.compare_engines) as spy:
+            res = m.paired_comparisons(
+                rows, ref_engine="lapis-two-tier-rule",
+                metric="metrics.security.pooled_drop_upper_bound_pct",
+                protocol=protocol, expected_pairs=10,
+            )
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]["cmp_engine"], "xdpfw")
+        self.assertEqual(res[0]["expected_pairs"], 10)
+        self.assertEqual(spy.call_args.kwargs["expected_pairs"], 10)
+        # Requesting more pairs than available excludes the comparator rather than silently shrinking
+        res_strict = m.paired_comparisons(
+            rows, ref_engine="lapis-two-tier-rule",
+            metric="metrics.security.pooled_drop_upper_bound_pct",
+            protocol=protocol, expected_pairs=12,
+        )
+        self.assertEqual(res_strict, [])
+
+    def test_b02_b17_symmetric_comparison_metrics_and_clock_skew_timing(self):
+        # B02: COMPARISON_METRICS covers live pooled_diagnostic, end_to_end_loss, symmetric CGNAT collateral, and service_ttr_s
+        for key in (
+            "security.pooled_drop_upper_bound_pct",
+            "security.attack_delivery_loss_pct",
+            "security.cgnat_degraded_ips_pct",
+            "security_timing.service_ttr_s",
+        ):
+            self.assertIn(key, orchestrator.COMPARISON_METRICS)
+
+        protocol = manifest.load_protocol()
+        rows = []
+        for s in range(1, 11):
+            lapis_sec = m.security_rates(
+                pure_benign=(99, 100), cgnat_benign=(98, 100), attack=(95, 100),
+                collateral=(1, 10), cgnat_degraded=(1, 10), attack_attribution="end_to_end_loss",
+            )
+            nft_sec = m.security_rates(
+                pure_benign=(95, 100), cgnat_benign=(50, 100), attack=(70, 100),
+                collateral=(5, 10), cgnat_degraded=(5, 10), attack_attribution="end_to_end_loss",
+            )
+            lapis_t = m.security_timing([
+                {"time_s": 11, "state": "ATTACK", "adr_pct": 95, "bsr_pct": 99},
+                {"time_s": 22, "state": "NORMAL", "adr_pct": 0, "bsr_pct": 99},
+            ], attack_onset_s=10, attack_stop_s=20, stateful=True)
+            nft_t = m.security_timing([
+                {"time_s": 11, "state": None, "adr_pct": None, "bsr_pct": 70},
+                {"time_s": 25, "state": None, "adr_pct": None, "bsr_pct": 99},
+            ], attack_onset_s=10, attack_stop_s=20, stateful=False)
+            self.assertEqual(lapis_t["service_ttr_s"], 2)
+            self.assertEqual(nft_t["service_ttr_s"], 5)
+            rows.append({"status": "valid", "engine": "lapis-two-tier-rule", "seed": s,
+                         "variant": "default", "scenario": "S7.1", "profile": "core", "family": "ipv4",
+                         "metrics": {"security": lapis_sec, "security_timing": lapis_t}})
+            rows.append({"status": "valid", "engine": "nftables", "seed": s,
+                         "variant": "default", "scenario": "S7.1", "profile": "core", "family": "ipv4",
+                         "metrics": {"security": nft_sec, "security_timing": nft_t}})
+
+        for metric_key in ("security.attack_delivery_loss_pct", "security.cgnat_degraded_ips_pct", "security_timing.service_ttr_s"):
+            comp = m.paired_comparisons(rows, ref_engine="lapis-two-tier-rule",
+                                        metric=f"metrics.{metric_key}", protocol=protocol, expected_pairs=10)
+            self.assertEqual(len(comp), 1, metric_key)
+            self.assertEqual(comp[0]["cmp_engine"], "nftables")
+
+        # B17: wall-clock skew between node1 and node2 falls back cleanly to local monotonic time
+        log_path = self.root / "b17_skew.jsonl"
+        log_path.write_text("\n".join(json.dumps(r) for r in (
+            {"ev": "window", "t": 100.0, "wall_ms": 1800060000000, "epoch": 1, "window_gen_id": 1,
+             "cls": 2, "valid": 1, "mode": 0, "enforce": 1, "off_pkts": 100, "would_drop": 0},
+            {"ev": "window", "t": 111.0, "wall_ms": 1800060011000, "epoch": 2, "window_gen_id": 1,
+             "cls": 2, "valid": 1, "mode": 2, "enforce": 1, "off_pkts": 1000, "would_drop": 960},
+            {"ev": "window", "t": 122.0, "wall_ms": 1800060022000, "epoch": 3, "window_gen_id": 1,
+             "cls": 2, "valid": 1, "mode": 0, "enforce": 1, "off_pkts": 100, "would_drop": 0},
+        )) + "\n", encoding="utf-8")
+        handle = live_exec.EngineHandle(engine="lapis-two-tier-rule", topology="inline", is_lapis=True,
+                                        work_dir=self.root, log_path=log_path)
+        probe_data = {
+            "start_wall_s": 1800000000.0,  # 60s clock skew vs node2 wall_ms
+            "buckets": [
+                {"time_s": 0.0, "bsr_pct": 100.0},
+                {"time_s": 11.0, "bsr_pct": 99.0},
+                {"time_s": 22.0, "bsr_pct": 99.0},
+            ],
+        }
+        timing_in = live_exec._collect_security_timing(
+            handle, attack_onset_s=10.0, attack_stop_s=20.0,
+            probe_data=probe_data, run_start_mono=100.0,
+        )
+        timing_out = m.security_timing(**timing_in)
+        self.assertEqual(timing_out["ttd_s"], 1.0)
+        self.assertEqual(timing_out["ttm_s"], 1.0)
+        self.assertEqual(timing_out["ttr_s"], 2.0)
+        self.assertEqual(timing_out["service_ttr_s"], 2.0)
+
+    def test_b05_s8_3_udp_macro_drift_window_gen_ramp_tpr_and_static_neighbors(self):
+        runner = _MockLiveRunner()
+        orig_run = runner.run
+        udp_mu_seq = [100, 104, 108, 112]
+        udp_idx = [0]
+
+        def _b05_run(argv, timeout=120):
+            joined = " ".join(str(a) for a in argv)
+            if "bpftool" in joined and "tstate" in joined:
+                raw = bytearray(96)
+                live_exec.struct.pack_into("<Q", raw, live_exec._TSTATE_WINDOW_GEN_OFFSET, 42)
+                return runner._ok(argv, json.dumps({"value": [f"0x{b:02x}" for b in raw]}))
+            if "bpftool" in joined and "v5_macro_state" in joined:
+                # Decode map_idx = eng_idx*5 + cls_idx (key bytes at end of argv)
+                kpos = argv.index("key")
+                map_idx = int.from_bytes(bytes(int(x, 16) for x in argv[kpos + 1:kpos + 5]), "little")
+                cls_idx = map_idx % 5
+                state = bytearray(live_exec.bpf_metrics.V4_CLS_STATE_SIZE)
+                if cls_idx == live_exec._CLS_INDEX["udp"]:
+                    step = min(udp_idx[0], len(udp_mu_seq) - 1)
+                    live_exec.struct.pack_into("<Ii", state, 0, 5 + step, udp_mu_seq[step])
+                    state[60] = 1  # initialized=1 in struct v4_norm (offset 60)
+                    udp_idx[0] += 1
+                else:
+                    live_exec.struct.pack_into("<Ii", state, 0, 5, 500)
+                    state[60] = 1
+                return runner._ok(argv, json.dumps({"value": [f"0x{b:02x}" for b in state]}))
+            return orig_run(argv, timeout=timeout)
+
+        runner.run = _b05_run
+        cfg = dict(self.cfg)
+        cfg["node1_mac"] = "bc:24:11:81:19:8b"
+        cfg["node2_inside_mac"] = "bc:24:11:0d:a6:a6"
+        cfg["node3_mac"] = "bc:24:11:09:05:7e"
+        run = self._run_spec("S8.3", engine="lapis-two-tier-loda")
+        with patch.dict(os.environ, {"LAPIS_BENCHMARK_HISTORY_DIR": ""}):
+            ev = live_exec.execute_live_run(
+                self.protocol, run, work_dir=self.root / "s8_3_b05", cfg=cfg,
+                runner=runner, monotonic=runner.clock,
+            )
+        an = orchestrator.analyze_run(self.protocol, run, ev)
+        self.assertEqual(an["status"], "valid", an)
+        samples = ev["measurements"]["macro_drift"]["samples"]
+        self.assertTrue(all(s["cls"] == "udp" for s in samples))
+        self.assertTrue(all(s["window_gen_id"] == 42 for s in samples))
+        self.assertEqual(samples[0]["mu"], 100)
+        self.assertEqual(an["metrics"]["macro_drift"]["target_class"], "udp")
+        self.assertIn("ramp_tpr", an["metrics"]["macro_drift"])
+        self.assertIn("post_ramp_tpr", an["metrics"]["macro_drift"])
+        self.assertIn("active_classes_summary", an["metrics"]["macro_drift"])
+        self.assertIn("udp", an["metrics"]["macro_drift"]["active_classes_summary"])
+        joined_calls = "\n".join(" ".join(c) for c in runner.calls)
+        self.assertIn("neigh replace", joined_calls)
+        self.assertIn("nud permanent", joined_calls)
+
+        # Direct unit check for ramp_tpr vs post_ramp_tpr and window_gen_id gap detection
+        drift_res = m.macro_drift(
+            samples=[
+                {"mu": 100, "window_gen_id": 42, "normalizer_count": 5, "initialized": 1},
+                {"mu": 106, "window_gen_id": 42, "normalizer_count": 6, "initialized": 1},
+                {"mu": 150, "window_gen_id": 43, "normalizer_count": 7, "initialized": 1},
+            ],
+            ramp_tpr=0.25, post_ramp_tpr=0.95, target_class="udp",
+        )
+        self.assertEqual(drift_res["eligible_adjacent_pairs"], 1)
+        self.assertEqual(drift_res["skipped_update_gaps"], 1)
+        self.assertEqual(drift_res["max_step_up"], 6)
+        self.assertEqual(drift_res["ramp_tpr"], 0.25)
+        self.assertEqual(drift_res["post_ramp_tpr"], 0.95)
+
+    def test_b06_s7_symmetric_cgnat_collateral_macro_only_na_and_actual_attackers(self):
+        # 1. S7 on non-LAPIS comparator (nftables): degraded CGNAT IPs (<50% delivery) must NOT be 0% collateral
+        runner_nft = _MockLiveRunner()
+        orig_get = runner_nft.get
+
+        def _degraded_ablation_get(remote_host, remote_path, local_path):
+            if "ablation_out.json" in str(local_path):
+                Path(local_path).parent.mkdir(parents=True, exist_ok=True)
+                cgnat_ips = {
+                    f"100.64.24.{10 + i}": {"attempted": 10, "succeeded": 2 if i < 4 else 10}
+                    for i in range(10)
+                }
+                bot_ips = {f"100.64.24.{100 + i}": {"tx_packets": 100, "blocked_packets": 80} for i in range(4)}
+                Path(local_path).write_text(json.dumps({
+                    "pure_benign": {"attempted": 100, "succeeded": 98},
+                    "cgnat_benign": {"attempted": 100, "succeeded": 68, "total_ips": 10, "per_ip": cgnat_ips},
+                    "bots": {"tx_packets": 400, "blocked_packets": 320, "per_ip": bot_ips},
+                    "client_errors": 0,
+                }), encoding="utf-8")
+                return
+            return orig_get(remote_host, remote_path, local_path)
+
+        runner_nft.get = _degraded_ablation_get
+        run_s7_nft = self._run_spec("S7.1", engine="nftables")
+        with patch.dict(os.environ, {"LAPIS_BENCHMARK_HISTORY_DIR": ""}):
+            ev_nft = live_exec.execute_live_run(
+                self.protocol, run_s7_nft, work_dir=self.root / "s7_nft_b06", cfg=self.cfg,
+                runner=runner_nft, monotonic=runner_nft.clock,
+            )
+        an_nft = orchestrator.analyze_run(self.protocol, run_s7_nft, ev_nft)
+        self.assertEqual(an_nft["status"], "valid", an_nft)
+        self.assertAlmostEqual(an_nft["metrics"]["security"]["cgnat_degraded_ips_pct"], 40.0)
+        self.assertAlmostEqual(an_nft["metrics"]["security"]["collateral_false_block_pct"], 40.0)
+
+        # 2. macro-only engine marks micro_source = N/A in S7 and S8.1
+        runner_mo = _MockLiveRunner(s7_warmup_polls=1)
+        run_s7_mo = self._run_spec("S7.1", engine="lapis-macro-only-rule")
+        with patch.dict(os.environ, {"LAPIS_BENCHMARK_HISTORY_DIR": ""}):
+            ev_mo = live_exec.execute_live_run(
+                self.protocol, run_s7_mo, work_dir=self.root / "s7_mo_b06", cfg=self.cfg,
+                runner=runner_mo, monotonic=runner_mo.clock,
+            )
+        an_mo = orchestrator.analyze_run(self.protocol, run_s7_mo, ev_mo)
+        self.assertEqual(an_mo["status"], "valid", an_mo)
+        self.assertEqual(an_mo["metrics"]["classification"]["micro_source"]["status"], "N/A")
+        self.assertFalse(an_mo["metrics"]["classification"]["micro_source"]["applicable"])
+        self.assertIsNone(an_mo["metrics"]["classification"]["micro_source"]["macro_average_recall"])
+
+        # 3. S8.1 uses actual attacker IP list from multi_attack_gen.py (not hardcoded 32 DEFAULT_ATTACKER_IPS)
+        actual_ips = [f"198.19.{i}.7" for i in range(1, 51)]  # 50 IPs outside 198.19.1.1..32
+        runner_s81 = _MockLiveRunner()
+        orig_s81_run = runner_s81.run
+
+        def _s81_run(argv, timeout=120):
+            joined = " ".join(str(a) for a in argv)
+            if "multi_attack_gen.py" in joined:
+                return runner_s81._ok(argv, json.dumps({
+                    "raw_tx_packets": 50000, "raw_achieved_pps": 50000,
+                    "ip_mode": "disjoint", "unique_pool_ips": 4096, "attacker_ips": actual_ips,
+                }))
+            if "inspect" in argv and "ddos" in argv and "sources" in argv:
+                lines = ["OK", *(f"ip={ip} action=block loda_score=900 cusum=1200 ttl_rem_s=20" for ip in actual_ips[:25]), "next_cursor=none"]
+                return runner_s81._ok(argv, "\n".join(lines) + "\n")
+            return orig_s81_run(argv, timeout=timeout)
+
+        runner_s81.run = _s81_run
+        run_s81 = self._run_spec("S8.1", engine="lapis-two-tier-rf", allow_supervised=True)
+        with patch.dict(os.environ, {"LAPIS_BENCHMARK_HISTORY_DIR": ""}):
+            ev_s81 = live_exec.execute_live_run(
+                self.protocol, run_s81, work_dir=self.root / "s8_1_b06", cfg=self.cfg,
+                runner=runner_s81, monotonic=runner_s81.clock,
+            )
+        an_s81 = orchestrator.analyze_run(self.protocol, run_s81, ev_s81)
+        self.assertEqual(an_s81["status"], "valid", an_s81)
+        self.assertEqual(ev_s81["observations"]["attacker_roster_size"], 50)
+        self.assertEqual(an_s81["metrics"]["classification"]["micro_source"]["tp"], 25)
+        self.assertEqual(an_s81["metrics"]["classification"]["micro_source"]["fn"], 25)
+        self.assertAlmostEqual(an_s81["metrics"]["classification"]["micro_source"]["recall"], 0.5)
+
+    def test_b07_fetch_all_ddos_sources_pagination(self):
+        pages = {
+            "cursor=0": "OK\nip=198.19.1.1 action=block loda_score=900\nip=198.19.1.2 action=probation loda_score=600\nnext_cursor=198.19.1.2\n",
+            "cursor=198.19.1.2": "OK\nip=198.19.1.3 action=block loda_score=950\nip=198.19.1.4 action=block loda_score=910\nnext_cursor=198.19.1.4\n",
+            "cursor=198.19.1.4": "OK\nip=198.19.1.5 action=block loda_score=880\nnext_cursor=none\n",
+        }
+        seen_cmds = []
+
+        class _PagedRunner(live_exec.Runner):
+            def run(self, argv, timeout=120):
+                cmd = [str(a) for a in argv]
+                seen_cmds.append(cmd)
+                cur = next((t for t in cmd if t.startswith("cursor=")), "cursor=0")
+                return subprocess.CompletedProcess(cmd, 0, pages[cur], "")
+
+        rows, truncated = live_exec.fetch_all_ddos_sources(_PagedRunner(), self.cfg, limit=2)
+        self.assertFalse(truncated)
+        self.assertEqual([r["ip"] for r in rows], [f"198.19.1.{i}" for i in range(1, 6)])
+        self.assertEqual(len(seen_cmds), 3)
+        self.assertTrue(all("limit=2" in c for c in seen_cmds))
+
+        # Cycle / stuck cursor must stop safely and flag truncated=True
+        class _LoopRunner(live_exec.Runner):
+            def run(self, argv, timeout=120):
+                return subprocess.CompletedProcess(list(argv), 0, "OK\nip=198.19.1.1 action=block\nnext_cursor=198.19.1.1\n", "")
+
+        rows_loop, trunc_loop = live_exec.fetch_all_ddos_sources(_LoopRunner(), self.cfg, limit=2)
+        self.assertTrue(trunc_loop)
+        self.assertEqual([r["ip"] for r in rows_loop], ["198.19.1.1"])
+
+    def test_b10_generator_underdelivery_fail_closed_and_seed_contracts(self):
+        flags = dict(target_saturated_first=False, preflight_ok=True)
+        # 1. tx_packets == 0 with send_errors > 0 must invalidate even if gated=False
+        zero_tx_err = [{"script": "burst_sender.py", "gated": False, "tx_packets": 0, "send_errors": 5}]
+        self.assertEqual(
+            m.validity(generator_tx_loss_pct=0, generator_reports=zero_tx_err, **flags)["invalid_reasons"],
+            ["generator_underdelivery"],
+        )
+        # 2. Non-JSON stdout from seeded generator fails closed (report_missing=True)
+        cfg_nj = {}
+        live_exec._record_generator_report(cfg_nj, "multi_attack_gen.py", subprocess.CompletedProcess([], 0, "plain log only\n", ""))
+        self.assertTrue(cfg_nj["_gen_reports"][0]["report_missing"])
+        self.assertEqual(
+            m.validity(generator_tx_loss_pct=0, generator_reports=cfg_nj["_gen_reports"], **flags)["invalid_reasons"],
+            ["generator_underdelivery"],
+        )
+        # 3. Realistic burst contract: -10% drift passes (<=15%), -25% drift fails (>15%)
+        cfg_ok = {}
+        live_exec._record_generator_report(cfg_ok, "burst_sender.py", subprocess.CompletedProcess(
+            [], 0, '{"tx_packets": 9000, "achieved_pps": 9000.0, "target_pps": 10000, "send_errors": 0}\n', ""))
+        self.assertEqual(m.validity(generator_tx_loss_pct=0, generator_reports=cfg_ok["_gen_reports"], **flags)["status"], "valid")
+        cfg_bad = {}
+        live_exec._record_generator_report(cfg_bad, "burst_sender.py", subprocess.CompletedProcess(
+            [], 0, '{"tx_packets": 7500, "achieved_pps": 7500.0, "target_pps": 10000, "send_errors": 0}\n', ""))
+        self.assertEqual(
+            m.validity(generator_tx_loss_pct=0, generator_reports=cfg_bad["_gen_reports"], **flags)["invalid_reasons"],
+            ["generator_underdelivery"],
+        )
+        # 4. --seed required on ablation_gen run, traffic.py generators, multi_attack_gen, and burst_sender
+        with self.assertRaisesRegex(RuntimeError, "explicit --seed"):
+            live_exec._run_node1_script(None, {"remote_node1_dir": "/x", "node1_ssh": "n1"},
+                                        "ablation_gen.py", ["run", "--scenario", "s2_shared24_mixed"])
+        with self.assertRaisesRegex(RuntimeError, "explicit --seed"):
+            live_exec._run_node1_traffic(None, {"remote_repo": "/x", "node1_ssh": "n1"},
+                                         ["--mode", "single-vector", "--vector", "arp"])
+        # Direct CLI check: multi_attack_gen & burst_sender refuse --isolated-confirmed without --seed
+        import sys as _sys
+        n1_dir = str(Path(__file__).resolve().parents[3] / "experiments" / "testbed" / "node1")
+        cmn_dir = str(Path(__file__).resolve().parents[3] / "experiments" / "testbed" / "common")
+        for p in (cmn_dir, n1_dir):
+            if p not in _sys.path:
+                _sys.path.insert(0, p)
+        import multi_attack_gen as mag  # noqa: E402
+        with self.assertRaisesRegex(SystemExit, "explicit --seed"):
+            mag.main(["--isolated-confirmed", "--seconds", "1"])
+
+    def test_b14_ablation_gen_client_errors_isolated_from_bsr(self):
+        import asyncio
+        import errno
+        import sys as _sys
+        n1_dir = str(Path(__file__).resolve().parents[3] / "experiments" / "testbed" / "node1")
+        cmn_dir = str(Path(__file__).resolve().parents[3] / "experiments" / "testbed" / "common")
+        for p in (cmn_dir, n1_dir):
+            if p not in _sys.path:
+                _sys.path.insert(0, p)
+        import ablation_gen as ag  # noqa: E402
+
+        ag.CLIENT_ERRORS["count"] = 0
+        # 1. _do_http_req returns (None, rtt) on EMFILE rather than False
+        async def _emfile(*args, **kwargs):
+            raise OSError(errno.EMFILE, "Too many open files")
+
+        with patch.object(ag.asyncio, "open_connection", side_effect=_emfile):
+            ok_http, _ = asyncio.run(ag._do_http_req("198.18.10.10", "198.18.20.10", 8080, "/1k.bin", 10, 0.2, None))
+        self.assertIsNone(ok_http)
+        self.assertEqual(ag.CLIENT_ERRORS["count"], 1)
+
+        # 2. _do_icmp_sync returns (None, rtt) on EADDRNOTAVAIL rather than False
+        with patch.object(ag.socket, "socket", side_effect=OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address")):
+            ok_icmp, _ = ag._do_icmp_sync("198.18.10.10", "198.18.20.10", 1, 1, 0.2)
+        self.assertIsNone(ok_icmp)
+        self.assertEqual(ag.CLIENT_ERRORS["count"], 2)
+
+        # 3. OpTracker.record_client_error keeps BSR denominator clean
+        tracker = ag.OpTracker()
+        tracker.record("sustain", "pure_benign", "http", "198.18.10.10", True, 1.5)
+        tracker.record_client_error("sustain", "pure_benign", "http", "198.18.10.10")
+        summary = tracker.summarize()
+        self.assertEqual(summary["by_phase"]["sustain"]["pure_benign"]["attempted"], 1)
+        self.assertEqual(summary["by_phase"]["sustain"]["pure_benign"]["sr_pct"], 100.0)
+        self.assertEqual(tracker.client_errors, 1)
+
+        # 4. run_generator() resets CLIENT_ERRORS["count"] at start of each run
+        ag.CLIENT_ERRORS["count"] = 77
+        args = type("A", (), {
+            "scenario": "s3_benign_stress", "seed": 42, "dst_ip": "198.18.20.10",
+            "sustain_s": 0.01, "recovery_s": 0.01, "max_warmup_s": 0.01,
+            "trigger_file": None, "deadline_ms": 100.0, "dual_stack": False, "dst_ip6": None,
+        })()
+        async def _noop_worker(*a, **kw):
+            return None
+        with patch.object(ag, "_benign_client_worker", side_effect=_noop_worker):
+            res = asyncio.run(ag.run_generator(args))
+        self.assertEqual(ag.CLIENT_ERRORS["count"], 0)
+        self.assertEqual(res["client_errors"], 0)
+
+    def test_b12_b13_parallel_snapshots_suricata_delta_unattr_gate_and_xdpfw(self):
+        # 1. Suricata stats delta (after - before, never lifetime cumulative)
+        sdir = self.root / "suri_delta"
+        sdir.mkdir()
+        (sdir / "stats.log").write_text(
+            "Date: 1\ncapture.kernel_packets | Total | 500\nips.dropped | Total | 40\nips.blocked | Total | 40\n",
+            encoding="utf-8",
+        )
+        before_s = baselines.read_suricata_stats(sdir)
+        (sdir / "stats.log").write_text(
+            "Date: 2\ncapture.kernel_packets | Total | 1500\nips.dropped | Total | 125\nips.blocked | Total | 125\n",
+            encoding="utf-8",
+        )
+        diag = baselines.collect_baseline_diag("suricata", sdir, before_diag={"suricata_stats": before_s})
+        self.assertEqual(diag["suricata_stats"]["ips.dropped"], 85)
+        self.assertEqual(diag["suricata_stats"]["capture.kernel_packets"], 1000)
+
+        # 2. xdpfw drop reading via BTF formatted.values and ethtool fallback
+        class _XdpfwBtfRunner(live_exec.Runner):
+            def run(self, argv, timeout=120):
+                if "bpftool" in argv:
+                    return subprocess.CompletedProcess(list(argv), 0, json.dumps([
+                        {"formatted": {"key": 0, "values": [{"value": {"allowed": 10, "dropped": 345, "passed": 100}}]}}
+                    ]), "")
+                return subprocess.CompletedProcess(list(argv), 1, "", "")
+
+        xw_btf = baselines._read_xdpfw_map_stats(_XdpfwBtfRunner(), outside_if="ens18")
+        self.assertEqual(xw_btf["dropped"], 345)
+
+        class _XdpfwEthRunner(live_exec.Runner):
+            def run(self, argv, timeout=120):
+                if "ethtool" in argv:
+                    return subprocess.CompletedProcess(list(argv), 0, "rx_queue_0_xdp_drop: 200\nrx_queue_1_xdp_drop: 50\n", "")
+                return subprocess.CompletedProcess(list(argv), 1, "", "")
+
+        xw_eth = baselines._read_xdpfw_map_stats(_XdpfwEthRunner(), outside_if="ens18")
+        self.assertEqual(xw_eth["dropped"], 250)
+
+        # 3. Single consistent RX source (no max() mixing across sysfs/ethtool/verdict)
+        n1_b = {"tx_packets": 0, "tx_bytes": 0, "tx_dropped": 0, "qdisc_dropped": 0}
+        n1_a = {"tx_packets": 1000, "tx_bytes": 64000, "tx_dropped": 0, "qdisc_dropped": 0}
+        n2_b = {"outside": {"rx_packets": 0, "rx_bytes": 0, "rx_dropped": 0},
+                "inside": {"tx_packets": 0, "tx_bytes": 0}, "nic_stats": {"rx_packets": 0}}
+        n2_a = {"outside": {"rx_packets": 950, "rx_bytes": 60800, "rx_dropped": 0},
+                "inside": {"tx_packets": 900, "tx_bytes": 57600}, "nic_stats": {"rx_packets": 990}}
+        n3_b = {"nic": {"rx_packets": 0, "rx_bytes": 0}}
+        n3_a = {"nic": {"rx_packets": 900, "rx_bytes": 57600}}
+        pkt_nft, _ = live_exec.build_packet_reconciliation(
+            n1_b, n1_a, n2_b, n2_a, n3_b, n3_a, seconds=1.0, topology="inline",
+            is_lapis=False, baseline_diag={"engine": "nftables", "nft": {"drop_packets": 50}},
+        )
+        self.assertEqual(pkt_nft["counter_provenance"]["rx_source"], "node2.sysfs")
+        self.assertEqual(pkt_nft["rx"], 950)
+
+        # 4. pre_dut_unattributed_loss validity gate + dut_overload_loss_excl_l2 in COMPARISON_METRICS
+        self.assertIn("packet.dut_overload_loss_excl_l2", orchestrator.COMPARISON_METRICS)
+        v_unattr = m.validity(generator_tx_loss_pct=0, target_saturated_first=False, preflight_ok=True,
+                              pre_dut_unattributed_pct=12.0)
+        self.assertEqual(v_unattr["invalid_reasons"], ["pre_dut_unattributed_loss"])
+
+        # 5. capture_boundary_snapshots runs all 3 nodes concurrently
+        seen_threads = set()
+        barrier = threading.Barrier(3, timeout=3.0)
+
+        def _snap_fn(label):
+            def _inner(*a, **kw):
+                seen_threads.add(threading.get_ident())
+                barrier.wait()
+                return {"label": label}
+            return _inner
+
+        with patch.object(live_exec, "read_node1_tx_snapshot", side_effect=_snap_fn("n1")), \
+             patch.object(live_exec, "read_node2_snapshot", side_effect=_snap_fn("n2")), \
+             patch.object(live_exec, "read_node3_snapshot", side_effect=_snap_fn("n3")):
+            s1, s2, s3 = live_exec.capture_boundary_snapshots(live_exec.Runner(), self.cfg, is_lapis=False, topology="inline")
+        self.assertEqual((s1["label"], s2["label"], s3["label"]), ("n1", "n2", "n3"))
+        self.assertEqual(len(seen_threads), 3)

@@ -14,8 +14,16 @@ from pathlib import Path
 from . import live_exec, manifest, metrics, scenarios, traffic
 
 COMPARISON_METRICS = (
-    "security.pure_benign_bsr_pct", "security.cgnat_benign_bsr_pct", "security.adr_pct",
-    "security.collateral_false_block_pct", "classification.macro_epoch.macro_average_recall",
+    "security.pure_benign_bsr_pct",
+    "security.cgnat_benign_bsr_pct",
+    "security.adr_pct",
+    "security.pooled_drop_upper_bound_pct",
+    "security.attack_delivery_loss_pct",
+    "security.collateral_false_block_pct",
+    "security.cgnat_degraded_ips_pct",
+    "security_timing.service_ttr_s",
+    "packet.dut_overload_loss_excl_l2",
+    "classification.macro_epoch.macro_average_recall",
     "classification.micro_source.macro_average_recall",
 )
 
@@ -37,17 +45,26 @@ def protocol_digest(protocol):
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def resume_result(path, run, digest):
+def resume_result(path, run, digest, *, hardware_profile=None, expected_git_head=None,
+                  expected_analyzer_version=None, expected_fingerprint=None):
     if not path.is_file():
         return None
     try:
         recorded = manifest.read_json(path)
-        if (recorded.get("status") == "valid" and recorded.get("run") == run
+        if not (recorded.get("status") == "valid" and recorded.get("run") == run
                 and recorded.get("protocol_sha256") == digest and isinstance(recorded["metrics"], dict)):
-            return recorded
+            return None
+        if hardware_profile is not None and recorded.get("hardware_profile") != hardware_profile:
+            return None
+        if expected_git_head is not None and recorded.get("git_head") != expected_git_head:
+            return None
+        if expected_analyzer_version is not None and recorded.get("analyzer_version") != expected_analyzer_version:
+            return None
+        if expected_fingerprint is not None and recorded.get("acquisition_fingerprint") != expected_fingerprint:
+            return None
+        return recorded
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return None
-    return None
 
 
 def analyze_run(protocol, run, archived, cfg=None):
@@ -67,12 +84,31 @@ def analyze_run(protocol, run, archived, cfg=None):
         manifest.require(expected <= ethtool.keys() and
                          all(isinstance(ethtool[port], str) and ethtool[port].strip()
                              for port in expected), "missing ethtool -k snapshot")
-    result = {"git_head": evidence_head, "hardware_profile": hardware,
-              "hardware_profile_spec": protocol["hardware_profiles"][hardware],
-              "ethtool_k": ethtool, "preflight": preflight}
-    for key in ("provenance", "nic_configuration", "xdp_attach_mode", "cooldown"):
+    result = {
+        "git_head": evidence_head,
+        "analyzer_version": manifest.ANALYZER_VERSION,
+        "hardware_profile": hardware,
+        "hardware_profile_spec": protocol["hardware_profiles"][hardware],
+        "ethtool_k": ethtool,
+        "preflight": preflight,
+    }
+    for key in ("provenance", "nic_configuration", "xdp_attach_mode", "cooldown",
+                "block_id", "block_order", "family", "workload_fingerprint"):
         if key in archived:
             result[key] = archived[key]
+        elif key in run:
+            result[key] = run[key]
+    if "family" not in result and "family_status" in run:
+        result["family"] = scenarios.family_stratum(run)
+    result["acquisition_fingerprint"] = manifest.acquisition_fingerprint(
+        run,
+        hardware_profile=hardware,
+        protocol_sha256=protocol_digest(protocol),
+        git_head_sha=evidence_head,
+        provenance=archived.get("provenance"),
+        xdp_attach_mode=archived.get("xdp_attach_mode"),
+        nic_configuration=archived.get("nic_configuration"),
+    )
     if not preflight["ok"]:
         return {**result, "status": "invalid", "invalid_reasons": ["preflight_failed"], "metrics": {}}
     if archived.get("invalid_reasons"):
@@ -90,6 +126,12 @@ def analyze_run(protocol, run, archived, cfg=None):
         generator_tx_loss_pct=0 if generator_tx_loss_pct is None else generator_tx_loss_pct,
         target_saturated_first=calibration["target_saturated_first"], preflight_ok=True,
         unexpected_crash=calibration["unexpected_crash"],
+        quiescence_ok=(archived.get("cooldown") or {}).get("quiescence_ok"),
+        generator_reports=calibration.get("generator_reports"),
+        cpu_observable=None if run["topology"] == "offline" else calibration.get("cpu_observable"),
+        topology=run["topology"],
+        max_steal_pct=max((v for v in (calibration.get("dut_max_steal_pct"), calibration.get("target_max_steal_pct"))
+                           if isinstance(v, (int, float))), default=None),
     )
     result = {**result, **validity, "generator_tx_loss_pct": generator_tx_loss_pct, "metrics": {}}
     if validity["status"] == "valid":
@@ -98,18 +140,53 @@ def analyze_run(protocol, run, archived, cfg=None):
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             result.update(status="invalid", invalid_reasons=["unusable_measurements"],
                           evidence_error=str(exc))
+        else:
+            # Audit F4' / B12: activate pre_dut_unattributed validity gate (calibrated at Tier 1).
+            pkt_m = result["metrics"].get("packet")
+            if isinstance(pkt_m, dict):
+                unattr_pct = pkt_m.get("pre_dut_unattributed_pct")
+                max_unattr = float(
+                    protocol.get("statistics", {}).get(
+                        "max_pre_dut_unattributed_pct", metrics.MAX_PRE_DUT_UNATTRIBUTED_PCT
+                    )
+                )
+                if (isinstance(unattr_pct, (int, float))
+                        and unattr_pct > max_unattr):
+                    result["status"] = "invalid"
+                    result["invalid_reasons"] = [*result["invalid_reasons"], "pre_dut_unattributed_loss"]
     return result
 
 
-def comparison_rows(rows, full_plan, *, out_dir, digest, hardware_profile=None):
-    by_id = {row["run_id"]: row for row in rows}
+def comparison_rows(rows, full_plan, *, out_dir, digest, hardware_profile=None,
+                    expected_git_head=None):
+    by_id = {}
+    for row in rows:
+        if hardware_profile and row.get("hardware_profile") and row.get("hardware_profile") != hardware_profile:
+            continue
+        if expected_git_head and row.get("git_head") and row.get("git_head") != expected_git_head:
+            continue
+        by_id[row["run_id"]] = row
     for run in full_plan or ():
         if run["run_id"] in by_id or run["status"] != "ready":
             continue
         path = out_dir / run["run_id"] / "run_manifest.json"
-        existing = resume_result(path, run, digest)
-        if existing is not None and (not hardware_profile or existing.get("hardware_profile") == hardware_profile):
+        existing = resume_result(
+            path, run, digest,
+            hardware_profile=hardware_profile,
+            expected_git_head=expected_git_head,
+        )
+        if existing is not None:
             by_id[run["run_id"]] = {**run, **existing}
+        elif path.is_file():
+            try:
+                recorded = manifest.read_json(path)
+                if (recorded.get("status") == "invalid" and recorded.get("run") == run
+                        and recorded.get("protocol_sha256") == digest
+                        and (hardware_profile is None or recorded.get("hardware_profile") in (None, hardware_profile))
+                        and (expected_git_head is None or recorded.get("git_head") in (None, expected_git_head))):
+                    by_id[run["run_id"]] = {**run, **recorded}
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                pass
     return list(by_id.values())
 
 
@@ -123,7 +200,15 @@ def run_evidence(protocol, plans, *, evidence_dir, out_dir, resume, cfg=None, co
         if run["status"] != "ready":
             continue
         target = out_dir / run["run_id"] / "run_manifest.json"
-        existing = resume_result(target, run, digest) if resume else None
+        existing = (
+            resume_result(
+                target, run, digest,
+                hardware_profile=hardware_profile,
+                expected_analyzer_version=manifest.ANALYZER_VERSION,
+            )
+            if resume
+            else None
+        )
         if existing is not None:
             skipped += 1
             rows.append({**run, **existing})
@@ -146,10 +231,13 @@ def run_evidence(protocol, plans, *, evidence_dir, out_dir, resume, cfg=None, co
 
     rows = comparison_rows(rows, comparison_plan, out_dir=out_dir, digest=digest,
                            hardware_profile=hardware_profile)
+    expected_pairs = int(protocol["statistics"]["minimum_paired_repeats"])
     comparisons = [
         row for metric in COMPARISON_METRICS
         for row in metrics.paired_comparisons(rows, ref_engine="lapis-two-tier-rule",
-                                                metric=f"metrics.{metric}", protocol=protocol)
+                                                metric=f"metrics.{metric}", protocol=protocol,
+                                                planned_runs=comparison_plan or plans,
+                                                expected_pairs=expected_pairs)
     ]
     manifest.write_json(out_dir / "analysis.json", {"completed": completed, "resumed": skipped,
                                                     "invalid": invalid, "comparisons": comparisons})
