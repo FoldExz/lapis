@@ -616,6 +616,7 @@ def run_paced_loop(
                 max_late_ns = late
 
             cnt = min(batch_sz, target_pps - sec_tx)
+            pre_send = now
             rc, nbytes = send_batch_fn(entry, cnt, sec_tx)
             post_send = mono()
             actual = int(rc) if rc > 0 else 0
@@ -625,7 +626,10 @@ def run_paced_loop(
                 sec_err += 1
 
             step_cnt = max(1, actual if actual > 0 else cnt)
-            last_send_ns = post_send
+            # Anchor start-to-start rate cap at pre_send for normal batches so send_batch_fn
+            # execution latency does not systematically add to batch_interval/1.12 and cause
+            # underdelivery; anchor at post_send only if an OS stall (>=50ms) occurred mid-send.
+            last_send_ns = post_send if (post_send - pre_send) >= 50_000_000 else pre_send
             last_step_cnt = step_cnt
             raw_next = next_due + step_cnt * interval_ns_per_pkt
             floor_due = float(post_send) - effective_credit_ns

@@ -164,6 +164,17 @@ class V4PacedGenTests(unittest.TestCase):
         self.assertLessEqual(res["max_abs_drift_pct"], 5.0)
         self.assertEqual(res["credit_clamped_events"], 0)
 
+        # Realistic non-zero send latency (1.5 ms per 32-pkt batch at 4000 pps) must not
+        # systematically throttle rate below target_pps via post_send-anchored min_catchup_due.
+        clk_lat = _VirtualClock()
+        def send_with_latency(_entry, cnt, _sec_tx):
+            clk_lat.now += 1_500_000  # 1.5 ms HTTP keep-alive batch latency
+            return cnt, cnt * 128
+
+        res_lat = v4gen.run_paced_loop(tl, send_with_latency, mono=clk_lat.mono, wall=clk_lat.wall, sleep=clk_lat.sleep)
+        self.assertLessEqual(abs(res_lat["offered_pps_drift_pct"]), 1.0)
+        self.assertLessEqual(res_lat["max_abs_drift_pct"], 2.0)
+
         # Inject a 300 ms OS stall mid-second and confirm 50 ms floor_due caps catch-up
         clk2 = _VirtualClock()
         tl2 = v4gen.build_regime_timeline("low_and_slow_ramp", pps=2000, warmup_s=1, sustain_s=1, recovery_s=0)
