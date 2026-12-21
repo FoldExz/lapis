@@ -6,7 +6,7 @@
       "combined_queues": 1,
       "vcpus": [
         2,
-        2,
+        1,
         1
       ],
       "search_rates_pps": [
