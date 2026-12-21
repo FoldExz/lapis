@@ -488,10 +488,10 @@ def recover_between_passes(cfg: dict, runner: Runner, cooldown_s=None) -> dict:
             n1_if_q = shlex.quote(str(node1_if))
             n1_reset_cmd = (
                 "killed=0; "
-                "for p in '[b]urst_sender.py' '[p]aced_gen.py' '[m]ulti_attack_gen.py' '[a]blation_gen.py' '[t]raffic_v2' '[i]perf3'; do "
+                "for p in '[b]urst_sender.py' '[p]aced_gen.py' '[m]ulti_attack_gen.py' '[a]blation_gen.py' '[c]ampaign.traffic' '[i]perf3'; do "
                 'if sudo -n pkill -TERM -f "$p" 2>/dev/null; then killed=1; fi; done; '
                 "if [ \"$killed\" -eq 1 ]; then sleep 0.5; "
-                "for p in '[b]urst_sender.py' '[p]aced_gen.py' '[m]ulti_attack_gen.py' '[a]blation_gen.py' '[t]raffic_v2' '[i]perf3'; do "
+                "for p in '[b]urst_sender.py' '[p]aced_gen.py' '[m]ulti_attack_gen.py' '[a]blation_gen.py' '[c]ampaign.traffic' '[i]perf3'; do "
                 'sudo -n pkill -KILL -f "$p" 2>/dev/null || true; done; fi; '
                 f"for i in $(seq 100 115); do sudo -n ip -4 addr del 100.64.24.${{i}}/32 dev {n1_if_q} 2>/dev/null || true; done; "
                 f"for nud in failed incomplete stale; do sudo -n ip neigh flush dev {n1_if_q} nud \"$nud\" 2>/dev/null || true; done; "
