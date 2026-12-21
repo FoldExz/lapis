@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+from functools import lru_cache
 import json
 import math
 import os
@@ -922,6 +923,7 @@ class PacedBatchSender:
         return sent, nbytes
 
 
+@lru_cache(maxsize=256)
 def build_http_request(target_wire_bytes: int) -> bytes:
     """Build an HTTP/1.1 keep-alive GET request calibrated for L2+IP+TCP wire bins.
 

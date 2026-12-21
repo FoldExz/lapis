@@ -3362,15 +3362,78 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     total_s = baseline_s + sustain_s + recovery_s
 
     if scenario == "S8.1":
-        probe_h = _start_remote_probe_loop(runner, cfg, families, float(total_s), run["seed"], work_dir, "s8_1")
+        spec_s81 = protocol["scenarios"].get("S8.1") or {}
+        spec_s71 = protocol["scenarios"].get("S7.1") or {}
+        min_obs = int(
+            (spec_s81.get("micro_readiness") or spec_s71.get("micro_readiness") or {}).get("observations", 128)
+        )
+        warmup_limit_s = (
+            max(45, baseline_s)
+            if run["engine"].startswith("lapis-two-tier-")
+            else max(10, baseline_s // 5)
+        )
+        s81_probe_s = float(warmup_limit_s + sustain_s + recovery_s)
+        trigger_path = f"/tmp/lapis_s81_warmup_trigger_{run['run_id']}"
+        remote_warmup_out = f"/tmp/lapis_s81_warmup_out_{run['run_id']}.json"
+        warmup_pop_obs = 0
+        warmup_ml_ready = False
+
+        up_res = _run_node1_script(
+            runner, cfg, "ablation_gen.py",
+            ["setup-ips", "--iface", cfg["node1_if"], "--isolated-confirmed"],
+            timeout=30,
+        )
+        if up_res.returncode != 0:
+            raise RuntimeError(f"{scenario} ablation_gen setup-ips failed (rc={up_res.returncode})")
+
+        probe_h = _start_remote_probe_loop(runner, cfg, families, s81_probe_s, run["seed"], work_dir, "s8_1")
+        warmup_proc = None
         t_atk_start = 0.0
         t_atk_end = 0.0
         try:
-            # Phase 1: Domain A (benign probe baseline)
-            runner.sleep(max(1.0, baseline_s / 5.0))
+            # Phase 1: Domain A benign warmup (fulfill micro_readiness >= 128 diverse benign obs
+            # before Phase 2 flash_crowd so v5_pop_state never locks onto the domain shift itself).
+            runner.ssh(cfg["node1_ssh"], ["rm", "-f", trigger_path], timeout=10)
+            warmup_cmd = [
+                "ssh", *_ssh_popen_opts(runner), "--", cfg["node1_ssh"],
+                shlex.join([
+                    "sudo", "-n", "python3", f"{cfg['remote_node1_dir']}/ablation_gen.py", "run",
+                    "--scenario", "s3_benign_stress",
+                    "--iface", cfg["node1_if"],
+                    "--dst-ip", cfg["vip_v4"],
+                    "--seed", str(run["seed"]),
+                    "--max-warmup-s", str(warmup_limit_s),
+                    "--sustain-s", "1",
+                    "--recovery-s", "0",
+                    "--trigger-file", trigger_path,
+                    "--out", remote_warmup_out,
+                    "--isolated-confirmed",
+                ]),
+            ]
+            warmup_proc = runner.popen(warmup_cmd, stderr_path=work_dir / "s81_warmup_stderr.log")
+            if handle.is_lapis and run["engine"].startswith("lapis-two-tier-"):
+                def _check_s81_ready():
+                    nonlocal warmup_pop_obs, warmup_ml_ready
+                    st_res = run_lapisctl(runner, cfg, "inspect", "ddos", "status", check=True)
+                    st = parse_ddos_status(st_res.stdout)
+                    warmup_pop_obs = max(warmup_pop_obs, int(st.get("pop_ready_obs", 0)))
+                    warmup_ml_ready = int(st.get("ml_ready", 0)) == 1
+                    return warmup_ml_ready and warmup_pop_obs >= min_obs
+
+                wait_for(_check_s81_ready, timeout=float(warmup_limit_s), runner=runner, step=0.5)
+            else:
+                runner.sleep(max(1.0, baseline_s / 5.0))
+            trig = runner.ssh(cfg["node1_ssh"], ["touch", trigger_path], timeout=10)
+            if trig.returncode != 0:
+                raise RuntimeError(f"{scenario} could not finish Domain A warmup trigger")
+            wrc = warmup_proc.wait(timeout=30)
+            warmup_proc = None
+            if wrc != 0:
+                raise RuntimeError(f"{scenario} Domain A warmup ablation_gen.py failed (rc={wrc})")
+
             # Phase 2: Sudden Benign Domain Shift / Flash Crowd (0 attackers)
             hw_spec = _hw_spec(protocol, cfg)
-            flash_pps = int(hw_spec.get("flash_crowd_pps", 2000))
+            flash_pps = int(hw_spec.get("flash_crowd_pps", 1000))
             shift_pps = int(hw_spec.get("domain_shift_pps", 5000))
             attack_pps = int(hw_spec.get("attack_pps", 50000))
             phase_s = max(2, sustain_s // 3)
@@ -3427,7 +3490,14 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             if _extract_tx_packets(p3.stdout, "multi_attack_gen.py") <= 0:
                 raise RuntimeError(f"{scenario} post-shift multi_attack_gen.py sent 0 packets")
         finally:
+            if warmup_proc is not None:
+                terminate_process(runner, warmup_proc)
             probe = _finish_remote_probe_loop(runner, cfg, probe_h)
+            _run_node1_script(
+                runner, cfg, "ablation_gen.py",
+                ["cleanup-ips", "--iface", cfg["node1_if"], "--isolated-confirmed"],
+                timeout=30,
+            )
 
         raw_tel_lines = _read_jsonl_lines(handle.log_path, runner=runner)
         win_records = _extract_daemon_window_records(raw_tel_lines)
@@ -3474,6 +3544,8 @@ def _exec_s8(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                 "attack_start_monotonic_s": t_atk_start,
                 "attack_end_monotonic_s": t_atk_end,
                 "attacker_roster_size": len(actual_attacker_ips),
+                "warmup_population_observations": warmup_pop_obs,
+                "warmup_ml_ready": warmup_ml_ready,
             },
             "extra_measurements": {
                 "classification": {

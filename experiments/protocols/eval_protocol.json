@@ -30,7 +30,7 @@
       "domain_shift_pps": 5000,
       "boiling_frog_pps": 1500,
       "acl_hit_probe_pps": 1000,
-      "flash_crowd_pps": 2000,
+      "flash_crowd_pps": 1000,
       "low_slow_ramp_pps": 600,
       "s11_wave_pps": 30000,
       "s11_wave_s": 5
