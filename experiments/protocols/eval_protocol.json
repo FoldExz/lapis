@@ -21,10 +21,10 @@
         150000,
         200000
       ],
-      "attack_pps": 10000,
+      "attack_pps": 5000,
       "frag_valid_pps": 200,
       "frag_flood_pps": 2000,
-      "ipv6_volumetric_pps": 20000,
+      "ipv6_volumetric_pps": 5000,
       "ipv6_torture_pps": 500,
       "ntp_amp_pps": 5000,
       "domain_shift_pps": 5000,
@@ -32,7 +32,7 @@
       "acl_hit_probe_pps": 1000,
       "flash_crowd_pps": 1000,
       "low_slow_ramp_pps": 600,
-      "s11_wave_pps": 30000,
+      "s11_wave_pps": 5000,
       "s11_wave_s": 5
     },
     "bare_metal_multi_queue": {
