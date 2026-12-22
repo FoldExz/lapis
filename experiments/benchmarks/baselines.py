@@ -27,7 +27,10 @@ BENCH_VIP_V6 = "2001:2:0:20::10"
 
 BASELINE_CAPABILITIES: dict[str, dict[str, bool]] = {
     engine: {"inline": True, "host": True, "ipv4": True, "ipv6": engine != "ebpf-firewall"}
-    for engine in ("none", "nftables", "xdpfw", "xdp-filter", "ebpf-firewall", "suricata", "snort3")
+    for engine in (
+        "none", "nftables", "nftables-tuned", "xdpfw", "xdp-filter", "ebpf-firewall",
+        "suricata", "suricata-tuned", "snort3", "snort3-tuned",
+    )
 }
 
 
@@ -188,6 +191,75 @@ def render_nftables_ruleset(outside_if, inside_if=None, protected_ip=BENCH_VIP_V
     return "".join(out)
 
 
+def render_nftables_tuned_ruleset(outside_if, inside_if=None, protected_ip=BENCH_VIP_V4, hook="forward",
+                                  *, protected_ip6=None):
+    """Render enterprise-tuned nftables ruleset: RFC 4987 SYNPROXY + aggregate + classified DoS limits (WP-5)."""
+    _validate_hook(hook)
+    if not IFACE_RE.fullmatch(outside_if):
+        raise ValueError("invalid interface name")
+    if hook == "forward" and (not inside_if or not IFACE_RE.fullmatch(inside_if)):
+        raise ValueError("invalid interface name")
+    vip6 = _protected_ipv6(protected_ip, protected_ip6)
+    vip4 = str(ipaddress.IPv4Address(protected_ip))
+    families = [("ip", vip4)]
+    if vip6:
+        families.append(("ip6", vip6))
+
+    sets, raw_rules, filter_rules = [], [], []
+    for family, vip in families:
+        suffix = "_v6" if family == "ip6" else ""
+        addr_type = "ipv6_addr" if suffix else "ipv4_addr"
+        icmp = "icmpv6" if suffix else "icmp"
+        fragment = "exthdr frag exists" if suffix else "ip frag-off & 0x3fff != 0"
+        icmp_types = "echo-request, echo-reply, destination-unreachable, time-exceeded"
+        if suffix:
+            icmp_types += ", packet-too-big, parameter-problem, nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, nd-router-advert, nd-redirect"
+        sets.append("\n".join(
+            f"    set flood_{name}{suffix} {{ type {addr_type}; size 262144; flags dynamic,timeout; timeout 10s; }}"
+            for name in ("frag", "rst", "tcp_fin", "udp", "icmp", "dns_amp", "dns_qry", "ntp_amp")
+        ))
+        raw_rules.append(
+            f'        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|syn|rst|ack) == syn notrack\n'
+            f'        iifname "{outside_if}" {family} daddr {vip} meta l4proto {{ udp, {icmp} }} notrack\n'
+        )
+        filter_rules.append(f"""        iifname "{outside_if}" {family} daddr {vip} {fragment} add @flood_frag{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_frag{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} {fragment} limit rate over 400/second burst 600 packets counter drop comment "drop_frag_agg{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|syn|rst|psh|ack|urg) == 0 counter drop comment "drop_tcp_null{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|syn) == (fin|syn) counter drop comment "drop_tcp_synfin{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} tcp flags & (syn|rst) == (syn|rst) counter drop comment "drop_tcp_synrst{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|urg|psh) == (fin|urg|psh) counter drop comment "drop_tcp_xmas{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} meta l4proto tcp ct state established,related accept
+        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|syn|rst|ack) == syn ct state untracked counter synproxy mss 1460 wscale 7 timestamp sack-perm comment "synproxy_challenge{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|syn|rst|ack) == ack ct state invalid synproxy mss 1460 wscale 7 timestamp sack-perm comment "synproxy_ack{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} meta l4proto tcp ct state invalid counter drop comment "drop_synproxy_invalid{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} tcp flags & rst == rst add @flood_rst{suffix} {{ {family} saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_rst{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} tcp flags == fin add @flood_tcp_fin{suffix} {{ {family} saddr limit rate over 200/second burst 400 packets }} counter drop comment "drop_tcp_fin{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} udp sport 53 add @flood_dns_amp{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_dns_amp{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} udp sport 53 limit rate over 200/second burst 300 packets counter drop comment "drop_dns_amp_agg{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} udp dport 53 add @flood_dns_qry{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_dns_qry{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} udp sport 123 add @flood_ntp_amp{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_ntp_amp{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} udp sport 123 limit rate over 100/second burst 150 packets counter drop comment "drop_ntp_amp_agg{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} udp sport != {{ 53, 123 }} udp dport != 53 add @flood_udp{suffix} {{ {family} saddr limit rate over 100/second burst 200 packets }} counter drop comment "drop_udp{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} udp sport != {{ 53, 123 }} udp dport != 53 limit rate over 500/second burst 750 packets counter drop comment "drop_udp_agg{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} {icmp} type echo-request add @flood_icmp{suffix} {{ {family} saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_icmp{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} {icmp} type echo-request limit rate over 200/second burst 300 packets counter drop comment "drop_icmp_agg{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} {icmp} type != {{ {icmp_types} }} counter drop comment "drop_icmp_other{suffix}"
+""")
+
+    return (
+        "table inet lapis_bench {\n"
+        + "\n".join(sets)
+        + "\n\n    chain prerouting {\n"
+        "        type filter hook prerouting priority raw; policy accept;\n"
+        + "".join(raw_rules)
+        + "    }\n"
+        f"    chain protect_tuned {{\n"
+        f"        type filter hook {hook} priority filter; policy accept;\n"
+        + "".join(filter_rules)
+        + "    }\n}\n"
+    )
+
+
 def render_nfq_queue_ruleset(outside_if, queue_num=0, hook="forward", protected_ip=None,
                              queue_count=2, fail_open=False, *, protected_ip6=None, inside_if=None):
     """Queue both legs of VIP flows and bypass conntrack in the benchmark namespace."""
@@ -235,13 +307,13 @@ def render_ids_rules(protected_ip=BENCH_VIP_V4, *, protected_ip6=None):
     return _render_ids_rules(protected_ip, _protected_ipv6(protected_ip, protected_ip6))
 
 
-def _render_ids_rules(protected_ip, protected_ip6, *, engine="suricata"):
+def _render_ids_rules(protected_ip, protected_ip6, *, engine="suricata", tuned=False):
     # Use `dsize:0<>65535;` on stateless UDP and IPv6 fragment rules so Suricata 7 evaluates every
     # packet (0 IP-only rules) across BOTH IPv4 and IPv6. Do NOT use IPv4-only `ttl:>0;` or
     # `fragbits:M;` on IPv6 rules (Suricata 7's DetectTtlMatch / DetectFragBitsMatch return 0 on IPv6).
     protected_ip = str(ipaddress.IPv4Address(protected_ip))
     dst = f"[{protected_ip},{protected_ip6}]" if protected_ip6 else protected_ip
-    rules = f"""# LAPIS benchmark baseline IPS rules
+    rules = f"""# LAPIS benchmark baseline IPS rules{" (tuned: by_src + by_dst aggregate + NTP)" if tuned else ""}
 drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP SYN flood"; flags:S; detection_filter:track by_src, count 50, seconds 1; sid:9100001; rev:1;)
 drop udp any any -> {dst} any (msg:"LAPIS_BENCH UDP flood"; dsize:0<>65535; detection_filter:track by_src, count 100, seconds 1; sid:9100002; rev:1;)
 drop udp any 53 -> {dst} any (msg:"LAPIS_BENCH DNS amplification burst"; dsize:0<>65535; detection_filter:track by_src, count 40, seconds 1; sid:9100003; rev:1;)
@@ -260,6 +332,18 @@ drop ip any any -> {protected_ip} any (msg:"LAPIS_BENCH IP fragment flood"; frag
         rules += (f'drop ip any any -> {protected_ip6} any '
                   '(msg:"LAPIS_BENCH IPv6 fragment limit"; ip_proto:44; dsize:0<>65535; '
                   'detection_filter:track by_src, count 40, seconds 1; sid:9100013; rev:1;)\n')
+    if tuned:
+        rules += (
+            f'drop udp any 123 -> {dst} any (msg:"LAPIS_BENCH NTP amplification burst"; dsize:0<>65535; detection_filter:track by_src, count 20, seconds 1; sid:9100014; rev:1;)\n'
+            f'drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP SYN flood aggregate"; flags:S; detection_filter:track by_dst, count 250, seconds 1; sid:9100015; rev:1;)\n'
+            f'drop udp any any -> {dst} any (msg:"LAPIS_BENCH UDP flood aggregate"; dsize:0<>65535; detection_filter:track by_dst, count 500, seconds 1; sid:9100016; rev:1;)\n'
+            f'drop udp any 53 -> {dst} any (msg:"LAPIS_BENCH DNS amp aggregate"; dsize:0<>65535; detection_filter:track by_dst, count 200, seconds 1; sid:9100017; rev:1;)\n'
+            f'drop udp any 123 -> {dst} any (msg:"LAPIS_BENCH NTP amp aggregate"; dsize:0<>65535; detection_filter:track by_dst, count 100, seconds 1; sid:9100018; rev:1;)\n'
+            f'drop icmp any any -> {protected_ip} any (msg:"LAPIS_BENCH ICMP flood aggregate"; itype:8; detection_filter:track by_dst, count 200, seconds 1; sid:9100019; rev:1;)\n'
+        )
+        if protected_ip6:
+            icmp_proto = "icmpv6" if engine == "suricata" else "icmp"
+            rules += f'drop {icmp_proto} any any -> {protected_ip6} any (msg:"LAPIS_BENCH ICMPv6 flood aggregate"; itype:128; detection_filter:track by_dst, count 200, seconds 1; sid:9100020; rev:1;)\n'
     return rules
 
 
@@ -462,13 +546,15 @@ def read_nft_acl_scale(runner, count):
 
 
 def parse_nftables_table_counters(nft_obj):
-    """Extract per-comment/action packet & byte totals from `nft -j list table ...` output."""
+    """Extract per-comment/action packet & byte totals from `nft -j list table ...` output (incl. synproxy)."""
     drop_packets = 0
     drop_bytes = 0
+    synproxy_packets = 0
+    synproxy_bytes = 0
     by_comment = {}
     items = (nft_obj or {}).get("nftables") if isinstance(nft_obj, dict) else None
     if not isinstance(items, list):
-        return {"drop_packets": 0, "drop_bytes": 0, "by_comment": {}}
+        return {"drop_packets": 0, "drop_bytes": 0, "synproxy_packets": 0, "synproxy_bytes": 0, "by_comment": {}}
     for entry in items:
         rule = entry.get("rule") if isinstance(entry, dict) else None
         if not isinstance(rule, dict):
@@ -477,6 +563,7 @@ def parse_nftables_table_counters(nft_obj):
         pkt = byt = 0
         has_counter = False
         is_drop = False
+        is_synproxy = False
         for ex in exprs:
             if isinstance(ex, dict):
                 if "counter" in ex and isinstance(ex["counter"], dict):
@@ -485,16 +572,29 @@ def parse_nftables_table_counters(nft_obj):
                     has_counter = True
                 if "drop" in ex:
                     is_drop = True
+                if "synproxy" in ex:
+                    is_synproxy = True
         if has_counter:
             comment = rule.get("comment") or f"handle_{rule.get('handle', 'unknown')}"
             totals = by_comment.setdefault(comment, {"packets": 0, "bytes": 0, "drop": False})
             totals["packets"] += pkt
             totals["bytes"] += byt
             totals["drop"] |= is_drop
+            if is_synproxy:
+                totals["synproxy"] = True
             if is_drop:
                 drop_packets += pkt
                 drop_bytes += byt
-    return {"drop_packets": drop_packets, "drop_bytes": drop_bytes, "by_comment": by_comment}
+            if is_synproxy:
+                synproxy_packets += pkt
+                synproxy_bytes += byt
+    return {
+        "drop_packets": drop_packets,
+        "drop_bytes": drop_bytes,
+        "synproxy_packets": synproxy_packets,
+        "synproxy_bytes": synproxy_bytes,
+        "by_comment": by_comment,
+    }
 
 
 def read_nftables_table_counters(table_name="lapis_bench"):
@@ -661,7 +761,7 @@ def collect_baseline_diag(engine, cfg_dir, *, before_diag=None):
             diag["nft"] = json.loads(nft_p.read_text())
         except (OSError, json.JSONDecodeError):
             pass
-    if engine == "suricata":
+    if engine in ("suricata", "suricata-tuned"):
         s_stats = _parse_suricata_stats_log(d / "stats.log")
         if s_stats:
             s_before = (before_diag or {}).get("suricata_stats") if isinstance(before_diag, dict) else None
@@ -669,7 +769,7 @@ def collect_baseline_diag(engine, cfg_dir, *, before_diag=None):
             if s_before:
                 diag["suricata_stats_before"] = dict(s_before)
                 diag["suricata_stats_after"] = dict(s_stats)
-    elif engine == "snort3":
+    elif engine in ("snort3", "snort3-tuned"):
         sn_stats = _parse_snort3_stdout_stats(d / "snort3-stdout.txt")
         if sn_stats:
             diag["snort3_stats"] = sn_stats
@@ -797,7 +897,7 @@ def effective_queue_count(engine, requested):
         if count < 1:
             raise ValueError("queue count must be positive")
         return count
-    return 2 if engine in ("suricata", "snort3") else 1
+    return 2 if engine in ("suricata", "suricata-tuned", "snort3", "snort3-tuned") else 1
 
 
 def detect_nic_rx_queues(iface):
@@ -924,15 +1024,16 @@ filters = (
 """)
         return {"config": cfg_path}
     nfq_daddr = protected_ip
-    if engine == "nftables":
+    if engine in ("nftables", "nftables-tuned"):
         cfg_path = d / "lapis_bench.nft"
-        cfg_path.write_text(render_nftables_ruleset(
+        renderer = render_nftables_tuned_ruleset if engine == "nftables-tuned" else render_nftables_ruleset
+        cfg_path.write_text(renderer(
             outside_if, inside_if, protected_ip, hook=hook, protected_ip6=vip6,
         ))
         return {"ruleset": cfg_path}
-    if engine == "suricata":
+    if engine in ("suricata", "suricata-tuned"):
         rules = d / "lapis_bench.rules"
-        rules.write_text(_render_ids_rules(protected_ip, vip6))
+        rules.write_text(_render_ids_rules(protected_ip, vip6, tuned=(engine == "suricata-tuned")))
         yaml_path = d / "suricata.yaml"
         yaml_path.write_text(render_suricata_yaml(
             rules, d, outside_if, inside_if, ips_mode, queue_num,
@@ -960,9 +1061,9 @@ filters = (
                 queue_count=1, fail_open=fail_open, inside_if=inside_if,
             ))
         return {"rules": rules, "conf": conf_path, "nfq_nft": nfq_path if ips_mode == "nfq" else None}
-    if engine == "snort3":
+    if engine in ("snort3", "snort3-tuned"):
         rules = d / "lapis_bench.rules"
-        rules.write_text(_render_ids_rules(protected_ip, vip6, engine="snort3"))
+        rules.write_text(_render_ids_rules(protected_ip, vip6, engine="snort3", tuned=(engine == "snort3-tuned")))
         lua_path = d / "snort_lapis.lua"
         lua_path.write_text(render_snort3_lua(
             rules, d, outside_if, inside_if, ips_mode, queue_num,
@@ -1007,6 +1108,7 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
     nfq_loaded = False
     nft_loaded = False
     xdp_loaded = False
+    saved_sysctls: dict[str, str] = {}
     try:
         if engine == "none":
             pass
@@ -1028,8 +1130,8 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
             bin_path = tools["xdp-filter"]["path"] or "xdp-filter"
             obj_dir = None
             for cand in (
-                Path("/usr/lib/x86_64-linux-gnu/bpf"),
                 Path(__file__).resolve().parents[2] / "third_party" / "xdp_tools" / "xdp-filter",
+                Path("/usr/lib/x86_64-linux-gnu/bpf"),
             ):
                 if (cand / "xdpfilt_alw_ip.o").is_file():
                     obj_dir = str(cand)
@@ -1085,15 +1187,26 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                 tail = _read_stderr_tail(stderr_path)
                 raise RuntimeError(f"xdpfw exited prematurely: {tail}")
             xdp_loaded = True
-        elif engine == "nftables":
+        elif engine in ("nftables", "nftables-tuned"):
+            if engine == "nftables-tuned" and not dry_run:
+                for key, wanted in (
+                    ("net.ipv4.tcp_syncookies", "1"),
+                    ("net.ipv4.tcp_timestamps", "1"),
+                    ("net.netfilter.nf_conntrack_tcp_loose", "0"),
+                ):
+                    cur = runner.run(["sysctl", "-n", key], timeout=5)
+                    if cur.returncode == 0 and (cur.stdout or "").strip():
+                        saved_sysctls[key] = cur.stdout.strip()
+                    runner.run(["sudo", "-n", "sysctl", "-qw", f"{key}={wanted}"], timeout=5)
             nft_file = files.get("ruleset", d / "lapis_bench.nft")
             res = runner.run(["sudo", "-n", "nft", "-f", str(nft_file)], timeout=15)
             if not dry_run and res.returncode != 0:
                 raise RuntimeError(f"nft -f failed: {res.stderr.strip()}")
             nft_loaded = True
-        elif engine in ("suricata", "snort", "snort3"):
+        elif engine in ("suricata", "suricata-tuned", "snort", "snort3", "snort3-tuned"):
             tools = detect_tools()
-            if engine == "suricata":
+            base_engine = "suricata" if engine in ("suricata", "suricata-tuned") else ("snort3" if engine in ("snort3", "snort3-tuned") else "snort")
+            if base_engine == "suricata":
                 if not dry_run and not tools["suricata"]["installed"]:
                     raise RuntimeError("suricata is not installed on this host")
                 bin_path = tools["suricata"]["path"] or "suricata"
@@ -1103,7 +1216,7 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                         cmd += ["-q", str(q)]
                 else:
                     cmd += ["--af-packet"]
-            elif engine == "snort":
+            elif base_engine == "snort":
                 if not dry_run and not tools["snort"]["installed"]:
                     raise RuntimeError("snort is not installed on this host (install with: sudo apt install -y snort)")
                 if not dry_run and tools["snort"].get("major") == 3:
@@ -1128,8 +1241,8 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                     if (Path(cand) / f"daq_{ips_mode}.so").is_file():
                         cmd += ["--daq-dir", cand]
                         break
-            stderr_path = d / f"{engine}-stderr.txt"
-            stdout_path = (d / "snort3-stdout.txt") if engine == "snort3" else None
+            stderr_path = d / f"{base_engine}-stderr.txt"
+            stdout_path = (d / "snort3-stdout.txt") if base_engine == "snort3" else None
             if duration_s is not None and not dry_run:
                 cmd = [*cmd[:2], "/usr/bin/timeout", "-s", "TERM", str(max(1, int(round(duration_s)))), *cmd[2:]]
             proc = _popen_runner(runner, cmd, stderr_path=stderr_path, stdout_path=stdout_path)
@@ -1205,12 +1318,23 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                 except PermissionError:
                     if isinstance(pid, int) and pid > 0:
                         _kill_proc_tree(runner, pid, "-KILL")
-        if not dry_run and engine in ("suricata", "snort", "snort3"):
+        if not dry_run and engine in ("suricata", "suricata-tuned", "snort", "snort3", "snort3-tuned"):
             runner.run(["sudo", "-n", "chmod", "-R", "a+rX", str(d)], timeout=10)
         if nft_loaded:
             if not dry_run:
                 save(d / "nft-stats.json", read_nftables_table_counters("lapis_bench"))
             runner.run(["sudo", "-n", "nft", "delete", "table", "inet", "lapis_bench"], timeout=15)
+        if saved_sysctls and not dry_run:
+            for key, old_val in saved_sysctls.items():
+                runner.run(["sudo", "-n", "sysctl", "-qw", f"{key}={old_val}"], timeout=5)
+            # Scope conntrack cleanup strictly to RFC 2544 / RFC 5180 lab prefixes (never flush OOB/Tailscale!).
+            for ct_cmd in (
+                ["sudo", "-n", "conntrack", "-D", "-d", "198.18.0.0/15"],
+                ["sudo", "-n", "conntrack", "-D", "-s", "198.18.0.0/15"],
+                ["sudo", "-n", "conntrack", "-f", "ipv6", "-D", "-d", "2001:2::/48"],
+                ["sudo", "-n", "conntrack", "-f", "ipv6", "-D", "-s", "2001:2::/48"],
+            ):
+                runner.run(ct_cmd, timeout=5)
         if xdp_loaded:
             tools = detect_tools()
             bin_path = (tools.get("xdp-filter") or {}).get("path") or "xdp-filter"

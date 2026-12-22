@@ -841,11 +841,15 @@ if ip link show dev "${N1_DOWN_IF}" >/dev/null 2>&1; then
 fi
 
 # 2. Configure outside transit interface node1 data link (IPv4 + IPv6)
+#    WP-0B: node1 is a traffic generator endpoint, NOT a router (ip_forward=0 prevents parasitic ARP storms).
 sudo -n ip link set dev "${N1_IF}" up
-sudo -n sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0 \
+sudo -n sysctl -qw net.ipv4.ip_forward=0 net.ipv6.conf.all.forwarding=0 \
+	net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0 \
 	"net.ipv4.conf.${N1_IF}.rp_filter=0" "net.ipv6.conf.${N1_IF}.disable_ipv6=0"
 sudo -n ip -4 addr replace "${T_V4_N1}/24" dev "${N1_IF}"
 sudo -n ip -6 addr replace "${T_V6_N1}/64" dev "${N1_IF}"
+# Kernel FQ qdisc enables zero-spin `iperf3 --fq-rate` pacing on node1 (WP-0A).
+sudo -n tc qdisc replace dev "${N1_IF}" root fq 2>/dev/null || true
 
 # 3. Disable NIC offloads (RFC 2544 / 9411 deterministic baseline)
 disable_offloads "${N1_IF}"
@@ -871,14 +875,19 @@ for _ in $(seq 1 30); do
 	sleep 0.2
 done
 
-# 5. Forward routes to VIP and inside transit via node2, plus lab containment routes on node1 data link
-#    so no RFC 2544 / RFC 6598 / RFC 5180 lab prefix can ever leak onto management link or tailscale0.
-sudo -n ip -4 route replace 198.18.0.0/15 dev "${N1_IF}"
+# 5. Forward routes to VIP and inside transit via node2, plus blackhole containment for botnet pools
+#    so no RFC 2544 / RFC 6598 / RFC 5180 lab prefix leaks onto management/tailscale0 AND node3 replies
+#    to botnet IPs never trigger parasitic kernel ARP/ND storms from node1 -> node2 (WP-0B).
+sudo -n ip -4 route del 198.18.0.0/15 dev "${N1_IF}" 2>/dev/null || true
+sudo -n ip -4 route replace blackhole 198.19.0.0/16
+sudo -n ip -4 route replace blackhole 198.18.200.0/24
 sudo -n ip -4 route replace "${C_V4}" dev "${N1_IF}"
 ensure_cgnat_rules "${C_V4}" "${N1_IF}"
 sudo -n ip -4 route replace "${VIP_V4_PFX}" via "${T_V4_N2}" dev "${N1_IF}"
 sudo -n ip -4 route replace 192.168.20.0/24 via "${T_V4_N2}" dev "${N1_IF}"
-sudo -n ip -6 route replace 2001:2::/48 dev "${N1_IF}"
+sudo -n ip -6 route del 2001:2::/48 dev "${N1_IF}" 2>/dev/null || true
+sudo -n ip -6 route replace blackhole 2001:2:0:a000::/52
+sudo -n ip -6 route replace blackhole 2001:2:0:c800::/64
 sudo -n ip -6 route replace "${VIP_V6_PFX}" via "${T_V6_N2}" dev "${N1_IF}"
 sudo -n ip -6 route replace 2001:2:0:2::/64 via "${T_V6_N2}" dev "${N1_IF}"
 
@@ -1236,14 +1245,26 @@ set -euo pipefail
 ROLE="$1"
 MGMT_IF="$2"
 for ip4 in 198.18.10.10 198.18.20.10 100.64.24.10 100.64.24.100 198.19.1.1 198.19.128.1 198.18.200.2; do
-	out="$(ip -4 route get "${ip4}")"
+	if ! out="$(ip -4 route get "${ip4}" 2>/dev/null)"; then
+		if ip -4 route show match "${ip4}" 2>/dev/null | grep -q '^blackhole '; then
+			continue
+		fi
+		echo "NO_ROUTE(${ROLE}): IPv4 ${ip4}" >&2
+		exit 1
+	fi
 	if [[ " ${out} " == *" dev ${MGMT_IF} "* || " ${out} " == *" dev tailscale0 "* ]]; then
 		echo "LEAK(${ROLE}): IPv4 ${ip4} routed via OOB/Tailscale: ${out}" >&2
 		exit 1
 	fi
 done
 for ip6 in 2001:2:0:10::10 2001:2:0:20::10 2001:2:0:64::10 2001:2:0:a000::1 2001:2:0:a100::1 2001:2:0:c800::1; do
-	out="$(ip -6 route get "${ip6}")"
+	if ! out="$(ip -6 route get "${ip6}" 2>/dev/null)"; then
+		if ip -6 route show match "${ip6}" 2>/dev/null | grep -q '^blackhole '; then
+			continue
+		fi
+		echo "NO_ROUTE(${ROLE}): IPv6 ${ip6}" >&2
+		exit 1
+	fi
 	if [[ " ${out} " == *" dev ${MGMT_IF} "* || " ${out} " == *" dev tailscale0 "* ]]; then
 		echo "LEAK(${ROLE}): IPv6 ${ip6} routed via OOB/Tailscale: ${out}" >&2
 		exit 1

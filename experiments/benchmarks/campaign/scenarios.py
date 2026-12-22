@@ -238,6 +238,14 @@ def evaluate_measurements(protocol, run, evidence):
         if run["engine"].startswith("lapis-"):
             require(observations.get("acl_path") == spec["acl_path"]
                     and observations.get("non_linear_frames", 0) > 0, "non-linear ACL evidence is required")
+            gro_on = observations.get("gro_on_pass")
+            if isinstance(gro_on, dict) and isinstance(gro_on.get("families"), dict):
+                max_oversized = max(
+                    (int(fam_data.get("oversized_skb_samples", 0) or 0)
+                     for fam_data in gro_on["families"].values() if isinstance(fam_data, dict)),
+                    default=0,
+                )
+                require(max_oversized > 0, "S4.4 gro_on_pass observed zero oversized_skb_samples (GRO inactive)")
         else:
             supported = {family for family, status in run["family_status"].items() if status == "supported"}
             for pass_key in ("gro_off_pass", "gro_on_pass"):
@@ -286,6 +294,10 @@ def evaluate_measurements(protocol, run, evidence):
                 and observations.get("model_bundle_sha256"), "in-domain training evidence is required")
     if scenario == "S9.2":
         require(observations.get("topology") == "host-2vm", "host topology evidence is required")
+        if (run["engine"].startswith("lapis-") and run.get("variant") == "H2_H3"
+                and "sk_established_cnt_delta" in observations):
+            require(int(observations.get("sk_established_cnt_delta") or 0) > 0,
+                    "S9.2 H2_H3 requires positive sock_ops sk_established_cnt_delta")
     result = {}
     if scenario == "S4.4":
         if run["engine"].startswith("lapis-"):

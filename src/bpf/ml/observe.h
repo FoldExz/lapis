@@ -517,7 +517,7 @@ V5_GLOBAL_FN int v5_observe_src_fwd_inner(struct pctx *x, __u64 recip_sub, __u32
 		ent->obs.sub_mask_16b = (__u16)(1U << sub_idx);
 		ent->obs.proto_cls = (__u8)x->cls;
 		ent->obs.valid = 1U;
-		ent->obs.pad0 = 0U;
+		ent->obs.iat_reg_pairs = 0U;
 		ent->last_ts_ns = x->now;
 		ent->prev_iat_ns = 0ULL;
 		ent->len_dport_word = init_len_word;
@@ -591,6 +591,9 @@ V5_GLOBAL_FN int v5_observe_src_fwd_inner(struct pctx *x, __u64 recip_sub, __u32
 		if (piat_ok && old_piat) {
 			__u64 idiff = iat >= old_piat ? (iat - old_piat) : (old_piat - iat);
 			if (idiff) __sync_fetch_and_add(&ent->obs.iat_abs_diff_sum_ns, idiff);
+			__u64 isum = iat + old_piat;
+			if (isum >= iat && idiff <= (~0ULL / 6ULL) && (idiff * 6ULL) <= isum)
+				__sync_fetch_and_add(&ent->obs.iat_reg_pairs, 1U);
 		}
 	}
 
@@ -636,10 +639,16 @@ V5_GLOBAL_FN int v5_observe_src_fwd_inner(struct pctx *x, __u64 recip_sub, __u32
 		}
 	}
 
-	/* A03-2: Per-packet proportional credit for 1-way UDP services (no sticky per-IP override). */
-	if (one_way)
+	/* A03-2: Per-packet proportional credit for 1-way UDP services (no sticky per-IP override).
+	 * one_way == 2: W_DROP_ML_PROBATION pre-action observation — exact 1:2 reply credit
+	 * (neutral on f4 = (pkts - 2*reply)/pkts) without suppressing real f4 on passing packets
+	 * or manufacturing artificial asymmetry on benign hosts. */
+	if (one_way == 1U)
 		__sync_fetch_and_add(&ent->obs.reply_pkts, 1U);
-	else if (is_opener)
+	else if (one_way == 2U) {
+		if (new_pkts & 1U)
+			__sync_fetch_and_add(&ent->obs.reply_pkts, 1U);
+	} else if (is_opener)
 		__sync_fetch_and_add(&ent->obs.opener_pkts, 1U);
 
 	if (new_pkts >= V5_MIN_SRC_PKTS && !(L_READ_ONCE(ent->flags_word) & V5_OBS_F_IN_CAND)) {
@@ -655,11 +664,30 @@ static __always_inline void v5_observe_src_fwd(struct pctx *x, const struct lapi
 	if (!x || !c || c->v5_mode == V5_MODE_MACRO_ONLY) return;
 	if (x->p.is_arp || x->p.is_frag || !(x->ver || x->host_ver) || is_mgmt_exempt(c, &x->p)) return;
 	if (x->p.src == c->protected_ip || (c->gateway_ip && x->p.src == c->gateway_ip)) return;
+	/* Preserve Wang et al. (2022) 0-spoofed-LRU-allocation invariant: a blind udp_server tuple
+	 * without non-UDP return-path proof (host_ver) cannot allocate v5_src_obs under SUSPECT/ATTACK. */
+	if (x->udp_server == 2 && !x->host_ver) {
+		struct mode_s *mu = mode_get(x->policy_slot, C_UDP);
+		if (mu && L_READ_ONCE(mu->mode) != M_NORMAL)
+			return;
+	}
 	__u32 is_opener = 0U;
 	if (x->p.proto == 6 && (x->p.tcpflags & 0x12U) == 0x02U) is_opener = 1U;
 	else if (x->p.proto == 1 && x->p.icmptype == 8 && x->p.icmpcode == 0) is_opener = 1U;
 	else if (x->p.proto == 17 && x->udp_server == 1) is_opener = 1U;
 	v5_observe_src_fwd_inner(x, c->recip_sub, c->ncpu, is_opener, x->one_way);
+}
+
+/* Pre-action Tier-2B observation for packets dropped by W_DROP_ML_PROBATION (GCRA shaping):
+ * prevents post-action shaping from distorting intra-burst IAT/burst features (Arp et al.,
+ * USENIX Security 2022) while preserving Wang et al. (2022) zero-spoofed-LRU-allocation
+ * (only already-verified sources with an active v5_src_policy entry can trigger probation drops). */
+static __always_inline void v5_observe_src_fwd_prob_drop(struct pctx *x, const struct lapis_cfg *c)
+{
+	if (!x || !c || c->v5_mode != V5_MODE_TWOTIER) return;
+	if (x->p.is_arp || x->p.is_frag || is_mgmt_exempt(c, &x->p)) return;
+	if (x->p.src == c->protected_ip || (c->gateway_ip && x->p.src == c->gateway_ip)) return;
+	v5_observe_src_fwd_inner(x, c->recip_sub, c->ncpu, 0U, 2U);
 }
 
 /* Reverse-path reply attribution: LOOKUP ONLY (0 allocation) with Dekker bank pinning. */

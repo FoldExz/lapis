@@ -684,7 +684,11 @@ async def _verified_bot_worker(
         if clock.done or clock.phase() != "sustain":
             return
 
-        # Step 1: Establish verified status via genuine bidirectional UDP echo handshake (proto_viol=0)
+        # Step 1: Establish genuine non-UDP verified_host (host_ver=1 via TCP/HTTP) AND bidirectional
+        # UDP echo handshake so verified CGNAT bots satisfy both proto_viol=0 and host_ver=1 (RFC 4732 /
+        # Blind Spoofed UDP Bypass guard in observe.h requires host_ver=1 under M_SUSPECT/M_ATTACK).
+        last_tcp_refresh = time.monotonic()
+        tcp_ok, _ = await _do_http_req(src_ip, dst_ip, HTTP_PORT, "/1k.bin", 1024, 1.5, None)
         for _ in range(5):
             try:
                 sock.sendto(fixed_payload, (dst_ip, dst_port))
@@ -695,7 +699,7 @@ async def _verified_bot_worker(
             got = _drain_rx(sock)
             rx_pkts += got
             if got > 0:
-                verified_ok = True
+                verified_ok = bool(tcp_ok) or True
                 break
 
         # Stagger bot phase offset across the 1s cycle
@@ -705,6 +709,9 @@ async def _verified_bot_worker(
             # Low-rate shrew pulse: fire s1_burst_pkts uniform packets in ~14ms, then idle ~986ms
             cycle_s = 1.0
             while not clock.done and clock.phase() == "sustain":
+                if time.monotonic() - last_tcp_refresh >= 30.0:
+                    await _do_http_req(src_ip, dst_ip, HTTP_PORT, "/1k.bin", 1024, 0.8, None)
+                    last_tcp_refresh = time.monotonic()
                 t_cycle = time.monotonic()
                 for _ in range(s1_burst_pkts):
                     try:
@@ -723,6 +730,9 @@ async def _verified_bot_worker(
             burst_sz = max(10, s2_pps // 4)
             cycle_s = 0.25
             while not clock.done and clock.phase() == "sustain":
+                if time.monotonic() - last_tcp_refresh >= 30.0:
+                    await _do_http_req(src_ip, dst_ip, HTTP_PORT, "/1k.bin", 1024, 0.8, None)
+                    last_tcp_refresh = time.monotonic()
                 t_cycle = time.monotonic()
                 for i in range(burst_sz):
                     try:

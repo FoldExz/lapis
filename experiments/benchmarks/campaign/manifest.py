@@ -27,9 +27,12 @@ TRACKS_BY_MODEL = {
     "loda": "adaptive_inline_ml",
     **dict.fromkeys(SUPERVISED, "supervised_reference_ml"),
 }
-BASELINE_NAMES = {"none", "nftables", "xdpfw", "xdp-filter", "ebpf-firewall", "suricata", "snort3"}
+BASELINE_NAMES = {
+    "none", "nftables", "nftables-tuned", "xdpfw", "xdp-filter",
+    "ebpf-firewall", "suricata", "suricata-tuned", "snort3", "snort3-tuned",
+}
 SCENARIOS = {
-    "S1.1", "S1.2", "S1.3", "S2.1", "S2.2", "S2.3", "S2.4", "S2.5", "S2.6",
+    "S1.1", "S1.2", "S1.3", "S2.1", "S2.2", "S2.3", "S2.4", "S2.4b", "S2.5", "S2.6",
     "S3.1", "S3.2", "S3.3", "S4.1", "S4.2", "S4.3", "S4.4", "S5.1", "S5.2",
     "S6.1", "S6.2", "S7.1", "S7.2", "S8.1", "S8.1b", "S8.2", "S8.3", "S8.4",
     "S9.1", "S9.2", "S10", "S11",
@@ -109,7 +112,7 @@ def _validate(protocol):
         }
         for mode in ("macro-only", "two-tier") for model, track in TRACKS_BY_MODEL.items()
     }
-    require(set(engines) == selectors.keys() | BASELINE_NAMES, "expected the 19 active engines")
+    require(set(engines) == selectors.keys() | BASELINE_NAMES, "expected the 22 active engines")
     for engine, expected in selectors.items():
         require(engines[engine] == expected and type(engines[engine]["allow_supervised_engines"]) is bool,
                 f"invalid LAPIS selector {engine}")

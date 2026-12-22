@@ -94,7 +94,7 @@ struct v5_src_obs {
 	__u16 sub_mask_16b;
 	__u8  proto_cls;
 	__u8  valid;
-	__u32 pad0;
+	__u32 iat_reg_pairs; /* count of consecutive IAT pairs with 6*|dt_i - dt_{i-1}| <= dt_i + dt_{i-1} */
 };
 
 /* Population-level robust normalizer (EWMA/MAD + cold-start anchor; 104 bytes). */
@@ -362,10 +362,12 @@ V5_FN void v5_extract_feat6(const struct v5_src_obs *obs, __u32 raw6[V5_FEATS])
 	}
 	raw6[0] = (range_unif + step_unif) >> 1U;
 
-	/* f1: IAT regularity / low-jitter periodicity (sum |dt_i - dt_{i-1}| <= 2 * sum dt_i). */
-	__u64 iat_den = obs->iat_sum_ns <= (~0ULL >> 1) ? (obs->iat_sum_ns << 1) : ~0ULL;
-	if (!iat_den) iat_den = 1ULL;
-	raw6[1] = V5_Q14_ONE - v5_q_div(obs->iat_abs_diff_sum_ns, iat_den);
+	/* f1: Scale-invariant pairwise IAT regularity (6 * |dt_i - dt_{i-1}| <= dt_i + dt_{i-1},
+	 * consecutive IAT ratio in [5/7, 7/5]). Exact 1/6 for Poisson at any rate; immune to
+	 * inter-burst silent gaps that otherwise dominate L1 nanosecond sums on pulsing bots. */
+	raw6[1] = (obs->pkts > 2U)
+	          ? v5_q_div((__u64)obs->iat_reg_pairs, (__u64)(obs->pkts - 2U))
+	          : V5_Q14_ONE;
 
 	/* f3: Temporal sparsity / duty-cycle (1 - popcount16(sub_mask_16b) / 16). */
 	__u32 active_subs = v5_popcount16(obs->sub_mask_16b);

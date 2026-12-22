@@ -67,7 +67,8 @@ static __always_inline void reverse_dns(const struct pkt *p, __u64 now)
 	else if (rc) cnt_why(C_DNS, W_FAILOPEN_FULL);
 }
 
-static __always_inline void reverse_udp(const struct pkt *p, const struct lapis_cfg *c, __u64 now)
+static __always_inline void reverse_udp(const struct pkt *p, const struct lapis_cfg *c,
+                                        __u64 now, __u32 policy_slot)
 {
 	struct u5_key key = {.remote = p->dst, .local = p->src, .rport = p->dport,
 	                     .lport = p->sport, .proto = 17};
@@ -91,6 +92,14 @@ static __always_inline void reverse_udp(const struct pkt *p, const struct lapis_
 				__sync_val_compare_and_swap(&ae->exp_ns, astate, next);
 			}
 			return;
+		}
+		/* Freeze new blind UDP server promotions during SUSPECT/ATTACK unless host holds
+		 * non-UDP return-path proof (verified_host), closing Blind Spoofed UDP Bypass. */
+		struct mode_s *ms = mode_get(policy_slot, C_UDP);
+		if (ms && L_READ_ONCE(ms->mode) != M_NORMAL) {
+			struct verified_host_ent *vh = bpf_map_lookup_elem(&verified_host, &p->dst);
+			if (!vh || L_READ_ONCE(vh->exp_ns) <= now)
+				return;
 		}
 		struct exp_ent *pe = bpf_map_lookup_elem(&udp_pending, &key);
 		__u64 pstate = pe ? L_READ_ONCE(pe->exp_ns) : 0;
@@ -141,7 +150,7 @@ L_GLOBAL int pk_reverse(struct pctx *x, const struct lapis_cfg *c)
 	if (p->proto == 6)
 		reverse_tcp(p, c, now, vh_ttl);
 	else if (p->proto == 17)
-		reverse_udp(p, c, now);
+		reverse_udp(p, c, now, x->policy_slot);
 	else if (p->proto == 1)
 		reverse_icmp(p, now);
 	return 0;

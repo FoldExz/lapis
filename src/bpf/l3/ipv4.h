@@ -57,6 +57,8 @@ static __always_inline int forward_registered(struct xdp_md *ctx, struct pctx *x
 	int w = pk_s1(x, c);
 	if (!w) w = pk_s2(x, c);
 	if (w) {
+		if (w == W_DROP_ML_PROBATION)
+			v5_observe_src_fwd_prob_drop(x, c);
 		/* A16-1: S1/S2 pre-drops must never be counted as verified/pass_ver;
 		 * pb->drops[k] is incremented in verdict_drop() so timer.h rebalancing
 		 * discounts S1/S2 pre-drops cleanly without altering ABI 15 structs. */

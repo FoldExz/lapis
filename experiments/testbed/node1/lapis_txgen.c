@@ -1215,6 +1215,7 @@ struct worker_arg {
 	uint64_t tx_packets;
 	uint64_t tx_bytes;
 	uint64_t send_errors;
+	uint64_t backpressure_events;
 	bool init_ok;
 	bool zero_copy_active;
 };
@@ -1455,13 +1456,17 @@ static void *run_afpacket_worker(void *opaque)
 			for (int k = 0; k < rc; k++)
 				w->tx_bytes += pool[(base + (uint32_t)k) % TXGEN_POOL_FRAMES].len;
 			if (sent_cnt < batch_sz) {
-				w->send_errors += (uint64_t)(batch_sz - sent_cnt);
+				/* Non-blocking MSG_DONTWAIT partial write is transient TX-ring backpressure, not packet drop. */
+				w->backpressure_events += (uint64_t)(batch_sz - sent_cnt);
 				sleep_ns(100000ULL);
 			}
 		} else {
-			w->send_errors += (uint64_t)batch_sz;
-			if (errno == ENOBUFS || errno == EAGAIN || errno == EWOULDBLOCK)
+			if (errno == ENOBUFS || errno == EAGAIN || errno == EWOULDBLOCK) {
+				w->backpressure_events += (uint64_t)batch_sz;
 				sleep_ns(200000ULL); /* 200 us micro-backoff prevents 100% busy-spin */
+			} else {
+				w->send_errors += (uint64_t)batch_sz;
+			}
 		}
 		base = (base + (sent_cnt > 0 ? sent_cnt : batch_sz)) % TXGEN_POOL_FRAMES;
 		round_ctr++;
@@ -1926,7 +1931,7 @@ int main(int argc, char **argv)
 		}
 	}
 
-	uint64_t tot_pkts = 0, tot_bytes = 0, tot_errs = 0;
+	uint64_t tot_pkts = 0, tot_bytes = 0, tot_errs = 0, tot_bp = 0;
 	bool any_fail = false;
 	bool zc_active = false;
 	for (uint32_t i = 0; i < n_threads; i++) {
@@ -1936,6 +1941,7 @@ int main(int argc, char **argv)
 		tot_pkts += args[i].tx_packets;
 		tot_bytes += args[i].tx_bytes;
 		tot_errs += args[i].send_errors;
+		tot_bp += args[i].backpressure_events;
 		zc_active |= args[i].zero_copy_active;
 	}
 	if (any_fail) {
@@ -1950,10 +1956,10 @@ int main(int argc, char **argv)
 	printf("{\"backend\":\"%s\",\"iface\":\"%s\",\"profile\":\"%s\",\"family\":\"%s\","
 	       "\"threads\":%u,\"target_pps\":%" PRIu64 ",\"duration_s\":%.4f,"
 	       "\"tx_packets\":%" PRIu64 ",\"tx_bytes\":%" PRIu64 ",\"send_errors\":%" PRIu64 ","
-	       "\"achieved_pps\":%.1f}\n",
+	       "\"backpressure_events\":%" PRIu64 ",\"achieved_pps\":%.1f}\n",
 	       bname, cfg.iface, profile_name(cfg.profile),
 	       cfg.family == AF_INET6 ? "ipv6" : "ipv4",
-	       n_threads, cfg.target_pps, elapsed, tot_pkts, tot_bytes, tot_errs,
+	       n_threads, cfg.target_pps, elapsed, tot_pkts, tot_bytes, tot_errs, tot_bp,
 	       (double)tot_pkts / elapsed);
 	return 0;
 }

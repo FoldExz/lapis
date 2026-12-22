@@ -478,7 +478,8 @@ def v4_protocol_risk_score_int(z10: List[int], pool_tot: int, cls: int = C_TCP) 
     inter = (((z10[5] * proto_viol) // Q14) * 900) // Q14
     r_score = min(1000, max(s_mal, s_unvr, s_hs, s_pool, s_port) + (inter >> 1))
     ver_pool_thr = 12288 if cls == C_TCP else 8192
-    ver_overload = 1 if (pool_tot >= ver_pool_thr and z10[8] >= 2048) else 0
+    ver_shape_ok = (z10[8] >= 2048 or shape_anom >= 2048) if cls == C_UDP else (z10[8] >= 2048)
+    ver_overload = 1 if (pool_tot >= ver_pool_thr and ver_shape_ok) else 0
     allow_attack = 1 if (
         proto_viol >= 2457
         or (z10[3] >= 8192 and (proto_viol >= 1638 or shape_anom >= 1536))

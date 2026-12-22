@@ -18,11 +18,16 @@ COMPARISON_METRICS = (
     "security.cgnat_benign_bsr_pct",
     "security.adr_pct",
     "security.pooled_drop_upper_bound_pct",
+    "security.pooled_mitigation_upper_bound_pct",
     "security.attack_delivery_loss_pct",
     "security.collateral_false_block_pct",
     "security.cgnat_degraded_ips_pct",
     "security_timing.service_ttr_s",
     "packet.dut_overload_loss_excl_l2",
+    "cpu.node2.cpu0.total",
+    "cpu.node3.cpu0.total",
+    "service_latency.https.p99",
+    "service_latency.https.restricted_p99_ms",
     "classification.macro_epoch.macro_average_recall",
     "classification.micro_source.macro_average_recall",
 )
@@ -130,8 +135,14 @@ def analyze_run(protocol, run, archived, cfg=None):
         generator_reports=calibration.get("generator_reports"),
         cpu_observable=None if run["topology"] == "offline" else calibration.get("cpu_observable"),
         topology=run["topology"],
-        max_steal_pct=max((v for v in (calibration.get("dut_max_steal_pct"), calibration.get("target_max_steal_pct"))
-                           if isinstance(v, (int, float))), default=None),
+        max_steal_pct=max((v for v in (
+            calibration.get("dut_max_steal_pct"),
+            calibration.get("target_max_steal_pct"),
+            calibration.get("node1_max_steal_pct"),
+        ) if isinstance(v, (int, float))), default=None),
+        probe_client_config_errors=int(calibration.get("probe_client_config_errors", 0) or 0),
+        parasitic_arp_leak=bool(calibration.get("parasitic_arp_leak", False)),
+        ml_not_ready=bool(calibration.get("ml_not_ready", False)),
     )
     result = {**result, **validity, "generator_tx_loss_pct": generator_tx_loss_pct, "metrics": {}}
     if validity["status"] == "valid":
@@ -375,7 +386,9 @@ def parser():
     cli.add_argument("--hardware-profile", default="virtio_single_queue",
                      help="declared hardware profile for --live manifests")
     cli.add_argument("--ssh-user", default=None, help="SSH user for benign probes on node1")
-    cli.add_argument("--ssh-key", type=Path, default=None, help="SSH key for benign probes on node1")
+    cli.add_argument("--ssh-key", type=Path, default=None, help="OOB management SSH key (legacy fallback)")
+    cli.add_argument("--benign-ssh-key", type=Path, default=None,
+                     help="SSH key on node1 for data-plane benign probes to node3 (default: LAPIS_BENIGN_SSH_KEY)")
     cli.add_argument("--out-dir", type=Path,
                      default=manifest.ROOT / "experiments/results/campaign")
     return cli
@@ -471,6 +484,7 @@ def main(argv=None):
                         hardware_profile=args.hardware_profile,
                         ssh_user=args.ssh_user,
                         ssh_key=args.ssh_key,
+                        benign_ssh_key=args.benign_ssh_key,
                         evidence_dir=args.evidence_dir,
                         in_domain_manifest=args.in_domain_manifest,
                         comparison_plan=comparison_plan,

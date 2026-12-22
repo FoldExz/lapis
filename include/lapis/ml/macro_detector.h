@@ -804,7 +804,8 @@ V4_FN __u32 v4_protocol_risk_score(const __u32 z10[10], __u32 pool_tot, __u32 cl
 #define V4_VER_POOL_THR_DEFAULT 8192U
 #endif
 	__u32 ver_pool_thr = (cls == C_TCP) ? V4_VER_POOL_THR_TCP : V4_VER_POOL_THR_DEFAULT;
-	__u8 ver_overload = (pool_tot >= ver_pool_thr && z10[8] >= 2048U) ? 1U : 0U;
+	__u8 ver_shape_ok = (cls == C_UDP) ? (z10[8] >= 2048U || shape_anom >= 2048U) : (z10[8] >= 2048U);
+	__u8 ver_overload = (pool_tot >= ver_pool_thr && ver_shape_ok) ? 1U : 0U;
 	__u8 allow_attack = (proto_viol >= 2457U ||
 	                     (z10[3] >= 8192U && (proto_viol >= 1638U || shape_anom >= 1536U)) ||
 	                     ver_overload) ? 1U : 0U;

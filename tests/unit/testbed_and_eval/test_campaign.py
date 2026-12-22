@@ -29,7 +29,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_catalog(self):
         p = self.protocol
-        self.assertEqual(len(p["engines"]), 19)
+        self.assertEqual(len(p["engines"]), 22)
         self.assertEqual(set(p["scenarios"]), manifest.SCENARIOS)
         self.assertEqual(set(p["profiles"]), {"smoke", "core", "extended", "soak"})
         self.assertEqual(p["scenarios"]["S4.4"]["acl_path"], "xdp.frags")
@@ -69,7 +69,7 @@ class ProtocolTests(unittest.TestCase):
         smoke = scenarios.build_plan(self.protocol, "smoke")
         self.assertEqual(len(smoke), 18)
         self.assertEqual({r["group"] for r in smoke}, set(manifest.GROUPS[:-1]))
-        self.assertEqual(scenarios.plan_budget(self.protocol, "smoke", smoke, 1)["scheduled_seconds"], 3030)
+        self.assertEqual(scenarios.plan_budget(self.protocol, "smoke", smoke, 1)["scheduled_seconds"], 3300)
         wire, = (r for r in smoke if r["variant"] == "wire_max")
         self.assertEqual((wire["schedule"]["sustain_s"], wire["target_pps"]), (120, 0))
         self.assertEqual(sum(r["status"] == "opt_in_required" for r in smoke), 2)
@@ -86,7 +86,7 @@ class ProtocolTests(unittest.TestCase):
     def test_core_budget_and_wire_max(self):
         plan = scenarios.build_plan(self.protocol, "core")
         self.assertEqual(scenarios.plan_budget(self.protocol, "core", plan, 10)
-                         ["reference_budget_hours"], 155.5)
+                         ["reference_budget_hours"], 156.7)
         wire = [r for r in plan if r["variant"] == "wire_max"]
         self.assertEqual(len(wire), 110)
         self.assertTrue(all(r["schedule"]["sustain_s"] == 300 for r in wire))
@@ -119,7 +119,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(all(r["topology"] == "offline" for r in retrain))
         full = scenarios.build_plan(self.protocol, "extended")
         seconds = scenarios.plan_budget(self.protocol, "extended", full, 10)["scheduled_seconds"]
-        self.assertEqual(round(seconds / 3600, 1), 380.6)
+        self.assertEqual(round(seconds / 3600, 1), 436.5)
         for seconds in (1800, 14400, 86400):
             soak = scenarios.build_plan(self.protocol, "soak", soak_seconds=seconds)
             self.assertEqual(len(soak), 2)
@@ -1004,8 +1004,40 @@ class _MockLiveRunner(live_exec.Runner):
                 f"12:00:00.{i:06d} IP 198.19.1.1.42000 > 198.18.20.10.9000: UDP, length 2900"
                 for i in range(64)
             ) + "\n"
-        elif "burst_sender.py" in joined or "single-vector" in joined:
-            stdout_text = json.dumps({"tx_packets": 50000, "achieved_pps": 50000}) + "\n"
+        elif "multi_attack_gen.py" in joined:
+            pps = 50000
+            for tok in joined.split():
+                if tok.startswith("--pps="):
+                    pps = int(tok.split("=", 1)[1])
+            parts = joined.split()
+            if "--pps" in parts:
+                idx = parts.index("--pps")
+                if idx + 1 < len(parts):
+                    try:
+                        pps = int(parts[idx + 1].strip("'\""))
+                    except ValueError:
+                        pass
+            stdout_text = json.dumps({
+                "raw_tx_packets": pps * 10, "raw_achieved_pps": float(pps),
+                "target_pps": pps, "offered_pps_drift_pct": 0.0, "send_errors": 0,
+            }) + "\n"
+        elif "ablation_gen.py" in joined:
+            with self._lock:
+                self._mock_pkts += 10000
+        elif "burst_sender.py" in joined or "single-vector" in joined or "ipv6-suite" in joined:
+            pps = 50000
+            parts = joined.split()
+            if "--pps" in parts:
+                idx = parts.index("--pps")
+                if idx + 1 < len(parts):
+                    try:
+                        pps = int(parts[idx + 1].strip("'\""))
+                    except ValueError:
+                        pass
+            stdout_text = json.dumps({
+                "tx_packets": pps * 10, "achieved_pps": float(pps),
+                "target_pps": pps, "offered_pps_drift_pct": 0.0, "send_errors": 0,
+            }) + "\n"
         return _FakeProc(cmd, pid=self._next_pid, log_path=log_path, stdout_path=stdout_path,
                          stdout_text=stdout_text, rc=rc)
 
@@ -1174,16 +1206,16 @@ class LiveExecutionTests(unittest.TestCase):
                 analyzed = orchestrator.analyze_run(self.protocol, run, ev)
                 self.assertEqual(analyzed["status"], "valid", analyzed)
                 joined = "\n".join(" ".join(c) for c in runner.calls)
-                if scenario in {"S2.5", "S3.1"}:
+                if scenario == "S3.1":
                     self.assertIn("reflector.py setup", joined)
                     self.assertIn("reflector.py remove", joined)
-                if scenario == "S3.1":
                     popens_joined = "\n".join(" ".join(c) for c in runner.popens)
                     self.assertIn("--vector ntp_amp", popens_joined)
                 if scenario == "S3.2":
                     self.assertIn("--morph-min-s 5 --morph-max-s 10", joined)
                 if scenario == "S1.3" and variant == "wire_max":
-                    self.assertIn("--pps 0", joined)
+                    expected_wm = self.protocol["hardware_profiles"]["virtio_single_queue"]["wire_max_pps"]
+                    self.assertIn(f"--pps {expected_wm}", joined)
                 if scenario == "S1.2":
                     self.assertIn("84", analyzed["metrics"]["rate_search"]["ipv6"])
                     self.assertIn("64", analyzed["metrics"]["rate_search"]["ipv6"])
@@ -1292,10 +1324,14 @@ class LiveExecutionTests(unittest.TestCase):
                 joined = "\n".join(" ".join(c) for c in runner.calls)
                 self.assertIn("ablation_gen.py setup-ips", joined)
                 self.assertIn("ablation_gen.py cleanup-ips", joined)
-                # Ensure trigger file touch happens AFTER ml_ready polling
-                status_idx = max(i for i, c in enumerate(runner.calls) if "ddos" in c and "status" in c)
+                # Ensure trigger file touch happens AFTER ml_ready polling (distinct from end-of-run pop_ready_obs read)
                 touch_idx = next(i for i, c in enumerate(runner.calls) if "touch" in " ".join(c))
-                self.assertGreater(touch_idx, status_idx)
+                pre_touch_status = [
+                    i for i, c in enumerate(runner.calls)
+                    if "ddos" in c and "status" in c and i < touch_idx
+                ]
+                self.assertGreaterEqual(len(pre_touch_status), 2)
+                self.assertGreater(touch_idx, max(pre_touch_status))
 
     def test_live_s8_domain_shift_offline_parity_and_boiling_frog(self):
         for scenario, engine, allow_sup in (
@@ -1592,7 +1628,7 @@ class LiveExecutionTests(unittest.TestCase):
                     _verify_l2_frame(bytes.fromhex(ln))
 
     def test_protocol_driven_scenarios_and_preflight_cli(self):
-        # 1. S2.5 must NEVER pass --dns-direct and MUST require real reflectors (--require-dns)
+        # 1. S2.5 must NEVER pass --dns-direct and MUST send pure DNS amp via traffic.py (not 5-vector multi_attack_gen)
         runner_s25 = _MockLiveRunner()
         run_s25 = self._run_spec("S2.5", engine="lapis-two-tier-rule")
         ev_s25 = live_exec.execute_live_run(
@@ -1602,7 +1638,8 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertEqual(orchestrator.analyze_run(self.protocol, run_s25, ev_s25)["status"], "valid")
         joined_s25 = "\n".join(" ".join(c) for c in runner_s25.calls)
         self.assertNotIn("--dns-direct", joined_s25)
-        self.assertIn("--require-dns", joined_s25)
+        self.assertNotIn("multi_attack_gen.py", joined_s25)
+        self.assertIn("--vector dns_amp", joined_s25)
 
         # 2. S4.2 & S5.2 must honor schedule sustain_s (not hardcoded 5s)
         for sc in ("S4.2", "S5.2"):
@@ -2859,8 +2896,9 @@ class P1AuditRegressionTests(unittest.TestCase):
         self.assertFalse(an_mo["metrics"]["classification"]["micro_source"]["applicable"])
         self.assertIsNone(an_mo["metrics"]["classification"]["micro_source"]["macro_average_recall"])
 
-        # 3. S8.1 uses actual attacker IP list from multi_attack_gen.py (not hardcoded 32 DEFAULT_ATTACKER_IPS)
-        actual_ips = [f"198.19.{i}.7" for i in range(1, 51)]  # 50 IPs outside 198.19.1.1..32
+        # 3. S8.1 spoofed Tier-2A attack marks micro_source = N/A (Wang et al. 2022 zero-spoofed-LRU invariant)
+        #    while preserving attacker_roster_size and auditing the full benign cohort (0 unattributed sources).
+        actual_ips = [f"198.19.{i}.7" for i in range(1, 51)]  # 50 spoofed IPs outside 198.19.1.1..32
         runner_s81 = _MockLiveRunner()
         orig_s81_run = runner_s81.run
 
@@ -2872,7 +2910,7 @@ class P1AuditRegressionTests(unittest.TestCase):
                     "ip_mode": "disjoint", "unique_pool_ips": 4096, "attacker_ips": actual_ips,
                 }))
             if "inspect" in argv and "ddos" in argv and "sources" in argv:
-                lines = ["OK", *(f"ip={ip} action=block loda_score=900 cusum=1200 ttl_rem_s=20" for ip in actual_ips[:25]), "next_cursor=none"]
+                lines = ["OK", "ip=198.18.10.25 action=probation loda_score=510 cusum=90 ttl_rem_s=10", "next_cursor=none"]
                 return runner_s81._ok(argv, "\n".join(lines) + "\n")
             return orig_s81_run(argv, timeout=timeout)
 
@@ -2886,9 +2924,14 @@ class P1AuditRegressionTests(unittest.TestCase):
         an_s81 = orchestrator.analyze_run(self.protocol, run_s81, ev_s81)
         self.assertEqual(an_s81["status"], "valid", an_s81)
         self.assertEqual(ev_s81["observations"]["attacker_roster_size"], 50)
-        self.assertEqual(an_s81["metrics"]["classification"]["micro_source"]["tp"], 25)
-        self.assertEqual(an_s81["metrics"]["classification"]["micro_source"]["fn"], 25)
-        self.assertAlmostEqual(an_s81["metrics"]["classification"]["micro_source"]["recall"], 0.5)
+        ms81 = an_s81["metrics"]["classification"]["micro_source"]
+        self.assertEqual(ms81["status"], "N/A")
+        self.assertFalse(ms81["applicable"])
+        self.assertEqual(ms81["reason"], "unverified_spoofed_attack_tier2a_only")
+        self.assertEqual(ms81["attacker_roster_size"], 50)
+        self.assertEqual(ms81["benign_false_blocks"], 0)
+        self.assertEqual(ms81["benign_false_probations"], 1)
+        self.assertEqual(ms81["unattributed_sources"], [])
 
     def test_b07_fetch_all_ddos_sources_pagination(self):
         pages = {
@@ -2936,16 +2979,27 @@ class P1AuditRegressionTests(unittest.TestCase):
             m.validity(generator_tx_loss_pct=0, generator_reports=cfg_nj["_gen_reports"], **flags)["invalid_reasons"],
             ["generator_underdelivery"],
         )
-        # 3. Realistic burst contract: -10% drift passes (<=15%), -25% drift fails (>15%)
+        # 3. Tightened burst contract (<=5% drift) and morphing contract (<=10% drift)
         cfg_ok = {}
         live_exec._record_generator_report(cfg_ok, "burst_sender.py", subprocess.CompletedProcess(
-            [], 0, '{"tx_packets": 9000, "achieved_pps": 9000.0, "target_pps": 10000, "send_errors": 0}\n', ""))
+            [], 0, '{"tx_packets": 9600, "achieved_pps": 9600.0, "target_pps": 10000, "send_errors": 0}\n', ""))
         self.assertEqual(m.validity(generator_tx_loss_pct=0, generator_reports=cfg_ok["_gen_reports"], **flags)["status"], "valid")
         cfg_bad = {}
         live_exec._record_generator_report(cfg_bad, "burst_sender.py", subprocess.CompletedProcess(
-            [], 0, '{"tx_packets": 7500, "achieved_pps": 7500.0, "target_pps": 10000, "send_errors": 0}\n', ""))
+            [], 0, '{"tx_packets": 9000, "achieved_pps": 9000.0, "target_pps": 10000, "send_errors": 0}\n', ""))
         self.assertEqual(
             m.validity(generator_tx_loss_pct=0, generator_reports=cfg_bad["_gen_reports"], **flags)["invalid_reasons"],
+            ["generator_underdelivery"],
+        )
+        cfg_morph_ok = {}
+        live_exec._record_generator_report(cfg_morph_ok, "multi_attack_gen.py", subprocess.CompletedProcess(
+            [], 0, '{"raw_tx_packets": 9200, "raw_achieved_pps": 9200.0, "target_pps": 10000, "send_errors": 0}\n', ""))
+        self.assertEqual(m.validity(generator_tx_loss_pct=0, generator_reports=cfg_morph_ok["_gen_reports"], **flags)["status"], "valid")
+        cfg_morph_bad = {}
+        live_exec._record_generator_report(cfg_morph_bad, "multi_attack_gen.py", subprocess.CompletedProcess(
+            [], 0, '{"raw_tx_packets": 8500, "raw_achieved_pps": 8500.0, "target_pps": 10000, "send_errors": 0}\n', ""))
+        self.assertEqual(
+            m.validity(generator_tx_loss_pct=0, generator_reports=cfg_morph_bad["_gen_reports"], **flags)["invalid_reasons"],
             ["generator_underdelivery"],
         )
         # 4. --seed required on ablation_gen run, traffic.py generators, multi_attack_gen, and burst_sender
@@ -3093,3 +3147,235 @@ class P1AuditRegressionTests(unittest.TestCase):
             s1, s2, s3 = live_exec.capture_boundary_snapshots(live_exec.Runner(), self.cfg, is_lapis=False, topology="inline")
         self.assertEqual((s1["label"], s2["label"], s3["label"]), ("n1", "n2", "n3"))
         self.assertEqual(len(seen_threads), 3)
+
+    def test_v4_remediation_contracts_end_to_end(self):
+        # 1. New validity gates: probe_client_misconfigured, parasitic_arp_leak, ml_not_ready
+        base_flags = dict(generator_tx_loss_pct=0, target_saturated_first=False, preflight_ok=True)
+        self.assertEqual(
+            m.validity(probe_client_config_errors=3, **base_flags)["invalid_reasons"],
+            ["probe_client_misconfigured"],
+        )
+        self.assertEqual(
+            m.validity(parasitic_arp_leak=True, **base_flags)["invalid_reasons"],
+            ["parasitic_arp_leak"],
+        )
+        self.assertEqual(
+            m.validity(ml_not_ready=True, **base_flags)["invalid_reasons"],
+            ["ml_not_ready"],
+        )
+
+        # 2. security_rates accounts for challenged_tx (SYN cookies / nftables-tuned synproxy)
+        sec = m.security_rates(pure_benign=(100, 100), cgnat_benign=(0, 0),
+                               attack=(100, 1000), collateral=(0, 0),
+                               attack_attribution="pooled_diagnostic", challenged_tx=850)
+        self.assertEqual(sec["dut_challenged_tx"], 850)
+        self.assertAlmostEqual(sec["pooled_drop_upper_bound_pct"], 10.0)
+        self.assertAlmostEqual(sec["pooled_mitigation_upper_bound_pct"], 95.0)
+
+        # 3. Probe commands use --fq-rate + clean FIN sizing (-n 128K -l 16K) and separate benign_ssh_key
+        cmds4 = probe_commands("ipv4", ssh_user="fxz", ssh_key="/home/fxz/.ssh/xdp_lab_ed25519")
+        self.assertIn("--fq-rate", cmds4["iperf3"])
+        self.assertIn("-n", cmds4["iperf3"])
+        self.assertIn("128K", cmds4["iperf3"])
+        self.assertIn("-l", cmds4["iperf3"])
+        self.assertNotIn("-b", cmds4["iperf3"])
+        self.assertIn("/home/fxz/.ssh/xdp_lab_ed25519", cmds4["ssh"])
+
+        # 3b. C_TCP TTM credits XDP_TX SYN-cookie challenges from matching verdict epoch
+        syn_lines = [
+            json.dumps({"ev": "window", "t": 16.0, "epoch": 17, "cls": 2, "mode": 2, "enforce": 1,
+                        "off_pkts": 5000, "would_drop": 2750, "valid": 1}),
+            json.dumps({"ev": "verdict", "t": 16.0, "epoch": 17, "d_tx": 2000}),
+        ]
+        syn_recs = live_exec._extract_daemon_window_records(syn_lines, target_cls=2)
+        self.assertEqual(len(syn_recs), 1)
+        self.assertAlmostEqual(syn_recs[0]["adr_pct"], 95.0)
+
+        # 3c. nftables-tuned split-synproxy counts SYN only in dut_tx and passes 3rd-handshake ACK without double-count
+        nft_tuned = baselines.render_nftables_tuned_ruleset("ens18", "ens20", "198.18.20.10")
+        self.assertIn("meta l4proto tcp ct state established,related accept", nft_tuned)
+        self.assertIn("tcp flags & (fin|syn|rst|ack) == syn ct state untracked counter synproxy", nft_tuned)
+        self.assertIn("tcp flags & (fin|syn|rst|ack) == ack ct state invalid synproxy", nft_tuned)
+
+        # 4. S2.4 targets closed port 9999 while S2.4b targets udp_echo port 9000
+        with patch.dict(os.environ, {"LAPIS_BENCHMARK_HISTORY_DIR": ""}):
+            for sc, expected_port in (("S2.4", "9999"), ("S2.4b", "9000")):
+                runner = _MockLiveRunner()
+                run = self._run_spec(sc, engine="lapis-two-tier-rule")
+                ev = live_exec.execute_live_run(
+                    self.protocol, run, work_dir=self.root / f"udp_{sc}", cfg=self.cfg,
+                    runner=runner, monotonic=runner.clock,
+                )
+                self.assertEqual(orchestrator.analyze_run(self.protocol, run, ev)["status"], "valid")
+                joined = "\n".join(" ".join(c) for c in runner.calls)
+                self.assertIn(f"--dport {expected_port}", joined)
+                self.assertIn("lapis_telemetry_summary", ev["observations"])
+                self.assertIn("orchestrator_cpu_pct", ev["observations"])
+
+        # 5. nftables-tuned synproxy packets flow into dut_tx -> pooled_mitigation_upper_bound_pct
+        n1_b = {"tx_packets": 0, "tx_bytes": 0, "tx_dropped": 0, "qdisc_dropped": 0}
+        n1_a = {"tx_packets": 1000, "tx_bytes": 64000, "tx_dropped": 0, "qdisc_dropped": 0}
+        n2_b = {"outside": {"rx_packets": 0, "rx_bytes": 0, "rx_dropped": 0},
+                "inside": {"tx_packets": 0, "tx_bytes": 0}, "nic_stats": {"rx_packets": 0}}
+        n2_a = {"outside": {"rx_packets": 1000, "rx_bytes": 64000, "rx_dropped": 0},
+                "inside": {"tx_packets": 50, "tx_bytes": 3200}, "nic_stats": {"rx_packets": 1000}}
+        n3_b = {"nic": {"rx_packets": 0, "rx_bytes": 0}}
+        n3_a = {"nic": {"rx_packets": 50, "rx_bytes": 3200}}
+        pkt_tuned, _ = live_exec.build_packet_reconciliation(
+            n1_b, n1_a, n2_b, n2_a, n3_b, n3_a, seconds=1.0, topology="inline",
+            is_lapis=False,
+            baseline_diag={"engine": "nftables-tuned", "nft": {"drop_packets": 100, "synproxy_packets": 850}},
+        )
+        self.assertEqual(pkt_tuned["dut_dropped"], 100)
+        self.assertEqual(pkt_tuned["dut_tx"], 850)
+        self.assertEqual(pkt_tuned["dut_overload_loss"], 0)
+
+    def test_v4_smoke_audit_remediations(self):
+        # P0-1: S4.4 TSO/GSO vs wire MTU packet reconciliation with layer_comparable=False
+        s44_pkt = m.packet_reconciliation(
+            offered=143_851, rx=6_080_288, forwarded=6_080_018, dut_dropped=0,
+            nic_delta=0, seconds=94.45, target_rx=6_079_356,
+            byte_deltas={"offered": 8_755_099_398, "rx": 9_205_480_868, "forwarded": 9_205_072_088},
+            layer_comparable=False, nic_drop_attributed=0,
+        )
+        self.assertFalse(s44_pkt["layer_comparable"])
+        self.assertIsNone(s44_pkt["pre_dut_difference"])
+        self.assertIsNone(s44_pkt["pre_dut_unattributed_pct"])
+        self.assertEqual(s44_pkt["dut_overload_loss"], 270)
+        with self.assertRaises(ValueError):
+            m.packet_reconciliation(
+                offered=1000, rx=5000, forwarded=5000, dut_dropped=0, nic_delta=0, seconds=1.0,
+                byte_deltas={"offered": 1_000_000, "rx": 0, "forwarded": 0}, layer_comparable=False,
+            )
+
+        # P1-6: L3/L4 nftables drops must not erase L2 ARP local termination credit
+        nft_s31 = m.packet_reconciliation(
+            offered=402_668, rx=402_668, forwarded=281_428, dut_dropped=82_766,
+            nic_delta=0, seconds=157.4, l2_local_offered=33_185, l2_dropped_explicit=0,
+        )
+        self.assertEqual(nft_s31["dut_overload_loss"], 38_474)
+        self.assertEqual(nft_s31["l2_local_terminated"], 33_185)
+        self.assertEqual(nft_s31["dut_overload_loss_excl_l2"], 5_289)
+
+        # P1-5: macro_phase_decomposition separates hysteresis tail from pre-attack & post-recovery FPR
+        labels = [0] * 10 + [1] * 20 + [0] * 30
+        preds = [0] * 10 + [1] * 20 + [1] * 15 + [0] * 12 + [1] * 3
+        cls = m.classification_levels(
+            macro_epoch={"labels": labels, "predictions": preds},
+            micro_source={"status": "N/A", "applicable": False, "reason": "unverified_spoofed_attack_tier2a_only",
+                          "benign_sources_evaluated": 58, "benign_false_blocks": 0, "unattributed_sources": []},
+        )
+        me = cls["macro_epoch"]
+        self.assertAlmostEqual(me["fpr"], 18 / 40)
+        self.assertEqual(me["pre_attack_fp"], 0)
+        self.assertEqual(me["pre_attack_fpr"], 0.0)
+        self.assertEqual(me["hysteresis_tail_epochs"], 15)
+        self.assertEqual(me["post_recovery_fp"], 3)
+        self.assertAlmostEqual(me["post_recovery_fpr"], 3 / 15)
+        self.assertAlmostEqual(me["benign_fpr_excl_hysteresis"], 3 / 25)
+        self.assertEqual(cls["micro_source"]["benign_sources_evaluated"], 58)
+        self.assertEqual(cls["micro_source"]["benign_false_blocks"], 0)
+
+        # P0-2: S1.3 wire_max uses bare_metal_multi_queue -> --pps 0 vs virtio_single_queue -> ceiling
+        runner_bm = _MockLiveRunner()
+        run_wm = self._run_spec("S1.3", engine="lapis-two-tier-rule", variant="wire_max")
+        with patch.dict(os.environ, {"LAPIS_BENCHMARK_HISTORY_DIR": ""}):
+            ev_bm = live_exec.execute_live_run(
+                self.protocol, run_wm, work_dir=self.root / "s1_3_bm", cfg=self.cfg,
+                runner=runner_bm, hardware_profile="bare_metal_multi_queue", monotonic=runner_bm.clock,
+            )
+        self.assertEqual(ev_bm["observations"]["wire_max_mode"], "unpaced_wire_max")
+        self.assertIn("--pps 0", "\n".join(" ".join(c) for c in runner_bm.calls))
+
+        # P2-7: S9.2 measures inspect tcp-observer both before and after probes and reports delta
+        runner_s9 = _MockLiveRunner()
+        tcp_obs_calls = {"n": 0}
+        orig_s9_run = runner_s9.run
+
+        def _s9_run(argv, timeout=120):
+            if "inspect" in argv and "tcp-observer" in argv:
+                tcp_obs_calls["n"] += 1
+                cnt = 0 if tcp_obs_calls["n"] == 1 else 42
+                return runner_s9._ok(argv, f"OK active=yes sk_established_cnt={cnt}\n")
+            return orig_s9_run(argv, timeout=timeout)
+
+        runner_s9.run = _s9_run
+        run_s9 = self._run_spec("S9.2", engine="lapis-two-tier-rule", variant="H2_H3")
+        with patch.dict(os.environ, {"LAPIS_BENCHMARK_HISTORY_DIR": ""}):
+            ev_s9 = live_exec.execute_live_run(
+                self.protocol, run_s9, work_dir=self.root / "s9_2_delta", cfg=self.cfg,
+                runner=runner_s9, monotonic=runner_s9.clock,
+            )
+        self.assertEqual(tcp_obs_calls["n"], 2)
+        self.assertEqual(ev_s9["observations"]["sk_established_cnt_before"], 0)
+        self.assertEqual(ev_s9["observations"]["sk_established_cnt_after"], 42)
+        self.assertEqual(ev_s9["observations"]["sk_established_cnt_delta"], 42)
+        self.assertIn("sk_established_cnt=42", ev_s9["observations"]["sock_ops_status"])
+
+        # /proc/net/snmp parser (both ReasmFails and ReasmReqds)
+        snmp_txt = (
+            "Ip: Forwarding DefaultTTL ReasmReqds ReasmOKs ReasmFails\n"
+            "Ip: 1 64 5289 0 5289\n"
+        )
+        parsed_snmp = live_exec._parse_proc_snmp_ip(snmp_txt)
+        self.assertEqual(parsed_snmp["ReasmFails"], 5289)
+        self.assertEqual(parsed_snmp["ReasmReqds"], 5289)
+
+        # Round-5 tightening: macro_phase_decomposition caps hysteresis tail at max_hysteresis_epochs=20
+        # so a stuck detector cannot be hidden as infinite hysteresis.
+        stuck_labels = [0] * 10 + [1] * 20 + [0] * 40
+        stuck_preds = [0] * 10 + [1] * 20 + [1] * 40
+        stuck = m.macro_phase_decomposition(stuck_labels, stuck_preds)
+        self.assertEqual(stuck["hysteresis_tail_epochs"], 20)
+        self.assertEqual(stuck["hysteresis_tail_cap_epochs"], 20)
+        self.assertFalse(stuck["recovery_completed"])
+        self.assertEqual(stuck["post_recovery_fp"], 20)
+        self.assertAlmostEqual(stuck["post_recovery_fpr"], 1.0)
+        self.assertAlmostEqual(stuck["benign_fpr_excl_hysteresis"], 20 / 30)
+
+        # Round-5 tightening: S3.2 ML warmup must exclude primary probe IP 198.18.10.10 (disjoint warmup)
+        import base64 as _b64, re as _re
+        runner_wu = _MockLiveRunner()
+        wu_cfg = dict(self.cfg)
+        wu_polls = {"n": 0}
+        orig_wu_run = runner_wu.run
+
+        def _wu_run(argv, timeout=120):
+            if "inspect" in argv and "ddos" in argv and "status" in argv:
+                wu_polls["n"] += 1
+                if wu_polls["n"] == 1:
+                    return runner_wu._ok(argv, "OK ml_ready=0 pop_ready_obs=0\n")
+                return runner_wu._ok(argv, "OK ml_ready=1 pop_ready_obs=140\n")
+            return orig_wu_run(argv, timeout=timeout)
+
+        runner_wu.run = _wu_run
+        wu_handle = live_exec.EngineHandle(
+            engine="lapis-two-tier-loda", topology="3vm", is_lapis=True, work_dir=self.root / "wu_disjoint",
+        )
+        wu_res = live_exec._wait_lapis_ml_warmup(
+            runner_wu, wu_cfg, wu_handle, "lapis-two-tier-loda",
+            work_dir=self.root / "wu_disjoint",
+        )
+        self.assertTrue(wu_res["ml_ready"])
+        self.assertEqual(wu_res["warmup_profile"], "multi_protocol_benign")
+        wu_cmds = "\n".join(" ".join(c) for c in (list(runner_wu.calls) + list(runner_wu.popens)))
+        b64_matches = _re.findall(r"b64decode\([^A-Za-z0-9+/=]+([A-Za-z0-9+/=]{40,})", wu_cmds)
+        self.assertTrue(b64_matches, "expected base64-encoded warmup script in ssh command")
+        decoded_wu = _b64.b64decode(b64_matches[0]).decode("utf-8")
+        self.assertNotIn("198.18.10.10", decoded_wu)
+        self.assertIn("198.18.10.21", decoded_wu)
+        self.assertIn("198.18.10.36", decoded_wu)
+
+        # Meta-audit validator hardenings:
+        # 1) layer_comparable=False rejects severe byte conservation violations
+        with self.assertRaises(ValueError):
+            m.packet_reconciliation(
+                offered=1000, rx=40000, forwarded=40000, dut_dropped=0, nic_delta=0, seconds=1.0,
+                byte_deltas={"offered": 10_000_000, "rx": 5_000_000, "forwarded": 5_000_000},
+                layer_comparable=False,
+            )
+        # 2) S9.2 H2_H3 rejects sk_established_cnt_delta == 0
+        s9_bad_ev = copy.deepcopy(ev_s9)
+        s9_bad_ev["observations"]["sk_established_cnt_delta"] = 0
+        with self.assertRaises(ValueError):
+            scenarios.evaluate_measurements(self.protocol, run_s9, s9_bad_ev)

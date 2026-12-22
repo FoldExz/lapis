@@ -238,7 +238,7 @@ In `PH_MICRO`, `ph_micro()` iterates `v5_src_cand` via `bpf_loop(V5_CAND_MAX, v5
 
 1. **Six scale-invariant Q14 features (`v5_extract_feat6`, `[0, 16384]`):**
    - `f0` (size uniformity): mean of range uniformity and step-to-step length uniformity.
-   - `f1` (IAT regularity): `1 - iat_abs_diff_sum_ns / (2 * iat_sum_ns)`.
+   - `f1` (IAT regularity): scale-invariant pairwise regularity `iat_reg_pairs / (pkts - 2)` where a consecutive IAT pair is regular iff `6 * |dt_i - dt_{i-1}| <= dt_i + dt_{i-1}` (ratio in `[5/7, 7/5]`; exact `1/6` for Poisson at any rate, immune to inter-burst silent gaps).
    - `f2` (sub-window burst concentration): `max(sub_max_pkts, ceil(pkts / active_subs)) / pkts`.
    - `f3` (temporal sparsity): `(16 - popcount16(sub_mask_16b)) << 10`.
    - `f4` (directional/opener asymmetry): `max((opener - reply)/opener, (pkts - 2*reply)/pkts)` (RFC 9293 2:1 delayed-ACK tolerant).

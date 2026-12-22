@@ -104,7 +104,8 @@ def probe_commands(family, *, ssh_user, ssh_key, src_ip=None, known_hosts=DEFAUL
                 "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={known_hosts}",
                 "-p", "2222", "-i", str(ssh_key), "-l", ssh_user,
                 target, "printf LAPIS-BENCH-OK"],
-        "iperf3": ["iperf3", ip_flag, "-B", src, "-c", target, "-p", str(iperf_port), "-t", "1", "-b", "1M", "-J"],
+        "iperf3": ["iperf3", ip_flag, "-B", src, "-c", target, "-p", str(iperf_port),
+                   "-n", "128K", "--fq-rate", "1M", "-l", "16K", "-J"],
     }
 
 
@@ -223,10 +224,22 @@ def _measure_probe(service, family, seed, command, *, src_ip=None, dst_ip=None,
                 err_low = (exc.stderr or b"").decode("utf-8", errors="replace").lower()
                 timed_out = exc.returncode == 255 and "timed out" in err_low
         result.update(completed=0, error=type(exc).__name__, timed_out=timed_out)
+        client_cfg_err = isinstance(exc, FileNotFoundError)
         if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
             err_txt = exc.stderr.decode("utf-8", errors="replace").strip()
             if err_txt:
                 result["error_detail"] = err_txt[:240]
+                err_low = err_txt.lower()
+                if any(tok in err_low for tok in (
+                    "no such file or directory",
+                    "not accessible",
+                    "permission denied (publickey",
+                    "bad permissions",
+                    "command not found",
+                )):
+                    client_cfg_err = True
+        if client_cfg_err:
+            result["client_config_error"] = True
     latency_ms = (monotonic() - origin) * 1000
     if result["completed"] and latency_ms > result["deadline_ms"]:
         result.update(completed=0, timed_out=True)
@@ -338,6 +351,7 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
     family_counts = {fam: [0, 0, 0] for fam in active_families}
     attempted_total = 0
     completed_total = 0
+    client_config_errors = 0
     latest_iperf = None
     iperf_reports_by_family: dict[str, dict] = {}
     censored_latency = {svc: [] for svc in SERVICES}
@@ -352,6 +366,8 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
         completed_total += tick_completed
         for row in tick_rows:
             svc = row.get("service")
+            if row.get("client_config_error"):
+                client_config_errors += 1
             lat = row.get("ok_latency_ms", row.get("latency_ms"))
             if svc in censored_latency and row.get("censored_latency_ms") is not None:
                 censored_latency[svc].append(row["censored_latency_ms"])
@@ -409,6 +425,7 @@ def run_probe_loop(families, duration_s, seed, ssh_user, ssh_key, *, interval_s=
         "duration_s": round(max(0.0, monotonic() - start), 3),
         "attempted": attempted_total,
         "completed": completed_total,
+        "client_config_errors": client_config_errors,
         "bsr_pct": (100.0 * completed_total / attempted_total) if attempted_total else 0.0,
         "per_service": per_service,
         "per_family": per_family,
@@ -983,7 +1000,19 @@ def send_raw_frames(iface, frames_list, *, repeat=1, pps=0, isolated_confirmed=F
                     cursor += cur_batch
     finally:
         sock.close()
-    return {"tx_packets": sent, "tx_bytes": tx_bytes, "send_errors": errors}
+    elapsed_s = max(1e-6, (time.monotonic_ns() - t0) / 1e9)
+    achieved_pps = round(sent / elapsed_s, 2)
+    target_pps = float(pps or 0)
+    drift_pct = round(100.0 * (achieved_pps - target_pps) / target_pps, 3) if target_pps > 0 else 0.0
+    return {
+        "tx_packets": sent,
+        "tx_bytes": tx_bytes,
+        "send_errors": errors,
+        "elapsed_s": round(elapsed_s, 4),
+        "target_pps": target_pps,
+        "achieved_pps": achieved_pps,
+        "offered_pps_drift_pct": drift_pct,
+    }
 
 
 def _read_iface_mac(iface):
@@ -1110,7 +1139,7 @@ def main(argv=None):
 
     use_txgen = (
         args.backend in ("afxdp", "afpacket", "pktgen")
-        or (args.backend == "auto" and (args.pps == 0 or args.pps >= 100_000) and resolve_txgen_binary() is not None)
+        or (args.backend == "auto" and (args.pps == 0 or args.pps >= 10_000) and resolve_txgen_binary() is not None)
     )
     if use_txgen and args.mode == "frame-sweep":
         txgen_bin = resolve_txgen_binary()
@@ -1235,14 +1264,14 @@ def main(argv=None):
                 if args.vector == "syn":
                     sport = 1024 + ((i * 257 + args.seed) % 60000)
                     tcp = struct.pack("!HHIIBBHHH", sport, 8080, (i + 1) * 1000, 0, 5 << 4, 0x02, 8192, 0, 0)
-                    cs = _ipv6_l4_checksum(src6, dst6, 6, tcp)
+                    cs = _l4_checksum_v6(src6, dst6, 6, tcp)
                     tcp = tcp[:16] + struct.pack("!H", cs) + tcp[18:]
                     pool.append(eth + _ipv6_header(6, len(tcp), src6, dst6) + tcp)
                 elif args.vector == "icmp":
                     pay_len = 1340 if args.subcase == "1400B" else 24
                     body = b"6" * pay_len
                     ic = struct.pack("!BBHHH", 128, 0, 0, 0x4C56, i & 0xFFFF) + body
-                    cs = _ipv6_l4_checksum(src6, dst6, 58, ic)
+                    cs = _l4_checksum_v6(src6, dst6, 58, ic)
                     ic = ic[:2] + struct.pack("!H", cs) + ic[4:]
                     pool.append(eth + _ipv6_header(58, len(ic), src6, dst6) + ic)
                 else:
@@ -1326,20 +1355,37 @@ def main(argv=None):
                                 duration_s=args.duration_s)
         result = {"mode": "acl-matrix", "actions": list(VALID_ACL_ACTIONS), "families": list(fams), **stats}
     else:
-        # domain-shift / boiling_frog paced ramp
+        # domain-shift / boiling_frog paced ramp (offset domain_b pool away from primary probe IP .10)
         fams = tuple(args.families.split(",")) if args.families else (args.family,)
         is_bf = args.subcase == "boiling_frog"
-        pool = [
-            build_frame_sweep_packet(
-                fam, 512 if is_bf else 1024, src_mac, args.dst_mac, i,
-                src_ip=(
-                    (BOTNET_V6_SAMPLE if fam == "ipv6" else BOTNET_V4_SAMPLE)[i % 32]
-                    if is_bf else None
-                ),
-                dst_ip=dst_ips[fam], seed=args.seed,
-            )
-            for fam in fams for i in range(32)
-        ]
+        if is_bf:
+            pool = [
+                build_frame_sweep_packet(
+                    fam, 512, src_mac, args.dst_mac, i,
+                    src_ip=(BOTNET_V6_SAMPLE if fam == "ipv6" else BOTNET_V4_SAMPLE)[i % 32],
+                    dst_ip=dst_ips[fam], seed=args.seed,
+                )
+                for fam in fams for i in range(32)
+            ]
+        else:
+            # Benign Domain B shift: shifted-larger payload distribution (256..1400B) with natural
+            # per-source size, port, and order diversity (avoids robotic 1-frame replay per IP).
+            rng_db = random.Random(int(args.seed) ^ 0xD0B1B)
+            db_sizes = (256, 384, 512, 768, 1024, 1280, 1400)
+            pool = []
+            for fam in fams:
+                for slot in range(8):
+                    for i in range(32):
+                        seq_id = slot * 32 + i
+                        src_ip = (
+                            f"2001:2:0:10::{0x20 + i:x}" if fam == "ipv6" else f"198.18.10.{20 + i}"
+                        )
+                        pool.append(build_frame_sweep_packet(
+                            fam, rng_db.choice(db_sizes), src_mac, args.dst_mac, seq_id,
+                            src_ip=src_ip, dst_ip=dst_ips[fam], seed=args.seed,
+                            dport=9000 + ((i + slot) % 3),
+                        ))
+            rng_db.shuffle(pool)
         repeat = _python_repeat(len(pool))
         stats = send_raw_frames(args.iface, pool, repeat=repeat, pps=args.pps,
                                 isolated_confirmed=args.isolated_confirmed,

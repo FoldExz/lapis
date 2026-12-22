@@ -70,7 +70,7 @@ def resolve_txgen_binary() -> Path | None:
     return None
 
 
-def _build_pool(profile, src_mac, dst_mac, pool_size=256, ip_mode="shared24", seed=None, dst_ip=None):
+def _build_pool(profile, src_mac, dst_mac, pool_size=256, ip_mode="shared24", seed=None, dst_ip=None, dport=None):
     tpl = frames.make_template(frames.mac_bytes(src_mac), frames.mac_bytes(dst_mac))
     rng = random.Random(int(seed)) if seed is not None else None
     seq_salt = rng.getrandbits(32) if rng is not None else 0
@@ -98,6 +98,8 @@ def _build_pool(profile, src_mac, dst_mac, pool_size=256, ip_mode="shared24", se
         elif sub_profile == "udp":
             sport = 40000 + ((idx + port_salt) % 20000)
             struct.pack_into("!H", raw, 34, sport)
+            if dport is not None:
+                struct.pack_into("!H", raw, 36, int(dport) & 0xFFFF)
             ip_end = 14 + struct.unpack_from("!H", raw, 16)[0]
             struct.pack_into("!H", raw, 40, 0)
             pseudo = bytes(raw[26:34]) + struct.pack("!BBH", 0, 17, ip_end - 34)
@@ -109,7 +111,8 @@ def _build_pool(profile, src_mac, dst_mac, pool_size=256, ip_mode="shared24", se
 
 
 def _run_c_txgen(txgen_bin: Path, iface: str, dst_mac: str, dst_ip: str, profile: str,
-                 target_pps: int, seconds: float, *, ip_mode: str, seed, backend: str, threads: int) -> dict:
+                 target_pps: int, seconds: float, *, ip_mode: str, seed, backend: str, threads: int,
+                 dport: int | None = None) -> dict:
     cmd = [
         str(txgen_bin),
         "--iface", iface,
@@ -122,6 +125,8 @@ def _run_c_txgen(txgen_bin: Path, iface: str, dst_mac: str, dst_ip: str, profile
         "--backend", backend,
         "--isolated-confirmed",
     ]
+    if dport is not None:
+        cmd.extend(["--dport", str(int(dport))])
     mgmt_iface = env.get_env("LAPIS_MGMT_IFACE")
     if mgmt_iface:
         cmd.extend(["--mgmt-iface", mgmt_iface])
@@ -149,7 +154,7 @@ def _run_c_txgen(txgen_bin: Path, iface: str, dst_mac: str, dst_ip: str, profile
 
 def run_burst(iface, dst_mac, profile, target_pps, seconds, batch=64,
               *, ip_mode="shared24", seed=None, dst_ip=None, backend="auto", threads=0,
-              isolated_confirmed=True, mono=time.monotonic_ns, sleep=time.sleep):
+              isolated_confirmed=True, mono=time.monotonic_ns, sleep=time.sleep, dport=None):
     """Transmit prebuilt lab frames via lapis_txgen (10GbE) or AF_PACKET sendmmsg(2) at target_pps."""
     target_ip = dst_ip or frames.VICTIM_IP
     node1_gen.assert_lab_tx_safe(iface, [target_ip], isolated_confirmed=isolated_confirmed)
@@ -159,20 +164,20 @@ def run_burst(iface, dst_mac, profile, target_pps, seconds, batch=64,
             raise RuntimeError(f"backend={backend!r} requested but lapis_txgen binary not found")
         return _run_c_txgen(
             txgen_bin, iface, dst_mac, target_ip, profile, target_pps, seconds,
-            ip_mode=ip_mode, seed=seed, backend=backend, threads=threads,
+            ip_mode=ip_mode, seed=seed, backend=backend, threads=threads, dport=dport,
         )
     if backend == "auto" and mono is time.monotonic_ns and (target_pps == 0 or target_pps >= 100_000):
         txgen_bin = resolve_txgen_binary()
         if txgen_bin is not None:
             return _run_c_txgen(
                 txgen_bin, iface, dst_mac, target_ip, profile, target_pps, seconds,
-                ip_mode=ip_mode, seed=seed, backend="auto", threads=threads,
+                ip_mode=ip_mode, seed=seed, backend="auto", threads=threads, dport=dport,
             )
 
     src_mac = Path("/sys/class/net", iface, "address").read_text().strip()
     n_banks = 64 if ip_mode == "disjoint" else 4
     n_pool = batch * n_banks
-    pool = _build_pool(profile, src_mac, dst_mac, pool_size=n_pool, ip_mode=ip_mode, seed=seed, dst_ip=target_ip)
+    pool = _build_pool(profile, src_mac, dst_mac, pool_size=n_pool, ip_mode=ip_mode, seed=seed, dst_ip=target_ip, dport=dport)
     sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
     sock.bind((iface, 0))
     node1_gen.enable_qdisc_bypass(sock)
@@ -289,6 +294,7 @@ def main():
     p.add_argument("--seconds", type=float, default=15.0)
     p.add_argument("--batch", type=int, default=64)
     p.add_argument("--seed", type=int, default=None, help="Deterministic seed for packet pool order/ports/seq")
+    p.add_argument("--dport", type=int, default=None, help="Optional destination L4 port override (e.g. 9999 non-responder vs 9000 echo)")
     p.add_argument("--isolated-confirmed", action="store_true")
     p.add_argument("--out")
     args = p.parse_args()
@@ -299,7 +305,7 @@ def main():
     res = run_burst(args.iface, args.dst_mac, args.profile, args.pps, args.seconds,
                     batch=args.batch, ip_mode=args.ip_mode, seed=args.seed,
                     dst_ip=args.dst_ip, backend=args.backend, threads=args.threads,
-                    isolated_confirmed=args.isolated_confirmed)
+                    isolated_confirmed=args.isolated_confirmed, dport=args.dport)
     if args.out:
         from labutil import save
         save(args.out, res)

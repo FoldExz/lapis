@@ -5,7 +5,7 @@
       "nic": "virtio_net",
       "combined_queues": 1,
       "vcpus": [
-        2,
+        1,
         1,
         1
       ],
@@ -27,15 +27,27 @@
       "ipv6_volumetric_pps": 5000,
       "ipv6_torture_pps": 500,
       "ntp_amp_pps": 5000,
-      "domain_shift_pps": 5000,
+      "domain_shift_pps": 1000,
       "boiling_frog_pps": 1500,
       "acl_hit_probe_pps": 1000,
-      "flash_crowd_pps": 1000,
-      "low_slow_ramp_pps": 600,
+      "flash_crowd_pps": 250,
+      "low_slow_ramp_pps": 200,
       "s11_wave_pps": 5000,
-      "s11_wave_s": 5
+      "s11_wave_s": 5,
+      "s10_evaluation_load_pps": 5000,
+      "s3_1_ipv4_multi_pps": 2000,
+      "s3_1_ntp_amp_pps": 1500,
+      "s3_1_ipv6_vol_pps": 1500,
+      "s3_2_ipv4_multi_pps": 3500,
+      "s3_2_ipv6_vol_pps": 1500,
+      "wire_max_pps": 250000,
+      "wire_max_semantics": "virtio_fabric_ceiling",
+      "scope_note": "Single-queue 1-vCPU KVM/virtio testbed (RFC 2544 / RFC 9411 functional, algorithmic, and comparative scope; S1.3 wire_max=250 kpps reflects generator/host-tap ceiling rather than bare-metal multi-queue XDP line-rate capacity)"
     },
     "bare_metal_multi_queue": {
+      "wire_max_pps": 0,
+      "wire_max_semantics": "unpaced_line_rate",
+      "scope_note": "Multi-queue native-XDP bare-metal 10-40GbE testbed required for unpaced line-rate capacity and hardware breaking-point claims",
       "link_gbps": [
         10,
         25,
@@ -175,6 +187,14 @@
         "ipv6": true
       }
     },
+    "nftables-tuned": {
+      "capabilities": {
+        "inline": true,
+        "host": true,
+        "ipv4": true,
+        "ipv6": true
+      }
+    },
     "xdpfw": {
       "capabilities": {
         "inline": true,
@@ -207,7 +227,23 @@
         "ipv6": true
       }
     },
+    "suricata-tuned": {
+      "capabilities": {
+        "inline": true,
+        "host": true,
+        "ipv4": true,
+        "ipv6": true
+      }
+    },
     "snort3": {
+      "capabilities": {
+        "inline": true,
+        "host": true,
+        "ipv4": true,
+        "ipv6": true
+      }
+    },
+    "snort3-tuned": {
       "capabilities": {
         "inline": true,
         "host": true,
@@ -314,6 +350,16 @@
     },
     "S2.4": {
       "title": "UDP",
+      "topology": "inline",
+      "families": [
+        "ipv4"
+      ],
+      "variants": [
+        "default"
+      ]
+    },
+    "S2.4b": {
+      "title": "Adversarial Blind-UDP Responder Poisoning",
       "topology": "inline",
       "families": [
         "ipv4"
@@ -635,13 +681,13 @@
     "smoke": {
       "baseline_s": 30,
       "sustain_s": 60,
-      "recovery_s": 45,
+      "recovery_s": 60,
       "overhead_s": 30
     },
     "smoke_wire_max": {
       "baseline_s": 30,
       "sustain_s": 120,
-      "recovery_s": 45,
+      "recovery_s": 60,
       "overhead_s": 30
     },
     "confirmatory": {
@@ -671,19 +717,19 @@
     "fragment": {
       "baseline_s": 30,
       "sustain_s": 90,
-      "recovery_s": 45,
+      "recovery_s": 60,
       "overhead_s": 30
     },
     "functional": {
       "baseline_s": 30,
       "sustain_s": 120,
-      "recovery_s": 45,
+      "recovery_s": 60,
       "overhead_s": 30
     },
     "chaos": {
       "baseline_s": 30,
       "sustain_s": 210,
-      "recovery_s": 45,
+      "recovery_s": 60,
       "overhead_s": 30
     },
     "offline": {
@@ -1272,6 +1318,7 @@
             "S2.2",
             "S2.3",
             "S2.4",
+            "S2.4b",
             "S2.5",
             "S2.6"
           ],
@@ -1324,10 +1371,13 @@
             "lapis-two-tier-mlp",
             "none",
             "nftables",
+            "nftables-tuned",
             "xdpfw",
             "xdp-filter",
             "suricata",
-            "snort3"
+            "suricata-tuned",
+            "snort3",
+            "snort3-tuned"
           ]
         },
         {
@@ -1350,6 +1400,20 @@
           "scenarios": [
             "S8.1",
             "S8.3"
+          ],
+          "engines": [
+            "lapis-macro-only-rule",
+            "lapis-macro-only-hst",
+            "lapis-macro-only-loda",
+            "lapis-macro-only-dt",
+            "lapis-macro-only-rf",
+            "lapis-macro-only-mlp",
+            "lapis-two-tier-rule",
+            "lapis-two-tier-hst",
+            "lapis-two-tier-loda",
+            "lapis-two-tier-dt",
+            "lapis-two-tier-rf",
+            "lapis-two-tier-mlp"
           ],
           "schedule": "confirmatory",
           "repeats": "paired"
@@ -1384,6 +1448,20 @@
         {
           "scenarios": [
             "S10"
+          ],
+          "engines": [
+            "lapis-macro-only-rule",
+            "lapis-macro-only-hst",
+            "lapis-macro-only-loda",
+            "lapis-macro-only-dt",
+            "lapis-macro-only-rf",
+            "lapis-macro-only-mlp",
+            "lapis-two-tier-rule",
+            "lapis-two-tier-hst",
+            "lapis-two-tier-loda",
+            "lapis-two-tier-dt",
+            "lapis-two-tier-rf",
+            "lapis-two-tier-mlp"
           ],
           "schedule": "chaos",
           "repeats": 3

@@ -554,6 +554,40 @@ static void t_udp_server_admission(void)
 			denied++;
 	}
 	CHECK(denied == sizeof(reflection) / sizeof(reflection[0]), "six reflection ports cannot earn UDP server proof");
+
+	/* Blind Spoofed UDP Verification Bypass regression: freeze new udp_server promotions under M_ATTACK
+	 * unless the remote host already holds a non-UDP verified_host proof. */
+	{
+		struct mode_s atk_mode = {.mode = M_ATTACK};
+		__u32 mkey = e->slot * C_N + C_UDP;
+		CHECK(!bpf_map_update_elem(e->m_mode, &mkey, &atk_mode, BPF_ANY), "enter M_ATTACK for C_UDP");
+		struct u5_key spoof = {.remote = S(200), .local = PROT, .rport = 41234, .lport = 9000, .proto = 17};
+		f_udp(&request, spoof.remote, PROT, spoof.rport, spoof.lport, 50, MAC_N1);
+		f_udp(&reply, PROT, spoof.remote, spoof.lport, spoof.rport, 50, MAC_N3);
+		CHECK(run(e, &request, OUT_IF, now + 20) == XDP_PASS_ &&
+		      run(e, &reply, IN_IF, now + 21) == XDP_PASS_ &&
+		      run(e, &request, OUT_IF, now + 22) == XDP_PASS_ &&
+		      run(e, &reply, IN_IF, now + 23) == XDP_PASS_ &&
+		      bpf_map_lookup_elem(server_map, &spoof, &state) == -ENOENT,
+		      "blind spoofed UDP tuple cannot promote to udp_server under M_ATTACK");
+
+		/* Pre-verified TCP host (verified_host) MAY still promote UDP sessions under M_ATTACK. */
+		int vh_map = mapfd(e->o, "verified_host");
+		__u32 vh_ip = S(201);
+		struct verified_host_ent vhe = {.exp_ns = now + 60 * L_NS, .proof_mask = 1U};
+		CHECK(!bpf_map_update_elem(vh_map, &vh_ip, &vhe, BPF_ANY), "seed verified_host for S(201)");
+		struct u5_key legit = {.remote = vh_ip, .local = PROT, .rport = 41235, .lport = 9000, .proto = 17};
+		f_udp(&request, legit.remote, PROT, legit.rport, legit.lport, 50, MAC_N1);
+		f_udp(&reply, PROT, legit.remote, legit.lport, legit.rport, 50, MAC_N3);
+		CHECK(run(e, &request, OUT_IF, now + 24) == XDP_PASS_ &&
+		      run(e, &reply, IN_IF, now + 25) == XDP_PASS_ &&
+		      run(e, &request, OUT_IF, now + 26) == XDP_PASS_ &&
+		      run(e, &reply, IN_IF, now + 27) == XDP_PASS_ &&
+		      !bpf_map_lookup_elem(server_map, &legit, &state) &&
+		      (state.exp_ns & HS_ACTIVE_BIT),
+		      "verified_host can still promote udp_server under M_ATTACK");
+	}
+
 	const char *hot[] = {"tcp_flow", "tcp_hs", "chal_grants", "chal_consumed", "udp_pending", "udp_server",
 	                    "udp_assoc", "dns_q", "ipv6_tx"};
 	for (unsigned i = 0; i < sizeof(hot) / sizeof(hot[0]); i++) {

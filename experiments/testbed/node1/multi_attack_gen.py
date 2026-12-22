@@ -932,14 +932,19 @@ def run_multi_attack(args):
     }
     if args.out:
         save(args.out, report)
+    tgt_pps = float(report["target_pps"] or 0)
+    ach_pps = float(report["raw_achieved_pps"] or 0.0)
     print(json.dumps({
         "seed": run_seed,
         "ip_mode": ip_mode,
         "unique_pool_ips": len(ip_pool),
         "attacker_ips": actual_attacker_ips,
         "duration_s": report["duration_s"],
+        "target_pps": report["target_pps"],
         "raw_tx_packets": sent_raw,
+        "arp_tx_packets": int((raw_class_exact.get("arp") or {}).get("packets", 0)),
         "raw_achieved_pps": report["raw_achieved_pps"],
+        "offered_pps_drift_pct": round(100.0 * (ach_pps - tgt_pps) / tgt_pps, 3) if tgt_pps > 0 else 0.0,
         "raw_evasion_syn_approx": report["raw_evasion_syn_approx"],
         "raw_send_errors": errors_raw,
         "dns_queries_tx": dns_stats.get("dns_queries_tx", 0),

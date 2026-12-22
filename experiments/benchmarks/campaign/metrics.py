@@ -68,7 +68,7 @@ def latency_summary(samples, *, censored_ms=None, attempted=None, completed=None
 def packet_reconciliation(*, offered, rx, forwarded, dut_dropped, nic_delta,
                           seconds, byte_deltas=None, dut_overload_loss=None, dut_tx=0, target_rx=None,
                           snapshot_errors=None, counter_provenance=None, layer_comparable=True,
-                          nic_drop_attributed=None, l2_local_offered=None):
+                          nic_drop_attributed=None, l2_local_offered=None, l2_dropped_explicit=None):
     if snapshot_errors:
         raise ValueError("invalid packet snapshot: " + "; ".join(str(e) for e in snapshot_errors))
     counts = dict(offered=offered, rx=rx, forwarded=forwarded, dut_dropped=dut_dropped)
@@ -82,10 +82,20 @@ def packet_reconciliation(*, offered, rx, forwarded, dut_dropped, nic_delta,
         raise ValueError(
             f"inconsistent pre-DUT counters: rx ({rx}) exceeds offered ({offered}) beyond L2 tolerance"
         )
+    if not layer_comparable and byte_deltas is not None:
+        off_b = byte_deltas.get("offered", 0)
+        rx_b = byte_deltas.get("rx", 0)
+        if off_b > 0 and rx_b <= 0:
+            raise ValueError("inconsistent byte counters: rx bytes is zero despite non-zero offered bytes")
+        if off_b > 0 and (rx_b < off_b * 0.85 or rx_b > off_b * 1.35):
+            raise ValueError(
+                f"inconsistent byte conservation under TSO/GSO: rx_bytes ({rx_b}) outside [0.85x, 1.35x] of offered_bytes ({off_b})"
+            )
     overload = max(0, rx - forwarded - dut_dropped - dut_tx) if dut_overload_loss is None else dut_overload_loss
     if overload < 0 or (target_rx is not None and target_rx < 0):
         raise ValueError("invalid overload loss or target counter")
     result = {
+        "layer_comparable": bool(layer_comparable),
         "packets": counts,
         "dut_dropped_explicit": dut_dropped,
         "dut_overload_loss": overload,
@@ -93,25 +103,36 @@ def packet_reconciliation(*, offered, rx, forwarded, dut_dropped, nic_delta,
         "target_rx": target_rx,
         "post_dut_difference": forwarded - target_rx if target_rx is not None else None,
         "pps": {key: value / seconds for key, value in counts.items()},
-        "nic_delta": nic_delta,
-        "offered_residual": offered - forwarded - dut_dropped - dut_tx - overload - nic_delta,
-        "pre_dut_difference": offered - rx,
+        "nic_delta": nic_delta if layer_comparable else None,
+        "offered_residual": (offered - forwarded - dut_dropped - dut_tx - overload - nic_delta) if layer_comparable else None,
+        "pre_dut_difference": (offered - rx) if layer_comparable else None,
         "dut_difference": rx - forwarded - dut_dropped - dut_tx,
     }
     if l2_local_offered is not None:
         if l2_local_offered < 0:
             raise ValueError("l2_local_offered must be nonnegative")
-        # Frames already dropped explicitly by the DUT are not "local"; capping prevents hiding benign loss.
-        local = min(overload, max(0, l2_local_offered - dut_dropped))
+        if l2_dropped_explicit is not None:
+            if l2_dropped_explicit < 0 or l2_dropped_explicit > dut_dropped:
+                raise ValueError("l2_dropped_explicit must be in [0, dut_dropped]")
+            # Only L2 drops (e.g., XDP ARP drops) reduce locally-terminated L2 frames; L3/L4 drops (e.g., nftables inet) do not.
+            local = min(overload, max(0, l2_local_offered - l2_dropped_explicit))
+            result["l2_dropped_explicit"] = l2_dropped_explicit
+        else:
+            # Frames already dropped explicitly by the DUT are not "local"; capping prevents hiding benign loss.
+            local = min(overload, max(0, l2_local_offered - dut_dropped))
         result["l2_local_terminated"] = local
         result["dut_overload_loss_excl_l2"] = overload - local
     if nic_drop_attributed is not None:
-        # nic_delta is offered-rx by construction, so offered_residual is always 0. This field is the
-        # honest check: pre-DUT loss that no NIC counter explains.
-        unattr = max(0, (offered - rx) - nic_drop_attributed)
         result["nic_drop_attributed"] = nic_drop_attributed
-        result["pre_dut_unattributed"] = unattr
-        result["pre_dut_unattributed_pct"] = ratio(unattr, offered, 100)
+        if layer_comparable:
+            # nic_delta is offered-rx by construction, so offered_residual is always 0. This field is the
+            # honest check: pre-DUT loss that no NIC counter explains.
+            unattr = max(0, (offered - rx) - nic_drop_attributed)
+            result["pre_dut_unattributed"] = unattr
+            result["pre_dut_unattributed_pct"] = ratio(unattr, offered, 100)
+        else:
+            result["pre_dut_unattributed"] = None
+            result["pre_dut_unattributed_pct"] = None
     if counter_provenance is not None:
         result["counter_provenance"] = counter_provenance
     if byte_deltas is not None:
@@ -136,7 +157,8 @@ MAX_PRE_DUT_UNATTRIBUTED_PCT = 5.0  # temporary Tier-1 calibration threshold (B1
 def validity(*, generator_tx_loss_pct, target_saturated_first, preflight_ok,
              lock_acquired=True, unexpected_crash=False, quiescence_ok=None, generator_reports=None, max_steal_pct=None,
              cpu_observable=None, topology=None,
-             pre_dut_unattributed_pct=None, max_pre_dut_unattributed_pct=MAX_PRE_DUT_UNATTRIBUTED_PCT):
+             pre_dut_unattributed_pct=None, max_pre_dut_unattributed_pct=MAX_PRE_DUT_UNATTRIBUTED_PCT,
+             probe_client_config_errors=0, parasitic_arp_leak=False, ml_not_ready=False):
     reasons = []
     if not math.isfinite(generator_tx_loss_pct) or generator_tx_loss_pct < 0:
         raise ValueError("invalid generator TX loss")
@@ -164,6 +186,15 @@ def validity(*, generator_tx_loss_pct, target_saturated_first, preflight_ok,
             and math.isfinite(pre_dut_unattributed_pct)
             and pre_dut_unattributed_pct > float(max_pre_dut_unattributed_pct)):
         reasons.append("pre_dut_unattributed_loss")
+    # Audit F26 / WP-1: local client misconfiguration (missing SSH key, missing tool) invalidates the run.
+    if int(probe_client_config_errors or 0) > 0:
+        reasons.append("probe_client_misconfigured")
+    # WP-0B: parasitic ARP storm on non-ARP scenarios corrupts packet conservation and drop accounting.
+    if parasitic_arp_leak:
+        reasons.append("parasitic_arp_leak")
+    # WP-3: fail-closed when a scenario requiring warmed Tier-2B ML finishes without ml_ready==1.
+    if ml_not_ready:
+        reasons.append("ml_not_ready")
     # Generator self-report (audit F13 / B10): fail-closed on missing/non-JSON report, zero TX with send_errors,
     # or rate/error violations beyond the generator's declared pacing contract.
     for rep in generator_reports or ():
@@ -180,9 +211,14 @@ def validity(*, generator_tx_loss_pct, target_saturated_first, preflight_ok,
         if tx <= 0 and float(rep.get("target_pps", 0) or 0) > 0:
             reasons.append("generator_underdelivery")
             break
+        if rep.get("require_target_pps") and float(rep.get("target_pps", 0) or 0) <= 0:
+            reasons.append("generator_underdelivery")
+            break
         max_drift = float(rep.get("max_drift_pct", GENERATOR_MAX_DRIFT_PCT))
         max_err_frac = float(rep.get("max_send_error_frac", GENERATOR_MAX_SEND_ERROR_FRAC))
-        planned_err = err > 0 and tx > 0 and (err / (tx + err)) > max_err_frac
+        is_wire_max = ("target_pps" in rep and float(rep.get("target_pps") or 0) == 0)
+        # In explicit wire_max saturation runs (target_pps == 0), MSG_DONTWAIT TX backpressure is expected.
+        planned_err = (not is_wire_max) and err > 0 and tx > 0 and (err / (tx + err)) > max_err_frac
         if abs(float(rep.get("offered_pps_drift_pct", 0.0) or 0.0)) > max_drift or planned_err:
             reasons.append("generator_underdelivery")
             break
@@ -256,7 +292,7 @@ def iperf_metrics(report):
 def security_rates(*, pure_benign, cgnat_benign, attack, collateral,
                    attack_attribution="cohort_verified",
                    cohort_delivery=None, enforced_disposition=None,
-                   cgnat_degraded=None):
+                   cgnat_degraded=None, challenged_tx=0):
     if attack_attribution not in {"cohort_verified", "pooled_diagnostic", "end_to_end_loss", "unattributable"}:
         raise ValueError(f"unsupported attack_attribution: {attack_attribution!r}")
     adr = ratio(*attack, 100) if (attack is not None and attack_attribution == "cohort_verified") else None
@@ -275,6 +311,11 @@ def security_rates(*, pure_benign, cgnat_benign, attack, collateral,
                 else "attack_delivery_loss_pct"
             )
             result[key] = ratio(*attack, 100)
+            if attack_attribution == "pooled_diagnostic":
+                ch_tx = max(0, int(challenged_tx or 0))
+                mitigated = min(attack[1], attack[0] + ch_tx)
+                result["dut_challenged_tx"] = ch_tx
+                result["pooled_mitigation_upper_bound_pct"] = ratio(mitigated, attack[1], 100)
     if cgnat_degraded is not None:
         result["cgnat_degraded_ips_pct"] = ratio(*cgnat_degraded, 100)
     elif isinstance(cohort_delivery, dict) and isinstance(cohort_delivery.get("cgnat_benign"), dict):
@@ -462,14 +503,63 @@ def classification(labels, predictions, scores=None):
     }
 
 
+def macro_phase_decomposition(labels, predictions, *, max_hysteresis_epochs=20):
+    """Decompose negative epochs into pre-attack, bounded post-attack hysteresis tail, and post-recovery.
+
+    Preserves raw FPR untouched while separating bounded deterministic state-machine recovery hold-down
+    (capped at max_hysteresis_epochs so a stuck detector is never forgiven as hysteresis) from genuine
+    benign false positives during pre-attack and post-recovery phases.
+    """
+    labels = list(labels)
+    predictions = list(predictions)
+    if len(labels) != len(predictions) or not labels:
+        return None
+    pos_indices = [i for i, y in enumerate(labels) if y == 1]
+    if not pos_indices:
+        return None
+    first_pos, last_pos = pos_indices[0], pos_indices[-1]
+    pre_neg = sum(1 for i in range(0, first_pos) if labels[i] == 0)
+    pre_fp = sum(1 for i in range(0, first_pos) if labels[i] == 0 and predictions[i] == 1)
+
+    tail_end = last_pos + 1
+    cap_end = min(len(labels), last_pos + 1 + max(0, int(max_hysteresis_epochs)))
+    while tail_end < cap_end and labels[tail_end] == 0 and predictions[tail_end] == 1:
+        tail_end += 1
+    # Check whether the detector actually returned to NORMAL within the post-attack recovery window.
+    recovery_completed = any(labels[i] == 0 and predictions[i] == 0 for i in range(last_pos + 1, len(labels)))
+    hyst_epochs = tail_end - (last_pos + 1)
+
+    post_neg = sum(1 for i in range(tail_end, len(labels)) if labels[i] == 0)
+    post_fp = sum(1 for i in range(tail_end, len(labels)) if labels[i] == 0 and predictions[i] == 1)
+    # Include any interleaved negative epochs inside [first_pos, last_pos] in post_recovery/benign accounting.
+    mid_neg = sum(1 for i in range(first_pos, last_pos + 1) if labels[i] == 0)
+    mid_fp = sum(1 for i in range(first_pos, last_pos + 1) if labels[i] == 0 and predictions[i] == 1)
+
+    benign_neg_excl = pre_neg + mid_neg + post_neg
+    benign_fp_excl = pre_fp + mid_fp + post_fp
+    return {
+        "pre_attack_fp": pre_fp,
+        "pre_attack_negatives": pre_neg,
+        "pre_attack_fpr": ratio(pre_fp, pre_neg),
+        "hysteresis_tail_epochs": hyst_epochs,
+        "hysteresis_tail_fp": hyst_epochs,
+        "hysteresis_tail_cap_epochs": int(max_hysteresis_epochs),
+        "recovery_completed": recovery_completed,
+        "post_recovery_fp": post_fp,
+        "post_recovery_negatives": post_neg,
+        "post_recovery_fpr": ratio(post_fp, post_neg),
+        "benign_fpr_excl_hysteresis": ratio(benign_fp_excl, benign_neg_excl),
+    }
+
+
 def classification_levels(*, macro_epoch, micro_source):
-    def _eval(entry):
+    def _eval(entry, *, include_phase_decomp=False):
         if entry is None or entry == "N/A" or (
             isinstance(entry, dict)
             and (entry.get("status") == "N/A" or entry.get("applicable") is False)
         ):
             reason = entry.get("reason", "not_applicable") if isinstance(entry, dict) else "not_applicable"
-            return {
+            out = {
                 "status": "N/A",
                 "applicable": False,
                 "reason": reason,
@@ -484,8 +574,19 @@ def classification_levels(*, macro_epoch, micro_source):
                 "roc_auc": None,
                 "pr_auc": None,
             }
+            if isinstance(entry, dict):
+                for diag_key in ("attacker_roster_size", "benign_sources_evaluated",
+                                 "benign_false_blocks", "benign_false_probations",
+                                 "unattributed_sources", "truncated"):
+                    if diag_key in entry:
+                        out[diag_key] = entry[diag_key]
+            return out
         core = {k: entry[k] for k in ("labels", "predictions", "scores") if k in entry}
         out = classification(**core)
+        if include_phase_decomp:
+            decomp = macro_phase_decomposition(entry["labels"], entry["predictions"])
+            if decomp is not None:
+                out.update(decomp)
         for meta_key in ("coverage", "truncated", "eligible_sources", "observed_sources",
                          "unknown_due_to_truncation", "unattributed_sources",
                          "invalid_windows_excluded", "override_windows"):
@@ -493,7 +594,10 @@ def classification_levels(*, macro_epoch, micro_source):
                 out[meta_key] = entry[meta_key]
         return out
 
-    return {"macro_epoch": _eval(macro_epoch), "micro_source": _eval(micro_source)}
+    return {
+        "macro_epoch": _eval(macro_epoch, include_phase_decomp=True),
+        "micro_source": _eval(micro_source, include_phase_decomp=False),
+    }
 
 
 def _summarize_macro_drift_samples(rows):

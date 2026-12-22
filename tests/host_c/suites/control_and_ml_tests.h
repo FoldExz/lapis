@@ -698,6 +698,16 @@ static void p1_protocol_regressions(void)
 	struct pc_bank *offered = pcb_get(1);
 	CHECK(offered->off_pkts[C_UDP] == 5 && offered->off_ver[C_UDP] == 2 && offered->off_unver[C_UDP] == 3);
 
+	/* Prewarmed monodisperse UDP flood triggers ver_overload without tripping TCP flash crowd. */
+	{
+		__u32 z_mono[10] = {0, 0, 0, 0, 0, 0, 0, 2048U, 0, 0};
+		__u8 vo_udp = 0, aa_udp = 0, vo_tcp = 0, aa_tcp = 0;
+		(void)v4_protocol_risk_score(z_mono, V4_VER_POOL_THR_DEFAULT, C_UDP, &vo_udp, &aa_udp);
+		(void)v4_protocol_risk_score(z_mono, V4_VER_POOL_THR_TCP, C_TCP, &vo_tcp, &aa_tcp);
+		CHECK(vo_udp == 1U && aa_udp == 1U);
+		CHECK(vo_tcp == 0U && aa_tcp == 0U);
+	}
+
 	c = reset();
 	attack();
 	for (unsigned i = 0; i < 3; i++) {

@@ -294,7 +294,10 @@ class TestBenchmarkEngineContracts(unittest.TestCase):
             self.assertEqual(engine_names.LAPIS_ENGINE_SPECS_WITH_ALIASES[alias], expected[canonical])
 
     def test_comparator_capabilities(self):
-        names = {"none", "nftables", "xdpfw", "xdp-filter", "ebpf-firewall", "suricata", "snort3"}
+        names = {
+            "none", "nftables", "nftables-tuned", "xdpfw", "xdp-filter", "ebpf-firewall",
+            "suricata", "suricata-tuned", "snort3", "snort3-tuned",
+        }
         self.assertEqual(baselines.BASELINE_CAPABILITIES.keys(), names)
         for engine, caps in baselines.BASELINE_CAPABILITIES.items():
             with self.subTest(engine=engine):
@@ -303,6 +306,26 @@ class TestBenchmarkEngineContracts(unittest.TestCase):
                 self.assertIs(caps["host"], True)
                 self.assertIs(caps["ipv4"], True)
                 self.assertIs(caps["ipv6"], engine != "ebpf-firewall")
+
+    def test_tuned_nftables_synproxy_and_counter_parsing(self):
+        rules = baselines.render_nftables_tuned_ruleset("ens18", "ens20", hook="forward")
+        self.assertIn("synproxy mss 1460 wscale 7 timestamp sack-perm", rules)
+        self.assertIn('tcp flags & (fin|syn|rst|ack) == syn notrack', rules)
+        self.assertIn('comment "drop_udp_agg"', rules)
+        parsed = baselines.parse_nftables_table_counters({
+            "nftables": [
+                {"rule": {"comment": "synproxy_challenge", "expr": [
+                    {"counter": {"packets": 500, "bytes": 30000}},
+                    {"synproxy": {"mss": 1460}},
+                ]}},
+                {"rule": {"comment": "drop_synproxy_invalid", "expr": [
+                    {"counter": {"packets": 12, "bytes": 720}},
+                    {"drop": None},
+                ]}},
+            ]
+        })
+        self.assertEqual(parsed["synproxy_packets"], 500)
+        self.assertEqual(parsed["drop_packets"], 12)
 
     def test_dual_stack_nftables_raw_hook(self):
         for hook in ("forward", "input"):

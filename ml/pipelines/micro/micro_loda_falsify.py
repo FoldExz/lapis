@@ -212,6 +212,7 @@ class SrcObs:
     sub_mask_16b: int = 0
     proto_cls: int = 0
     valid: int = 1
+    iat_reg_pairs: int = 0
 
 
 @dataclass
@@ -278,10 +279,7 @@ def v5_extract_feat6_py(obs: SrcObs) -> List[int]:
         step_unif = V5_Q14_ONE - v5_q_div(obs.len_sum_diff, denom_step)
     f0 = (range_unif + step_unif) >> 1
 
-    iat_den = (obs.iat_sum_ns << 1) if obs.iat_sum_ns <= (U64_MASK >> 1) else U64_MASK
-    if iat_den == 0:
-        iat_den = 1
-    f1 = V5_Q14_ONE - v5_q_div(obs.iat_abs_diff_sum_ns, iat_den)
+    f1 = v5_q_div(obs.iat_reg_pairs, obs.pkts - 2) if obs.pkts > 2 else V5_Q14_ONE
 
     active_subs = min(16, v5_popcount16(obs.sub_mask_16b))
     f3 = (16 - active_subs) << 10
@@ -668,7 +666,8 @@ class BaselineLapisRPlusMacro:
         r_score = min(1000, mx + (inter >> 1))
 
         ver_pool_thr = V4_VER_POOL_THR_TCP if self.cls == C_TCP else V4_VER_POOL_THR_DEFAULT
-        ver_overload = 1 if (pool_tot >= ver_pool_thr and z10[8] >= 2048) else 0
+        ver_shape_ok = (z10[8] >= 2048 or shape_anom >= 2048) if self.cls == C_UDP else (z10[8] >= 2048)
+        ver_overload = 1 if (pool_tot >= ver_pool_thr and ver_shape_ok) else 0
         allow_attack = 1 if (proto_viol >= 2457 or (z10[3] >= 8192 and (proto_viol >= 1638 or shape_anom >= 1536)) or ver_overload) else 0
 
         fused = max(700, r_score) if ver_overload else r_score
@@ -877,6 +876,7 @@ def _obs_from_packets(
     len_sum_diff = 0
     iat_sum_ns = 0
     iat_abs_diff_sum_ns = 0
+    iat_reg_pairs = 0
     dport_changes = 0
     opener_pkts = 0
     sub_mask = 0
@@ -884,6 +884,7 @@ def _obs_from_packets(
 
     prev_ts = -1
     prev_iat = -1
+    prev_nz_iat = 0
     prev_len = -1
     prev_dport = -1
 
@@ -904,6 +905,13 @@ def _obs_from_packets(
             if prev_iat >= 0:
                 iat_abs_diff_sum_ns += abs(iat - prev_iat)
             prev_iat = iat
+            if iat > 0:
+                if prev_nz_iat > 0:
+                    idiff = abs(iat - prev_nz_iat)
+                    isum = iat + prev_nz_iat
+                    if idiff * 6 <= isum:
+                        iat_reg_pairs += 1
+                prev_nz_iat = iat
         prev_ts = ts_clamped
 
         if prev_dport >= 0 and dport != prev_dport:
@@ -932,6 +940,7 @@ def _obs_from_packets(
         sub_mask_16b=sub_mask,
         proto_cls=proto_cls,
         valid=1,
+        iat_reg_pairs=iat_reg_pairs,
     )
 
 
@@ -1694,7 +1703,7 @@ class CV5SrcObs(ctypes.Structure):
         ("sub_mask_16b", ctypes.c_uint16),
         ("proto_cls", ctypes.c_uint8),
         ("valid", ctypes.c_uint8),
-        ("pad0", ctypes.c_uint32),
+        ("iat_reg_pairs", ctypes.c_uint32),
     ]
 
 
@@ -1781,7 +1790,7 @@ def fill_c_obs(c_obs: CV5SrcObs, obs: SrcObs) -> None:
     c_obs.sub_mask_16b = obs.sub_mask_16b & 0xFFFF
     c_obs.proto_cls = obs.proto_cls & 0xFF
     c_obs.valid = obs.valid & 0xFF
-    c_obs.pad0 = 0
+    c_obs.iat_reg_pairs = obs.iat_reg_pairs & 0xFFFFFFFF
 
 
 def build_edge_vectors() -> List[Tuple[int, int, SrcObs]]:
@@ -1794,10 +1803,12 @@ def build_edge_vectors() -> List[Tuple[int, int, SrcObs]]:
         (0, 0, SrcObs(valid=1, pkts=4, bytes=400, len_min=200, len_max=100, sub_mask_16b=0xFFFF, sub_max_pkts=10)),
         (0, 0, SrcObs(valid=1, pkts=10, bytes=(1 << 60), len_sum_diff=(1 << 61),
                       iat_sum_ns=0, iat_abs_diff_sum_ns=12345, len_min=64, len_max=1500,
-                      sub_mask_16b=0x00FF, sub_max_pkts=2, dport_changes=9, opener_pkts=10, reply_pkts=0)),
+                      sub_mask_16b=0x00FF, sub_max_pkts=2, dport_changes=9, opener_pkts=10, reply_pkts=0,
+                      iat_reg_pairs=5)),
         (0, 0, SrcObs(valid=1, pkts=100, bytes=U64_MASK, len_sum_diff=U64_MASK,
                       iat_sum_ns=U64_MASK, iat_abs_diff_sum_ns=U64_MASK, len_min=64, len_max=1500,
-                      sub_mask_16b=0xAAAA, sub_max_pkts=50, dport_changes=50, opener_pkts=20, reply_pkts=10)),
+                      sub_mask_16b=0xAAAA, sub_max_pkts=50, dport_changes=50, opener_pkts=20, reply_pkts=10,
+                      iat_reg_pairs=0xFFFFFFFF)),
     ]
     # Full 140-step warmup + base_hist snapshot (at 128) + attack escalation + 4 idle calm recovery steps
     for i in range(140):
