@@ -278,7 +278,8 @@ def _parse_repeat_indices(spec: str, max_repeat: int) -> set[int]:
     return selected
 
 
-def run_contract_preflight(protocol, runs, *, hardware_profile, config_path=None):
+def run_contract_preflight(protocol, runs, *, hardware_profile, config_path=None,
+                           ssh_key=None, benign_ssh_key=None, require_benign_ssh_key=False):
     """Validate protocol, testbed config, RFC 2544/5180/6598 CIDRs, reflector /30s, and 10GbE readiness."""
     common_dir = manifest.ROOT / "experiments" / "testbed" / "common"
     node1_dir = manifest.ROOT / "experiments" / "testbed" / "node1"
@@ -305,13 +306,22 @@ def run_contract_preflight(protocol, runs, *, hardware_profile, config_path=None
         "require_native_xdp": bool(hw_spec.get("require_native_xdp", False)),
     }
 
-    cfg = live_exec.load_testbed_config(config_path)
+    cfg = live_exec.load_testbed_config(config_path, ssh_key=ssh_key, benign_ssh_key=benign_ssh_key)
     checks["interfaces"] = {
         "node1_if": cfg["node1_if"],
         "outside_if": cfg["outside_if"],
         "inside_if": cfg["inside_if"],
         "node3_if": cfg["node3_if"],
     }
+    benign_key = Path(cfg.get("benign_ssh_key") or cfg["ssh_key"])
+    benign_key_ok = benign_key.is_file()
+    checks["benign_ssh_key"] = {
+        "path": str(benign_key),
+        "exists": benign_key_ok,
+        "required": bool(require_benign_ssh_key),
+    }
+    if require_benign_ssh_key and not benign_key_ok:
+        errors.append(f"LAPIS_BENIGN_SSH_KEY does not exist: {benign_key}")
 
     try:
         pairs = reflector_lifecycle.validate_reflector_ips(cfg["reflector_ips"])
@@ -458,6 +468,8 @@ def main(argv=None):
         if args.preflight:
             preflight_report = run_contract_preflight(
                 protocol, runs, hardware_profile=args.hardware_profile, config_path=args.config,
+                ssh_key=args.ssh_key, benign_ssh_key=args.benign_ssh_key,
+                require_benign_ssh_key=bool(args.live),
             )
             plan["preflight"] = preflight_report
             if not preflight_report["ok"]:
@@ -467,10 +479,12 @@ def main(argv=None):
             if args.live:
                 import signal
 
-                def _sigterm_to_exit(_signum, _frame):
-                    raise SystemExit(143)
+                def _sigterm_to_exit(signum, _frame):
+                    raise SystemExit(128 + int(signum))
 
                 signal.signal(signal.SIGTERM, _sigterm_to_exit)
+                if hasattr(signal, "SIGHUP"):
+                    signal.signal(signal.SIGHUP, _sigterm_to_exit)
             if args.live and any(run["scenario"] == "S8.1b" for run in runs) and not args.in_domain_manifest:
                 cli.error("--in-domain-manifest is required to execute S8.1b")
             with manifest.testbed_lock(out_dir=args.out_dir):

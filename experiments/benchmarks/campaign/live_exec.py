@@ -5121,6 +5121,17 @@ def verify_benign_probes_preflight(runner: Runner, cfg: dict, families=("ipv4", 
     if isinstance(runner, DryRunner):
         return
     key_path = str(cfg.get("benign_ssh_key") or cfg["ssh_key"])
+    key_chk = runner.ssh(
+        cfg["node1_ssh"],
+        ["bash", "-lc", f"test -f {shlex.quote(key_path)} && test -r {shlex.quote(key_path)}"],
+        timeout=15,
+    )
+    if key_chk.returncode != 0:
+        detail = (key_chk.stderr or key_chk.stdout or "").strip()[-300:]
+        raise RuntimeError(
+            f"benign probe preflight failed: LAPIS_BENIGN_SSH_KEY missing or unreadable on "
+            f"{cfg['node1_ssh']}: {key_path}" + (f" ({detail})" if detail else "")
+        )
     for fam in families:
         cmd = [
             "python3", "-m", "experiments.benchmarks.campaign.traffic",

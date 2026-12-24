@@ -3404,3 +3404,103 @@ class P1AuditRegressionTests(unittest.TestCase):
         s9_bad_ev["observations"]["sk_established_cnt_delta"] = 0
         with self.assertRaises(ValueError):
             scenarios.evaluate_measurements(self.protocol, run_s9, s9_bad_ev)
+
+    def test_pilot_ext_forensic_hardenings(self):
+        import signal as _sig
+
+        # 1. xdpfw guard raises a clear error when /etc/xdpfw/xdp_prog.o is missing
+        missing_obj = self.root / "missing_etc_xdpfw" / "xdp_prog.o"
+        with patch.object(baselines, "XDPFW_BPF_OBJ_PATH", missing_obj), \
+             patch.object(baselines, "detect_tools", return_value={"xdpfw": {"installed": True, "path": "/usr/bin/xdpfw"}}):
+            with self.assertRaises(RuntimeError) as ctx:
+                with baselines.activate_baseline(
+                    "xdpfw", self.root / "xdpfw_missing", "ens18", "ens20", _MockLiveRunner(), dry_run=False,
+                ):
+                    pass
+        self.assertIn("xdp_prog.o", str(ctx.exception))
+        self.assertIn("third_party/xdp_firewall install", str(ctx.exception))
+
+        # 2. _measure_probe separates SSH network timeout from client_config_error even with Identity file warning
+        timeout_exc = subprocess.CalledProcessError(
+            255, ["ssh"],
+            stderr=(
+                b"Warning: Identity file /opt/lab/.ssh/missing_key not accessible: No such file or directory.\n"
+                b"ssh: connect to host 198.18.20.10 port 2222: Connection timed out\n"
+            ),
+        )
+        with patch.object(traffic.subprocess, "run", side_effect=timeout_exc):
+            res_to = traffic._measure_probe("ssh", "ipv4", 1, ["ssh", "198.18.20.10"])
+        self.assertEqual(res_to["completed"], 0)
+        self.assertTrue(res_to["timed_out"])
+        self.assertNotIn("client_config_error", res_to)
+        self.assertIn("Connection timed out", res_to["error_detail"])
+
+        auth_exc = subprocess.CalledProcessError(
+            255, ["ssh"], stderr=b"Permission denied (publickey).\n",
+        )
+        with patch.object(traffic.subprocess, "run", side_effect=auth_exc):
+            res_auth = traffic._measure_probe("ssh", "ipv4", 1, ["ssh", "198.18.20.10"])
+        self.assertEqual(res_auth["completed"], 0)
+        self.assertFalse(res_auth["timed_out"])
+        self.assertTrue(res_auth["client_config_error"])
+
+        # 3a. verify_benign_probes_preflight fails closed when LAPIS_BENIGN_SSH_KEY is missing on node1
+        key_runner = _MockLiveRunner()
+        orig_ssh = key_runner.ssh
+
+        def _missing_key_ssh(target, argv, timeout=120):
+            joined = " ".join(argv)
+            if "test -f" in joined and "test -r" in joined:
+                return subprocess.CompletedProcess(argv, 1, "", "")
+            return orig_ssh(target, argv, timeout=timeout)
+
+        key_runner.ssh = _missing_key_ssh
+        bad_key_cfg = {**self.cfg, "benign_ssh_key": Path("/opt/lab/.ssh/missing_key")}
+        with self.assertRaises(RuntimeError) as pf_ctx:
+            live_exec.verify_benign_probes_preflight(key_runner, bad_key_cfg, families=("ipv4",))
+        self.assertIn("LAPIS_BENIGN_SSH_KEY", str(pf_ctx.exception))
+
+        ok_runner = _MockLiveRunner()
+        live_exec.verify_benign_probes_preflight(ok_runner, bad_key_cfg, families=("ipv4",))
+        self.assertTrue(any("test -f" in " ".join(c) for c in ok_runner.calls))
+
+        # 3b. run_contract_preflight verifies LAPIS_BENIGN_SSH_KEY when required
+        pf_missing = orchestrator.run_contract_preflight(
+            self.protocol, [], hardware_profile="virtio_single_queue",
+            benign_ssh_key=self.root / "no_such_key", require_benign_ssh_key=True,
+        )
+        self.assertFalse(pf_missing["ok"])
+        self.assertFalse(pf_missing["checks"]["benign_ssh_key"]["exists"])
+        self.assertTrue(any("LAPIS_BENIGN_SSH_KEY" in e for e in pf_missing["errors"]))
+
+        good_key = self.root / "id_ed25519"
+        good_key.write_text("dummy-key\n")
+        pf_ok = orchestrator.run_contract_preflight(
+            self.protocol, [], hardware_profile="virtio_single_queue",
+            benign_ssh_key=good_key, require_benign_ssh_key=True,
+        )
+        self.assertTrue(pf_ok["ok"])
+        self.assertTrue(pf_ok["checks"]["benign_ssh_key"]["exists"])
+
+        # 4. orchestrator live mode installs both SIGTERM and SIGHUP handlers raising SystemExit
+        installed = {}
+
+        def _capture_signal(signum, handler):
+            installed[signum] = handler
+
+        with patch("signal.signal", side_effect=_capture_signal), \
+             patch.object(live_exec, "run_live_campaign", return_value=0):
+            rc = orchestrator.main([
+                "--profile", "smoke", "--scenarios", "S1.1", "--engines", "none",
+                "--repeat-indices", "1", "--run", "--live",
+                "--out-dir", str(self.root / "orch_sig_test"),
+            ])
+        self.assertEqual(rc, 0)
+        self.assertIn(_sig.SIGTERM, installed)
+        self.assertIn(_sig.SIGHUP, installed)
+        with self.assertRaises(SystemExit) as hup_exc:
+            installed[_sig.SIGHUP](_sig.SIGHUP, None)
+        self.assertEqual(hup_exc.exception.code, 128 + int(_sig.SIGHUP))
+        with self.assertRaises(SystemExit) as term_exc:
+            installed[_sig.SIGTERM](_sig.SIGTERM, None)
+        self.assertEqual(term_exc.exception.code, 128 + int(_sig.SIGTERM))

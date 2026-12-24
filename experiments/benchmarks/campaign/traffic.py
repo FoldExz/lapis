@@ -229,15 +229,16 @@ def _measure_probe(service, family, seed, command, *, src_ip=None, dst_ip=None,
             err_txt = exc.stderr.decode("utf-8", errors="replace").strip()
             if err_txt:
                 result["error_detail"] = err_txt[:240]
-                err_low = err_txt.lower()
-                if any(tok in err_low for tok in (
-                    "no such file or directory",
-                    "not accessible",
-                    "permission denied (publickey",
-                    "bad permissions",
-                    "command not found",
-                )):
-                    client_cfg_err = True
+                if not timed_out:
+                    err_low = err_txt.lower()
+                    if any(tok in err_low for tok in (
+                        "no such file or directory",
+                        "not accessible",
+                        "permission denied (publickey",
+                        "bad permissions",
+                        "command not found",
+                    )):
+                        client_cfg_err = True
         if client_cfg_err:
             result["client_config_error"] = True
     latency_ms = (monotonic() - origin) * 1000

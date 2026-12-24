@@ -1087,6 +1087,9 @@ def _read_stderr_tail(path, max_bytes=800):
         return ""
 
 
+XDPFW_BPF_OBJ_PATH = Path("/etc/xdpfw/xdp_prog.o")
+
+
 @contextmanager
 def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected_ip=BENCH_VIP_V4,
                       ips_mode="nfq", queue_num=0, dry_run=False, hook="forward", duration_s=None,
@@ -1175,6 +1178,11 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
             tools = detect_tools()
             if not dry_run and not tools["xdpfw"]["installed"]:
                 raise RuntimeError("xdpfw is not built in third_party/xdp_firewall")
+            if not dry_run and not XDPFW_BPF_OBJ_PATH.is_file():
+                raise RuntimeError(
+                    f"xdpfw BPF object missing at {XDPFW_BPF_OBJ_PATH} "
+                    "(run `sudo make -C third_party/xdp_firewall install`)"
+                )
             bin_path = tools["xdpfw"]["path"] or "xdpfw"
             cfg_abs = str(files.get("config", d / "xdpfw.conf").resolve())
             libxdp_obj_dir = Path(__file__).resolve().parents[2] / "third_party" / "xdp_tools" / "lib" / "libxdp"
