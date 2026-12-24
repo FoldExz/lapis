@@ -2220,7 +2220,7 @@ class LiveExecutionTests(unittest.TestCase):
 
         # 3. Multi-level sudo -> sudo (pty) -> lapis_run tree is fully killed by _kill_lapis_process_hard
         pty_runner = _MockLiveRunner()
-        proc = pty_runner.popen(["sudo", "-n", "/home/fxz/lapis/build/lapis_run"])
+        proc = pty_runner.popen(["sudo", "-n", "/opt/lab/lapis/build/lapis_run"])
         killed = live_exec._kill_lapis_process_hard(
             pty_runner, proc, ctl_socket="/run/lapis/lapisd.sock",
         )
@@ -3191,13 +3191,13 @@ class P1AuditRegressionTests(unittest.TestCase):
         self.assertAlmostEqual(sec["pooled_mitigation_upper_bound_pct"], 95.0)
 
         # 3. Probe commands use --fq-rate + clean FIN sizing (-n 128K -l 16K) and separate benign_ssh_key
-        cmds4 = probe_commands("ipv4", ssh_user="fxz", ssh_key="/home/fxz/.ssh/xdp_lab_ed25519")
+        cmds4 = probe_commands("ipv4", ssh_user="fxz", ssh_key="/opt/lab/.ssh/xdp_lab_ed25519")
         self.assertIn("--fq-rate", cmds4["iperf3"])
         self.assertIn("-n", cmds4["iperf3"])
         self.assertIn("128K", cmds4["iperf3"])
         self.assertIn("-l", cmds4["iperf3"])
         self.assertNotIn("-b", cmds4["iperf3"])
-        self.assertIn("/home/fxz/.ssh/xdp_lab_ed25519", cmds4["ssh"])
+        self.assertIn("/opt/lab/.ssh/xdp_lab_ed25519", cmds4["ssh"])
 
         # 3b. C_TCP TTM credits XDP_TX SYN-cookie challenges from matching verdict epoch
         syn_lines = [
