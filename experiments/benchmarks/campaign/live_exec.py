@@ -122,7 +122,7 @@ def load_testbed_config(config_path=None, *, environ=None, ssh_user=None, ssh_ke
     cfg_file = Path(config_path) if config_path else DEFAULT_CONFIG_PATH
     effective_cfg = cfg_file if cfg_file.is_file() else DEFAULT_CONFIG_PATH.with_name("config.env.example")
     if effective_cfg.is_file():
-        loaded = lab_env.load_env(effective_cfg, override=False)
+        loaded = lab_env.load_env(effective_cfg, override=False, mutate_environ=False, base_env=env_map)
         for key, value in loaded.items():
             env_map.setdefault(key, value)
 
@@ -191,7 +191,7 @@ def load_testbed_config(config_path=None, *, environ=None, ssh_user=None, ssh_ke
         "dns_metrics_port": int(get("LAPIS_DNS_METRICS_PORT", "9153")),
         "udp_echo_status_port": int(get("LAPIS_UDP_ECHO_STATUS_PORT", "9190")),
         "iperf_port": int(get("LAPIS_IPERF3_PORT", "5201")),
-        "require_native": get("LAPIS_REQUIRE_NATIVE_XDP", "0").lower() in {"1", "true", "yes"},
+        "require_native": get("LAPIS_REQUIRE_NATIVE_XDP", get("LAPIS_REQUIRE_NATIVE", "0")).lower() in {"1", "true", "yes"},
         "rss_mode": get("LAPIS_RSS_MODE", "4tuple"),
         "inter_run_cooldown_s": (
             float(env_map["LAPIS_INTER_RUN_COOLDOWN_S"])
@@ -694,24 +694,36 @@ class EngineHandle:
         return True
 
 
+_XDP_FILTER_DISJOINT_V4_SCENARIOS = frozenset({
+    "S1.3", "S2.3", "S2.4", "S2.4b", "S3.1", "S3.2", "S3.3", "S9.2",
+})
+
+
 def _xdp_filter_attacker_ips(run: dict, cfg: dict, fallback=DEFAULT_ATTACKER_IPS) -> tuple[str, ...]:
     """Select the exact oracle attacker IP set matching a scenario's traffic generator pools."""
     scenario = run.get("scenario", "")
-    if scenario in {"S1.1", "S1.2", "S4.1", "S4.4"}:
+    variant = run.get("variant", "")
+    if scenario in {"S1.1", "S1.2", "S4.1", "S4.4", "S6.1", "S6.2"} or (scenario == "S9.2" and variant == "H1"):
         return ()
     families = set(scenarios.supported_families(run))
     ips: list[str] = []
     if scenario in {"S2.5", "S2.6", "S3.1"}:
-        ips.extend(cfg.get("reflector_ips") or traffic.REFLECTOR_V4_POOL)
+        # Include both configured /30 reflectors and full traffic.REFLECTOR_V4_POOL (16 IPs) used by traffic.py.
+        ips.extend(cfg.get("reflector_ips") or ())
+        ips.extend(traffic.REFLECTOR_V4_POOL)
         if scenario == "S3.1":
-            ips.extend(traffic.BOTNET_V4_SAMPLE)
+            if "ipv4" in families:
+                ips.extend(_build_disjoint_attacker_pool(4096))
             if "ipv6" in families:
                 ips.extend(traffic.BOTNET_V6_SAMPLE)
     elif scenario in {"S7.1", "S7.2"}:
         ips.extend(traffic.CGNAT_BOT_V4_POOL)
     else:
         if "ipv4" in families:
-            ips.extend(traffic.BOTNET_V4_SAMPLE)
+            if scenario in _XDP_FILTER_DISJOINT_V4_SCENARIOS:
+                ips.extend(_build_disjoint_attacker_pool(4096))
+            else:
+                ips.extend(traffic.BOTNET_V4_SAMPLE)
         if "ipv6" in families:
             ips.extend(traffic.BOTNET_V6_SAMPLE)
     if not ips and fallback:
@@ -838,7 +850,7 @@ def activate_engine(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
         work_dir=work_dir,
         capabilities=caps,
     )
-    if engine == "nftables" and run["scenario"] == "S6.2":
+    if engine in {"nftables", "nftables-tuned"} and run["scenario"] == "S6.2":
         with baselines.activate_nft_acl_scale(runner, cfg["outside_if"], int(run["variant"]), work_dir):
             yield handle
         return
@@ -3250,7 +3262,7 @@ def _exec_s6(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     observations = {"loaded_rules": 0}
     schedule = run["schedule"]
     duration = schedule["baseline_s"] + schedule["sustain_s"] + schedule["recovery_s"]
-    nft_scale = scenario == "S6.2" and run["engine"] == "nftables"
+    nft_scale = scenario == "S6.2" and run["engine"] in {"nftables", "nftables-tuned"}
     try:
         if handle.is_lapis:
             run_lapisctl(runner, cfg, "tx", "discard", check=True)

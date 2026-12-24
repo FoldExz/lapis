@@ -119,7 +119,7 @@ def _validate(protocol):
     for engine in BASELINE_NAMES:
         expected = {"inline": True, "host": True, "ipv4": True, "ipv6": engine != "ebpf-firewall"}
         require(engines[engine] == {"capabilities": expected}, f"invalid capabilities for {engine}")
-    capability_contract(protocol)
+    capabilities = capability_contract(protocol)
     engine_contract(protocol)
 
     scenarios = protocol["scenarios"]
@@ -192,6 +192,8 @@ def _validate(protocol):
     core = profiles["core"]
     require(core["recommended_repeats"] >= core["repeats"] >= minimum, "invalid paired repeats")
     seen_core = set()
+    hw_vsq = protocol.get("hardware_profiles", {}).get("virtio_single_queue", {})
+    s12_rates = tuple(int(r) for r in (hw_vsq.get("search_rates_pps") or (25000, 50000, 100000)))
     for batch in core["batches"]:
         unique_subset(batch["engines"], engines, "core engines")
         unique_subset(batch["scenarios"], scenarios, "core scenarios")
@@ -200,9 +202,13 @@ def _validate(protocol):
         require(set(batch["budget_hours"]) == {str(core["repeats"])} and
                 all(type(value) in (int, float) and math.isfinite(value) and value >= 0
                     for value in batch["budget_hours"].values()), "invalid core batch budget")
+        batch_reps = core["repeats"] if batch["repeats"] == "paired" else batch["repeats"]
+        sched_timing = schedules[batch["schedule"]]
+        batch_seconds = 0
         for key in batch["scenarios"]:
-            selected = batch.get("variants", scenarios[key]["variants"])
-            unique_subset(selected, scenarios[key]["variants"], f"{key} core variants")
+            spec = scenarios[key]
+            selected = batch.get("variants", spec["variants"])
+            unique_subset(selected, spec["variants"], f"{key} core variants")
             for variant in selected:
                 identifier = (key, variant)
                 require(identifier not in seen_core, f"duplicate core case {identifier}")
@@ -210,6 +216,29 @@ def _validate(protocol):
             if key == "S1.3" and "wire_max" in selected:
                 require(batch["schedule"] == "confirmatory" and batch["repeats"] == "paired",
                         "core Wire-Max must be paired with a 300-second sustain")
+            strata_counts = {}
+            for eng in batch["engines"]:
+                flags = capabilities.get(eng, dict.fromkeys(("inline", "host", "ipv4", "ipv6"), True))
+                fams = [f for f in spec["families"] if flags[f] and flags.get(spec["topology"], True)]
+                if spec["topology"] == "offline" and eng in capabilities:
+                    fams = []
+                if not fams:
+                    continue
+                stratum = "dual_stack" if set(fams) == {"ipv4", "ipv6"} else fams[0]
+                strata_counts[stratum] = strata_counts.get(stratum, 0) + 1
+                t = dict(sched_timing)
+                if key == "S1.2":
+                    trials = len(s12_rates) * sum(len(spec["frames"][f]) for f in fams)
+                    trial_s = max(60, -(-t["sustain_s"] // trials))
+                    t["sustain_s"] = trial_s * trials
+                batch_seconds += sum(t.values()) * batch_reps * len(selected)
+            if batch["repeats"] == "paired":
+                require(all(cnt >= 2 for cnt in strata_counts.values()),
+                        f"core confirmatory batch {key} has single-engine orphan stratum: {strata_counts}")
+        expected_h = batch_seconds / 3600.0
+        declared_h = float(batch["budget_hours"][str(core["repeats"])])
+        require(abs(expected_h - declared_h) <= 0.05,
+                f"core batch {batch['scenarios']} budget_hours {declared_h} disagrees with scheduled {expected_h:.3f}")
     require({key.split(".")[0] for key, _ in seen_core} == set(GROUPS[:-1]) and
             ("S1.3", "wire_max") in seen_core, "incomplete core coverage")
     extended = profiles["extended"]

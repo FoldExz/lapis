@@ -32,9 +32,10 @@ def setup_paths():
             sys.path.insert(0, p)
 
 
-def load_env(env_path=None, override=False):
-    """Parse KEY=VALUE lines from testbed/config.env (or LAPIS_ENV) into a dict and os.environ."""
-    explicit = env_path or os.environ.get("LAPIS_ENV")
+def load_env(env_path=None, override=False, *, mutate_environ=True, base_env=None):
+    """Parse KEY=VALUE lines from testbed/config.env (or LAPIS_ENV) into a dict (and optionally os.environ)."""
+    source_env = os.environ if base_env is None else base_env
+    explicit = env_path or source_env.get("LAPIS_ENV")
     if explicit:
         target = Path(explicit)
     else:
@@ -42,8 +43,10 @@ def load_env(env_path=None, override=False):
     loaded = {}
     if not target.is_file():
         return loaded
-    os.environ.setdefault("LAPIS_REPO_ROOT", str(REPO_ROOT))
-    expansion_env = os.environ.copy()
+    if mutate_environ:
+        os.environ.setdefault("LAPIS_REPO_ROOT", str(REPO_ROOT))
+    expansion_env = dict(source_env)
+    expansion_env.setdefault("LAPIS_REPO_ROOT", str(REPO_ROOT))
     sudo_user = expansion_env.get("SUDO_USER")
     if sudo_user:
         try:
@@ -62,7 +65,7 @@ def load_env(env_path=None, override=False):
         val = _expand_shell_value(val, expansion_env)
         loaded[key] = val
         expansion_env[key] = val
-        if override or key not in os.environ:
+        if mutate_environ and (override or key not in os.environ):
             os.environ[key] = val
     return loaded
 

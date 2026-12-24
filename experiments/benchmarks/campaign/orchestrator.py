@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -279,7 +280,8 @@ def _parse_repeat_indices(spec: str, max_repeat: int) -> set[int]:
 
 
 def run_contract_preflight(protocol, runs, *, hardware_profile, config_path=None,
-                           ssh_key=None, benign_ssh_key=None, require_benign_ssh_key=False):
+                           ssh_key=None, benign_ssh_key=None, require_benign_ssh_key=False,
+                           check_remote_benign_key=False, runner=None):
     """Validate protocol, testbed config, RFC 2544/5180/6598 CIDRs, reflector /30s, and 10GbE readiness."""
     common_dir = manifest.ROOT / "experiments" / "testbed" / "common"
     node1_dir = manifest.ROOT / "experiments" / "testbed" / "node1"
@@ -315,13 +317,31 @@ def run_contract_preflight(protocol, runs, *, hardware_profile, config_path=None
     }
     benign_key = Path(cfg.get("benign_ssh_key") or cfg["ssh_key"])
     benign_key_ok = benign_key.is_file()
+    benign_key_location = "local" if benign_key_ok else "missing"
+    if not benign_key_ok and (check_remote_benign_key or runner is not None):
+        probe_runner = runner if runner is not None else live_exec.LiveRunner()
+        key_str = shlex.quote(str(benign_key))
+        try:
+            remote_chk = probe_runner.ssh(
+                cfg["node1_ssh"],
+                ["bash", "-lc", f"test -f {key_str} && test -r {key_str}"],
+                timeout=10,
+            )
+            if remote_chk.returncode == 0:
+                benign_key_ok = True
+                benign_key_location = f"remote:{cfg['node1_ssh']}"
+        except (OSError, subprocess.SubprocessError):
+            benign_key_location = f"remote_unreachable:{cfg['node1_ssh']}"
     checks["benign_ssh_key"] = {
         "path": str(benign_key),
         "exists": benign_key_ok,
+        "location": benign_key_location,
         "required": bool(require_benign_ssh_key),
     }
     if require_benign_ssh_key and not benign_key_ok:
-        errors.append(f"LAPIS_BENIGN_SSH_KEY does not exist: {benign_key}")
+        errors.append(
+            f"LAPIS_BENIGN_SSH_KEY does not exist locally or on {cfg['node1_ssh']}: {benign_key}"
+        )
 
     try:
         pairs = reflector_lifecycle.validate_reflector_ips(cfg["reflector_ips"])
@@ -470,6 +490,7 @@ def main(argv=None):
                 protocol, runs, hardware_profile=args.hardware_profile, config_path=args.config,
                 ssh_key=args.ssh_key, benign_ssh_key=args.benign_ssh_key,
                 require_benign_ssh_key=bool(args.live),
+                check_remote_benign_key=bool(args.live),
             )
             plan["preflight"] = preflight_report
             if not preflight_report["ok"]:

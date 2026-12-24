@@ -236,7 +236,7 @@ def render_nftables_tuned_ruleset(outside_if, inside_if=None, protected_ip=BENCH
         iifname "{outside_if}" {family} daddr {vip} tcp flags == fin add @flood_tcp_fin{suffix} {{ {family} saddr limit rate over 200/second burst 400 packets }} counter drop comment "drop_tcp_fin{suffix}"
         iifname "{outside_if}" {family} daddr {vip} udp sport 53 add @flood_dns_amp{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_dns_amp{suffix}"
         iifname "{outside_if}" {family} daddr {vip} udp sport 53 limit rate over 200/second burst 300 packets counter drop comment "drop_dns_amp_agg{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} udp dport 53 add @flood_dns_qry{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_dns_qry{suffix}"
+        iifname "{outside_if}" {family} daddr {vip} udp dport 53 add @flood_dns_qry{suffix} {{ {family} saddr limit rate over 60/second burst 100 packets }} counter drop comment "drop_dns_qry{suffix}"
         iifname "{outside_if}" {family} daddr {vip} udp sport 123 add @flood_ntp_amp{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_ntp_amp{suffix}"
         iifname "{outside_if}" {family} daddr {vip} udp sport 123 limit rate over 100/second burst 150 packets counter drop comment "drop_ntp_amp_agg{suffix}"
         iifname "{outside_if}" {family} daddr {vip} udp sport != {{ 53, 123 }} udp dport != 53 add @flood_udp{suffix} {{ {family} saddr limit rate over 100/second burst 200 packets }} counter drop comment "drop_udp{suffix}"
@@ -334,7 +334,7 @@ drop ip any any -> {protected_ip} any (msg:"LAPIS_BENCH IP fragment flood"; frag
                   'detection_filter:track by_src, count 40, seconds 1; sid:9100013; rev:1;)\n')
     if tuned:
         rules += (
-            f'drop udp any 123 -> {dst} any (msg:"LAPIS_BENCH NTP amplification burst"; dsize:0<>65535; detection_filter:track by_src, count 20, seconds 1; sid:9100014; rev:1;)\n'
+            f'drop udp any 123 -> {dst} any (msg:"LAPIS_BENCH NTP amplification burst"; dsize:0<>65535; detection_filter:track by_src, count 40, seconds 1; sid:9100014; rev:1;)\n'
             f'drop tcp any any -> {dst} any (msg:"LAPIS_BENCH TCP SYN flood aggregate"; flags:S; detection_filter:track by_dst, count 250, seconds 1; sid:9100015; rev:1;)\n'
             f'drop udp any any -> {dst} any (msg:"LAPIS_BENCH UDP flood aggregate"; dsize:0<>65535; detection_filter:track by_dst, count 500, seconds 1; sid:9100016; rev:1;)\n'
             f'drop udp any 53 -> {dst} any (msg:"LAPIS_BENCH DNS amp aggregate"; dsize:0<>65535; detection_filter:track by_dst, count 200, seconds 1; sid:9100017; rev:1;)\n'
@@ -1148,11 +1148,12 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
                 raise RuntimeError(f"xdp-filter load failed: {res.stderr.strip()}")
             xdp_loaded = True
             if sources:
+                load_timeout = max(30, min(180, 15 + len(sources) // 40))
                 res = runner.run(
-                    ["bash", "-e", "-c",
-                     'bin="$1"; shift; for ip in "$@"; do sudo -n "$bin" ip -m src "$ip"; done',
+                    ["sudo", "-n", "bash", "-e", "-c",
+                     'bin="$1"; shift; for ip in "$@"; do "$bin" ip -m src "$ip"; done',
                      "bash", bin_path, *(str(ip) for ip in sources)],
-                    timeout=30,
+                    timeout=load_timeout,
                 )
                 if not dry_run and res.returncode != 0:
                     raise RuntimeError(f"xdp-filter source blacklist failed: {res.stderr.strip()}")
@@ -1197,6 +1198,8 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
             xdp_loaded = True
         elif engine in ("nftables", "nftables-tuned"):
             if engine == "nftables-tuned" and not dry_run:
+                if not Path("/proc/sys/net/netfilter/nf_conntrack_tcp_loose").exists():
+                    runner.run(["sudo", "-n", "modprobe", "-q", "nf_conntrack"], timeout=5)
                 for key, wanted in (
                     ("net.ipv4.tcp_syncookies", "1"),
                     ("net.ipv4.tcp_timestamps", "1"),
@@ -1335,14 +1338,17 @@ def activate_baseline(engine, work_dir, outside_if, inside_if, runner, protected
         if saved_sysctls and not dry_run:
             for key, old_val in saved_sysctls.items():
                 runner.run(["sudo", "-n", "sysctl", "-qw", f"{key}={old_val}"], timeout=5)
-            # Scope conntrack cleanup strictly to RFC 2544 / RFC 5180 lab prefixes (never flush OOB/Tailscale!).
-            for ct_cmd in (
-                ["sudo", "-n", "conntrack", "-D", "-d", "198.18.0.0/15"],
-                ["sudo", "-n", "conntrack", "-D", "-s", "198.18.0.0/15"],
-                ["sudo", "-n", "conntrack", "-f", "ipv6", "-D", "-d", "2001:2::/48"],
-                ["sudo", "-n", "conntrack", "-f", "ipv6", "-D", "-s", "2001:2::/48"],
-            ):
-                runner.run(ct_cmd, timeout=5)
+            # Scope conntrack cleanup strictly to RFC 2544 / RFC 5180 / RFC 6598 lab prefixes (never flush OOB/Tailscale!).
+            ct_bin = _which_bin("conntrack")
+            if ct_bin:
+                for ct_cmd in (
+                    ["sudo", "-n", ct_bin, "-D", "-d", "198.18.0.0/15"],
+                    ["sudo", "-n", ct_bin, "-D", "-s", "198.18.0.0/15"],
+                    ["sudo", "-n", ct_bin, "-D", "-s", "100.64.24.0/24"],
+                    ["sudo", "-n", ct_bin, "-f", "ipv6", "-D", "-d", "2001:2::/48"],
+                    ["sudo", "-n", ct_bin, "-f", "ipv6", "-D", "-s", "2001:2::/48"],
+                ):
+                    runner.run(ct_cmd, timeout=5)
         if xdp_loaded:
             tools = detect_tools()
             bin_path = (tools.get("xdp-filter") or {}).get("path") or "xdp-filter"

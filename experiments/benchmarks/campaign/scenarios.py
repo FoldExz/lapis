@@ -269,7 +269,7 @@ def evaluate_measurements(protocol, run, evidence):
                 }.items()) and outcomes["50"] in {"timeout", "delivered"}
                 and observations.get("redirect_verdict_delta", 0) >= hits["50"],
                 "ACL socket outcomes disagree with the tested policy")
-    if scenario == "S6.2" and (run["engine"].startswith("lapis-") or run["engine"] == "nftables"):
+    if scenario == "S6.2" and (run["engine"].startswith("lapis-") or run["engine"] in {"nftables", "nftables-tuned"}):
         require(observations.get("loaded_rules") == int(run["variant"]), "running ACL policy differs from the planned scale")
     if scenario in {"S7.1", "S7.2"} and run["engine"].startswith("lapis-"):
         require(observations.get("verified_sources", 0) > 0, "missing verified source evidence")

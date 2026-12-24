@@ -877,12 +877,13 @@
             "lapis-two-tier-loda",
             "nftables",
             "xdpfw",
-            "suricata"
+            "suricata",
+            "snort3"
           ],
           "schedule": "confirmatory",
           "repeats": "paired",
           "budget_hours": {
-            "10": 10.0
+            "10": 11.25
           }
         },
         {
@@ -917,6 +918,7 @@
             "lapis-two-tier-hst",
             "lapis-two-tier-loda",
             "nftables",
+            "nftables-tuned",
             "xdpfw",
             "xdp-filter",
             "ebpf-firewall",
@@ -926,7 +928,7 @@
           "schedule": "step",
           "repeats": 3,
           "budget_hours": {
-            "10": 6.875
+            "10": 7.5
           },
           "variants": [
             "25000",
@@ -947,6 +949,7 @@
             "lapis-two-tier-hst",
             "lapis-two-tier-loda",
             "nftables",
+            "nftables-tuned",
             "xdpfw",
             "xdp-filter",
             "ebpf-firewall",
@@ -956,7 +959,7 @@
           "schedule": "confirmatory",
           "repeats": 1,
           "budget_hours": {
-            "10": 1.375
+            "10": 1.5
           },
           "variants": [
             "msr_confirmation"
@@ -973,6 +976,7 @@
             "lapis-two-tier-hst",
             "lapis-two-tier-loda",
             "nftables",
+            "nftables-tuned",
             "xdpfw",
             "xdp-filter",
             "ebpf-firewall",
@@ -982,7 +986,7 @@
           "schedule": "confirmatory",
           "repeats": "paired",
           "budget_hours": {
-            "10": 13.75
+            "10": 15.0
           },
           "variants": [
             "wire_max"
@@ -994,6 +998,7 @@
             "S2.2",
             "S2.3",
             "S2.4",
+            "S2.4b",
             "S2.5",
             "S2.6"
           ],
@@ -1004,13 +1009,18 @@
             "lapis-two-tier-hst",
             "lapis-two-tier-loda",
             "nftables",
+            "nftables-tuned",
             "xdpfw",
-            "suricata"
+            "ebpf-firewall",
+            "suricata",
+            "suricata-tuned",
+            "snort3",
+            "snort3-tuned"
           ],
           "schedule": "functional",
           "repeats": 3,
           "budget_hours": {
-            "10": 9.0
+            "10": 18.2
           }
         },
         {
@@ -1024,11 +1034,13 @@
             "lapis-two-tier-hst",
             "lapis-two-tier-loda",
             "nftables",
+            "nftables-tuned",
             "xdpfw",
             "xdp-filter",
-            "ebpf-firewall",
             "suricata",
+            "suricata-tuned",
             "snort3",
+            "snort3-tuned",
             "lapis-two-tier-dt",
             "lapis-two-tier-rf",
             "lapis-two-tier-mlp"
@@ -1036,7 +1048,7 @@
           "schedule": "confirmatory",
           "repeats": "paired",
           "budget_hours": {
-            "10": 17.5
+            "10": 20.0
           }
         },
         {
@@ -1055,13 +1067,16 @@
             "lapis-two-tier-rf",
             "lapis-two-tier-mlp",
             "nftables",
+            "nftables-tuned",
             "xdpfw",
-            "suricata"
+            "suricata",
+            "suricata-tuned",
+            "snort3-tuned"
           ],
           "schedule": "confirmatory",
           "repeats": "paired",
           "budget_hours": {
-            "10": 16.25
+            "10": 20.0
           }
         },
         {
@@ -1082,7 +1097,7 @@
           "schedule": "fragment",
           "repeats": 3,
           "budget_hours": {
-            "10": 3.9
+            "10": 4.2
           }
         },
         {
@@ -1093,16 +1108,18 @@
           "engines": [
             "none",
             "nftables",
+            "nftables-tuned",
             "xdpfw",
             "xdp-filter",
             "suricata",
             "snort3",
-            "lapis-two-tier-rule"
+            "lapis-two-tier-rule",
+            "lapis-two-tier-loda"
           ],
           "schedule": "functional",
           "repeats": 3,
           "budget_hours": {
-            "10": 2.625
+            "10": 3.6
           }
         },
         {
@@ -1117,7 +1134,7 @@
           "schedule": "fragment",
           "repeats": 3,
           "budget_hours": {
-            "10": 1.625
+            "10": 1.75
           }
         },
         {
@@ -1134,12 +1151,14 @@
             "lapis-two-tier-hst",
             "lapis-two-tier-loda",
             "nftables",
-            "xdpfw"
+            "xdpfw",
+            "suricata",
+            "snort3"
           ],
           "schedule": "confirmatory",
           "repeats": "paired",
           "budget_hours": {
-            "10": 22.5
+            "10": 27.5
           }
         },
         {
@@ -1202,14 +1221,17 @@
             "lapis-two-tier-hst",
             "lapis-two-tier-loda",
             "nftables",
+            "nftables-tuned",
             "xdpfw",
             "suricata",
-            "snort3"
+            "suricata-tuned",
+            "snort3",
+            "snort3-tuned"
           ],
           "schedule": "confirmatory",
           "repeats": 1,
           "budget_hours": {
-            "10": 1.125
+            "10": 1.5
           },
           "variants": [
             "H1"
@@ -1226,14 +1248,17 @@
             "lapis-two-tier-hst",
             "lapis-two-tier-loda",
             "nftables",
+            "nftables-tuned",
             "xdpfw",
             "suricata",
-            "snort3"
+            "suricata-tuned",
+            "snort3",
+            "snort3-tuned"
           ],
           "schedule": "confirmatory",
           "repeats": "paired",
           "budget_hours": {
-            "10": 11.25
+            "10": 15.0
           },
           "variants": [
             "H2_H3"
@@ -1250,7 +1275,7 @@
           "schedule": "chaos",
           "repeats": 3,
           "budget_hours": {
-            "10": 0.525
+            "10": 0.55
           }
         }
       ]
@@ -1260,8 +1285,8 @@
       "repeats": 10,
       "recommended_repeats": 10,
       "budget_hours": [
-        380.6,
-        380.6
+        309.7,
+        436.5
       ],
       "batches": [
         {

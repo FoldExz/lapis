@@ -70,6 +70,16 @@ class ProtocolTests(unittest.TestCase):
         p["schedules"]["confirmatory"]["sustain_s"] = 301
         with self.assertRaisesRegex(ValueError, "sustain"):
             manifest.validate_protocol(p)
+        p = copy.deepcopy(self.protocol)
+        p["profiles"]["core"]["batches"][0]["budget_hours"]["10"] = 99.0
+        with self.assertRaisesRegex(ValueError, "budget_hours"):
+            manifest.validate_protocol(p)
+        p = copy.deepcopy(self.protocol)
+        s31_batch = next(b for b in p["profiles"]["core"]["batches"] if b["scenarios"] == ["S3.1"])
+        s31_batch["engines"].append("ebpf-firewall")
+        s31_batch["budget_hours"]["10"] += 1.25
+        with self.assertRaisesRegex(ValueError, "orphan stratum"):
+            manifest.validate_protocol(p)
 
     def test_parallel_interface_fallback(self):
         expected_tracks, expected_supervised = manifest.engine_contract(self.protocol)
@@ -104,10 +114,20 @@ class ProtocolTests(unittest.TestCase):
     def test_core_budget_and_wire_max(self):
         plan = scenarios.build_plan(self.protocol, "core")
         self.assertEqual(scenarios.plan_budget(self.protocol, "core", plan, 10)
-                         ["reference_budget_hours"], 156.7)
+                         ["reference_budget_hours"], 184.8)
         wire = [r for r in plan if r["variant"] == "wire_max"]
-        self.assertEqual(len(wire), 110)
+        self.assertEqual(len(wire), 120)
         self.assertTrue(all(r["schedule"]["sustain_s"] == 300 for r in wire))
+        core_scenarios = {r["scenario"] for r in plan}
+        self.assertIn("S2.4b", core_scenarios)
+        s31_engines = {r["engine"] for r in plan if r["scenario"] == "S3.1"}
+        self.assertNotIn("ebpf-firewall", s31_engines)
+        self.assertTrue({"nftables-tuned", "suricata-tuned", "snort3-tuned"} <= s31_engines)
+        s2_engines = {r["engine"] for r in plan if r["scenario"] == "S2.4"}
+        self.assertIn("ebpf-firewall", s2_engines)
+        self.assertTrue({"nftables-tuned", "suricata-tuned", "snort3-tuned"} <= s2_engines)
+        s7_engines = {r["engine"] for r in plan if r["scenario"] == "S7.1"}
+        self.assertTrue({"suricata", "snort3"} <= s7_engines)
         with self.assertRaisesRegex(ValueError, "at least 10 pairs"):
             scenarios.build_plan(self.protocol, "core", repeats=9)
 
@@ -117,7 +137,8 @@ class ProtocolTests(unittest.TestCase):
         comparator = [r for r in plan if r["engine"] == "ebpf-firewall"]
         self.assertEqual(comparator, [])
         self.assertTrue(all(r["family_status"] == {"ipv6": "supported"} for r in plan))
-        first, second = plan[:7], plan[7:14]
+        n_eng = len({r["engine"] for r in plan})
+        first, second = plan[:n_eng], plan[n_eng:2 * n_eng]
         self.assertEqual(len({r["seed"] for r in first}), 1)
         self.assertEqual({r["repeat"] for r in first + second}, {1, 2})
         self.assertEqual({r["engine"] for r in first}, {r["engine"] for r in second})
@@ -2353,11 +2374,20 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertIn("attach_mode = drv", ebpf_drv)
         self.assertIn("2001:2:0:a000::1", live_exec._xdp_filter_attacker_ips(self._run_spec("S5.1", engine="xdp-filter"), self.cfg))
         self.assertIn("100.64.24.100", live_exec._xdp_filter_attacker_ips(self._run_spec("S7.1", engine="xdp-filter"), self.cfg))
-        self.assertIn("198.18.200.2", live_exec._xdp_filter_attacker_ips(self._run_spec("S2.5", engine="xdp-filter"), self.cfg))
+        s25_ips = live_exec._xdp_filter_attacker_ips(self._run_spec("S2.5", engine="xdp-filter"), self.cfg)
+        self.assertIn("198.18.200.2", s25_ips)
+        self.assertIn("198.18.200.62", s25_ips)  # full 16-IP REFLECTOR_V4_POOL coverage
+        self.assertEqual(live_exec._xdp_filter_attacker_ips(self._run_spec("S9.2", engine="xdp-filter", variant="H1"), self.cfg), ())
+        self.assertEqual(live_exec._xdp_filter_attacker_ips(self._run_spec("S6.2", engine="xdp-filter", variant="100"), self.cfg), ())
         s31_ips = live_exec._xdp_filter_attacker_ips(self._run_spec("S3.1", engine="xdp-filter"), self.cfg)
         self.assertIn("198.18.200.2", s31_ips)
         self.assertIn("198.19.1.1", s31_ips)
+        self.assertIn("198.19.254.1", s31_ips)
         self.assertIn("2001:2:0:a000::1", s31_ips)
+        self.assertGreaterEqual(len(s31_ips), 4096)
+        s13_ips = live_exec._xdp_filter_attacker_ips(self._run_spec("S1.3", engine="xdp-filter", variant="wire_max"), self.cfg)
+        self.assertEqual(len(s13_ips), 4096)
+        self.assertIn("198.19.254.16", s13_ips)
         s31_v4 = self._run_spec("S3.1", engine="xdp-filter")
         s31_v4["family_status"] = {"ipv4": "supported", "ipv6": "unsupported"}
         self.assertNotIn("2001:2:0:a000::1", live_exec._xdp_filter_attacker_ips(s31_v4, self.cfg))
@@ -3481,6 +3511,43 @@ class P1AuditRegressionTests(unittest.TestCase):
         )
         self.assertTrue(pf_ok["ok"])
         self.assertTrue(pf_ok["checks"]["benign_ssh_key"]["exists"])
+        self.assertEqual(pf_ok["checks"]["benign_ssh_key"]["location"], "local")
+
+        # 3c. run_contract_preflight checks remote node1_ssh when key is not local on Node 2
+        pf_remote_ok = orchestrator.run_contract_preflight(
+            self.protocol, [], hardware_profile="virtio_single_queue",
+            benign_ssh_key=self.root / "remote_only_key", require_benign_ssh_key=True,
+            check_remote_benign_key=True, runner=ok_runner,
+        )
+        self.assertTrue(pf_remote_ok["ok"])
+        self.assertTrue(pf_remote_ok["checks"]["benign_ssh_key"]["exists"])
+        self.assertTrue(pf_remote_ok["checks"]["benign_ssh_key"]["location"].startswith("remote:"))
+
+        pf_remote_miss = orchestrator.run_contract_preflight(
+            self.protocol, [], hardware_profile="virtio_single_queue",
+            benign_ssh_key=self.root / "remote_missing_key", require_benign_ssh_key=True,
+            check_remote_benign_key=True, runner=key_runner,
+        )
+        self.assertFalse(pf_remote_miss["ok"])
+        self.assertFalse(pf_remote_miss["checks"]["benign_ssh_key"]["exists"])
+
+        # 3d. legacy LAPIS_REQUIRE_NATIVE fallback, no os.environ pollution, and tuned baseline parity checks
+        base_ifaces = (
+            "LAPIS_NODE1_IFACE=enp2s0\nLAPIS_NODE2_OUTSIDE_IF=enp2s0\n"
+            "LAPIS_NODE2_INSIDE_IF=enp3s0\nLAPIS_NODE3_IFACE=enp2s0\n"
+        )
+        legacy_cfg = self.root / "legacy_native.env"
+        legacy_cfg.write_text(base_ifaces + "LAPIS_REQUIRE_NATIVE=1\n", encoding="utf-8")
+        self.assertTrue(live_exec.load_testbed_config(legacy_cfg)["require_native"])
+        self.assertNotIn("LAPIS_REQUIRE_NATIVE", os.environ)
+        modern_cfg = self.root / "modern_native.env"
+        modern_cfg.write_text(base_ifaces + "LAPIS_REQUIRE_NATIVE=1\nLAPIS_REQUIRE_NATIVE_XDP=0\n", encoding="utf-8")
+        self.assertFalse(live_exec.load_testbed_config(modern_cfg)["require_native"])
+        nft_tuned_txt = baselines.render_nftables_tuned_ruleset("enp2s0", "enp3s0", "198.18.20.10")
+        self.assertIn("udp dport 53 add @flood_dns_qry { ip saddr limit rate over 60/second burst 100 packets }", nft_tuned_txt)
+        suri_tuned_txt = baselines._render_ids_rules("198.18.20.10", "2001:2:0:20::10", tuned=True)
+        self.assertIn("udp any 123 -> [198.18.20.10,2001:2:0:20::10] any", suri_tuned_txt)
+        self.assertIn("count 40, seconds 1; sid:9100014", suri_tuned_txt)
 
         # 4. orchestrator live mode installs both SIGTERM and SIGHUP handlers raising SystemExit
         installed = {}
