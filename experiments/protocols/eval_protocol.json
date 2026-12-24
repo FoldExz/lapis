@@ -5,9 +5,9 @@
       "nic": "virtio_net",
       "combined_queues": 1,
       "vcpus": [
-        1,
-        1,
-        1
+        4,
+        2,
+        2
       ],
       "search_rates_pps": [
         25000,
@@ -42,7 +42,7 @@
       "s3_2_ipv6_vol_pps": 1500,
       "wire_max_pps": 250000,
       "wire_max_semantics": "virtio_fabric_ceiling",
-      "scope_note": "Single-queue 1-vCPU KVM/virtio testbed (RFC 2544 / RFC 9411 functional, algorithmic, and comparative scope; S1.3 wire_max=250 kpps reflects generator/host-tap ceiling rather than bare-metal multi-queue XDP line-rate capacity)"
+      "scope_note": "Single-queue [4,2,2]-vCPU KVM/virtio testbed (RFC 2544 / RFC 9411 functional, algorithmic, and comparative scope; S1.3 wire_max=250 kpps reflects generator/host-tap ceiling rather than bare-metal multi-queue XDP line-rate capacity)"
     },
     "bare_metal_multi_queue": {
       "wire_max_pps": 0,

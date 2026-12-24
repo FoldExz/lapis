@@ -82,6 +82,92 @@ static long lapis_v6_nd_opt_cb(__u32 idx, void *opaque)
 	c->opt_off = off + obytes;
 	return 0;
 }
+
+struct lapis_v6_ext_ctx {
+	const unsigned char *ip, *end;
+	struct lapis_v6 *out;
+	__u32 next, offset, payload;
+	int more, err;
+	__u8 seen_mask, dest_cnt;
+};
+
+static long lapis_v6_ext_linear_cb(__u32 idx, void *opaque)
+{
+	(void)idx;
+	struct lapis_v6_ext_ctx *c = opaque;
+	__u32 next = c->next;
+	if (!lapis_v6_extension(next) || next == 50)
+		return 1;
+	__u64 off64 = c->offset;
+	asm volatile("" : "+r"(off64));
+	if (off64 > 40ULL + 6ULL * 2048ULL) {
+		c->err = -1;
+		return 1;
+	}
+	const unsigned char *ext = c->ip + off64;
+	asm volatile("" : "+r"(ext));
+	if (c->payload < 8 || ext + 8 > c->end) {
+		c->err = -1;
+		return 1;
+	}
+	struct lapis_v6 *out = c->out;
+	if (next == 0) {
+		out->v6_flags |= LAPIS_V6_F_HBH_SEEN;
+	} else if (next == 43) {
+		if (c->seen_mask & 1U) { c->err = -1; return 1; }
+		c->seen_mask |= 1U;
+		if (ext[2] == 0) { c->err = -2; return 1; } /* RFC 5095 RH0 */
+	} else if (next == 51) {
+		if (c->seen_mask & 4U) { c->err = -1; return 1; }
+		c->seen_mask |= 4U;
+	} else if (next == 135) {
+		if (c->seen_mask & 8U) { c->err = -1; return 1; }
+		c->seen_mask |= 8U;
+	} else if (next == 60) {
+		if (++c->dest_cnt > 2) { c->err = -1; return 1; }
+	}
+	__u32 step;
+	if (next == 44) {
+		if (c->seen_mask & 2U) { c->err = -1; return 1; }
+		c->seen_mask |= 2U;
+		out->v6_flags |= LAPIS_V6_F_FRAG_HDR;
+		__u16 fragment = rd16(ext + 2);
+		__u32 start = fragment & 0xfff8;
+		__u32 frag_pay = 40U + out->payload_len - c->offset - 8;
+		c->more = fragment & 1;
+		if ((c->more && (!frag_pay || (frag_pay & 7))) || (start && !frag_pay) || start == 8 ||
+		    (c->offset - 40U) + start + frag_pay > 65535U) {
+			c->err = -1;
+			return 1;
+		}
+		if (start || c->more) {
+			out->fragmented = 1;
+			out->nonfirst = !!start;
+		}
+		step = 8;
+	} else {
+		step = next == 51 ? ((__u32)ext[1] + 2) * 4 : ((__u32)ext[1] + 1) * 8;
+		if (next == 51 && (step < 16 || (step & 7))) {
+			c->err = -1;
+			return 1;
+		}
+	}
+	if (step > c->payload || ext + step > c->end) {
+		c->err = -1;
+		return 1;
+	}
+	next = ext[0];
+	c->next = next;
+	c->offset += step;
+	c->payload -= step;
+	if (next == 0) {
+		c->err = -1;
+		return 1;
+	}
+	if (out->nonfirst)
+		return 1;
+	return 0;
+}
 #endif
 
 /* A PTB or ICMPv6 error quote may contain less than the original packet length.
@@ -111,6 +197,22 @@ LPP int lapis_parse_v6_prefix(const unsigned char *ip, const unsigned char *end,
 	__builtin_memcpy(out->key.src, ip + 8, 16);
 	__builtin_memcpy(out->key.dst, ip + 24, 16);
 	/* A11-3: Depth 6 matches ACL parser & RFC 8200 s.4.1 max chain; reject duplicates. */
+#ifdef __BPF__
+	if (!skb) {
+		struct lapis_v6_ext_ctx ectx = {
+			.ip = ip, .end = end, .out = out,
+			.next = next, .offset = offset, .payload = payload,
+			.more = 0, .err = 0, .seen_mask = 0, .dest_cnt = 0,
+		};
+		bpf_loop(6, lapis_v6_ext_linear_cb, &ectx, 0);
+		if (ectx.err) return ectx.err;
+		next = ectx.next;
+		offset = ectx.offset;
+		payload = ectx.payload;
+		more = ectx.more;
+	} else
+#endif
+	{
 #pragma unroll
 	for (int i = 0; i < 6 && lapis_v6_extension(next); i++) {
 		if (next == 50) break; /* ESP (50): payload is encrypted; stop here. */
@@ -178,6 +280,7 @@ LPP int lapis_parse_v6_prefix(const unsigned char *ip, const unsigned char *end,
 		/* Hop-by-Hop Options can follow only the IPv6 base header. */
 		if (next == 0) return -1;
 		if (out->nonfirst) break;
+	}
 	}
 	if (!out->nonfirst && next != 50 && lapis_v6_extension(next)) return -2;
 	if (big_tcp && next != 6) return -1;

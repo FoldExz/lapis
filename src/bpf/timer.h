@@ -141,7 +141,7 @@ static long sum_cpu_cb(__u32 cpu, void *vctx)
 	return 0;
 }
 
-static __noinline int ph_sum(struct tstate *ts, const struct lapis_cfg *c, __u64 now)
+L_GLOBAL int ph_sum(struct tstate *ts, const struct lapis_cfg *c, __u64 now)
 {
 	if (!ts || !c) return -1;
 	if (now < ts->we_old) return -1;
@@ -223,6 +223,20 @@ static __always_inline __u64 hll_pow32(__u32 r)
 	return 1ULL << (32 - r);
 }
 
+struct hll_reg_max_ctx {
+	const struct hll_reg *src;
+	struct hll_reg *dst;
+};
+
+static long hll_reg_max_cb(__u32 j, void *vctx)
+{
+	struct hll_reg_max_ctx *m = vctx;
+	if (j >= HLL_M) return 1;
+	__u8 v = m->src->r[j], previous = m->dst->r[j];
+	m->dst->r[j] = v > previous ? v : previous;
+	return 0;
+}
+
 static long hll_cpu_cb(__u32 cpu, void *ctx)
 {
 	struct hctx *h = ctx;
@@ -233,12 +247,8 @@ static long hll_cpu_cb(__u32 cpu, void *ctx)
 	struct hll_reg *src = bpf_map_lookup_percpu_elem(&hll, &hi, cpu);
 	struct hll_reg *dst = bpf_map_lookup_elem(&hll_cur, &k);
 	if (!src || !dst) return 0;
-#pragma clang loop unroll(disable)
-	for (__u32 j = 0; j < HLL_M; j++) {
-		__u32 index = j & (HLL_M - 1);
-		__u8 v = src->r[index], previous = dst->r[index];
-		dst->r[index] = v > previous ? v : previous;
-	}
+	struct hll_reg_max_ctx rm = { .src = src, .dst = dst };
+	bpf_loop(HLL_M, hll_reg_max_cb, &rm, 0);
 	return 0;
 }
 
@@ -257,7 +267,7 @@ static long hll_merge_cb(__u32 j, void *vctx)
 	return 0;
 }
 
-static __noinline int ph_hll(struct tstate *ts, const struct lapis_cfg *c, __u32 k)
+L_GLOBAL int ph_hll(struct tstate *ts, const struct lapis_cfg *c, __u32 k)
 {
 	if (!ts || !c || k >= C_N) return -1;
 	__u32 k1 = k, k2 = k;
@@ -306,6 +316,23 @@ static __always_inline void cand_add(struct tstate *ts, __u64 key, __u64 cnt, __
 	ts->cand_over++;
 }
 
+struct hh_ss_ctx {
+	struct tstate *ts;
+	const struct ss_bank *sb;
+	__u64 factor;
+};
+
+static long hh_ss_entry_cb(__u32 i, void *vctx)
+{
+	struct hh_ss_ctx *sc = vctx;
+	if (i >= SS_SETS * SS_WAYS) return 1;
+	if (sc->sb->e[i].cnt)
+		cand_add(sc->ts, sc->sb->e[i].key,
+		         (__u64)sc->sb->e[i].cnt * sc->factor,
+		         (__u64)sc->sb->e[i].err * sc->factor);
+	return 0;
+}
+
 static long hh_cpu_cb(__u32 cpu, void *vctx)
 {
 	struct hctx *h = vctx;
@@ -319,10 +346,8 @@ static long hh_cpu_cb(__u32 cpu, void *vctx)
 	struct tstate *ts = ts_get();
 	if (!sb || !ts) return 0;
 	__u64 factor = (pb && pb->sketch_factor > 1) ? (__u64)pb->sketch_factor : 1ULL;
-#pragma clang loop unroll(disable)
-	for (__u32 i = 0; i < SS_SETS * SS_WAYS; i++)
-		if (sb->e[i].cnt)
-			cand_add(ts, sb->e[i].key, (__u64)sb->e[i].cnt * factor, (__u64)sb->e[i].err * factor);
+	struct hh_ss_ctx sctx = { .ts = ts, .sb = sb, .factor = factor };
+	bpf_loop(SS_SETS * SS_WAYS, hh_ss_entry_cb, &sctx, 0);
 	return 0;
 }
 
@@ -389,14 +414,16 @@ static __noinline void prepare_bank_slice(struct tstate *ts, const struct lapis_
 }
 
 /* DECIDE and REBAL still read the old bank's per-CPU counters. */
-static __noinline void prepare_old_bank(struct tstate *ts, const struct lapis_cfg *c)
+L_GLOBAL int prepare_old_bank(struct tstate *ts, const struct lapis_cfg *c)
 {
+	if (!ts || !c) return -1;
 #pragma unroll
 	for (__u32 slice = 0; slice < 4U; slice++)
 		prepare_bank_slice(ts, c, slice);
+	return 0;
 }
 
-static __noinline int ph_hh(struct tstate *ts, const struct lapis_cfg *c)
+L_GLOBAL int ph_hh(struct tstate *ts, const struct lapis_cfg *c)
 {
 	if (!ts || !c) return -1;
 	ts->cand_over = 0;
@@ -591,7 +618,7 @@ static __noinline void v5_apply_macro_modes(struct tstate *ts, const struct lapi
 	}
 }
 
-static __noinline int ph_decide(struct tstate *ts, const struct lapis_gen_bundle *b, __u64 now)
+L_GLOBAL int ph_decide(struct tstate *ts, const struct lapis_gen_bundle *b, __u64 now)
 {
 	if (!ts || !b) return -1;
 	if (ts->generation_changed) return 0;
@@ -627,7 +654,7 @@ static __noinline int ph_decide(struct tstate *ts, const struct lapis_gen_bundle
 }
 
 /* BLOCK (flat blocked LRU; zero copy across config slots) */
-static __noinline int block_key(const struct lapis_cfg *c, __u64 id, __u32 cls, __u64 now, __u8 reason)
+L_GLOBAL int block_key(const struct lapis_cfg *c, __u64 id, __u32 cls, __u64 now, __u8 reason)
 {
 	if (!c || cls >= C_N) return 0;
 	if (cls == C_ARP) {
@@ -736,7 +763,7 @@ static long blk_cand_cb(__u32 i, void *vctx)
 	return 0;
 }
 
-static __noinline int ph_block(struct tstate *ts, const struct lapis_cfg *c, __u64 now)
+L_GLOBAL int ph_block(struct tstate *ts, const struct lapis_cfg *c, __u64 now)
 {
 	if (!ts || !c) return -1;
 	struct blk_ctx bc = { .ts = ts, .c = c, .now = now, .nblk = 0 };
@@ -936,8 +963,9 @@ static __noinline int rebal_one(struct tstate *ts, const struct lapis_cfg *c, __
 	return apply_slices(ts, &g, k, lv, ncpu_of(c));
 }
 
-static __always_inline int ph_rebal(struct tstate *ts, const struct lapis_cfg *c)
+L_GLOBAL int ph_rebal(struct tstate *ts, const struct lapis_cfg *c)
 {
+	if (!ts || !c) return -1;
 #pragma clang loop unroll(disable)
 	for (__u32 index = 0; index < C_N * LV_N; index++)
 		rebal_one(ts, c, index / LV_N, index % LV_N);
@@ -945,7 +973,7 @@ static __always_inline int ph_rebal(struct tstate *ts, const struct lapis_cfg *c
 }
 
 /* END / dispatcher */
-static __noinline int ph_end(struct tstate *ts, const struct lapis_cfg *c, __u64 now, __u64 *delay)
+L_GLOBAL int ph_end(struct tstate *ts, const struct lapis_cfg *c, __u64 now, __u64 *delay)
 {
 	if (!ts || !c || !delay) return -1;
 	__u64 next = ts->we_old + c->window_ns;

@@ -484,8 +484,8 @@ V4_NO_UNROLL
 	*r_pps_out = r_pps;
 }
 
-V4_FN void v4_norm_transform(const struct v4_norm_state *n, const __u32 raw10[10],
-                             const __u16 sz_q14[8], __u32 z10[10])
+V4_FN int v4_norm_transform(const struct v4_norm_state *n, const __u32 raw10[10],
+                            const __u16 sz_q14[8], __u32 z10[10])
 {
 V4_NO_UNROLL
 	for (int i = 0; i < 5; i++)
@@ -494,7 +494,7 @@ V4_NO_UNROLL
 V4_NO_UNROLL
 		for (int i = 5; i < 10; i++)
 			z10[i] = 0U;
-		return;
+		return 0;
 	}
 	__u32 tvd_sum = 0U;
 V4_NO_UNROLL
@@ -520,6 +520,7 @@ V4_NO_UNROLL
 		__u32 z = (__u32)((diff * 2048ULL) / scale);
 		z10[slot] = z > V4_Q14_ONE ? V4_Q14_ONE : z;
 	}
+	return 1;
 }
 
 V4_FN void v4_norm_update(struct v4_norm_state *n, const __u32 raw10[10], const __u16 sz_q14[8])
@@ -819,7 +820,11 @@ V4_FN void v4_online_update_post(struct v4_cls_state *st, const __u16 sz_q14[8],
 	v4_norm_update(&st->norm, st->diag.raw10, sz_q14);
 	if (engine == V4_ENG_HST || engine == V4_ENG_LODA) {
 		__u32 z_after[10];
-		v4_norm_transform(&st->norm, st->diag.raw10, sz_q14, z_after);
+		int _nt = v4_norm_transform(&st->norm, st->diag.raw10, sz_q14, z_after);
+		(void)_nt;
+#ifdef __BPF__
+		asm volatile("" : "+r"(_nt));
+#endif
 		if (engine == V4_ENG_HST)
 			v4_hst_update(&st->hst, &z_after[6]);
 		else
@@ -882,7 +887,13 @@ V4_GLOBAL_FN __u8 v4_mode_step(struct v4_cls_state *st, const struct v4_obs *obs
 	__u64 r_pps = 0ULL;
 	__u32 pool_tot = 0U;
 	v4_extract_shared10(obs, st->diag.raw10, sz_q14, &r_pps, &pool_tot);
-	v4_norm_transform(&st->norm, st->diag.raw10, sz_q14, st->diag.z10);
+	{
+		int _nt = v4_norm_transform(&st->norm, st->diag.raw10, sz_q14, st->diag.z10);
+		(void)_nt;
+#ifdef __BPF__
+		asm volatile("" : "+r"(_nt));
+#endif
+	}
 
 	__u8 ver_overload = 0U, allow_attack = 0U;
 	__u32 r_score = v4_protocol_risk_score(st->diag.z10, pool_tot, obs->cls, &ver_overload, &allow_attack);

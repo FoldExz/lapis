@@ -1309,6 +1309,61 @@ static __always_inline int acl_match_full(struct acl_loop_ctx *lc, const struct 
 	return 1;
 }
 
+L_GLOBAL int acl_tss_build_key(const struct lapis_pkt_meta *m,
+                               const struct lapis_acl_tuple_def *td,
+                               __u32 acl_id,
+                               struct lapis_acl_tss_key *tk)
+{
+	if (!m || !td || !tk)
+		return 0;
+	tk->acl_id = acl_id;
+	tk->tuple_id = td->tuple_id;
+	if (td->field_mask & LAPIS_TUPLE_F_L3_PROTO)
+		tk->l3_proto = m->l3_proto;
+	if (td->field_mask & LAPIS_TUPLE_F_L4_PROTO)
+		tk->l4_proto = m->l4_proto;
+	if (td->field_mask & LAPIS_TUPLE_F_ETHERTYPE)
+		tk->ethertype = m->ethertype;
+	if (td->field_mask & LAPIS_TUPLE_F_VLAN)
+		tk->outer_vlan = m->outer_vlan;
+	if (td->field_mask & LAPIS_TUPLE_F_SRC_PFX) {
+		tk->src_pfx_val = m->src_pfx_mask & td->src_pfx_bit;
+		if (td->src_pfx_bit && !tk->src_pfx_val)
+			return 0;
+	}
+	if (td->field_mask & LAPIS_TUPLE_F_DST_PFX) {
+		tk->dst_pfx_val = m->dst_pfx_mask & td->dst_pfx_bit;
+		if (td->dst_pfx_bit && !tk->dst_pfx_val)
+			return 0;
+	}
+	if (td->field_mask & LAPIS_TUPLE_F_SPORT_SET) {
+		tk->sport_set_val = m->sport_set_mask & td->sport_set_bit;
+		if (td->sport_set_bit && !tk->sport_set_val)
+			return 0;
+	}
+	if (td->field_mask & LAPIS_TUPLE_F_DPORT_SET) {
+		tk->dport_set_val = m->dport_set_mask & td->dport_set_bit;
+		if (td->dport_set_bit && !tk->dport_set_val)
+			return 0;
+	}
+	if (td->field_mask & LAPIS_TUPLE_F_SRC_UGRP) {
+		tk->src_user_grp_val = m->src_user_grp_mask & td->src_user_grp_bit;
+		if (td->src_user_grp_bit && !tk->src_user_grp_val)
+			return 0;
+	}
+	if (td->field_mask & LAPIS_TUPLE_F_DST_DGRP) {
+		tk->dst_dev_grp_val = m->dst_dev_grp_mask & td->dst_dev_grp_bit;
+		if (td->dst_dev_grp_bit && !tk->dst_dev_grp_val)
+			return 0;
+	}
+	if (td->field_mask & LAPIS_TUPLE_F_APP_GRP) {
+		tk->app_grp_val = m->app_grp_mask & td->app_grp_bit;
+		if (td->app_grp_bit && !tk->app_grp_val)
+			return 0;
+	}
+	return 1;
+}
+
 static __always_inline long acl_tss_body(__u32 i, void *opaque, int is_xdp)
 {
 	struct acl_loop_ctx *lc = opaque;
@@ -1326,54 +1381,10 @@ static __always_inline long acl_tss_body(__u32 i, void *opaque, int is_xdp)
 	if (!tss_map)
 		return 1;
 
-	const struct lapis_pkt_meta *m = &lc->x->acl_meta;
 	struct lapis_acl_tss_key tk;
 	__builtin_memset(&tk, 0, sizeof(tk));
-	tk.acl_id = lc->acl_id;
-	tk.tuple_id = td->tuple_id;
-	if (td->field_mask & LAPIS_TUPLE_F_L3_PROTO)
-		tk.l3_proto = m->l3_proto;
-	if (td->field_mask & LAPIS_TUPLE_F_L4_PROTO)
-		tk.l4_proto = m->l4_proto;
-	if (td->field_mask & LAPIS_TUPLE_F_ETHERTYPE)
-		tk.ethertype = m->ethertype;
-	if (td->field_mask & LAPIS_TUPLE_F_VLAN)
-		tk.outer_vlan = m->outer_vlan;
-	if (td->field_mask & LAPIS_TUPLE_F_SRC_PFX) {
-		tk.src_pfx_val = m->src_pfx_mask & td->src_pfx_bit;
-		if (td->src_pfx_bit && !tk.src_pfx_val)
-			return 0;
-	}
-	if (td->field_mask & LAPIS_TUPLE_F_DST_PFX) {
-		tk.dst_pfx_val = m->dst_pfx_mask & td->dst_pfx_bit;
-		if (td->dst_pfx_bit && !tk.dst_pfx_val)
-			return 0;
-	}
-	if (td->field_mask & LAPIS_TUPLE_F_SPORT_SET) {
-		tk.sport_set_val = m->sport_set_mask & td->sport_set_bit;
-		if (td->sport_set_bit && !tk.sport_set_val)
-			return 0;
-	}
-	if (td->field_mask & LAPIS_TUPLE_F_DPORT_SET) {
-		tk.dport_set_val = m->dport_set_mask & td->dport_set_bit;
-		if (td->dport_set_bit && !tk.dport_set_val)
-			return 0;
-	}
-	if (td->field_mask & LAPIS_TUPLE_F_SRC_UGRP) {
-		tk.src_user_grp_val = m->src_user_grp_mask & td->src_user_grp_bit;
-		if (td->src_user_grp_bit && !tk.src_user_grp_val)
-			return 0;
-	}
-	if (td->field_mask & LAPIS_TUPLE_F_DST_DGRP) {
-		tk.dst_dev_grp_val = m->dst_dev_grp_mask & td->dst_dev_grp_bit;
-		if (td->dst_dev_grp_bit && !tk.dst_dev_grp_val)
-			return 0;
-	}
-	if (td->field_mask & LAPIS_TUPLE_F_APP_GRP) {
-		tk.app_grp_val = m->app_grp_mask & td->app_grp_bit;
-		if (td->app_grp_bit && !tk.app_grp_val)
-			return 0;
-	}
+	if (!acl_tss_build_key(&lc->x->acl_meta, td, lc->acl_id, &tk))
+		return 0;
 
 	const struct lapis_ace *ace = bpf_map_lookup_elem(tss_map, &tk);
 	if (ace && ace->acl_id == lc->acl_id && ace->seq < lc->best_seq &&

@@ -813,6 +813,11 @@ class TestMLRigorBoundaryInvariants(unittest.TestCase):
         self.assertEqual(sim["stale_epoch_skips"], 1)
 
     def test_b16_prng_3tuple_grant_and_wallclock_ttd(self) -> None:
+        try:
+            import numpy as np  # noqa: F401
+            import sklearn  # noqa: F401
+        except ImportError:
+            self.skipTest("numpy and scikit-learn are required")
         import eval_layer1  # type: ignore
         import struct
         import workload_corpus as wc  # type: ignore

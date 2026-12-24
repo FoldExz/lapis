@@ -75,7 +75,7 @@ static int parse_cidr4_str(const char *s, struct lapis_acl_cidr4 *out)
 static int parse_port_range_str(const char *s, __u16 *lo, __u16 *hi)
 {
 	if (!s || !*s || *s == '-' || *s == '+' || *s == ' ' || *s == '\t') return -1;
-	char *dash = strchr(s, '-');
+	const char *dash = strchr(s, '-');
 	char *end = NULL;
 	errno = 0;
 	unsigned long long a = strtoull(s, &end, 10);
@@ -96,7 +96,7 @@ static int parse_port_range_str(const char *s, __u16 *lo, __u16 *hi)
 static int parse_u32_range_str(const char *s, __u32 max_v, __u32 *lo, __u32 *hi)
 {
 	if (!s || !*s || *s == '-' || *s == '+' || *s == ' ' || *s == '\t') return -1;
-	char *dash = strchr(s, '-');
+	const char *dash = strchr(s, '-');
 	char *end = NULL;
 	errno = 0;
 	unsigned long long a = strtoull(s, &end, 0);
@@ -117,7 +117,7 @@ static int parse_u32_range_str(const char *s, __u32 max_v, __u32 *lo, __u32 *hi)
 static int parse_rate_burst_str(const char *s, __u64 *rate, __u64 *burst)
 {
 	if (!s || !*s || *s == '-' || *s == '+' || *s == ' ' || *s == '\t') return -1;
-	char *comma = strchr(s, ',');
+	const char *comma = strchr(s, ',');
 	char *end = NULL;
 	errno = 0;
 	unsigned long long r = strtoull(s, &end, 10);

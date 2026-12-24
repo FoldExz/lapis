@@ -489,6 +489,13 @@ int main(int argc, char **argv)
 		}
 	}
 	if (lapis_configure_tcx(o, force_clsact)) { bpf_object__close(o); return 2; }
+	if (!force_clsact) {
+		struct bpf_program *eg_tcx_pre = bpf_object__find_program_by_name(o, "lapis_egress");
+		struct bpf_program *eg_tc_pre = bpf_object__find_program_by_name(o, "lapis_egress_tc");
+		if (eg_tcx_pre && eg_tc_pre && bpf_program__autoload(eg_tcx_pre)) {
+			if (bpf_program__set_autoload(eg_tc_pre, false)) { bpf_object__close(o); return 2; }
+		}
+	}
 	egress_configure(o, tc_lease, force_clsact);
 	if (reuse_pinned_maps(o)) { fprintf(stderr, "cannot reuse pinned LAPIS maps\n"); bpf_object__close(o); return 2; }
 	if (bpf_object__load(o)) { fprintf(stderr, "load failed\n"); bpf_object__close(o); return 2; }

@@ -179,7 +179,7 @@ static long v5_micro_cb(__u32 idx, void *opaque)
 	return 0;
 }
 
-static __noinline int ph_micro(struct tstate *ts, const struct lapis_gen_bundle *b, __u64 now)
+L_GLOBAL int ph_micro(struct tstate *ts, const struct lapis_gen_bundle *b, __u64 now)
 {
 	if (!ts || !b) return -1;
 	const struct lapis_cfg *c = &b->cfg;

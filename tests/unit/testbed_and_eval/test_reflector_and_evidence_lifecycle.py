@@ -64,7 +64,7 @@ class Kernel:
         elif cmd[:4]==['ip','-4','rule','del']:
             self.rules=[r for r in self.rules if r.get('priority')!=1122]
         elif cmd[:4]==['ip','-4','route','add']:
-            r=dict(table=122, dst=cmd[6], dev='ens21')
+            r=dict(table=122, dst=cmd[6], dev=cmd[cmd.index('dev')+1])
             if 'via' in cmd:r['gateway']=cmd[cmd.index('via')+1]
             if 'src' in cmd:r['prefsrc']=cmd[cmd.index('src')+1]
             self.routes.append(r)
@@ -100,6 +100,11 @@ class LifecycleTests(unittest.TestCase):
             return signal.signal(sig,handler)
         fake_sig=SimpleNamespace(SIGTERM=signal.SIGTERM,getsignal=_fake_getsignal,signal=_fake_signal)
         self.patches=[
+            patch.object(life,'NODE1_IFACE','ens21'),
+            patch.object(life,'ROUTES',(
+                [life.OUTBOUND_CIDR,'dev','ens21','src',life.OUTBOUND_IP],
+                [life.PROTECTED_CIDR,'via',life.GATEWAY_IP,'dev','ens21'],
+            )),
             patch.object(life,'FORWARD',self.forward),
             patch.object(life,'_identity',self.kernel.identity),
             patch.object(life.os,'geteuid',return_value=0),

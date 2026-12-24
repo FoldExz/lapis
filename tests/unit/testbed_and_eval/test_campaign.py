@@ -22,6 +22,24 @@ from experiments.benchmarks.campaign import (
 )
 from experiments.benchmarks.campaign.traffic import VIP, probe_commands
 
+_EXAMPLE_CONFIG_PATH = manifest.ROOT / "experiments" / "testbed" / "config.env.example"
+_MODULE_PATCHES = []
+
+
+def setUpModule():
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("LAPIS_") or k == "LAPIS_TEST_OUT"}
+    for p in (
+        patch.object(live_exec, "DEFAULT_CONFIG_PATH", _EXAMPLE_CONFIG_PATH),
+        patch.dict(os.environ, clean_env, clear=True),
+    ):
+        p.start()
+        _MODULE_PATCHES.append(p)
+
+
+def tearDownModule():
+    while _MODULE_PATCHES:
+        _MODULE_PATCHES.pop().stop()
+
 
 class ProtocolTests(unittest.TestCase):
     def setUp(self):

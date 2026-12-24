@@ -493,8 +493,14 @@ class TestUdpEchoSrvC(unittest.TestCase):
                     s6.sendto(b"ping-v6-b", ("::1", p3))
                     self.assertEqual(s6.recvfrom(256)[0], b"ping-v6-b")
 
-                with urllib.request.urlopen(f"http://127.0.0.1:{status_port}/status", timeout=2.0) as resp:
-                    status = json.loads(resp.read().decode("utf-8"))
+                status = {}
+                stat_deadline = time.monotonic() + 1.0
+                while True:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{status_port}/status", timeout=2.0) as resp:
+                        status = json.loads(resp.read().decode("utf-8"))
+                    if status.get("totals", {}).get("tx_packets", 0) >= 3 or time.monotonic() >= stat_deadline:
+                        break
+                    time.sleep(0.01)
 
                 self.assertEqual(status["service"], "lapis_udp_echo_srv")
                 self.assertEqual(status["max_pkt"], 128)
