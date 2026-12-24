@@ -2354,6 +2354,13 @@ class LiveExecutionTests(unittest.TestCase):
         self.assertIn("2001:2:0:a000::1", live_exec._xdp_filter_attacker_ips(self._run_spec("S5.1", engine="xdp-filter"), self.cfg))
         self.assertIn("100.64.24.100", live_exec._xdp_filter_attacker_ips(self._run_spec("S7.1", engine="xdp-filter"), self.cfg))
         self.assertIn("198.18.200.2", live_exec._xdp_filter_attacker_ips(self._run_spec("S2.5", engine="xdp-filter"), self.cfg))
+        s31_ips = live_exec._xdp_filter_attacker_ips(self._run_spec("S3.1", engine="xdp-filter"), self.cfg)
+        self.assertIn("198.18.200.2", s31_ips)
+        self.assertIn("198.19.1.1", s31_ips)
+        self.assertIn("2001:2:0:a000::1", s31_ips)
+        s31_v4 = self._run_spec("S3.1", engine="xdp-filter")
+        s31_v4["family_status"] = {"ipv4": "supported", "ipv6": "unsupported"}
+        self.assertNotIn("2001:2:0:a000::1", live_exec._xdp_filter_attacker_ips(s31_v4, self.cfg))
 
         # 8. build_packet_reconciliation reads xdpfw_stats.dropped and host topology rx_dropped overload loss
         n1_b = {"tx_packets": 0, "tx_bytes": 0, "tx_dropped": 0, "qdisc_dropped": 0}

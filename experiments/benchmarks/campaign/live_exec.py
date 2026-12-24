@@ -705,6 +705,8 @@ def _xdp_filter_attacker_ips(run: dict, cfg: dict, fallback=DEFAULT_ATTACKER_IPS
         ips.extend(cfg.get("reflector_ips") or traffic.REFLECTOR_V4_POOL)
         if scenario == "S3.1":
             ips.extend(traffic.BOTNET_V4_SAMPLE)
+            if "ipv6" in families:
+                ips.extend(traffic.BOTNET_V6_SAMPLE)
     elif scenario in {"S7.1", "S7.2"}:
         ips.extend(traffic.CGNAT_BOT_V4_POOL)
     else:
