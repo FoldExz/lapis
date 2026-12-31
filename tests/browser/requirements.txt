@@ -1,0 +1,2 @@
+playwright==1.66.0
+schemathesis==4.35.3

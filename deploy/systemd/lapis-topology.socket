@@ -1,0 +1,11 @@
+[Unit]
+Description=LAPIS WebUI startup topology socket
+
+[Socket]
+ListenStream=/run/lapis-topology.sock
+SocketUser=root
+SocketGroup=lapis-webui
+SocketMode=0660
+Accept=yes
+MaxConnections=8
+RemoveOnStop=yes

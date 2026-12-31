@@ -1,0 +1,52 @@
+name: Feature request
+description: Propose a new capability, operational improvement, or ABI change for LAPIS.
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: Keep security vulnerabilities out of public issues. See `SECURITY.md` for disclosure information.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Target component
+      description: Select the primary area for this proposal.
+      options:
+        - Kernel eBPF dataplane (src/bpf, include/lapis)
+        - Control daemon (src/daemon)
+        - CLI (src/cli)
+        - Macro or micro ML pipeline (ml, src/models)
+        - WebUI or monitoring (src/webui, deploy)
+        - Documentation (docs)
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: Describe the operational or architectural problem this proposal addresses.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the desired behavior, CLI flags, or configuration interface.
+    validations:
+      required: true
+  - type: dropdown
+    id: abi_impact
+    attributes:
+      label: Schema / ABI impact
+      description: Does this proposal change BPF map schemas, shared struct layouts, the default pin path (`/sys/fs/bpf/lapis`), or the `lapisctl` wire protocol?
+      options:
+        - Backward-compatible with current LAPIS 0.x schema (LAPIS_SCHEMA_VERSION == 1)
+        - Requires incrementing LAPIS_SCHEMA_VERSION
+        - Unsure
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Describe any alternative designs or workarounds you evaluated.

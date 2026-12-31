@@ -1,0 +1,58 @@
+/* LAPIS Design Tokens — Single Source of Truth (True Neutral Carbon + Burnt Copper)
+ * Shared by Login (inlined with CSP3 nonce) and WebUI App (bundled via Vite). */
+
+:root {
+  /* Primitive Palette — Burnt Copper */
+  --palette-copper-200: #fed7aa;
+  --palette-copper-300: #fdba74;
+  --palette-copper-400: #fb923c;
+  --palette-copper-500: #f97316;
+  --palette-copper-600: #ea580c;
+  --palette-copper-700: #c2410c;
+  --palette-copper-800: #9a3412;
+
+  /* Primitive Palette — True Neutral Carbon & Zinc */
+  --palette-carbon-950: #09090b;
+  --palette-carbon-900: #111114;
+  --palette-carbon-850: #18181b;
+  --palette-carbon-800: #27272a;
+  --palette-carbon-700: #3f3f46;
+  --palette-zinc-500: #71717a;
+  --palette-zinc-400: #a1a1aa;
+  --palette-zinc-300: #d4d4d8;
+  --palette-zinc-100: #f4f4f5;
+  --palette-zinc-50: #fafafa;
+
+  /* Primitive Palette — Semantic Status */
+  --palette-emerald-400: #34d399;
+  --palette-emerald-500: #22c55e;
+  --palette-emerald-600: #16a34a;
+  --palette-amber-400: #fbbf24;
+  --palette-amber-500: #f59e0b;
+  --palette-amber-600: #d97706;
+  --palette-red-400: #f87171;
+  --palette-red-500: #ef4444;
+  --palette-red-600: #dc2626;
+
+  /* Semantic Brand & Interactive Tokens */
+  --token-accent: var(--palette-copper-700);
+  --token-accent-hover: var(--palette-copper-800);
+  --token-accent-bright: var(--palette-copper-500);
+  --token-accent-soft: var(--palette-copper-400);
+  --token-accent-pale: var(--palette-copper-300);
+  --token-accent-ring: rgba(249, 115, 22, 0.24);
+  --token-accent-tint: rgba(249, 115, 22, 0.08);
+  --token-accent-border: rgba(249, 115, 22, 0.35);
+
+  /* Semantic CLI Console & Live TUI Tokens */
+  --cli-accent: var(--palette-copper-500);
+  --cli-accent-soft: var(--palette-copper-400);
+  --cli-accent-pale: var(--palette-copper-300);
+  --cli-connected: var(--palette-emerald-400);
+  --cli-info: var(--palette-copper-400);
+}
+
+:root[data-theme="dark"] {
+  --token-accent: var(--palette-copper-500);
+  --token-accent-hover: var(--palette-copper-400);
+}
