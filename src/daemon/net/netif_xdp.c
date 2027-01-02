@@ -100,7 +100,7 @@ int runtime_ready(char *why, size_t n, unsigned *present)
 	if (!running_cfg) { snprintf(why, n, "configuration unavailable"); return -1; }
 	double window_s = (double)running_cfg->window_ns / L_NS;
 	double max_age = window_s > 5.0 ? 3 * window_s : 15.0;
-	double last = last_window_at > attached_at ? last_window_at : attached_at;
+	double last = last_window_at > window_grace_at ? last_window_at : window_grace_at;
 	if (g_xdp_attached && mono() - last > max_age) {
 		snprintf(why, n, "timer window stale");
 		return -1;
@@ -408,6 +408,95 @@ int verify_pinned_obj_sha256(const char *obj_path)
 	         memcmp(stored, expected, 64) == 0;
 	close(mfd);
 	return ok;
+}
+
+static int pin_attach_mono_ns(__u64 ts_ns)
+{
+	if (!pin_dir[0] || !ts_ns) return 0;
+	int pin_fd = open_bpffs_dir(pin_dir);
+	if (pin_fd < 0) return -1;
+
+	if (g_allow_non_bpffs_for_test) {
+		(void)unlinkat(pin_fd, "attach_mono_ns_staging", 0);
+		int fd = openat(pin_fd, "attach_mono_ns_staging",
+		                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+		if (fd < 0) { close(pin_fd); return -1; }
+		ssize_t w = write(fd, &ts_ns, sizeof(ts_ns));
+		int crc = close(fd);
+		if (w != (ssize_t)sizeof(ts_ns) || crc ||
+		    renameat(pin_fd, "attach_mono_ns_staging", pin_fd, "attach_mono_ns")) {
+			(void)unlinkat(pin_fd, "attach_mono_ns_staging", 0);
+			close(pin_fd);
+			return -1;
+		}
+		close(pin_fd);
+		return 0;
+	}
+
+	char staging[PATH_MAX];
+	if (snprintf(staging, sizeof(staging), "%s/attach_mono_ns_staging", pin_dir) >= (int)sizeof(staging)) {
+		close(pin_fd);
+		return -1;
+	}
+	(void)unlinkat(pin_fd, "attach_mono_ns_staging", 0);
+	int mfd = bpf_map_create(BPF_MAP_TYPE_ARRAY, "attach_mono_ns", sizeof(__u32), sizeof(__u64), 1, NULL);
+	if (mfd < 0) { close(pin_fd); return -1; }
+	__u32 zero = 0;
+	int rc = bpf_map_update_elem(mfd, &zero, &ts_ns, BPF_ANY);
+	if (!rc) (void)bpf_map_freeze(mfd);
+	if (!rc) rc = bpf_obj_pin(mfd, staging);
+	close(mfd);
+	if (!rc && renameat(pin_fd, "attach_mono_ns_staging", pin_fd, "attach_mono_ns"))
+		rc = -1;
+	if (rc) (void)unlinkat(pin_fd, "attach_mono_ns_staging", 0);
+	close(pin_fd);
+	return rc ? -1 : 0;
+}
+
+static int read_pinned_attach_mono_ns(__u64 *out_ns)
+{
+	if (!out_ns || !pin_dir[0]) return 0;
+	__u64 now_ns = mono_ns();
+	__u64 stored = 0;
+
+	if (g_allow_non_bpffs_for_test) {
+		int pin_fd = open_bpffs_dir(pin_dir);
+		if (pin_fd < 0) return 0;
+		int fd = openat(pin_fd, "attach_mono_ns", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+		close(pin_fd);
+		if (fd < 0) return 0;
+		ssize_t r = read(fd, &stored, sizeof(stored));
+		close(fd);
+		if (r != (ssize_t)sizeof(stored) || !stored || stored > now_ns) return 0;
+		*out_ns = stored;
+		return 1;
+	}
+
+	char path[PATH_MAX];
+	if (snprintf(path, sizeof(path), "%s/attach_mono_ns", pin_dir) >= (int)sizeof(path))
+		return 0;
+	int mfd = bpf_obj_get(path);
+	if (mfd < 0) return 0;
+	struct bpf_map_info info = {};
+	__u32 len = sizeof(info), zero = 0;
+	int ok = !bpf_obj_get_info_by_fd(mfd, &info, &len) &&
+	         info.type == BPF_MAP_TYPE_ARRAY && info.key_size == sizeof(__u32) &&
+	         info.value_size == sizeof(__u64) && info.max_entries == 1 &&
+	         !bpf_map_lookup_elem(mfd, &zero, &stored) &&
+	         stored > 0 && stored <= now_ns;
+	close(mfd);
+	if (!ok) return 0;
+	*out_ns = stored;
+	return 1;
+}
+
+static void unlink_attach_mono_ns(void)
+{
+	if (!pin_dir[0]) return;
+	int pin_fd = open_bpffs_dir(pin_dir);
+	if (pin_fd < 0) return;
+	(void)unlinkat(pin_fd, "attach_mono_ns", 0);
+	close(pin_fd);
 }
 
 static int legacy_timer_lru(const struct bpf_map *map, const struct bpf_map_info *info)
@@ -1495,7 +1584,11 @@ static int recover_inline_links(const char *const names[2], const unsigned ifs[2
 	if ((rc = activate_recovered_bundle(ifs[0], ifs[1]))) goto restore;
 	remember_attachment(ifs, names, flags, links, 0);
 	inline_links_pinned = 1;
-	attached_at = mono();
+	{
+		__u64 now_ns = mono_ns(), pin_ns = 0;
+		window_grace_at = (double)now_ns / L_NS;
+		attached_at = read_pinned_attach_mono_ns(&pin_ns) ? (double)pin_ns / L_NS : window_grace_at;
+	}
 	if (g_bpf_obj_path[0] && pin_obj_sha256(g_bpf_obj_path))
 		fprintf(stderr, "warning: could not record pinned BPF object sha256\n");
 	close(old[0]); close(old[1]);
@@ -1627,7 +1720,11 @@ static int recover_host_links(const char *ifname, unsigned ifindex, enum attach_
 	const int links[2] = {link, -1};
 	remember_attachment(ifs, names, modes, links, 0);
 	host_links_pinned = 1;
-	attached_at = mono();
+	{
+		__u64 now_ns = mono_ns(), pin_ns = 0;
+		window_grace_at = (double)now_ns / L_NS;
+		attached_at = read_pinned_attach_mono_ns(&pin_ns) ? (double)pin_ns / L_NS : window_grace_at;
+	}
 	if (g_bpf_obj_path[0] && pin_obj_sha256(g_bpf_obj_path))
 		fprintf(stderr, "warning: could not record pinned BPF object sha256\n");
 	return 1;
@@ -1872,7 +1969,12 @@ int attach_pair_strict(const char *out_name, const char *in_name, enum attach_mo
 	}
 	remember_attachment(ifs, names, attached, link_fds, fallback);
 	record_attachment_epoch(strict_offload);
-	attached_at = mono();
+	{
+		__u64 now_ns = mono_ns();
+		attached_at = window_grace_at = (double)now_ns / L_NS;
+		if (pin_attach_mono_ns(now_ns))
+			fprintf(stderr, "warning: could not record pinned attach timestamp\n");
+	}
 	if (g_bpf_obj_path[0] && pin_obj_sha256(g_bpf_obj_path))
 		fprintf(stderr, "warning: could not record pinned BPF object sha256\n");
 	return 0;
@@ -1954,6 +2056,7 @@ int detach_pair(void)
 	}
 	xdp_cleanup_pending = g_xdp_attached = !!(g_attached_flags[0] || g_attached_flags[1]);
 	if (xdp_cleanup_pending) return -1;
+	unlink_attach_mono_ns();
 	int rc = run_admin(g_adm_prog, ADMIN_TIMER_STOP, NULL, 0);
 	if (running_cfg->topology == TOPOLOGY_HOST)
 		local_scope_stop();

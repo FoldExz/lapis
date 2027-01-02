@@ -88,7 +88,7 @@ extern char ctl_socket_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
 extern char config_path[PATH_MAX], audit_path[PATH_MAX], pin_dir[PATH_MAX];
 extern struct lapis_cfg *running_cfg, *candidate_cfg, *rollback_cfg;
 extern __u64 bundle_gen, rollback_gen;
-extern double confirm_deadline, attached_at;
+extern double confirm_deadline, attached_at, window_grace_at;
 extern int confirm_pending;
 extern int bundle_fd, tx_fd, meta_fd, ts_fd, svc_fd, local_scope_fd;
 extern int micro_pop_fd, micro_src_policy_fd, micro_src_state_fd, macro_state_fd;

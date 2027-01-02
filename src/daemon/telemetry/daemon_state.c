@@ -75,7 +75,7 @@ struct lapis_cfg *running_cfg;
 struct lapis_cfg *candidate_cfg;
 struct lapis_cfg *rollback_cfg;
 __u64 bundle_gen, rollback_gen;
-double confirm_deadline, attached_at;
+double confirm_deadline, attached_at, window_grace_at;
 int confirm_pending;
 int bundle_fd = -1, tx_fd = -1, meta_fd = -1;
 int ts_fd = -1;

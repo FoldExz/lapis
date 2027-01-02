@@ -1048,6 +1048,8 @@ class _MockLiveRunner(live_exec.Runner):
             with self._lock:
                 self._mock_pkts += 10000
             return self._ok(cmd, json.dumps({"tx_packets": 50000, "achieved_pps": 50000}))
+        if "# lapis_s10_acl_probe" in joined:
+            return self._ok(cmd, json.dumps({"acl_probe_tx": 2}) + "\n")
         if "verify_parity.py" in joined:
             if "--out-json" in cmd:
                 out_p = Path(cmd[cmd.index("--out-json") + 1])

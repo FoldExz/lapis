@@ -742,10 +742,14 @@ int main(int argc, char **argv)
 			char qout[IFNAMSIZ * 6 + 1], qin[IFNAMSIZ * 6 + 1];
 			json_escape_field(qout, sizeof(qout), g_ifnames[0]);
 			json_escape_field(qin, sizeof(qin), g_ifnames[1]);
-			fprintf(log_file, "{\"version\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"out\":\"%s\",\"in\":\"%s\",\"enforce\":%d,\"cpus\":%d,"
+			fprintf(log_file, "{\"version\":%u,\"t\":%.3f,\"ev\":\"start\",\"boot_id\":\"%s\",\"instance_id\":\"%s\","
+			              "\"running_gen\":\"%llu\",\"attachment\":\"%.9f\",\"adopted\":%s,"
+			              "\"out\":\"%s\",\"in\":\"%s\",\"enforce\":%d,\"cpus\":%d,"
 			              "\"counter_scope\":\"attachment_all_ingress\",\"xdp\":[\"%s\",\"%s\"],"
 			              "\"v5_mode\":\"%s\",\"macro_engine\":\"%s\",\"blind_egress\":%u}\n",
-			        LAPIS_SCHEMA_VERSION, mono(), daemon_boot_id, qout, qin, !!(running_cfg->flags & F_ENFORCE), ncpu,
+			        LAPIS_SCHEMA_VERSION, mono(), daemon_boot_id, daemon_instance,
+			        (unsigned long long)bundle_gen, attached_at, adopted_links ? "true" : "false",
+			        qout, qin, !!(running_cfg->flags & F_ENFORCE), ncpu,
 			        g_attached_flags[0] == XDP_FLAGS_DRV_MODE ? "native" : "generic", !g_ifs[1] ? "none" : (g_attached_flags[1] == XDP_FLAGS_DRV_MODE ? "native" : "generic"),
 			        detection_mode_name(running_cfg->detection_mode), macro_engine_name(running_cfg->macro_active_eng), (unsigned)running_cfg->blind_egress);
 		} else {

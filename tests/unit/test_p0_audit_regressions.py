@@ -1135,8 +1135,48 @@ class TestP0AuditRegressions(unittest.TestCase):
             self.assertIn("pop_ready_obs", summ["ev_window_omits_fields"])
 
             wt = _compute_post_adopt_window_timing(tpath, apath, None)
+            self.assertAlmostEqual(wt["audit_discard_to_start_s"], 1.4, places=3)
             self.assertAlmostEqual(wt["first_post_adopt_window_s"], 1.9, places=3)
             self.assertAlmostEqual(wt["discard_to_first_window_s"], 3.3, places=3)
+
+    def test_prompt3c_r2_target_saturation_node_elapsed_and_acl_probe(self):
+        from experiments.benchmarks.campaign.executors.runtime import target_saturation
+        from experiments.benchmarks.campaign.executors.s10.s10_chaos_recovery import (
+            _acl_rule_hits,
+            _send_s10_acl_probe,
+        )
+
+        # node2_seconds differs from elapsed; dut_max_core_pct and active_dut_max_core_pct must use node2_seconds
+        n2_b = {"proc_stat": "cpu 0 0 0 1000 0 0 0 0\ncpu0 0 0 0 1000 0 0 0 0\n"}
+        n2_a = {"proc_stat": "cpu 100 0 0 3900 0 0 0 0\ncpu0 100 0 0 3900 0 0 0 0\n"}
+        sat = target_saturation(
+            n2_b, n2_a, n2_b, n2_a,
+            topology="inline", seconds=20.0, node2_seconds=40.0, node3_seconds=40.0, active_s=20.0,
+        )
+        # cpu0 delta=3000 jiffies, idle=2900, expected=40*100=4000 -> wall_busy=100*(1-2900/4000)=27.5%
+        self.assertAlmostEqual(sat["dut_max_core_pct"], 27.5, places=3)
+        # active_dut_max_core_pct scales by n2_sec/active_s = 40/20 = 2.0 -> 55.0%
+        self.assertAlmostEqual(sat["active_dut_max_core_pct"], 55.0, places=3)
+
+        # _acl_rule_hits isolates acl_id=1 seq=10 only
+        stats_txt = (
+            "OK slot=0 rules=2 total=2 offset=0 limit=256 counter_epoch=1\n"
+            "rule=0 acl_id=1 seq=10 dir=ingress stage=pre if=2 act=2 pkts=5 bytes=300 rl_drops=0 last_ns=1\n"
+            "rule=1 acl_id=1 seq=20 dir=ingress stage=pre if=2 act=2 pkts=99 bytes=990 rl_drops=0 last_ns=1\n"
+        )
+        self.assertEqual(_acl_rule_hits(stats_txt, acl_id=1, seq=10), 5)
+
+        # _send_s10_acl_probe fails closed on wrong/empty stdout
+        class _BadRunner:
+            def ssh(self, host, cmd, timeout=15):
+                return type("R", (), {"returncode": 0, "stdout": "OK\n", "stderr": ""})()
+
+        with self.assertRaises(RuntimeError):
+            _send_s10_acl_probe(
+                _BadRunner(),
+                {"node1_ssh": "h", "node1_if": "eth0", "node2_outside_mac": "00:11:22:33:44:55", "vip_v4": "198.18.10.10"},
+                count=2,
+            )
 
 
 if __name__ == "__main__":

@@ -2343,7 +2343,8 @@ def _max_core_steal(before, after):
 
 
 def target_saturation(n2_before, n2_after, n3_before, n3_after, *, topology="inline",
-                      n1_before=None, n1_after=None, seconds=None, active_s=None):
+                      n1_before=None, n1_after=None, seconds=None, active_s=None,
+                      node2_seconds=None, node3_seconds=None):
     # Audit F22 / B03: topology-aware CPU observability (inline: node2+node3, host: node2, offline: skip).
     if topology == "offline":
         cpu_observable = None
@@ -2353,12 +2354,14 @@ def target_saturation(n2_before, n2_after, n3_before, n3_after, *, topology="inl
     else:
         cpu_observable = all(bool(metrics.parse_proc_stat(s.get("proc_stat", "")))
                              for s in (n2_before, n2_after, n3_before, n3_after))
-    dut_load = _max_core_utilization(n2_before, n2_after, seconds=seconds)
-    target_load = _max_core_utilization(n3_before, n3_after, seconds=seconds)
+    n2_sec = node2_seconds if node2_seconds is not None else seconds
+    n3_sec = node3_seconds if node3_seconds is not None else seconds
+    dut_load = _max_core_utilization(n2_before, n2_after, seconds=n2_sec)
+    target_load = _max_core_utilization(n3_before, n3_after, seconds=n3_sec)
     active_dut_load = None
-    if (dut_load is not None and seconds is not None and active_s is not None
-            and float(active_s) > 0.5 and float(seconds) > float(active_s)):
-        active_dut_load = round(min(100.0, float(dut_load) * float(seconds) / float(active_s)), 3)
+    if (dut_load is not None and n2_sec is not None and active_s is not None
+            and float(active_s) > 0.5 and float(n2_sec) > float(active_s)):
+        active_dut_load = round(min(100.0, float(dut_load) * float(n2_sec) / float(active_s)), 3)
     cpu_saturation = dut_load is not None and target_load is not None and target_load >= 90 and dut_load < 75
     previous_drops, current_drops = n3_before.get("udp_drops"), n3_after.get("udp_drops")
     before_miss = n2_before.get("nic_stats", {}).get("rx_missed_errors")

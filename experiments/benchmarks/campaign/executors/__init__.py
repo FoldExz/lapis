@@ -430,10 +430,17 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
             _dur = float(payload["attack_stop_s"]) - float(payload["attack_onset_s"])
             if _dur > 0.5:
                 active_attack_s = _dur
+        def _node_elapsed(nb: dict, na: dict) -> float:
+            tb, ta = nb.get("proc_stat_ts"), na.get("proc_stat_ts")
+            return (ta - tb) if (tb is not None and ta is not None and ta > tb) else cpu_elapsed
+
         calibration = {
             **target_saturation(
                 n2_b, n2_a, n3_b, n3_a, topology=topology, n1_before=n1_b, n1_after=n1_a,
-                seconds=elapsed, active_s=active_attack_s,
+                seconds=elapsed,
+                node2_seconds=_node_elapsed(n2_b, n2_a),
+                node3_seconds=_node_elapsed(n3_b, n3_a),
+                active_s=active_attack_s,
             ),
             "unexpected_crash": engine_crash,
         }
@@ -547,7 +554,18 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                         })
                     if atk_off > 0:
                         sec_entry["attack_attribution"] = "pooled_diagnostic"
-                        sec_entry["challenged_tx"] = int(pkt_args.get("dut_tx", 0) or 0)
+                        why_b_ok = bool((n2_b.get("_meta") or {}).get("why_ok"))
+                        why_a_ok = bool((n2_a.get("_meta") or {}).get("why_ok"))
+                        if (is_lapis and why_b_ok and why_a_ok
+                                and isinstance(n2_b.get("why"), dict)
+                                and isinstance(n2_a.get("why"), dict)):
+                            ch_b = int(((n2_b["why"].get("tcp") or {}).get("W_CHALLENGE_TX", 0)) or 0)
+                            ch_a = int(((n2_a["why"].get("tcp") or {}).get("W_CHALLENGE_TX", 0)) or 0)
+                            sec_entry["challenged_tx"] = max(0, ch_a - ch_b)
+                            payload.setdefault("observations", {})["challenged_tx_source"] = "why_cnt_W_CHALLENGE_TX_delta"
+                        else:
+                            sec_entry["challenged_tx"] = int(pkt_args.get("dut_tx", 0) or 0)
+                            payload.setdefault("observations", {})["challenged_tx_source"] = "dut_tx_all_xdp_tx"
                         sched = run["schedule"]
                         onset_s = float(payload.get("attack_onset_s", sched.get("baseline_s", 0)))
                         stop_s = float(payload.get("attack_stop_s", onset_s + max(1.0, float(sched.get("sustain_s", 1)))))
@@ -585,10 +603,6 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                         target_cls=payload.get("target_cls"),
                     )
             if n2_b.get("proc_stat") and n2_a.get("proc_stat"):
-                def _node_elapsed(nb: dict, na: dict) -> float:
-                    tb, ta = nb.get("proc_stat_ts"), na.get("proc_stat_ts")
-                    return (ta - tb) if (tb is not None and ta is not None and ta > tb) else cpu_elapsed
-
                 cpu_entry = {"node2": {"before": n2_b["proc_stat"], "after": n2_a["proc_stat"], "seconds": _node_elapsed(n2_b, n2_a)}}
                 if n3_b.get("proc_stat") and n3_a.get("proc_stat"):
                     cpu_entry["node3"] = {"before": n3_b["proc_stat"], "after": n3_a["proc_stat"], "seconds": _node_elapsed(n3_b, n3_a)}

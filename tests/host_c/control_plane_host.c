@@ -1012,9 +1012,15 @@ static void telemetry_recovery_test(void)
 	assert(log_file);
 	mock_legacy_pair();
 	attached_at = mono();
+	window_grace_at = attached_at;
 	reset_telemetry_health();
 	char why[128];
 	assert(!runtime_ready(why, sizeof(why), NULL));
+	/* Warm adoption keeps historical attached_at while refreshing window_grace_at. */
+	attached_at = mono() - 60.0;
+	window_grace_at = mono();
+	assert(!runtime_ready(why, sizeof(why), NULL));
+	attached_at = window_grace_at;
 
 	__u64 partial_start = mono_ns();
 	mock_ts.ev_drops++;

@@ -1338,7 +1338,7 @@ int ctl_dispatch_query(char *line, char *why, size_t why_sz)
 		inet_ntop(AF_INET, &target, target_text, sizeof(target_text));
 		if (g_xdp_attached) {
 			health_state = runtime_ready(health_reason, sizeof(health_reason), &present) ? "degraded" :
-			               last_window_at <= attached_at ? "warming" : "ready";
+			               last_window_at <= window_grace_at ? "warming" : "ready";
 			if (!strcmp(health_state, "ready")) strcpy(health_reason, "none");
 			else if (!strcmp(health_state, "warming")) strcpy(health_reason, "waiting_for_valid_windows");
 		} else if (attachment_ready(health_reason, sizeof(health_reason), NULL)) {
