@@ -879,15 +879,18 @@ void emit_verdict(unsigned long long epoch)
 	__u64 cur[5];
 	if (read_verdict_totals(cur)) { telemetry_state.verdict_failed = 1; verdict_errors++; return; }
 	/* Snapshot directional verdict totals immediately adjacent to cur[] so live
-	 * sum(directions) tracks rx without latency_passive_tick() skew. why_cnt is
-	 * a separate per-CPU map read immediately after (possible +/-1 pkt skew mid-run). */
+	 * sum(directions) tracks rx without latency_passive_tick() skew. Both verdict
+	 * and why_cnt are separate unsynchronized per-CPU maps, so live mid-run reads
+	 * can skew by multiple packets at >=10kpps; use post-drain boundary snapshots
+	 * for exact conservation. */
 	char directional[768];
 	int have_directional = !format_directional_verdicts(directional, sizeof(directional));
 	struct why_s *w = calloc((size_t)g_ncpu, sizeof(*w));
 	if (!w) { telemetry_state.verdict_failed = 1; verdict_errors++; return; }
 	__u32 z = 0; __u64 ch_tx = 0, ch_ok = 0, dns_incomplete = 0, dns_budget = 0, mgmt_pass = 0, mgmt_drop = 0;
 	__u64 tcp_cps_reject = 0, ml_block_drop = 0, ml_probation_drop = 0;
-	__u64 blocklist = 0, rate_budget = 0, udp_guard = 0, strict_invalid = 0, acl_drop = 0;
+	__u64 blocklist = 0, rate_budget = 0, udp_guard = 0, other_guard = 0, dns_unm = 0;
+	__u64 strict_invalid = 0, acl_drop = 0;
 	__u64 cls_tot[C_N] = {0};
 	telemetry_state.verdict_failed = !!bpf_map_lookup_elem(why_fd, &z, w);
 	if (telemetry_state.verdict_failed) verdict_errors++;
@@ -907,6 +910,8 @@ void emit_verdict(unsigned long long epoch)
 			ml_block_drop += why[W_DROP_ML_BLOCK];
 			ml_probation_drop += why[W_DROP_ML_PROBATION];
 			acl_drop += why[W_DROP_ACL];
+			dns_unm += why[W_DROP_DNS_UNM];
+			if (k != C_UDP) other_guard += why[W_DROP_GUARD];
 			blocklist += why[W_DROP_BLOCKED];
 			rate_budget += why[W_DROP_L1] + why[W_DROP_L2] + why[W_DROP_L3] + why[W_DROP_L4];
 			strict_invalid += why[W_DROP_MALFORMED] + why[W_DROP_SPOOF] + why[W_DROP_BOGON] +
@@ -975,10 +980,13 @@ void emit_verdict(unsigned long long epoch)
 	log_frame_context(log_file);
 	if (!telemetry_state.verdict_failed)
 		fprintf(log_file, ",\"policy_matches\":{\"blocklist\":%llu,\"rate_budget\":%llu,\"udp_guard\":%llu,"
+		        "\"other_guard\":%llu,\"dns_unmatched\":%llu,"
 		        "\"strict_invalid\":%llu,\"v5_block\":%llu,\"v5_probation\":%llu,\"syn_challenge\":%llu,\"acl\":%llu}",
 		        (unsigned long long)blocklist,
 		        (unsigned long long)(rate_budget + tcp_cps_reject + mgmt_drop),
-		        (unsigned long long)udp_guard, (unsigned long long)strict_invalid,
+		        (unsigned long long)udp_guard,
+		        (unsigned long long)other_guard, (unsigned long long)dns_unm,
+		        (unsigned long long)strict_invalid,
 		        (unsigned long long)ml_block_drop, (unsigned long long)ml_probation_drop,
 		        (unsigned long long)ch_tx, (unsigned long long)acl_drop);
 	fputs("}\n", log_file);
