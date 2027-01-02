@@ -55,9 +55,20 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
         if rules_before < 1:
             raise RuntimeError("S10 pre-chaos ACL rule failed to appear in running policy JSON")
 
-    # Bound S10 chaos window so burst_sender exits naturally and emits valid JSON (0 orphans, no dilution).
-    atk_dur = min(sustain_s, 30)
+    # Bound S10 chaos window per eval_protocol.json scenarios.S10.chaos_attack_cap_s so
+    # burst_sender exits naturally and crash-window BSR is not diluted by long steady-state sustain.
+    cap_s = max(1, int(spec.get("chaos_attack_cap_s", 30)))
+    atk_dur = min(sustain_s, cap_s)
     pre_kill_s = min(6.0, max(2.0, atk_dur / 5.0))
+    probe_dur = int(max(6, atk_dur + 2))
+    executed_schedule = {
+        "baseline_s": 0,
+        "sustain_s": int(atk_dur),
+        "recovery_s": 0,
+        "overhead_s": 0,
+        "pre_kill_s": round(float(pre_kill_s), 3),
+        "probe_s": probe_dur,
+    }
     tx_threads = _hw_tx_threads(protocol, cfg)
     s10_burst_argv = [
         "sudo", "-n", "python3", f"{cfg['remote_node1_dir']}/burst_sender.py",
@@ -82,7 +93,7 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
     atk_stdout = work_dir / "s10_atk_stdout.log"
     atk_proc = runner.popen(atk_cmd, stderr_path=work_dir / "s10_atk_stderr.log", stdout_path=atk_stdout)
     t_probe_start = monotonic()
-    probe_h = _start_remote_probe_loop(runner, cfg, families, float(max(6, atk_dur + 2)), run["seed"], work_dir, "s10")
+    probe_h = _start_remote_probe_loop(runner, cfg, families, float(probe_dur), run["seed"], work_dir, "s10")
     probe = None
     recovery_s = 0.0
     lost_rules = 0
@@ -173,7 +184,11 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
             "lost_active_rules": lost_rules,
             "benign_drop_spike": benign_drop_spike,
             "killed_pids": killed_pids,
+            "executed_schedule": executed_schedule,
+            "schedule_cap_s": cap_s,
+            "schedule_cap_reason": "bounded_chaos_window_no_dilution",
         },
+        "executed_schedule": executed_schedule,
         "extra_measurements": {"oob": oob},
         "attack_offered": atk_offered,
         "attack_onset_s": 0.0,

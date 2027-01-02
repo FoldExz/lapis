@@ -715,7 +715,8 @@
       "variants": [
         "default"
       ],
-      "evaluation_load_pps": 50000
+      "evaluation_load_pps": 50000,
+      "chaos_attack_cap_s": 30
     },
     "S11": {
       "title": "System soak",

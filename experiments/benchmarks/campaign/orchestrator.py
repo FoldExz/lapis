@@ -171,7 +171,7 @@ def analyze_run(protocol, run, archived, cfg=None):
         "preflight": preflight,
     }
     for key in ("provenance", "nic_configuration", "xdp_attach_mode", "cooldown",
-                "block_id", "block_order", "family", "workload_fingerprint"):
+                "block_id", "block_order", "family", "workload_fingerprint", "executed_schedule"):
         if key in archived:
             result[key] = archived[key]
         elif key in run:
@@ -181,6 +181,8 @@ def analyze_run(protocol, run, archived, cfg=None):
     run_for_fp = dict(run)
     if "workload_fingerprint" in result:
         run_for_fp["workload_fingerprint"] = result["workload_fingerprint"]
+    if isinstance(result.get("executed_schedule"), dict):
+        run_for_fp["schedule"] = result["executed_schedule"]
     result["acquisition_fingerprint"] = manifest.acquisition_fingerprint(
         run_for_fp,
         hardware_profile=hardware,

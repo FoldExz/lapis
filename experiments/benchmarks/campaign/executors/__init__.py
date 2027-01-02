@@ -618,13 +618,15 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
             cooldown_report.get("thresholds") or cooldown_report.get("quiescence_thresholds")
             if isinstance(cooldown_report, dict) else None
         )
+        exec_sched = payload.get("executed_schedule") if isinstance(payload.get("executed_schedule"), dict) else None
+        eff_sched = exec_sched if exec_sched is not None else (run.get("schedule") or {})
         eff_wf = scenarios.workload_fingerprint(
             scenario=run["scenario"],
             variant=run["variant"],
             family=eff_family,
             seed=run["seed"],
             target_pps=run.get("target_pps"),
-            schedule=run.get("schedule") or {},
+            schedule=eff_sched,
             cooldown_s=eff_cd_s,
             quiescence_thresholds=eff_q_thr,
         )
@@ -635,6 +637,7 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
             "family": eff_family,
             **({"block_id": run["block_id"]} if run.get("block_id") is not None else {}),
             **({"block_order": run["block_order"]} if run.get("block_order") is not None else {}),
+            **({"executed_schedule": exec_sched} if exec_sched is not None else {}),
             "workload_fingerprint": eff_wf,
             "git_head": git_sha,
             "hardware_profile": hardware_profile,

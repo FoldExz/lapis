@@ -930,6 +930,59 @@ class TestP0AuditRegressions(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "vacuous"):
                 scenarios.evaluate_measurements(protocol, run, bad_noeval)
 
+    def test_stage3_p1_s10_executed_schedule_provenance_and_cap_ssot(self):
+        from experiments.benchmarks.campaign import manifest, orchestrator, scenarios
+
+        proto = manifest.load_protocol()
+        self.assertEqual(proto["scenarios"]["S10"]["chaos_attack_cap_s"], 30)
+        run = {
+            "run_id": "S10-test-exec-sched",
+            "profile": "core",
+            "scenario": "S10",
+            "variant": "default",
+            "engine": "lapis-two-tier-rule",
+            "topology": "inline",
+            "family": "dual_stack",
+            "seed": 42,
+            "block_id": "b1",
+            "block_order": 0,
+            "target_pps": None,
+            "schedule": dict(proto["schedules"]["chaos"]),
+        }
+        exec_sched = {
+            "baseline_s": 0, "sustain_s": 30, "recovery_s": 0, "overhead_s": 0,
+            "pre_kill_s": 6.0, "probe_s": 32,
+        }
+        wf_nom = scenarios.workload_fingerprint(
+            scenario="S10", variant="default", family="dual_stack", seed=42,
+            target_pps=None, schedule=run["schedule"],
+        )
+        wf_exec = scenarios.workload_fingerprint(
+            scenario="S10", variant="default", family="dual_stack", seed=42,
+            target_pps=None, schedule=exec_sched,
+        )
+        self.assertNotEqual(wf_nom, wf_exec)
+
+        archived = {
+            "run_id": run["run_id"],
+            "seed": run["seed"],
+            "engine": run["engine"],
+            "git_head": "a" * 40,
+            "hardware_profile": "virtio_multi_queue",
+            "preflight": {"ok": False},
+            "ethtool_k": {},
+            "executed_schedule": exec_sched,
+            "workload_fingerprint": wf_exec,
+        }
+        res_exec = orchestrator.analyze_run(proto, run, archived)
+        self.assertEqual(res_exec["executed_schedule"], exec_sched)
+        self.assertEqual(res_exec["workload_fingerprint"], wf_exec)
+
+        archived_nom = {k: v for k, v in archived.items() if k != "executed_schedule"}
+        archived_nom["workload_fingerprint"] = wf_nom
+        res_nom = orchestrator.analyze_run(proto, run, archived_nom)
+        self.assertNotEqual(res_exec["acquisition_fingerprint"], res_nom["acquisition_fingerprint"])
+
 
 if __name__ == "__main__":
     unittest.main()
