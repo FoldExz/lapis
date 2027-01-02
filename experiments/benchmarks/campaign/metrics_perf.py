@@ -59,6 +59,13 @@ def breaking_point(samples):
 
 
 def daemon_callbacks(lines):
+    """Summarize telemetry `cb_ns` samples.
+
+    Note: the BPF dataplane records `cb_max_ns` as a sticky cumulative session
+    high-water mark (HWM), not per-epoch callback latency. Expose explicit HWM
+    semantics (`cb_ns_semantics`, `hwm_final_cb_ns`, `hwm_jump_count`,
+    `mean_hwm_cb_ns`) alongside backward-compatible `mean_cb_ns`/`max_cb_ns`.
+    """
     values = []
     for line in lines:
         if line.strip():
@@ -70,8 +77,17 @@ def daemon_callbacks(lines):
                 ):
                     raise ValueError("cb_ns must be a finite nonnegative number")
                 values.append(value)
-    return {"mean_cb_ns": fmean(values) if values else None,
-            "max_cb_ns": max(values, default=None), "samples": len(values)}
+    mean_hwm = fmean(values) if values else None
+    jumps = sum(1 for i in range(1, len(values)) if values[i] > values[i - 1])
+    return {
+        "cb_ns_semantics": "cumulative_session_hwm",
+        "mean_hwm_cb_ns": mean_hwm,
+        "hwm_final_cb_ns": values[-1] if values else None,
+        "hwm_jump_count": jumps,
+        "mean_cb_ns": mean_hwm,
+        "max_cb_ns": max(values, default=None),
+        "samples": len(values),
+    }
 
 
 def xdp_processing(samples):

@@ -254,7 +254,15 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual((result["min"], result["mean"], result["p50"], result["jitter"]), (1, 2, 2, 1))
         self.assertAlmostEqual(result["p99.9"], 2.998)
         self.assertEqual(m.daemon_callbacks(['{"cb_ns":10}', '{"event":"other"}', '{"cb_ns":20}']),
-                         {"mean_cb_ns": 15, "max_cb_ns": 20, "samples": 2})
+                         {
+                             "cb_ns_semantics": "cumulative_session_hwm",
+                             "mean_hwm_cb_ns": 15,
+                             "hwm_final_cb_ns": 20,
+                             "hwm_jump_count": 1,
+                             "mean_cb_ns": 15,
+                             "max_cb_ns": 20,
+                             "samples": 2,
+                         })
         self.assertEqual(m.xdp_processing([1, 101]), {"mean_ns": 51, "p99_ns": 100})
         self.assertEqual(m.iperf_metrics({"end": {
             "sum_received": {"bits_per_second": 5e6},

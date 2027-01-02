@@ -983,6 +983,77 @@ class TestP0AuditRegressions(unittest.TestCase):
         res_nom = orchestrator.analyze_run(proto, run, archived_nom)
         self.assertNotEqual(res_exec["acquisition_fingerprint"], res_nom["acquisition_fingerprint"])
 
+    def test_stage3_p1_daemon_callbacks_hwm_semantics_and_resume_provenance(self):
+        from experiments.benchmarks.campaign import manifest, metrics, orchestrator
+
+        # Sticky cumulative HWM with one mid-session spike (100 -> 575 -> 575 -> 575)
+        cb = metrics.daemon_callbacks([
+            '{"cb_ns": 100}',
+            '{"cb_ns": 100}',
+            '{"cb_ns": 575}',
+            '{"cb_ns": 575}',
+        ])
+        self.assertEqual(cb["cb_ns_semantics"], "cumulative_session_hwm")
+        self.assertEqual(cb["hwm_final_cb_ns"], 575)
+        self.assertEqual(cb["max_cb_ns"], 575)
+        self.assertEqual(cb["hwm_jump_count"], 1)
+        self.assertEqual(cb["mean_hwm_cb_ns"], cb["mean_cb_ns"])
+        self.assertEqual(cb["samples"], 4)
+
+        empty_cb = metrics.daemon_callbacks([])
+        self.assertEqual(empty_cb["cb_ns_semantics"], "cumulative_session_hwm")
+        self.assertIsNone(empty_cb["hwm_final_cb_ns"])
+        self.assertEqual(empty_cb["hwm_jump_count"], 0)
+
+        # Manifest written with production provenance keys must satisfy orchestrator.resume_result()
+        proto = manifest.load_protocol()
+        digest = orchestrator.protocol_digest(proto)
+        git_head = "b" * 40
+        run = {
+            "run_id": "S10-resume-provenance-test",
+            "profile": "core",
+            "scenario": "S10",
+            "variant": "default",
+            "engine": "lapis-two-tier-rule",
+            "topology": "inline",
+            "family": "dual_stack",
+            "seed": 42,
+            "allow_supervised_engines": True,
+            "block_id": "b1",
+            "block_order": 0,
+            "target_pps": None,
+            "schedule": dict(proto["schedules"]["chaos"]),
+        }
+        provenance = {
+            "run": run,
+            "analyzer_git_head": git_head,
+            "prng_seed": run["seed"],
+            "allow_supervised_engines": run["allow_supervised_engines"],
+            "protocol_sha256": digest,
+        }
+        recorded = {
+            **provenance,
+            "status": "valid",
+            "git_head": git_head,
+            "hardware_profile": "virtio_multi_queue",
+            "analyzer_version": manifest.ANALYZER_VERSION,
+            "metrics": {"callbacks": cb},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "run_manifest.json"
+            manifest.write_json(target, recorded)
+            resumed = orchestrator.resume_result(
+                target, run, digest,
+                hardware_profile="virtio_multi_queue",
+                expected_git_head=git_head,
+                expected_analyzer_version=manifest.ANALYZER_VERSION,
+            )
+            self.assertIsNotNone(resumed)
+            self.assertEqual(resumed["protocol_sha256"], digest)
+            self.assertEqual(resumed["analyzer_git_head"], git_head)
+            self.assertEqual(resumed["prng_seed"], 42)
+            self.assertTrue(resumed["allow_supervised_engines"])
+
 
 if __name__ == "__main__":
     unittest.main()
