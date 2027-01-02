@@ -969,8 +969,8 @@ static void format_kernel_json(char *why, size_t why_sz)
 
 	__u32 prog_id = 0;
 	char prog_tag[17] = "0000000000000000";
-	if (g_in_prog) {
-		int pfd = bpf_program__fd(g_in_prog);
+	if (g_in_prog || g_in_prog_fd >= 0) {
+		int pfd = lapis_in_prog_fd();
 		if (pfd >= 0) {
 			struct bpf_prog_info pinfo = {};
 			__u32 plen = sizeof(pinfo);

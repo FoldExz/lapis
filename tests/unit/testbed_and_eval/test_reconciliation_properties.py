@@ -139,11 +139,13 @@ class ReconciliationProperties(unittest.TestCase):
                     n1_b = {"tx_packets": 0, "tx_bytes": 0, "tx_dropped": 0, "qdisc_dropped": 0}
                     n1_a = {"tx_packets": tx, "tx_bytes": tx * 64, "tx_dropped": 0, "qdisc_dropped": 0}
                     n2_b = {"outside": {"rx_packets": 0, "rx_bytes": 0, "rx_dropped": 0},
-                            "inside": {"tx_packets": 0, "tx_bytes": 0}, "nic_stats": {}}
+                            "inside": {"tx_packets": 0, "tx_bytes": 0}, "nic_stats": {},
+                            **({"ip_snmp": {"InDelivers": 0, "ReasmFails": 0}} if topology == "host" else {})}
                     n2_a = {"outside": {"rx_packets": rx, "rx_bytes": rx * 64, "rx_dropped": rx_drop},
                             "inside": {"tx_packets": fwd if topology == "inline" else 0,
                                        "tx_bytes": (fwd if topology == "inline" else 0) * 64},
-                            "nic_stats": {"rx_packets": rx} if engine in {"xdpfw", "xdp-filter"} else {}}
+                            "nic_stats": {"rx_packets": rx} if engine in {"xdpfw", "xdp-filter"} else {},
+                            **({"ip_snmp": {"InDelivers": fwd, "ReasmFails": 0}} if topology == "host" else {})}
                     n3_b = {"nic": {"rx_packets": 0, "rx_bytes": 0}}
                     n3_a = {"nic": {"rx_packets": fwd if topology == "inline" else 0, "rx_bytes": fwd * 64}}
                     pkt, _ = live_exec.build_packet_reconciliation(
@@ -162,7 +164,21 @@ class ReconciliationProperties(unittest.TestCase):
                     )
                     if topology == "host":
                         self.assertIsNone(out["target_rx"])
+                        self.assertTrue(out["forwarded_observable"])
                         self.assertEqual(out["dut_overload_loss"], rx_drop)
+                        # Without SNMP IpInDelivers, host mode must mark forwarded unobservable (never fabricate).
+                        n2_b_nosnmp = {k: v for k, v in n2_b.items() if k != "ip_snmp"}
+                        n2_a_nosnmp = {k: v for k, v in n2_a.items() if k != "ip_snmp"}
+                        pkt_u, _ = live_exec.build_packet_reconciliation(
+                            n1_b, n1_a, n2_b_nosnmp, n2_a_nosnmp, n3_b, n3_a, seconds=5.0,
+                            topology="host", is_lapis=False, baseline_diag=diag_builder(drop),
+                        )
+                        pkt_u["l2_local_offered"] = l2_arp
+                        out_u = m.packet_reconciliation(**pkt_u)
+                        self.assertIsNone(out_u["packets"]["forwarded"])
+                        self.assertIsNone(out_u["dut_overload_loss"])
+                        self.assertIsNone(out_u["dut_overload_loss_excl_l2"])
+                        self.assertFalse(out_u["forwarded_observable"])
 
         # Inconsistent drops > rx must raise ValueError
         with self.assertRaisesRegex(ValueError, "exceeds rx"):

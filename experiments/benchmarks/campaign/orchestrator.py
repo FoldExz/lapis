@@ -25,6 +25,8 @@ COMPARISON_METRICS = (
     "security.collateral_false_block_pct",
     "security.cgnat_degraded_ips_pct",
     "security_timing.service_ttr_s",
+    "rate_search.ipv4.64.ndr_pps",
+    "rate_search.ipv6.64.ndr_pps",
     "packet.dut_overload_loss_excl_l2",
     "packet.effective_overload_loss_excl_l2",
     "cpu.node2.cpu.total",
@@ -176,14 +178,18 @@ def analyze_run(protocol, run, archived, cfg=None):
             result[key] = run[key]
     if "family" not in result and "family_status" in run:
         result["family"] = scenarios.family_stratum(run)
+    run_for_fp = dict(run)
+    if "workload_fingerprint" in result:
+        run_for_fp["workload_fingerprint"] = result["workload_fingerprint"]
     result["acquisition_fingerprint"] = manifest.acquisition_fingerprint(
-        run,
+        run_for_fp,
         hardware_profile=hardware,
         protocol_sha256=protocol_digest(protocol),
         git_head_sha=evidence_head,
         provenance=archived.get("provenance"),
         xdp_attach_mode=archived.get("xdp_attach_mode"),
         nic_configuration=archived.get("nic_configuration"),
+        cooldown=archived.get("cooldown"),
     )
     if not preflight["ok"]:
         return {**result, "status": "invalid", "invalid_reasons": ["preflight_failed"], "metrics": {}}

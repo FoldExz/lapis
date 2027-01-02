@@ -488,6 +488,7 @@ int main(int argc, char **argv)
 			return 2;
 		}
 	}
+	enum attach_mode requested_mode = require_native ? ATTACH_NATIVE : force_generic ? ATTACH_GENERIC : ATTACH_DEFAULT;
 	if (lapis_configure_tcx(o, force_clsact)) { bpf_object__close(o); return 2; }
 	if (!force_clsact) {
 		struct bpf_program *eg_tcx_pre = bpf_object__find_program_by_name(o, "lapis_egress");
@@ -496,15 +497,27 @@ int main(int argc, char **argv)
 			if (bpf_program__set_autoload(eg_tc_pre, false)) { bpf_object__close(o); return 2; }
 		}
 	}
+	set_bpf_obj_path(obj_arg);
 	egress_configure(o, tc_lease, force_clsact);
 	if (reuse_pinned_maps(o)) { fprintf(stderr, "cannot reuse pinned LAPIS maps\n"); bpf_object__close(o); return 2; }
-	if (bpf_object__load(o)) { fprintf(stderr, "load failed\n"); bpf_object__close(o); return 2; }
+	if (!force_clsact && pin_dir[0] && !getenv("LAPIS_TEST_RECOVERY_FAULT")) {
+		int warm_rc = try_warm_adopt_prepare(o, obj_arg, out_arg, in_arg, host,
+		                                     requested_mode, observer_cgroup != NULL);
+		if (warm_rc < 0) {
+			fprintf(stderr, "warm-adoption failed after mutating BPF object; aborting startup\n");
+			warm_adopt_release();
+			bpf_object__close(o);
+			return 2;
+		}
+	}
+	if (bpf_object__load(o)) { fprintf(stderr, "load failed\n"); warm_adopt_release(); bpf_object__close(o); return 2; }
 	struct bpf_program *in_p = bpf_object__find_program_by_name(o, "lapis_in");
 	struct bpf_program *adm = bpf_object__find_program_by_name(o, "lapis_admin");
 	struct bpf_program *eg_tcx = bpf_object__find_program_by_name(o, "lapis_egress");
 	struct bpf_program *eg_tc = bpf_object__find_program_by_name(o, "lapis_egress_tc");
 	int has_egress_prog = (eg_tcx && bpf_program__fd(eg_tcx) >= 0) ||
-	                      (eg_tc && bpf_program__fd(eg_tc) >= 0);
+	                      (eg_tc && bpf_program__fd(eg_tc) >= 0) ||
+	                      egress_has_adopted_prog();
 	if (host && !has_egress_prog) blind_egress = 1; /* W2-10: host without egress hook */
 	struct bpf_map *m_bundle = bpf_object__find_map_by_name(o, "cfg_bundles");
 	struct bpf_map *m_tx = bpf_object__find_map_by_name(o, "tx_ctrl");
@@ -609,7 +622,6 @@ int main(int argc, char **argv)
 		}
 	}
 	memcpy(running_services, candidate_services, sizeof(running_services));
-	enum attach_mode requested_mode = require_native ? ATTACH_NATIVE : force_generic ? ATTACH_GENERIC : ATTACH_DEFAULT;
 	if (!standby) {
 		int rc = validate_pinned_pair_binding(out_arg, in_arg, requested_mode);
 		if (rc) {
@@ -758,6 +770,7 @@ int main(int argc, char **argv)
 		if (pin_lock >= 0) close(pin_lock);
 		if (config_lock >= 0) close(config_lock);
 		acl_map_fds_close(&acl_map_fds);
+		warm_adopt_release();
 		bpf_object__close(o);
 		if (log_failed) _Exit(2);
 		return 2;
@@ -893,6 +906,7 @@ int main(int argc, char **argv)
 	if (pin_lock >= 0) close(pin_lock);
 	if (config_lock >= 0) close(config_lock);
 	acl_map_fds_close(&acl_map_fds);
+	warm_adopt_release();
 	bpf_object__close(o);
 	return runtime_error ? 1 : 0;
 
@@ -909,6 +923,7 @@ startup_fail:
 	if (pin_lock >= 0) close(pin_lock);
 	if (config_lock >= 0) close(config_lock);
 	acl_map_fds_close(&acl_map_fds);
+	warm_adopt_release();
 	bpf_object__close(o);
 	return 2;
 }

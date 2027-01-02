@@ -3104,6 +3104,64 @@ int main(int argc, char **argv)
 			assert(rmdir(pdir) == 0);
 			memcpy(config_path, saved_cfg, sizeof(config_path));
 		}
+
+		/* Batch-2 P0 warm-adoption: SHA-256 identity gate + post-mutation abort (-1) */
+		{
+			char saved_pin[PATH_MAX];
+			int saved_allow = g_allow_non_bpffs_for_test;
+			memcpy(saved_pin, pin_dir, sizeof(saved_pin));
+			g_allow_non_bpffs_for_test = 1;
+			char wdir[] = "/tmp/lapis-warm-sha.XXXXXX";
+			assert(mkdtemp(wdir));
+			assert(snprintf(pin_dir, sizeof(pin_dir), "%s", wdir) < (int)sizeof(pin_dir));
+
+			char obj_a[PATH_MAX], obj_b[PATH_MAX], sha_file[PATH_MAX];
+			assert(snprintf(obj_a, sizeof(obj_a), "%s/obj_a.bpf.o", wdir) < (int)sizeof(obj_a));
+			assert(snprintf(obj_b, sizeof(obj_b), "%s/obj_b.bpf.o", wdir) < (int)sizeof(obj_b));
+			assert(snprintf(sha_file, sizeof(sha_file), "%s/bpf_obj_sha256", wdir) < (int)sizeof(sha_file));
+			FILE *fa = fopen(obj_a, "wb");
+			assert(fa && fwrite("LAPIS_OBJ_V1_BYTECODE", 1, 21, fa) == 21 && !fclose(fa));
+			FILE *fb = fopen(obj_b, "wb");
+			assert(fb && fwrite("LAPIS_OBJ_V2_BYTECODE", 1, 21, fb) == 21 && !fclose(fb));
+
+			/* Missing stamp -> verify fails closed (0) */
+			assert(verify_pinned_obj_sha256(obj_a) == 0);
+			/* Pin obj_a -> verify matches obj_a (1), rejects same-ABI upgraded obj_b (0) */
+			assert(pin_obj_sha256(obj_a) == 0);
+			assert(verify_pinned_obj_sha256(obj_a) == 1);
+			assert(verify_pinned_obj_sha256(obj_b) == 0);
+			/* Updating stamp to obj_b atomically replaces digest */
+			assert(pin_obj_sha256(obj_b) == 0);
+			assert(verify_pinned_obj_sha256(obj_b) == 1);
+			assert(verify_pinned_obj_sha256(obj_a) == 0);
+
+			/* Real lapis.bpf.o hash matches deterministic 64-hex output */
+			char real_sha[65] = "";
+			assert(lapis_obj_sha256_file(argv[1], real_sha) == 0 && strlen(real_sha) == 64);
+			assert(pin_obj_sha256(argv[1]) == 0 && verify_pinned_obj_sha256(argv[1]) == 1);
+
+			/* Post-mutation error inside warm_adopt_apply_mutations MUST return -1 and close remaining fds */
+			struct bpf_object *wobj = bpf_object__open_file(argv[1], NULL);
+			assert(wobj && !libbpf_get_error(wobj));
+			struct bpf_map *m_ev = bpf_object__find_map_by_name(wobj, "events");
+			assert(m_ev != NULL);
+			int pfd[2];
+			assert(pipe(pfd) == 0);
+			struct bpf_map *bad_maps[2] = { m_ev, m_ev };
+			int bad_fds[2] = { -1, pfd[0] };
+			assert(warm_adopt_apply_mutations(wobj, bad_maps, bad_fds, 2, 0) == -1);
+			assert(bad_fds[1] == -1);
+			assert(close(pfd[0]) == -1 && errno == EBADF);
+			close(pfd[1]);
+			bpf_object__close(wobj);
+
+			(void)unlink(sha_file);
+			(void)unlink(obj_a);
+			(void)unlink(obj_b);
+			assert(rmdir(wdir) == 0);
+			memcpy(pin_dir, saved_pin, sizeof(pin_dir));
+			g_allow_non_bpffs_for_test = saved_allow;
+		}
 	}
 
 	puts("Control plane host regression passed");

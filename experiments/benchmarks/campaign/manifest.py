@@ -346,9 +346,19 @@ def runtime_provenance(cfg, runner):
 
 
 def acquisition_fingerprint(run, *, hardware_profile, protocol_sha256, git_head_sha,
-                            provenance=None, xdp_attach_mode=None, nic_configuration=None):
-    """Deterministic SHA-256 over acquisition environment, build identity, and planned workload."""
+                            provenance=None, xdp_attach_mode=None, nic_configuration=None,
+                            cooldown=None, cooldown_s=None, quiescence_thresholds=None):
+    """Deterministic SHA-256 over acquisition environment, build identity, schedule, cooldown/quiescence, and workload."""
     prov = provenance if isinstance(provenance, dict) else {}
+    cd = cooldown if isinstance(cooldown, dict) else {}
+    eff_cooldown_s = cooldown_s if cooldown_s is not None else cd.get("cooldown_s")
+    eff_quiescence = (
+        quiescence_thresholds
+        if quiescence_thresholds is not None
+        else cd.get("thresholds") or cd.get("quiescence_thresholds")
+    )
+    raw_sched = run.get("schedule")
+    schedule = {str(k): raw_sched[k] for k in sorted(raw_sched)} if isinstance(raw_sched, dict) else None
     payload = {
         "protocol_sha256": protocol_sha256,
         "hardware_profile": hardware_profile,
@@ -357,6 +367,8 @@ def acquisition_fingerprint(run, *, hardware_profile, protocol_sha256, git_head_
         "uname": prov.get("uname"),
         "xdp_attach_mode": xdp_attach_mode,
         "nic_configuration": nic_configuration,
+        "cooldown_s": None if eff_cooldown_s is None else float(eff_cooldown_s),
+        "quiescence_thresholds": eff_quiescence,
         "run_identity": {
             "profile": run.get("profile"),
             "scenario": run.get("scenario"),
@@ -368,6 +380,7 @@ def acquisition_fingerprint(run, *, hardware_profile, protocol_sha256, git_head_
             "block_id": run.get("block_id"),
             "block_order": run.get("block_order"),
             "workload_fingerprint": run.get("workload_fingerprint"),
+            "schedule": schedule,
             "target_pps": run.get("target_pps"),
         },
     }

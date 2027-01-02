@@ -156,7 +156,12 @@ def classification_levels(*, macro_epoch, micro_source):
                 out.update(decomp)
         for meta_key in ("coverage", "truncated", "eligible_sources", "observed_sources",
                          "unknown_due_to_truncation", "unattributed_sources",
-                         "invalid_windows_excluded", "override_windows"):
+                         "invalid_windows_excluded", "override_windows",
+                         "block_fpr", "ever_probation_fpr", "any_flag_ever_fpr",
+                         "probation_source_epoch_fpr", "block_source_epoch_fpr",
+                         "benign_probation_epochs", "benign_block_epochs", "benign_source_epochs",
+                         "bot_probation_epochs", "bot_block_epochs", "bot_source_epochs",
+                         "sustain_epochs"):
             if meta_key in entry:
                 out[meta_key] = entry[meta_key]
         return out
@@ -191,7 +196,7 @@ def _summarize_macro_drift_samples(rows):
             skipped_gaps += 1
             continue
         p_cnt, c_cnt = int(p_cnt), int(c_cnt)
-        if p_cnt < 5 or c_cnt <= 5:
+        if p_cnt < 5 or c_cnt < 5:
             pre_warmup_skipped += 1
             continue
         delta_cnt = c_cnt - p_cnt
@@ -210,6 +215,8 @@ def _summarize_macro_drift_samples(rows):
         if len(rows) >= 2 and rows[0].get("normalizer_count") is not None and rows[-1].get("normalizer_count") is not None
         else 0
     )
+    any_initialized = any(int(r.get("initialized", 0)) > 0 for r in rows)
+    normalizer_frozen_by_detector = bool(any_initialized and norm_delta == 0 and idle_or_saturated > 0)
     return {
         "max_step_up": max([0, *adjacent_steps]),
         "max_step_down": max([0, *(-s for s in adjacent_steps)]),
@@ -222,6 +229,8 @@ def _summarize_macro_drift_samples(rows):
         "max_interval_drift_down": max([0, *(-s for s in interval_deltas)]),
         "eval_delta": eval_delta,
         "normalizer_delta": norm_delta,
+        "any_initialized": any_initialized,
+        "normalizer_frozen_by_detector": normalizer_frozen_by_detector,
     }
 
 
@@ -246,6 +255,10 @@ def macro_drift(baseline=None, *, samples=None, ramp_tpr=None, post_ramp_tpr=Non
             "pre_warmup_skipped": summary["pre_warmup_skipped"],
             "max_interval_drift_up": summary["max_interval_drift_up"],
             "max_interval_drift_down": summary["max_interval_drift_down"],
+            "eval_delta": summary["eval_delta"],
+            "normalizer_delta": summary["normalizer_delta"],
+            "any_initialized": summary["any_initialized"],
+            "normalizer_frozen_by_detector": summary["normalizer_frozen_by_detector"],
             "ramp_tpr": ramp_tpr,
             "post_ramp_tpr": post_ramp_tpr,
             "ood_recall_delta": ood_delta,

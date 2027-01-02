@@ -108,6 +108,12 @@ int ops_blocks_fd = -1;
 int ops_block_ctrl_fd = -1;
 int multi_blocks_fd = -1;
 struct bpf_program *g_in_prog, *g_adm_prog;
+int g_in_prog_fd = -1;
+int lapis_in_prog_fd(void)
+{
+	if (g_in_prog_fd >= 0) return g_in_prog_fd;
+	return bpf_program__fd(g_in_prog);
+}
 int g_require_native;
 int g_force_generic;
 

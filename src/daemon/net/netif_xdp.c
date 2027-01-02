@@ -73,7 +73,7 @@ int attachment_ready(char *why, size_t n, unsigned *present)
 {
 	unsigned actual = 0;
 	int rc = g_xdp_attached ? check_xdp_pair(g_ifs, g_attached_flags, g_link_fds,
-	                                        bpf_program__fd(g_in_prog), &actual) : 0;
+	                                        lapis_in_prog_fd(), &actual) : 0;
 	if (present) *present = actual;
 	int host = running_cfg && running_cfg->topology == TOPOLOGY_HOST;
 	const char *problem = xdp_cleanup_pending ? "XDP detach incomplete" :
@@ -284,6 +284,131 @@ static unsigned timer_lru_map_bit(const char *name)
 }
 
 static unsigned replace_timer_lru;
+static int pinned_maps_reused;
+static char g_bpf_obj_path[PATH_MAX];
+
+void set_bpf_obj_path(const char *path)
+{
+	if (!path || !*path) {
+		g_bpf_obj_path[0] = '\0';
+		return;
+	}
+	(void)snprintf(g_bpf_obj_path, sizeof(g_bpf_obj_path), "%s", path);
+}
+
+int lapis_obj_sha256_file(const char *obj_path, char out[65])
+{
+	if (!obj_path || !*obj_path || !out) return -1;
+	int fd = open(obj_path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return -1;
+	struct stat st;
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+	    (unsigned long long)st.st_size > (64ULL << 20)) {
+		close(fd);
+		return -1;
+	}
+	size_t total = (size_t)st.st_size;
+	unsigned char *buf = malloc(total);
+	if (!buf) { close(fd); return -1; }
+	size_t got = 0;
+	while (got < total) {
+		ssize_t r = read(fd, buf + got, total - got);
+		if (r < 0) {
+			if (errno == EINTR) continue;
+			free(buf); close(fd); return -1;
+		}
+		if (r == 0) { free(buf); close(fd); return -1; }
+		got += (size_t)r;
+	}
+	close(fd);
+	cfg_sha256_hex(buf, total, out);
+	free(buf);
+	return 0;
+}
+
+int pin_obj_sha256(const char *obj_path)
+{
+	if (!pin_dir[0] || !obj_path || !*obj_path) return 0;
+	char sha[65];
+	if (lapis_obj_sha256_file(obj_path, sha)) return -1;
+	int pin_fd = open_bpffs_dir(pin_dir);
+	if (pin_fd < 0) return -1;
+
+	if (g_allow_non_bpffs_for_test) {
+		(void)unlinkat(pin_fd, "bpf_obj_sha256_staging", 0);
+		int fd = openat(pin_fd, "bpf_obj_sha256_staging",
+		                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+		if (fd < 0) { close(pin_fd); return -1; }
+		char line[65];
+		memcpy(line, sha, 64);
+		line[64] = '\n';
+		ssize_t w = write(fd, line, sizeof(line));
+		int crc = close(fd);
+		if (w != (ssize_t)sizeof(line) || crc ||
+		    renameat(pin_fd, "bpf_obj_sha256_staging", pin_fd, "bpf_obj_sha256")) {
+			(void)unlinkat(pin_fd, "bpf_obj_sha256_staging", 0);
+			close(pin_fd);
+			return -1;
+		}
+		close(pin_fd);
+		return 0;
+	}
+
+	char staging[PATH_MAX];
+	if (snprintf(staging, sizeof(staging), "%s/bpf_obj_sha256_staging", pin_dir) >= (int)sizeof(staging)) {
+		close(pin_fd);
+		return -1;
+	}
+	(void)unlinkat(pin_fd, "bpf_obj_sha256_staging", 0);
+	int mfd = bpf_map_create(BPF_MAP_TYPE_ARRAY, "lapis_obj_sha", sizeof(__u32), 64, 1, NULL);
+	if (mfd < 0) { close(pin_fd); return -1; }
+	__u32 zero = 0;
+	int rc = bpf_map_update_elem(mfd, &zero, sha, BPF_ANY);
+	if (!rc) (void)bpf_map_freeze(mfd);
+	if (!rc) rc = bpf_obj_pin(mfd, staging);
+	close(mfd);
+	if (!rc && renameat(pin_fd, "bpf_obj_sha256_staging", pin_fd, "bpf_obj_sha256"))
+		rc = -1;
+	if (rc) (void)unlinkat(pin_fd, "bpf_obj_sha256_staging", 0);
+	close(pin_fd);
+	return rc ? -1 : 0;
+}
+
+int verify_pinned_obj_sha256(const char *obj_path)
+{
+	if (!pin_dir[0] || !obj_path || !*obj_path) return 0;
+	char expected[65];
+	if (lapis_obj_sha256_file(obj_path, expected)) return 0;
+
+	if (g_allow_non_bpffs_for_test) {
+		int pin_fd = open_bpffs_dir(pin_dir);
+		if (pin_fd < 0) return 0;
+		int fd = openat(pin_fd, "bpf_obj_sha256", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+		close(pin_fd);
+		if (fd < 0) return 0;
+		char stored[64];
+		ssize_t r = read(fd, stored, sizeof(stored));
+		close(fd);
+		return r == (ssize_t)sizeof(stored) && memcmp(stored, expected, 64) == 0;
+	}
+
+	char path[PATH_MAX];
+	if (snprintf(path, sizeof(path), "%s/bpf_obj_sha256", pin_dir) >= (int)sizeof(path))
+		return 0;
+	int mfd = bpf_obj_get(path);
+	if (mfd < 0) return 0;
+	struct bpf_map_info info = {};
+	__u32 len = sizeof(info);
+	char stored[64];
+	__u32 zero = 0;
+	int ok = !bpf_obj_get_info_by_fd(mfd, &info, &len) &&
+	         info.type == BPF_MAP_TYPE_ARRAY && info.key_size == sizeof(__u32) &&
+	         info.value_size == 64 && info.max_entries == 1 &&
+	         !bpf_map_lookup_elem(mfd, &zero, stored) &&
+	         memcmp(stored, expected, 64) == 0;
+	close(mfd);
+	return ok;
+}
 
 static int legacy_timer_lru(const struct bpf_map *map, const struct bpf_map_info *info)
 {
@@ -311,6 +436,7 @@ int pinned_meta_matches(const struct lapis_runtime_meta *meta)
 int reuse_pinned_maps(struct bpf_object *obj)
 {
 	replace_timer_lru = 0;
+	pinned_maps_reused = 0;
 	if (!pin_dir[0]) return 0;
 	char path[PATH_MAX];
 	if (snprintf(path, sizeof(path), "%s/maps/runtime_meta", pin_dir) >= (int)sizeof(path)) return -1;
@@ -350,6 +476,7 @@ int reuse_pinned_maps(struct bpf_object *obj)
 			return -1;
 		}
 	}
+	pinned_maps_reused = has_meta && !replace_timer_lru;
 	return 0;
 }
 
@@ -990,6 +1117,276 @@ int validate_pinned_pair_binding(const char *outside, const char *inside, enum a
 	return detached && detached != count ? -ESTALE : 0;
 }
 
+void warm_adopt_release(void)
+{
+	if (g_in_prog_fd >= 0) {
+		close(g_in_prog_fd);
+		g_in_prog_fd = -1;
+	}
+	egress_close_adopted_prog_fd();
+}
+
+static int map_ids_contain(const __u32 *ids, __u32 n, __u32 target)
+{
+	if (!target) return 0;
+	for (__u32 i = 0; i < n; i++)
+		if (ids[i] == target) return 1;
+	return 0;
+}
+
+static int collect_prog_unpinned_maps(struct bpf_object *obj, const __u32 *ids, __u32 n,
+                                      struct bpf_map **maps_out, int *fds_out,
+                                      size_t *count, size_t cap)
+{
+	for (__u32 i = 0; i < n; i++) {
+		int mfd = bpf_map_get_fd_by_id(ids[i]);
+		if (mfd < 0) return -1;
+		struct bpf_map_info minfo = {};
+		__u32 mlen = sizeof(minfo);
+		if (bpf_obj_get_info_by_fd(mfd, &minfo, &mlen)) {
+			close(mfd);
+			return -1;
+		}
+		struct bpf_map *m = bpf_object__find_map_by_name(obj, minfo.name);
+		if (!m || bpf_map__is_internal(m) || bpf_map__fd(m) >= 0) {
+			close(mfd);
+			continue;
+		}
+		int dup_seen = 0;
+		for (size_t j = 0; j < *count; j++) {
+			if (maps_out[j] == m) { dup_seen = 1; break; }
+		}
+		if (dup_seen) {
+			close(mfd);
+			continue;
+		}
+		if (!pinned_map_matches(m, &minfo) || *count >= cap) {
+			close(mfd);
+			return -1;
+		}
+		maps_out[*count] = m;
+		fds_out[*count] = mfd;
+		(*count)++;
+	}
+	return 0;
+}
+
+/* Mutate BPF object for warm-adoption: bind shared unpinned maps and disable autoload on
+ * already-running XDP/TCX programs. Any failure here leaves `obj` partially mutated so the
+ * caller MUST abort instead of falling back to cold bpf_object__load(). */
+int warm_adopt_apply_mutations(struct bpf_object *obj, struct bpf_map *const *shared_maps,
+                               int *shared_fds, size_t n_shared, int need_sockops)
+{
+	int rc = 0;
+	for (size_t i = 0; i < n_shared; i++) {
+		if (!rc) {
+			if (!shared_maps[i] || shared_fds[i] < 0 ||
+			    bpf_map__reuse_fd(shared_maps[i], shared_fds[i]))
+				rc = -1;
+		}
+		if (shared_fds[i] >= 0) {
+			close(shared_fds[i]);
+			shared_fds[i] = -1;
+		}
+	}
+	if (rc || !obj) return -1;
+	struct bpf_program *in_p = bpf_object__find_program_by_name(obj, "lapis_in");
+	struct bpf_program *eg_tcx = bpf_object__find_program_by_name(obj, "lapis_egress");
+	struct bpf_program *eg_tc = bpf_object__find_program_by_name(obj, "lapis_egress_tc");
+	struct bpf_program *sockops = bpf_object__find_program_by_name(obj, "lapis_sockops");
+	if (!in_p || !eg_tcx ||
+	    bpf_program__set_autoload(in_p, false) ||
+	    bpf_program__set_autoload(eg_tcx, false) ||
+	    (eg_tc && bpf_program__set_autoload(eg_tc, false)) ||
+	    (!need_sockops && sockops && bpf_program__set_autoload(sockops, false)))
+		return -1;
+	return 0;
+}
+
+/* Warm-adoption fast path: when pinned XDP + TCX links, maps, and pinned bpf_obj_sha256
+ * already match this exact lapis.bpf.o binary and requested interfaces, reuse the running
+ * lapis_in & lapis_egress programs and their shared unpinned maps so bpf_object__load()
+ * only verifies lapis_admin (~1.1s instead of ~5.8s).
+ * Returns:
+ *   1  warm-adoption prepared
+ *   0  not eligible / pre-mutation mismatch (obj untouched; safe to cold-load)
+ *  -1  post-mutation failure (obj partially mutated; caller MUST abort startup) */
+int try_warm_adopt_prepare(struct bpf_object *obj, const char *obj_path,
+                           const char *outside, const char *inside,
+                           int host, enum attach_mode mode, int need_sockops)
+{
+	if (!obj || !obj_path || !*obj_path || !pin_dir[0] || !pinned_maps_reused ||
+	    (outside && !host && !inside))
+		return 0;
+	/* Require exact SHA-256 identity match with pinned lapis.bpf.o so same-ABI bytecode
+	 * upgrades always fall back to cold load + atomic bpf_link_update(). */
+	if (!verify_pinned_obj_sha256(obj_path))
+		return 0;
+	struct bpf_program *in_p = bpf_object__find_program_by_name(obj, "lapis_in");
+	struct bpf_program *adm = bpf_object__find_program_by_name(obj, "lapis_admin");
+	struct bpf_program *eg_tcx = bpf_object__find_program_by_name(obj, "lapis_egress");
+	struct bpf_map *m_tx = bpf_object__find_map_by_name(obj, "tx_ctrl");
+	struct bpf_map *m_bundle = bpf_object__find_map_by_name(obj, "cfg_bundles");
+	if (!in_p || !adm || !eg_tcx || !m_tx || !m_bundle ||
+	    bpf_map__fd(m_tx) < 0 || bpf_map__fd(m_bundle) < 0)
+		return 0;
+
+	char dir[PATH_MAX], xdp_paths[2][PATH_MAX], tx_paths[2][PATH_MAX];
+	int eff_host = host;
+	if (!outside) {
+		char hdir[PATH_MAX], idir[PATH_MAX], hp[2][PATH_MAX], ip[2][PATH_MAX];
+		if (host_link_paths("links", hdir, hp[0], hp[1]) ||
+		    inline_link_paths("inline_links", idir, ip, NULL))
+			return 0;
+		struct stat hst, ist;
+		int has_h = !lstat(hdir, &hst) && S_ISDIR(hst.st_mode);
+		int has_i = !lstat(idir, &ist) && S_ISDIR(ist.st_mode);
+		if (has_h == has_i) return 0;
+		eff_host = has_h ? 1 : 0;
+	}
+	if (eff_host) {
+		if (host_link_paths("links", dir, xdp_paths[0], tx_paths[0])) return 0;
+	} else {
+		if (inline_link_paths("inline_links", dir, xdp_paths, tx_paths)) return 0;
+	}
+
+	unsigned ifs[2] = {
+		outside ? if_nametoindex(outside) : 0,
+		inside ? if_nametoindex(inside) : 0,
+	};
+	int count = eff_host ? 1 : 2;
+	if (outside && (!ifs[0] || (!eff_host && (!ifs[1] || ifs[0] == ifs[1]))))
+		return 0;
+
+	__u32 xdp_prog_id = 0, tcx_prog_id = 0;
+	for (int i = 0; i < count; i++) {
+		int lfd = bpf_obj_get(xdp_paths[i]);
+		if (lfd < 0) return 0;
+		struct bpf_link_info linfo = {};
+		__u32 llen = sizeof(linfo);
+		int rc = bpf_obj_get_info_by_fd(lfd, &linfo, &llen);
+		close(lfd);
+		if (rc || linfo.type != BPF_LINK_TYPE_XDP || !linfo.xdp.ifindex || !linfo.prog_id)
+			return 0;
+		if (outside) {
+			if (linfo.xdp.ifindex != ifs[i]) return 0;
+		} else {
+			ifs[i] = linfo.xdp.ifindex;
+			if (i == 1 && ifs[0] == ifs[1]) return 0;
+		}
+		LIBBPF_OPTS(bpf_xdp_query_opts, query);
+		if (bpf_xdp_query((int)ifs[i], 0, &query)) return 0;
+		if (query.prog_id != linfo.prog_id ||
+		    (mode == ATTACH_NATIVE && query.attach_mode != XDP_ATTACHED_DRV) ||
+		    (mode == ATTACH_GENERIC && query.attach_mode != XDP_ATTACHED_SKB))
+			return 0;
+		if (i == 0) xdp_prog_id = linfo.prog_id;
+		else if (xdp_prog_id != linfo.prog_id) return 0;
+
+		int tfd = bpf_obj_get(tx_paths[i]);
+		if (tfd < 0) return 0;
+		struct bpf_link_info tinfo = {};
+		__u32 tlen = sizeof(tinfo);
+		rc = bpf_obj_get_info_by_fd(tfd, &tinfo, &tlen);
+		close(tfd);
+		if (rc || tinfo.type != BPF_LINK_TYPE_TCX || tinfo.tcx.ifindex != ifs[i] ||
+		    tinfo.tcx.attach_type != BPF_TCX_EGRESS || !tinfo.prog_id)
+			return 0;
+		if (i == 0) tcx_prog_id = tinfo.prog_id;
+		else if (tcx_prog_id != tinfo.prog_id) return 0;
+	}
+
+	/* Verify pinned progs/lapis_in matches the active XDP link program ID. */
+	{
+		char ppath[PATH_MAX];
+		if (snprintf(ppath, sizeof(ppath), "%s/progs/lapis_in", pin_dir) >= (int)sizeof(ppath))
+			return 0;
+		int pfd = bpf_obj_get(ppath);
+		if (pfd < 0) return 0;
+		struct bpf_prog_info pinfo = {};
+		__u32 plen = sizeof(pinfo);
+		int rc = bpf_obj_get_info_by_fd(pfd, &pinfo, &plen);
+		close(pfd);
+		if (rc || pinfo.id != xdp_prog_id) return 0;
+	}
+
+	struct bpf_map_info tx_info = {}, bundle_info = {};
+	__u32 ti_len = sizeof(tx_info), bi_len = sizeof(bundle_info);
+	if (bpf_obj_get_info_by_fd(bpf_map__fd(m_tx), &tx_info, &ti_len) ||
+	    bpf_obj_get_info_by_fd(bpf_map__fd(m_bundle), &bundle_info, &bi_len) ||
+	    !tx_info.id || !bundle_info.id)
+		return 0;
+
+	int in_fd = bpf_prog_get_fd_by_id(xdp_prog_id);
+	int eg_fd = bpf_prog_get_fd_by_id(tcx_prog_id);
+	struct bpf_map *shared_maps[32];
+	int shared_fds[32];
+	size_t n_shared = 0;
+	if (in_fd < 0 || eg_fd < 0) goto fail;
+
+	__u32 in_map_ids[64] = {}, eg_map_ids[64] = {};
+	struct bpf_prog_info in_info = {}, eg_info = {};
+	in_info.nr_map_ids = 64;
+	in_info.map_ids = (__u64)(uintptr_t)in_map_ids;
+	eg_info.nr_map_ids = 64;
+	eg_info.map_ids = (__u64)(uintptr_t)eg_map_ids;
+	__u32 in_len = sizeof(in_info), eg_len = sizeof(eg_info);
+	if (bpf_obj_get_info_by_fd(in_fd, &in_info, &in_len) ||
+	    bpf_obj_get_info_by_fd(eg_fd, &eg_info, &eg_len))
+		goto fail;
+	if (in_info.type != BPF_PROG_TYPE_XDP || strcmp(in_info.name, "lapis_in") != 0 ||
+	    in_info.nr_map_ids == 0 || in_info.nr_map_ids > 64 ||
+	    eg_info.type != BPF_PROG_TYPE_SCHED_CLS || strcmp(eg_info.name, "lapis_egress") != 0 ||
+	    eg_info.nr_map_ids == 0 || eg_info.nr_map_ids > 64)
+		goto fail;
+	if (!map_ids_contain(in_map_ids, in_info.nr_map_ids, tx_info.id) ||
+	    !map_ids_contain(in_map_ids, in_info.nr_map_ids, bundle_info.id) ||
+	    !map_ids_contain(eg_map_ids, eg_info.nr_map_ids, tx_info.id) ||
+	    !map_ids_contain(eg_map_ids, eg_info.nr_map_ids, bundle_info.id))
+		goto fail;
+
+	if (collect_prog_unpinned_maps(obj, in_map_ids, in_info.nr_map_ids,
+	                               shared_maps, shared_fds, &n_shared, 32) ||
+	    collect_prog_unpinned_maps(obj, eg_map_ids, eg_info.nr_map_ids,
+	                               shared_maps, shared_fds, &n_shared, 32))
+		goto fail;
+
+	static const char *const required_shared[] = {
+		"events",
+		"macro_obs_bank", "macro_ss_bank", "macro_rev_bank", "macro_loss",
+		"micro_src_obs_0", "micro_src_obs_1", "micro_src_cand", "micro_iat_pcpu",
+	};
+	for (size_t i = 0; i < sizeof(required_shared) / sizeof(required_shared[0]); i++) {
+		struct bpf_map *req = bpf_object__find_map_by_name(obj, required_shared[i]);
+		if (!req) goto fail;
+		if (bpf_map__fd(req) >= 0) continue;
+		int found = 0;
+		for (size_t j = 0; j < n_shared; j++) {
+			if (shared_maps[j] == req) { found = 1; break; }
+		}
+		if (!found) goto fail;
+	}
+
+	/* All pre-mutation verification gates passed. Any error past this point leaves
+	 * `obj` partially mutated and MUST return -1 so main() aborts instead of cold-loading. */
+	if (warm_adopt_apply_mutations(obj, shared_maps, shared_fds, n_shared, need_sockops)) {
+		if (in_fd >= 0) close(in_fd);
+		if (eg_fd >= 0) close(eg_fd);
+		return -1;
+	}
+
+	g_in_prog_fd = in_fd;
+	egress_set_adopted_prog_fd(eg_fd);
+	return 1;
+
+fail:
+	for (size_t i = 0; i < n_shared; i++)
+		if (shared_fds[i] >= 0) close(shared_fds[i]);
+	if (in_fd >= 0) close(in_fd);
+	if (eg_fd >= 0) close(eg_fd);
+	return 0;
+}
+
 static int expired_passive_first_attach(void)
 {
 	struct lapis_tx_ctrl tx;
@@ -1043,8 +1440,16 @@ static int recover_inline_links(const char *const names[2], const unsigned ifs[2
 		old[i] = bpf_prog_get_fd_by_id(info[i].prog_id);
 		if (old[i] < 0) { rc = -errno; goto failed; }
 	}
-	int current = bpf_program__fd(g_in_prog);
+	int current = lapis_in_prog_fd();
+	__u32 current_id = 0;
+	if (g_in_prog_fd >= 0) {
+		struct bpf_prog_info cur_info = {};
+		__u32 cur_len = sizeof(cur_info);
+		if (!bpf_obj_get_info_by_fd(current, &cur_info, &cur_len))
+			current_id = cur_info.id;
+	}
 	for (int i = 0; i < 2; i++) {
+		if (current_id && current_id == info[i].prog_id) continue;
 		LIBBPF_OPTS(bpf_link_update_opts, update, .flags = BPF_F_REPLACE, .old_prog_fd = old[i]);
 		if ((rc = bpf_link_update(links[i], current, &update))) goto restore;
 		updated[i] = 1;
@@ -1091,6 +1496,8 @@ static int recover_inline_links(const char *const names[2], const unsigned ifs[2
 	remember_attachment(ifs, names, flags, links, 0);
 	inline_links_pinned = 1;
 	attached_at = mono();
+	if (g_bpf_obj_path[0] && pin_obj_sha256(g_bpf_obj_path))
+		fprintf(stderr, "warning: could not record pinned BPF object sha256\n");
 	close(old[0]); close(old[1]);
 	if (old_tx[0] >= 0) close(old_tx[0]);
 	if (old_tx[1] >= 0) close(old_tx[1]);
@@ -1172,11 +1579,20 @@ static int recover_host_links(const char *ifname, unsigned ifindex, enum attach_
 		}
 		else rc = -errno;
 	}
-	int new_rx = bpf_program__fd(g_in_prog);
+	int new_rx = lapis_in_prog_fd();
 	if (!rc) {
-		LIBBPF_OPTS(bpf_link_update_opts, update, .flags = BPF_F_REPLACE, .old_prog_fd = old_rx);
-		rc = bpf_link_update(link, new_rx, &update);
-		rx_updated = !rc;
+		__u32 new_id = 0;
+		if (g_in_prog_fd >= 0) {
+			struct bpf_prog_info new_info = {};
+			__u32 new_len = sizeof(new_info);
+			if (!bpf_obj_get_info_by_fd(new_rx, &new_info, &new_len))
+				new_id = new_info.id;
+		}
+		if (!new_id || new_id != info.prog_id) {
+			LIBBPF_OPTS(bpf_link_update_opts, update, .flags = BPF_F_REPLACE, .old_prog_fd = old_rx);
+			rc = bpf_link_update(link, new_rx, &update);
+			rx_updated = !rc;
+		}
 	}
 	if (!rc) {
 		reset_telemetry_health();
@@ -1212,6 +1628,8 @@ static int recover_host_links(const char *ifname, unsigned ifindex, enum attach_
 	remember_attachment(ifs, names, modes, links, 0);
 	host_links_pinned = 1;
 	attached_at = mono();
+	if (g_bpf_obj_path[0] && pin_obj_sha256(g_bpf_obj_path))
+		fprintf(stderr, "warning: could not record pinned BPF object sha256\n");
 	return 1;
 }
 
@@ -1312,7 +1730,7 @@ int attach_pair_strict(const char *out_name, const char *in_name, enum attach_mo
 		snprintf(why, why_len, "already attached to %s/%s; DETACH first", g_ifnames[0], g_ifnames[1]);
 		return -1;
 	}
-	if (!g_in_prog || !g_adm_prog || !running_cfg) {
+	if ((!g_in_prog && g_in_prog_fd < 0) || !g_adm_prog || !running_cfg) {
 		snprintf(why, why_len, "BPF program not loaded");
 		return -1;
 	}
@@ -1385,7 +1803,7 @@ int attach_pair_strict(const char *out_name, const char *in_name, enum attach_mo
 		return -1;
 	}
 	int link_fds[2] = { -1, -1 };
-	int fd = bpf_program__fd(g_in_prog);
+	int fd = lapis_in_prog_fd();
 	unsigned fallback = 0;
 	if (host) {
 		int rc = egress_attach(ifo);
@@ -1455,6 +1873,8 @@ int attach_pair_strict(const char *out_name, const char *in_name, enum attach_mo
 	remember_attachment(ifs, names, attached, link_fds, fallback);
 	record_attachment_epoch(strict_offload);
 	attached_at = mono();
+	if (g_bpf_obj_path[0] && pin_obj_sha256(g_bpf_obj_path))
+		fprintf(stderr, "warning: could not record pinned BPF object sha256\n");
 	return 0;
 
 rollback_attachment:
@@ -1524,7 +1944,7 @@ int detach_pair(void)
 		if (remove_host_pins("links")) { xdp_cleanup_pending = 1; return -1; }
 		host_links_pinned = 0;
 	}
-	detach_all(g_ifs, g_attached_flags, g_link_fds, bpf_program__fd(g_in_prog));
+	detach_all(g_ifs, g_attached_flags, g_link_fds, lapis_in_prog_fd());
 	for (int j = 0; j < 2; j++) {
 		if (g_attached_flags[j]) continue;
 		g_ifs[j] = 0;

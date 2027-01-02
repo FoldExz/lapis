@@ -80,9 +80,19 @@ def family_stratum(run_or_family_status):
     return "none"
 
 
-def workload_fingerprint(*, scenario, variant, family, seed, target_pps, schedule):
-    """Deterministic SHA-256 fingerprint over the planned workload parameters (S03)."""
-    payload = repr((scenario, variant, family, int(seed), target_pps, sorted(schedule.items())))
+def workload_fingerprint(*, scenario, variant, family, seed, target_pps, schedule,
+                         cooldown_s=None, quiescence_thresholds=None):
+    """Deterministic SHA-256 fingerprint over planned workload, schedule, cooldown, and quiescence parameters (S03)."""
+    base = (scenario, variant, family, int(seed), target_pps, sorted((schedule or {}).items()))
+    if cooldown_s is not None or quiescence_thresholds is not None:
+        q_norm = (
+            sorted((str(k), v) for k, v in quiescence_thresholds.items())
+            if isinstance(quiescence_thresholds, dict)
+            else quiescence_thresholds
+        )
+        payload = repr((*base, None if cooldown_s is None else float(cooldown_s), q_norm))
+    else:
+        payload = repr(base)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -398,6 +408,11 @@ def evaluate_measurements(protocol, run, evidence):
             computed = MEASUREMENTS[key](**arguments)
             if key == "callbacks":
                 require(computed["samples"] > 0, "missing daemon cb_ns telemetry samples")
+            elif key == "macro_drift" and scenario == "S8.3" and arguments.get("samples") is not None:
+                require(
+                    bool(computed.get("any_initialized")) and int(computed.get("eval_delta", 0)) > 0,
+                    "S8.3 macro_drift vacuous target_class (never initialized or eval_delta == 0)",
+                )
             result[key] = computed
     return result
 

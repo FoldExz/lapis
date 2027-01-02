@@ -154,12 +154,22 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
         )
     verified_sources = max(verified_sources, int(bots.get("verified_handshake_count", 0)))
 
-    # Build real per-source classification from actual per-IP telemetry + inspect ddos sources
-    # Merge full sustain-window EV_MICRO_SRC transitions so sources flagged earlier in sustain are
-    # not missed by a single late `inspect ddos sources` snapshot.
+    # Build real per-source classification from actual per-IP telemetry + inspect ddos sources.
+    # Separate enforcement (`block`) per-source predictions (`block_fpr`, primary micro_source.fpr)
+    # from duration-unbiased per-source-epoch transient `probation` occupancy so long 300s sustain
+    # windows do not accumulate ever-probation noise into micro_source.fpr.
     raw_tel_lines = _read_jsonl_lines(handle.log_path, runner=runner) if handle.is_lapis else []
+    records = _extract_daemon_window_records(raw_tel_lines) if handle.is_lapis else []
+    timed = [rec for rec in records if rec["t"] is not None]
+    sustain_win_epochs = sorted({
+        int(rec["epoch"])
+        for rec in timed
+        if rec.get("epoch") is not None and t_sustain_start <= float(rec["t"]) <= t_sustain_end
+    })
     flagged_by_ip = {row["ip"]: dict(row) for row in ddos_sources_sustain if "ip" in row}
     _act_rank = {"pass": 0, "probation": 1, "block": 2}
+    pre_sustain_state: dict[str, str] = {}
+    sustain_transitions: dict[str, list[tuple[int, float, str, str]]] = {}
     for raw in raw_tel_lines:
         try:
             entry = json.loads(raw)
@@ -167,12 +177,26 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             continue
         if not isinstance(entry, dict) or entry.get("ev") != "v5_src":
             continue
-        ts = entry.get("t")
-        if isinstance(ts, (int, float)) and not (t_sustain_start <= float(ts) <= t_sustain_end):
-            continue
         ip = str(entry.get("src_ip") or "").strip()
         act = str(entry.get("src_action") or "").strip()
-        if not ip or act not in {"probation", "block"}:
+        prev_act = str(entry.get("prev_src_action") or "").strip()
+        if not ip or act not in _act_rank:
+            continue
+        ts = entry.get("t")
+        ep_raw = entry.get("epoch")
+        ep_val = int(ep_raw) if isinstance(ep_raw, (int, float)) else None
+        if isinstance(ts, (int, float)):
+            ts_f = float(ts)
+            if ts_f < t_sustain_start:
+                pre_sustain_state[ip] = act
+                continue
+            if ts_f > t_sustain_end:
+                continue
+        else:
+            ts_f = t_sustain_start
+        if ep_val is not None:
+            sustain_transitions.setdefault(ip, []).append((ep_val, ts_f, act, prev_act))
+        if act not in {"probation", "block"}:
             continue
         score_raw = int(entry.get("loda_score", 0))
         prev = flagged_by_ip.get(ip)
@@ -183,6 +207,37 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                 prev["action"] = act
             if score_raw > int(prev.get("loda_score", 0)):
                 prev["loda_score"] = score_raw
+
+    def _source_epoch_occupancy(ip: str) -> tuple[int, int]:
+        """Count (probation_epochs, block_epochs) for `ip` across sustain_win_epochs."""
+        if not sustain_win_epochs:
+            return 0, 0
+        trans = sorted(sustain_transitions.get(ip) or (), key=lambda item: (item[0], item[1]))
+        if not trans:
+            state = pre_sustain_state.get(ip, "pass")
+            if state == "probation":
+                return len(sustain_win_epochs), 0
+            if state == "block":
+                return 0, len(sustain_win_epochs)
+            return 0, 0
+        state = pre_sustain_state.get(ip)
+        if state not in _act_rank:
+            first_prev = trans[0][3]
+            state = first_prev if first_prev in _act_rank else "pass"
+        prob_ep = 0
+        blk_ep = 0
+        idx = 0
+        n_trans = len(trans)
+        for ep in sustain_win_epochs:
+            while idx < n_trans and trans[idx][0] <= ep:
+                state = trans[idx][2]
+                idx += 1
+            if state == "probation":
+                prob_ep += 1
+            elif state == "block":
+                blk_ep += 1
+        return prob_ep, blk_ep
+
     cgnat_per_ip = cgnat.get("per_ip") or {}
     bot_per_ip = bots.get("per_ip") or {}
     src_labels: list[int] = []
@@ -193,6 +248,10 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     cgnat_degraded = 0
     enforced_bot_blocked = 0
     enforced_bot_probation = 0
+    benign_prob_epochs = 0
+    benign_block_epochs = 0
+    bot_prob_epochs = 0
+    bot_block_epochs = 0
     for ip, st in sorted(cgnat_per_ip.items()):
         src_labels.append(0)
         flagged = flagged_by_ip.get(ip)
@@ -205,9 +264,11 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             collateral_blocked += 1
         elif act == "probation":
             collateral_probation += 1
-        # Micro prediction reflects actual detector output only (never client service failure).
-        is_flagged = act in {"block", "probation"}
-        src_preds.append(1 if is_flagged else 0)
+        p_ep, b_ep = _source_epoch_occupancy(ip)
+        benign_prob_epochs += p_ep
+        benign_block_epochs += b_ep
+        # Primary micro prediction reflects enforcement (`block`) only, separating transient probation.
+        src_preds.append(1 if act == "block" else 0)
         src_scores.append(float(flagged["loda_score"]) / 1000.0 if flagged and "loda_score" in flagged else 0.0)
     for ip, st in sorted(bot_per_ip.items()):
         src_labels.append(1)
@@ -217,9 +278,11 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
             enforced_bot_blocked += 1
         elif act == "probation":
             enforced_bot_probation += 1
-        # Micro prediction reflects actual detector output only (never client TX-RX loss).
-        is_flagged = act in {"block", "probation"}
-        src_preds.append(1 if is_flagged else 0)
+        p_ep, b_ep = _source_epoch_occupancy(ip)
+        bot_prob_epochs += p_ep
+        bot_block_epochs += b_ep
+        # Primary micro prediction reflects enforcement (`block`) only, separating transient probation.
+        src_preds.append(1 if act == "block" else 0)
         src_scores.append(float(flagged["loda_score"]) / 1000.0 if flagged and "loda_score" in flagged else 0.0)
     collateral_total = int(cgnat.get("total_ips", len(cgnat_per_ip)))
     if not cgnat_per_ip:
@@ -255,10 +318,13 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
     if handle.is_lapis:
         if not cgnat_per_ip or not bot_per_ip:
             raise RuntimeError(f"{scenario} missing per-IP CGNAT/bot measurements")
-        records = _extract_daemon_window_records(raw_tel_lines)
-        timed = [rec for rec in records if rec["t"] is not None]
         if not timed:
             raise RuntimeError(f"{scenario} missing timestamped daemon telemetry for macro classification")
+        n_cgnat = len(cgnat_per_ip)
+        n_bots = len(bot_per_ip)
+        n_sustain_ep = len(sustain_win_epochs)
+        benign_src_ep = n_cgnat * n_sustain_ep
+        bot_src_ep = n_bots * n_sustain_ep
         micro_entry = (
             {"status": "N/A", "applicable": False, "reason": "macro_only_engine"}
             if is_macro_only
@@ -270,6 +336,18 @@ def _exec_s7(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monoto
                 "eligible_sources": len(src_labels),
                 "observed_sources": len(src_labels),
                 "coverage": 1.0 if src_labels else None,
+                "block_fpr": (collateral_blocked / n_cgnat) if n_cgnat > 0 else None,
+                "ever_probation_fpr": (collateral_probation / n_cgnat) if n_cgnat > 0 else None,
+                "any_flag_ever_fpr": ((collateral_blocked + collateral_probation) / n_cgnat) if n_cgnat > 0 else None,
+                "probation_source_epoch_fpr": (benign_prob_epochs / benign_src_ep) if benign_src_ep > 0 else None,
+                "block_source_epoch_fpr": (benign_block_epochs / benign_src_ep) if benign_src_ep > 0 else None,
+                "benign_probation_epochs": benign_prob_epochs,
+                "benign_block_epochs": benign_block_epochs,
+                "benign_source_epochs": benign_src_ep,
+                "bot_probation_epochs": bot_prob_epochs,
+                "bot_block_epochs": bot_block_epochs,
+                "bot_source_epochs": bot_src_ep,
+                "sustain_epochs": n_sustain_ep,
             }
         )
         measurements["classification"] = {

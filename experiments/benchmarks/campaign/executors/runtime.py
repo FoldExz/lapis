@@ -238,10 +238,15 @@ def load_testbed_config(config_path=None, *, environ=None, ssh_user=None, ssh_ke
             else None
         ),
         "quiescence_timeout_s": float(get("LAPIS_QUIESCENCE_TIMEOUT_S", "70.0")),
+        "quiescence_max_time_wait": (
+            int(env_map["LAPIS_QUIESCENCE_MAX_TIME_WAIT"])
+            if env_map.get("LAPIS_QUIESCENCE_MAX_TIME_WAIT")
+            else None
+        ),
         "step_drain_s": float(get("LAPIS_STEP_DRAIN_S", "2.0")),
         "reset_bench_services": get("LAPIS_RESET_BENCH_SERVICES", "1").lower() in {"1", "true", "yes"},
     }
-    for key in ("inter_run_cooldown_s", "quiescence_timeout_s", "step_drain_s"):
+    for key in ("inter_run_cooldown_s", "quiescence_timeout_s", "quiescence_max_time_wait", "step_drain_s"):
         if cfg[key] is not None and cfg[key] < 0:
             raise ValueError(f"{key} must be non-negative: {cfg[key]!r}")
     management = get("LAPIS_MGMT_IFACE", "")
@@ -1190,7 +1195,7 @@ def _udp_queue_drops(output, ports):
 
 
 def _parse_proc_snmp_ip(text: str) -> dict[str, int]:
-    """Parse Linux /proc/net/snmp Ip counters (e.g. ReasmReqds, ReasmFails, ReasmTimeout)."""
+    """Parse Linux /proc/net/snmp Ip counters (e.g. InDelivers, ReasmReqds, ReasmFails, ReasmTimeout)."""
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip().startswith("Ip:")]
     if len(lines) < 2:
         return {}
@@ -1202,6 +1207,19 @@ def _parse_proc_snmp_ip(text: str) -> dict[str, int]:
             out[k] = int(v)
         except ValueError:
             continue
+    return out
+
+
+def _parse_proc_snmp6(text: str) -> dict[str, int]:
+    """Parse Linux /proc/net/snmp6 key-value counters (e.g. Ip6InDelivers, Ip6InHdrErrors, Ip6InAddrErrors)."""
+    out: dict[str, int] = {}
+    for line in (text or "").splitlines():
+        toks = line.split()
+        if len(toks) == 2 and toks[0].startswith("Ip6"):
+            try:
+                out[toks[0]] = int(toks[1])
+            except ValueError:
+                continue
     return out
 
 
@@ -1281,6 +1299,11 @@ def read_node2_snapshot(runner: Runner, cfg: dict, *, is_lapis: bool, topology: 
     snmp_res = runner.run(["cat", "/proc/net/snmp"], timeout=10)
     if snmp_res.returncode == 0 and snmp_res.stdout:
         snap["ip_snmp"] = _parse_proc_snmp_ip(snmp_res.stdout)
+    snmp6_res = runner.run(["cat", "/proc/net/snmp6"], timeout=10)
+    if snmp6_res.returncode == 0 and snmp6_res.stdout:
+        snmp6_parsed = _parse_proc_snmp6(snmp6_res.stdout)
+        if snmp6_parsed:
+            snap["ip6_snmp"] = snmp6_parsed
     sp_res = runner.run(["cat", "/proc/net/stat/synproxy"], timeout=5)
     if sp_res.returncode == 0 and sp_res.stdout:
         sp_parsed = _parse_proc_synproxy(sp_res.stdout)
@@ -1416,21 +1439,22 @@ def read_oob_service_telemetry(runner: Runner, cfg: dict, oob_ip: str) -> dict:
 
 def probe_oob_management(runner: Runner, cfg: dict, *, is_lapis: bool, samples: int = 5,
                          monotonic=time.monotonic) -> dict:
-    """Measure OOB control-plane latency (lapisctl inspect status for LAPIS; OOB SSH banner on node2 for comparators)."""
+    """Measure identical OOB TCP management latency (`ssh-keyscan` on mgmt_node2_ip) for ALL engines.
+
+    For LAPIS, local `lapisctl inspect status` control-plane latency is recorded separately so primary
+    OOB management latency remains strictly apples-to-apples across LAPIS and comparators.
+    """
+    n_samples = max(1, samples)
     latencies = []
     timeouts = 0
-    for _ in range(max(1, samples)):
+    for _ in range(n_samples):
         t0 = monotonic()
         try:
-            if is_lapis:
-                res = run_lapisctl(runner, cfg, "inspect", "status", timeout=3, check=False)
-                ok = res.returncode == 0 and (res.stdout or "").lstrip().startswith("OK")
-            else:
-                res = runner.run(
-                    ["ssh-keyscan", "-T", "2", "-t", "ed25519", str(cfg["mgmt_node2_ip"])],
-                    timeout=4,
-                )
-                ok = res.returncode == 0 and bool((res.stdout or "").strip())
+            res = runner.run(
+                ["ssh-keyscan", "-T", "2", "-t", "ed25519", str(cfg["mgmt_node2_ip"])],
+                timeout=4,
+            )
+            ok = res.returncode == 0 and bool((res.stdout or "").strip())
         except subprocess.TimeoutExpired:
             ok = False
         dt_ms = max(0.01, (monotonic() - t0) * 1000.0)
@@ -1438,7 +1462,29 @@ def probe_oob_management(runner: Runner, cfg: dict, *, is_lapis: bool, samples: 
             latencies.append(round(dt_ms, 3))
         else:
             timeouts += 1
-    return {"samples_ms": latencies, "timeouts": timeouts}
+    out: dict = {
+        "samples_ms": latencies,
+        "timeouts": timeouts,
+        "probe_method": "ssh-keyscan",
+    }
+    if is_lapis:
+        ctl_latencies = []
+        ctl_timeouts = 0
+        for _ in range(n_samples):
+            t0 = monotonic()
+            try:
+                res = run_lapisctl(runner, cfg, "inspect", "status", timeout=3, check=False)
+                ok = res.returncode == 0 and (res.stdout or "").lstrip().startswith("OK")
+            except subprocess.TimeoutExpired:
+                ok = False
+            dt_ms = max(0.01, (monotonic() - t0) * 1000.0)
+            if ok:
+                ctl_latencies.append(round(dt_ms, 3))
+            else:
+                ctl_timeouts += 1
+        out["lapisctl_samples_ms"] = ctl_latencies
+        out["lapisctl_timeouts"] = ctl_timeouts
+    return out
 
 
 def parse_ddos_status(text: str) -> dict:
@@ -1907,43 +1953,73 @@ def build_packet_reconciliation(n1_before: dict, n1_after: dict,
                                     "xdp_drop", "node2.ethtool", required=False)
     nic_rx_drop = max(0, raw_nic_rx_drop - xdp_ethtool_drop)
 
+    snmp_b = n2_before.get("ip_snmp") if isinstance(n2_before.get("ip_snmp"), dict) else {}
+    snmp_a = n2_after.get("ip_snmp") if isinstance(n2_after.get("ip_snmp"), dict) else {}
+    snmp6_b = n2_before.get("ip6_snmp") if isinstance(n2_before.get("ip6_snmp"), dict) else {}
+    snmp6_a = n2_after.get("ip6_snmp") if isinstance(n2_after.get("ip6_snmp"), dict) else {}
+
+    def _snmp_delta(before_d: dict, after_d: dict, key: str) -> int | None:
+        if key in before_d and key in after_d:
+            delta = int(after_d[key]) - int(before_d[key])
+            if delta >= 0:
+                return delta
+        return None
+
+    ip4_in_delivers = _snmp_delta(snmp_b, snmp_a, "InDelivers")
+    ip6_in_delivers = _snmp_delta(snmp6_b, snmp6_a, "Ip6InDelivers")
+    reasm_fails_delta = _snmp_delta(snmp_b, snmp_a, "ReasmFails")
+    reasm_reqds_delta = _snmp_delta(snmp_b, snmp_a, "ReasmReqds")
+    ip6_reasm_fails_delta = _snmp_delta(snmp6_b, snmp6_a, "Ip6ReasmFails")
+    forwarded_source: str | None = None
+
     if topology == "inline":
         target_rx = strict_delta(n3_before.get("nic", {}), n3_after.get("nic", {}), "rx_packets", "node3.nic", required=True)
         inside_old, inside_new = n2_before.get("inside", {}), n2_after.get("inside", {})
         if "tx_packets" in inside_old and "tx_packets" in inside_new:
             forwarded = strict_delta(inside_old, inside_new, "tx_packets", "node2.inside", required=True)
+            forwarded_source = "node2.inside.tx_packets"
         else:
             forwarded = target_rx
+            forwarded_source = "node3.nic.rx_packets"
         if "tx_bytes" in inside_old and "tx_bytes" in inside_new:
             byte_deltas["forwarded"] = strict_delta(inside_old, inside_new, "tx_bytes", "node2.inside", required=True)
         else:
             byte_deltas["forwarded"] = strict_delta(n3_before.get("nic", {}), n3_after.get("nic", {}), "rx_bytes", "node3.nic", required=False)
     else:
-        forwarded = max(0, rx - dut_drop - dut_tx - nic_rx_drop)
-
-    snmp_b = n2_before.get("ip_snmp") if isinstance(n2_before.get("ip_snmp"), dict) else {}
-    snmp_a = n2_after.get("ip_snmp") if isinstance(n2_after.get("ip_snmp"), dict) else {}
-    reasm_fails_delta = None
-    reasm_reqds_delta = None
-    if "ReasmFails" in snmp_b and "ReasmFails" in snmp_a:
-        rf_d = int(snmp_a["ReasmFails"]) - int(snmp_b["ReasmFails"])
-        if rf_d >= 0:
-            reasm_fails_delta = rf_d
-    if "ReasmReqds" in snmp_b and "ReasmReqds" in snmp_a:
-        rr_d = int(snmp_a["ReasmReqds"]) - int(snmp_b["ReasmReqds"])
-        if rr_d >= 0:
-            reasm_reqds_delta = rr_d
+        # Host topology has no egress forwarding interface; never fabricate
+        # forwarded = max(0, rx - dut_drop - dut_tx - nic_rx_drop). Observe local IP stack
+        # delivery via SNMP IpInDelivers (+ Ip6InDelivers) & ReasmFails, or mark unobservable.
+        if ip4_in_delivers is not None or ip6_in_delivers is not None:
+            snmp_delivered = (ip4_in_delivers or 0) + (ip6_in_delivers or 0)
+            tol = max(100, int(rx * 0.01))
+            if snmp_delivered + dut_drop + dut_tx <= rx + tol:
+                forwarded = snmp_delivered
+                forwarded_source = "node2.snmp.IpInDelivers"
+            else:
+                forwarded = None
+                forwarded_source = "unobservable_host_snmp_exceeds_rx"
+        else:
+            forwarded = None
+            forwarded_source = "unobservable"
 
     provenance_map: dict = {
         "rx_source": rx_source,
         "rx_candidates": rx_candidates,
         "topology": topology,
+        "forwarded_source": forwarded_source,
+        "forwarded_observable": forwarded is not None,
         "node1_source": (n1_after.get("_meta") or {}).get("source_id"),
         "node2_source": (n2_after.get("_meta") or {}).get("source_id"),
         "node3_source": (n3_after.get("_meta") or {}).get("source_id"),
     }
+    if ip4_in_delivers is not None:
+        provenance_map["node2_ip_in_delivers"] = ip4_in_delivers
+    if ip6_in_delivers is not None:
+        provenance_map["node2_ip6_in_delivers"] = ip6_in_delivers
     if reasm_fails_delta is not None:
         provenance_map["node2_ip_reasm_fails"] = reasm_fails_delta
+    if ip6_reasm_fails_delta is not None:
+        provenance_map["node2_ip6_reasm_fails"] = ip6_reasm_fails_delta
     if reasm_reqds_delta is not None:
         provenance_map["node2_ip_reasm_reqds"] = reasm_reqds_delta
     if not is_lapis and isinstance(baseline_diag, dict) and baseline_diag.get("engine") == "nftables-tuned":
@@ -1962,7 +2038,7 @@ def build_packet_reconciliation(n1_before: dict, n1_after: dict,
 
     redir_uncounted = (
         min(dut_redirect, max(0, target_rx - forwarded))
-        if dut_redirect > 0 and target_rx is not None else 0
+        if dut_redirect > 0 and target_rx is not None and forwarded is not None else 0
     )
     packet_args = {
         "offered": tx_pkts,
@@ -1972,7 +2048,10 @@ def build_packet_reconciliation(n1_before: dict, n1_after: dict,
         "dut_tx": dut_tx,
         "dut_redirect": dut_redirect,
         "target_rx": target_rx,
-        "dut_overload_loss": max(0, rx - (forwarded + redir_uncounted) - dut_drop - dut_tx),
+        "dut_overload_loss": (
+            max(0, rx - (forwarded + redir_uncounted) - dut_drop - dut_tx)
+            if forwarded is not None else None
+        ),
         "nic_delta": max(0, tx_pkts - rx),
         # Independent attribution of pre-DUT loss (audit F4'): node1 TX drops + non-XDP node2 RX drops/misses.
         "nic_drop_attributed": (tx_drop + qdisc_drop + nic_rx_drop

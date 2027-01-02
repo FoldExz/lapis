@@ -360,27 +360,74 @@ def _sample_node2_quiescence(runner: Runner, ifaces: tuple[str, ...]) -> dict | 
     }
 
 
+def quiescence_thresholds(cfg: dict | None = None, **overrides) -> dict:
+    """Resolve effective quiescence gate thresholds from explicit overrides, cfg, or defaults."""
+    src = cfg if isinstance(cfg, dict) else {}
+
+    def _pick(key: str, cfg_key: str, default, cast):
+        if key in overrides and overrides[key] is not None:
+            return cast(overrides[key])
+        if cfg_key in src and src[cfg_key] is not None:
+            return cast(src[cfg_key])
+        return cast(default)
+
+    return {
+        "timeout_s": _pick("timeout_s", "quiescence_timeout_s", DEFAULT_QUIESCENCE_TIMEOUT_S, float),
+        "poll_s": _pick("poll_s", "quiescence_poll_s", DEFAULT_QUIESCENCE_POLL_S, float),
+        "max_idle_pps": _pick("max_idle_pps", "quiescence_max_idle_pps", DEFAULT_QUIESCENCE_MAX_IDLE_PPS, float),
+        "max_cpu_busy_pct": _pick(
+            "max_cpu_busy_pct", "quiescence_max_cpu_busy_pct", DEFAULT_QUIESCENCE_MAX_CPU_BUSY_PCT, float
+        ),
+        "max_softirq_pct": _pick(
+            "max_softirq_pct", "quiescence_max_softirq_pct", DEFAULT_QUIESCENCE_MAX_SOFTIRQ_PCT, float
+        ),
+        "max_steal_pct": _pick("max_steal_pct", "quiescence_max_steal_pct", DEFAULT_QUIESCENCE_MAX_STEAL_PCT, float),
+        "max_time_wait": _pick("max_time_wait", "quiescence_max_time_wait", DEFAULT_QUIESCENCE_MAX_TIME_WAIT, int),
+        "max_syn_recv": _pick("max_syn_recv", "quiescence_max_syn_recv", DEFAULT_QUIESCENCE_MAX_SYN_RECV, int),
+    }
+
+
 def wait_for_quiescence(
     cfg: dict,
     runner: Runner,
     *,
-    timeout_s: float = DEFAULT_QUIESCENCE_TIMEOUT_S,
-    poll_s: float = DEFAULT_QUIESCENCE_POLL_S,
-    max_idle_pps: float = DEFAULT_QUIESCENCE_MAX_IDLE_PPS,
-    max_cpu_busy_pct: float = DEFAULT_QUIESCENCE_MAX_CPU_BUSY_PCT,
-    max_softirq_pct: float = DEFAULT_QUIESCENCE_MAX_SOFTIRQ_PCT,
-    max_steal_pct: float = DEFAULT_QUIESCENCE_MAX_STEAL_PCT,
-    max_time_wait: int = DEFAULT_QUIESCENCE_MAX_TIME_WAIT,
-    max_syn_recv: int = DEFAULT_QUIESCENCE_MAX_SYN_RECV,
+    timeout_s: float | None = None,
+    poll_s: float | None = None,
+    max_idle_pps: float | None = None,
+    max_cpu_busy_pct: float | None = None,
+    max_softirq_pct: float | None = None,
+    max_steal_pct: float | None = None,
+    max_time_wait: int | None = None,
+    max_syn_recv: int | None = None,
     monotonic=time.monotonic,
 ) -> dict:
     """Poll NIC PPS, CPU/softirq/steal, conntrack, and endpoint TIME_WAIT/SYN_RECV until quiescent or timeout."""
+    thresholds = quiescence_thresholds(
+        cfg,
+        timeout_s=timeout_s,
+        poll_s=poll_s,
+        max_idle_pps=max_idle_pps,
+        max_cpu_busy_pct=max_cpu_busy_pct,
+        max_softirq_pct=max_softirq_pct,
+        max_steal_pct=max_steal_pct,
+        max_time_wait=max_time_wait,
+        max_syn_recv=max_syn_recv,
+    )
+    timeout_s = thresholds["timeout_s"]
+    poll_s = thresholds["poll_s"]
+    max_idle_pps = thresholds["max_idle_pps"]
+    max_cpu_busy_pct = thresholds["max_cpu_busy_pct"]
+    max_softirq_pct = thresholds["max_softirq_pct"]
+    max_steal_pct = thresholds["max_steal_pct"]
+    max_time_wait = thresholds["max_time_wait"]
+    max_syn_recv = thresholds["max_syn_recv"]
     if isinstance(runner, DryRunner) or timeout_s <= 0:
         return {
             "quiescence_ok": True,
             "quiescence_waited_s": 0.0,
             "polls": 0,
             "checks": {},
+            "thresholds": thresholds,
         }
     ifaces = tuple(i for i in (cfg.get("outside"), cfg.get("inside")) if i)
     step = max(0.2, float(poll_s))
@@ -394,6 +441,7 @@ def wait_for_quiescence(
             "quiescence_waited_s": 0.0,
             "polls": 0,
             "checks": {"telemetry_available": False},
+            "thresholds": thresholds,
         }
     waited_logical = 0.0
     last_checks: dict = {}
@@ -410,6 +458,7 @@ def wait_for_quiescence(
                 "quiescence_waited_s": round(max(waited_logical, cur_ts - t_loop_start), 3),
                 "polls": poll_idx,
                 "checks": {"telemetry_available": False},
+                "thresholds": thresholds,
             }
         # Use real elapsed wall time when available (> 0.5*step); fall back to step for fake clocks.
         raw_dt = cur_ts - prev_ts
@@ -470,6 +519,7 @@ def wait_for_quiescence(
                 "quiescence_waited_s": waited_real,
                 "polls": poll_idx,
                 "checks": last_checks,
+                "thresholds": thresholds,
             }
         if (float(monotonic()) - t_loop_start) >= float(timeout_s):
             if not sr_ok:
@@ -482,6 +532,7 @@ def wait_for_quiescence(
                 "polls": poll_idx,
                 "checks": last_checks,
                 "fail_reasons": last_fail,
+                "thresholds": thresholds,
             }
         # If SSH ran during this poll, re-baseline `prev` AFTER SSH completes so SSH CPU/packets
         # never contaminate the next poll's node2 delta (zero observer-effect bias).
@@ -497,6 +548,7 @@ def wait_for_quiescence(
         "quiescence_waited_s": round(max(waited_logical, float(monotonic()) - t_loop_start), 3),
         "polls": polls_done,
         "checks": last_checks,
+        "thresholds": thresholds,
     }
 
 

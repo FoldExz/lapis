@@ -729,6 +729,7 @@ class _MockLiveRunner(live_exec.Runner):
         self._next_pid = 5000
         self._active_rules = 0
         self._acl_hits = 0
+        self._macro_state_polls = {}
         self._child_dead = set()
 
     def clock(self):
@@ -878,8 +879,18 @@ class _MockLiveRunner(live_exec.Runner):
         if "bpftool" in cmd and "verified_host" in joined:
             return self._ok(cmd, json.dumps([{"key": [100, 64, 24, 10]}, {"key": [100, 64, 24, 100]}]))
         if "bpftool" in cmd and "macro_state" in joined:
+            cls_idx = 0
+            if "key" in cmd:
+                kpos = cmd.index("key")
+                if len(cmd) >= kpos + 5:
+                    map_idx = int.from_bytes(bytes(int(x, 16) for x in cmd[kpos + 1:kpos + 5]), "little")
+                    cls_idx = map_idx % 5
+            step = self._macro_state_polls.get(cls_idx, 0)
+            self._macro_state_polls[cls_idx] = step + 1
             state = bytearray(live_exec.bpf_metrics.MACRO_CLS_STATE_SIZE)
-            live_exec.struct.pack_into("<Ii", state, 0, 5, 100)
+            live_exec.struct.pack_into("<Ii", state, 0, 5 + step, 100 + 2 * step)
+            state[60] = 1  # initialized=1 in struct macro_norm (offset 60)
+            live_exec.struct.pack_into("<I", state, 588, 10 + step)  # eval_count (offset 588)
             return self._ok(cmd, json.dumps({"value": [f"0x{byte:02x}" for byte in state]}))
         if "bpftool" in cmd and "micro_pop_state" in joined:
             if self.zero_micro_drift:
@@ -2270,8 +2281,10 @@ class LiveExecutionTests(unittest.TestCase):
             self.protocol, run_s9, work_dir=self.root / "s9_kh" / "work", cfg=self.cfg,
             runner=host_runner, monotonic=host_runner.clock,
         )
-        kh_calls = [c for c in host_runner.calls if "ssh-keyscan" in " ".join(c)]
+        kh_calls = [c for c in host_runner.calls if c and c[0] == "ssh" and "ssh-keyscan" in " ".join(c)]
         self.assertEqual(len(kh_calls), 2)
+        oob_keyscan_calls = [c for c in host_runner.calls if c and c[0] == "ssh-keyscan"]
+        self.assertEqual(len(oob_keyscan_calls), 5)
 
         # 3. Multi-level sudo -> sudo (pty) -> lapis_run tree is fully killed by _kill_lapis_process_hard
         pty_runner = _MockLiveRunner()
@@ -2445,12 +2458,22 @@ class LiveExecutionTests(unittest.TestCase):
             is_lapis=False, baseline_diag={"engine": "xdpfw", "xdpfw_stats": {"dropped": 800}},
         )
         self.assertEqual(pkt_inline["dut_dropped"], 800)
-        pkt_host, _ = live_exec.build_packet_reconciliation(
+        pkt_host_unobs, _ = live_exec.build_packet_reconciliation(
             n1_b, n1_a, n2_b, n2_a, n3_b, n3_a, seconds=1.0, topology="host",
+            is_lapis=False, baseline_diag={"engine": "none"},
+        )
+        self.assertIsNone(pkt_host_unobs["forwarded"])
+        self.assertIsNone(pkt_host_unobs["dut_overload_loss"])
+        self.assertEqual(pkt_host_unobs["counter_provenance"]["forwarded_source"], "unobservable")
+        n2_b_snmp = {**n2_b, "ip_snmp": {"InDelivers": 100, "ReasmFails": 0}}
+        n2_a_snmp = {**n2_a, "ip_snmp": {"InDelivers": 1050, "ReasmFails": 0}}
+        pkt_host, _ = live_exec.build_packet_reconciliation(
+            n1_b, n1_a, n2_b_snmp, n2_a_snmp, n3_b, n3_a, seconds=1.0, topology="host",
             is_lapis=False, baseline_diag={"engine": "none"},
         )
         self.assertEqual(pkt_host["dut_overload_loss"], 50)
         self.assertEqual(pkt_host["forwarded"], 950)
+        self.assertEqual(pkt_host["counter_provenance"]["forwarded_source"], "node2.snmp.IpInDelivers")
 
     def test_extract_daemon_window_records_uses_macro_cusum(self):
         lines = [
@@ -2905,10 +2928,11 @@ class P1AuditRegressionTests(unittest.TestCase):
                 map_idx = int.from_bytes(bytes(int(x, 16) for x in argv[kpos + 1:kpos + 5]), "little")
                 cls_idx = map_idx % 5
                 state = bytearray(live_exec.bpf_metrics.MACRO_CLS_STATE_SIZE)
-                if cls_idx == live_exec._CLS_INDEX["udp"]:
+                if cls_idx == live_exec._CLS_INDEX["tcp"]:
                     step = min(udp_idx[0], len(udp_mu_seq) - 1)
                     live_exec.struct.pack_into("<Ii", state, 0, 5 + step, udp_mu_seq[step])
                     state[60] = 1  # initialized=1 in struct macro_norm (offset 60)
+                    live_exec.struct.pack_into("<I", state, 588, 10 + udp_idx[0])
                     udp_idx[0] += 1
                 else:
                     live_exec.struct.pack_into("<Ii", state, 0, 5, 500)
@@ -2930,14 +2954,14 @@ class P1AuditRegressionTests(unittest.TestCase):
         an = orchestrator.analyze_run(self.protocol, run, ev)
         self.assertEqual(an["status"], "valid", an)
         samples = ev["measurements"]["macro_drift"]["samples"]
-        self.assertTrue(all(s["cls"] == "udp" for s in samples))
+        self.assertTrue(all(s["cls"] == "tcp" for s in samples))
         self.assertTrue(all(s["window_gen_id"] == 42 for s in samples))
         self.assertEqual(samples[0]["mu"], 100)
-        self.assertEqual(an["metrics"]["macro_drift"]["target_class"], "udp")
+        self.assertEqual(an["metrics"]["macro_drift"]["target_class"], "tcp")
         self.assertIn("ramp_tpr", an["metrics"]["macro_drift"])
         self.assertIn("post_ramp_tpr", an["metrics"]["macro_drift"])
         self.assertIn("active_classes_summary", an["metrics"]["macro_drift"])
-        self.assertIn("udp", an["metrics"]["macro_drift"]["active_classes_summary"])
+        self.assertIn("tcp", an["metrics"]["macro_drift"]["active_classes_summary"])
         joined_calls = "\n".join(" ".join(c) for c in runner.calls)
         self.assertIn("neigh replace", joined_calls)
         self.assertIn("nud permanent", joined_calls)

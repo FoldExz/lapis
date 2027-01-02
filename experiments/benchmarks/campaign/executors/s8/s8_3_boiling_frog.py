@@ -6,7 +6,7 @@ import json
 import threading
 import time
 
-from experiments.benchmarks.campaign import scenarios, traffic
+from experiments.benchmarks.campaign import metrics, scenarios, traffic
 
 from ..base import (
     RunContext,
@@ -40,8 +40,14 @@ def _exec_s8_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
     sched = run["schedule"]
     baseline_s = max(1, int(sched["baseline_s"]))
     sustain_s = max(1, int(sched["sustain_s"]))
-    recovery_s = max(1, int(sched["recovery_s"]))
-    total_s = baseline_s + sustain_s + recovery_s
+    recovery_s = max(20, int(sched["recovery_s"]))
+    # R1 (`paced_gen.py --regime low_and_slow_ramp`) generates TCP traffic; align target_class
+    # with the gradual ramp traffic so macro_drift tracks the active ramping class rather than idle UDP.
+    target_class = "tcp"
+    r1_warmup_s = 1
+    r1_recovery_s = 0
+    total_s = min(15, baseline_s) + r1_warmup_s + sustain_s + r1_recovery_s + recovery_s
+    t_exec_start = monotonic()
 
 
     # S8.3 Boiling-Frog gradual drift (PLAN Butir 2 / B05)
@@ -71,7 +77,7 @@ def _exec_s8_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
                 "eval_count": cls_st["eval_count"],
             }
             per_class_samples[cls_name].append(sample)
-            if cls_idx == _CLS_INDEX["udp"]:
+            if cls_idx == _CLS_INDEX[target_class]:
                 baseline_samples.append(sample)
         if run["engine"].startswith("lapis-two-tier-"):
             pop = read_micro_pop_norm(runner, cfg)
@@ -114,7 +120,7 @@ def _exec_s8_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
             sampler.start()
         if baseline_s > 0:
             runner.sleep(min(15, baseline_s))
-        t_ramp_start = monotonic()
+        t_r1_call_start = monotonic()
         hw_spec = _hw_spec(protocol, cfg)
         low_slow_pps = int(hw_spec.get("low_slow_ramp_pps", 600))
         bf_pps = int(hw_spec.get("boiling_frog_pps", 1500))
@@ -124,9 +130,9 @@ def _exec_s8_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
             [
                 "--regime", "low_and_slow_ramp",
                 "--pps", str(low_slow_pps),
-                "--warmup-s", "1",
+                "--warmup-s", str(r1_warmup_s),
                 "--sustain-s", str(half_s),
-                "--recovery-s", "1",
+                "--recovery-s", str(r1_recovery_s),
                 "--iface", cfg["node1_if"],
                 "--dst-mac", cfg["node2_outside_mac"],
                 "--dst-ip", cfg["vip_v4"],
@@ -139,6 +145,8 @@ def _exec_s8_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
             raise RuntimeError(f"S8.3 paced_gen.py failed (rc={r1.returncode})")
         r1_stdout = r1.stdout or ""
         t_post_ramp_start = monotonic()
+        # Exclude r1's benign warmup-s from positive attack labels; r1_recovery_s=0 avoids an inter-phase gap.
+        t_ramp_start = min(t_post_ramp_start, t_r1_call_start + float(r1_warmup_s))
         r2 = _run_node1_traffic(
             runner, cfg,
             [
@@ -154,6 +162,8 @@ def _exec_s8_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
         if r2.returncode != 0:
             raise RuntimeError(f"S8.3 boiling_frog traffic failed (rc={r2.returncode})")
         r2_stdout = r2.stdout or ""
+        # Wait full post-attack recovery (>=20s) so daemon hysteresis decays and recovery windows are captured.
+        runner.sleep(recovery_s)
         stop_sampling.set()
         if sampler is not None and sampler.ident is not None:
             sampler.join()
@@ -170,12 +180,27 @@ def _exec_s8_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
     win_records = _extract_daemon_window_records(raw_tel_lines)
     if not win_records:
         raise RuntimeError("S8.3 empty daemon JSONL telemetry (zero-fabrication gate)")
-    timed_records = [rec for rec in win_records if rec["t"] is not None]
+    timed_records = [rec for rec in win_records if rec["t"] is not None and rec["t"] >= t_exec_start]
     if not timed_records:
-        raise RuntimeError("S8.3 missing timestamped daemon windows (no ordinal 50/50 fallback)")
+        raise RuntimeError("S8.3 missing timestamped daemon windows after t_exec_start (no ml_warmup/ordinal fallback)")
     baseline = [sample["mu"] for sample in baseline_samples]
     if len(baseline_samples) < 2:
         raise RuntimeError("S8.3 insufficient real macro baseline samples (zero-fabrication gate)")
+    normalizer_frozen_by_detector = False
+    if handle.is_lapis:
+        drift_summary = metrics.macro_drift(
+            samples=baseline_samples,
+            target_class=target_class,
+            per_class_samples=per_class_samples,
+        )
+        normalizer_frozen_by_detector = bool(drift_summary.get("normalizer_frozen_by_detector", False))
+        any_init = bool(drift_summary.get("any_initialized", False))
+        eval_delta = int(drift_summary.get("eval_delta", 0))
+        if not any_init or eval_delta <= 0:
+            raise RuntimeError(
+                f"S8.3 macro_drift vacuous for target_class={target_class!r} "
+                f"(any_initialized={any_init}, eval_delta={eval_delta}; fail-closed)"
+            )
 
     # B05: report ramp_tpr (low_and_slow_ramp) separately from post_ramp_tpr (boiling_frog),
     # and label both gradual attack phases as positive instead of marking the ramp phase as benign (0).
@@ -236,7 +261,7 @@ def _exec_s8_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
             "post_ramp_tpr": post_ramp_tpr,
             "in_domain_recall": None,
             "ood_recall": None,
-            "target_class": "udp",
+            "target_class": target_class,
             "per_class_samples": per_class_samples,
         },
     }
@@ -251,11 +276,14 @@ def _exec_s8_3(protocol, run, handle, cfg, runner, work_dir, monotonic=time.mono
         "probe": probe,
         "observations": {
             "drift_pattern": "boiling_frog",
-            "macro_drift_target_class": "udp",
+            "macro_drift_target_class": target_class,
+            "normalizer_frozen_by_detector": normalizer_frozen_by_detector,
             "macro_baseline_samples": baseline_samples,
+            "exec_start_monotonic_s": t_exec_start,
             "ramp_start_monotonic_s": t_ramp_start,
             "post_ramp_start_monotonic_s": t_post_ramp_start,
             "ramp_end_monotonic_s": t_ramp_end,
+            "recovery_s": recovery_s,
             "ramp_windows": len(ramp_records),
             "post_ramp_windows": len(post_ramp_records),
             "attacker_roster_size": len(actual_attacker_ips),

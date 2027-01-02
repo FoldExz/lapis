@@ -109,6 +109,8 @@ extern struct lapis_acl_rule_origin staged_acl_origins[LAPIS_ACL_MAX_RULES];
 extern __u32 staged_acl_rule_count;
 extern int ops_blocks_fd, ops_block_ctrl_fd, multi_blocks_fd;
 extern struct bpf_program *g_in_prog, *g_adm_prog;
+extern int g_in_prog_fd;
+int lapis_in_prog_fd(void);
 extern int g_require_native, g_force_generic;
 extern unsigned native_rejected_ifindex[2];
 extern int g_xdp_attached, g_native_fallback;

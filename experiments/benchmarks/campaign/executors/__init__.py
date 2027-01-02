@@ -278,6 +278,19 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
             default_cooldown = 20.0 if hardware_profile == "bare_metal_multi_queue" else 10.0
             raw_cooldown = cfg.get("inter_run_cooldown_s")
             cooldown_s = float(default_cooldown if raw_cooldown is None else raw_cooldown)
+            quiescence_cfg_overrides = {
+                k: cfg[k]
+                for k in (
+                    "quiescence_poll_s",
+                    "quiescence_max_idle_pps",
+                    "quiescence_max_cpu_busy_pct",
+                    "quiescence_max_softirq_pct",
+                    "quiescence_max_steal_pct",
+                    "quiescence_max_time_wait",
+                    "quiescence_max_syn_recv",
+                )
+                if cfg.get(k) is not None
+            }
             cooldown_report = _recover_between_passes_fn()(
                 {
                     "outside": cfg["outside_if"],
@@ -292,6 +305,7 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                     "cooldown_s": cooldown_s,
                     "quiescence_timeout_s": float(cfg.get("quiescence_timeout_s", 70.0)),
                     "reset_services": bool(cfg.get("reset_bench_services", True)),
+                    **quiescence_cfg_overrides,
                 },
                 runner,
             )
@@ -475,6 +489,36 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                                 pkt_args["l2_dropped_explicit"] = min(pkt_args["dut_dropped"], arp_a - arp_b)
                 elif executor.check_parasitic_arp and d_arp is not None and d_arp > 200:
                     calibration["parasitic_arp_leak"] = True
+                if executor.rfc_kernel_drop_fraction is not None and int(payload.get("attack_offered", 0)) > 0:
+                    # Attribute RFC-mandated IPv6 kernel drops (e.g. S5.2 RH0 RFC 5095 + ::1 RFC 4291)
+                    # separately from L2 local multicast so they are never charged to dut_overload_loss_excl_l2.
+                    snmp6_b = n2_b.get("ip6_snmp") if isinstance(n2_b.get("ip6_snmp"), dict) else {}
+                    snmp6_a = n2_a.get("ip6_snmp") if isinstance(n2_a.get("ip6_snmp"), dict) else {}
+                    rfc_drops = None
+                    rfc_src = None
+                    if ("Ip6InHdrErrors" in snmp6_b and "Ip6InHdrErrors" in snmp6_a
+                            and "Ip6InAddrErrors" in snmp6_b and "Ip6InAddrErrors" in snmp6_a):
+                        d_hdr = int(snmp6_a["Ip6InHdrErrors"]) - int(snmp6_b["Ip6InHdrErrors"])
+                        d_addr = int(snmp6_a["Ip6InAddrErrors"]) - int(snmp6_b["Ip6InAddrErrors"])
+                        if d_hdr >= 0 and d_addr >= 0:
+                            rfc_drops = min(pkt_args["rx"], d_hdr + d_addr)
+                            rfc_src = "node2.snmp6.Ip6InHdrErrors+Ip6InAddrErrors"
+                            prov = pkt_args.get("counter_provenance")
+                            if isinstance(prov, dict):
+                                prov["node2_ip6_in_hdr_errors"] = d_hdr
+                                prov["node2_ip6_in_addr_errors"] = d_addr
+                    if rfc_drops is None and not is_lapis:
+                        rx_frac = min(1.0, pkt_args["rx"] / pkt_args["offered"]) if pkt_args["offered"] > 0 else 1.0
+                        rfc_drops = min(
+                            pkt_args["rx"],
+                            int(round(int(payload["attack_offered"]) * executor.rfc_kernel_drop_fraction * rx_frac)),
+                        )
+                        rfc_src = "scenario_rfc_fraction"
+                    if rfc_drops is not None:
+                        pkt_args["rfc_kernel_drops"] = int(pkt_args.get("rfc_kernel_drops", 0) or 0) + rfc_drops
+                        prov = pkt_args.get("counter_provenance")
+                        if isinstance(prov, dict) and rfc_src:
+                            prov["rfc_kernel_drops_source"] = rfc_src
                 measurements.setdefault("packet", pkt_args)
                 if not payload.get("omit_default_security"):
                     probe = payload.get("probe") or {}
@@ -568,14 +612,30 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
         if probe_out and isinstance(probe_out.get("per_family"), dict) and "per_family_bsr" not in obs_out:
             obs_out["per_family_bsr"] = probe_out["per_family"]
 
+        eff_family = run.get("family") or scenarios.family_stratum(run)
+        eff_cd_s = cooldown_report.get("cooldown_s") if isinstance(cooldown_report, dict) else None
+        eff_q_thr = (
+            cooldown_report.get("thresholds") or cooldown_report.get("quiescence_thresholds")
+            if isinstance(cooldown_report, dict) else None
+        )
+        eff_wf = scenarios.workload_fingerprint(
+            scenario=run["scenario"],
+            variant=run["variant"],
+            family=eff_family,
+            seed=run["seed"],
+            target_pps=run.get("target_pps"),
+            schedule=run.get("schedule") or {},
+            cooldown_s=eff_cd_s,
+            quiescence_thresholds=eff_q_thr,
+        )
         return {
             "run_id": run["run_id"],
             "seed": run["seed"],
             "engine": run["engine"],
-            "family": run.get("family") or scenarios.family_stratum(run),
+            "family": eff_family,
             **({"block_id": run["block_id"]} if run.get("block_id") is not None else {}),
             **({"block_order": run["block_order"]} if run.get("block_order") is not None else {}),
-            **({"workload_fingerprint": run["workload_fingerprint"]} if run.get("workload_fingerprint") else {}),
+            "workload_fingerprint": eff_wf,
             "git_head": git_sha,
             "hardware_profile": hardware_profile,
             "preflight": preflight,

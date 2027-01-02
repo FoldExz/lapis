@@ -32,6 +32,16 @@ int claim_pin_dir(const char *dir);
 int pinned_map_matches(const struct bpf_map *map, const struct bpf_map_info *info);
 int pinned_meta_matches(const struct lapis_runtime_meta *meta);
 int reuse_pinned_maps(struct bpf_object *obj);
+void set_bpf_obj_path(const char *path);
+int lapis_obj_sha256_file(const char *obj_path, char out[65]);
+int pin_obj_sha256(const char *obj_path);
+int verify_pinned_obj_sha256(const char *obj_path);
+int warm_adopt_apply_mutations(struct bpf_object *obj, struct bpf_map *const *shared_maps,
+                               int *shared_fds, size_t n_shared, int need_sockops);
+int try_warm_adopt_prepare(struct bpf_object *obj, const char *obj_path,
+                           const char *outside, const char *inside,
+                           int host, enum attach_mode mode, int need_sockops);
+void warm_adopt_release(void);
 int pin_object(struct bpf_object *obj);
 int iface_check_ethernet(const char *ifname, char *why, size_t why_len);
 int discover_interfaces(struct netif_info *list, int max_n);

@@ -65,17 +65,20 @@ def latency_summary(samples, *, censored_ms=None, attempted=None, completed=None
 def packet_reconciliation(*, offered, rx, forwarded, dut_dropped, nic_delta,
                           seconds, byte_deltas=None, dut_overload_loss=None, dut_tx=0, dut_redirect=0, target_rx=None,
                           snapshot_errors=None, counter_provenance=None, layer_comparable=True,
-                          nic_drop_attributed=None, l2_local_offered=None, l2_dropped_explicit=None):
+                          nic_drop_attributed=None, l2_local_offered=None, l2_dropped_explicit=None,
+                          rfc_kernel_drops=None):
     if snapshot_errors:
         raise ValueError("invalid packet snapshot: " + "; ".join(str(e) for e in snapshot_errors))
     counts = dict(offered=offered, rx=rx, forwarded=forwarded, dut_dropped=dut_dropped)
-    if seconds <= 0 or not math.isfinite(seconds) or min(*counts.values(), nic_delta, dut_tx, dut_redirect) < 0:
+    numeric_counts = [value for value in counts.values() if value is not None]
+    if seconds <= 0 or not math.isfinite(seconds) or min(*numeric_counts, nic_delta, dut_tx, dut_redirect) < 0:
         raise ValueError("packet reconciliation requires positive time and nonnegative counters")
     if dut_dropped + dut_tx > rx:
         raise ValueError(
             f"inconsistent DUT counters: dut_dropped ({dut_dropped}) + dut_tx ({dut_tx}) exceeds rx ({rx})"
         )
-    if layer_comparable and rx > 0 and forwarded + dut_dropped + dut_tx > rx + max(100, int(rx * 0.01)):
+    if (forwarded is not None and layer_comparable and rx > 0
+            and forwarded + dut_dropped + dut_tx > rx + max(100, int(rx * 0.01))):
         raise ValueError(
             f"inconsistent DUT conservation: forwarded ({forwarded}) + dut_dropped ({dut_dropped}) + "
             f"dut_tx ({dut_tx}) exceeds rx ({rx}) beyond tolerance"
@@ -93,48 +96,70 @@ def packet_reconciliation(*, offered, rx, forwarded, dut_dropped, nic_delta,
             raise ValueError(
                 f"inconsistent byte conservation under TSO/GSO: rx_bytes ({rx_b}) outside [0.85x, 1.35x] of offered_bytes ({off_b})"
             )
-    # AUD-S61-XDP-REDIRECT: virtio_net inside sysfs tx_packets can omit XDP_REDIRECT frames until
-    # __free_old_xmit(VIRTNET_XMIT_TYPE_XDP); only credit redirected frames confirmed received by target_rx.
-    redir_uncounted = (
-        min(dut_redirect, max(0, target_rx - forwarded))
-        if dut_redirect > 0 and target_rx is not None else 0
-    )
-    fwd_eff = forwarded + redir_uncounted
-    overload = max(0, rx - fwd_eff - dut_dropped - dut_tx) if dut_overload_loss is None else dut_overload_loss
-    if overload < 0 or (target_rx is not None and target_rx < 0):
+    if target_rx is not None and target_rx < 0:
         raise ValueError("invalid overload loss or target counter")
+    if l2_local_offered is not None and l2_local_offered < 0:
+        raise ValueError("l2_local_offered must be nonnegative")
+    if l2_dropped_explicit is not None and (l2_dropped_explicit < 0 or l2_dropped_explicit > dut_dropped):
+        raise ValueError("l2_dropped_explicit must be in [0, dut_dropped]")
+    if rfc_kernel_drops is not None and rfc_kernel_drops < 0:
+        raise ValueError("rfc_kernel_drops must be nonnegative")
+
+    if forwarded is None:
+        redir_uncounted = 0
+        fwd_eff = None
+        overload = None
+    else:
+        # AUD-S61-XDP-REDIRECT: virtio_net inside sysfs tx_packets can omit XDP_REDIRECT frames until
+        # __free_old_xmit(VIRTNET_XMIT_TYPE_XDP); only credit redirected frames confirmed received by target_rx.
+        redir_uncounted = (
+            min(dut_redirect, max(0, target_rx - forwarded))
+            if dut_redirect > 0 and target_rx is not None else 0
+        )
+        fwd_eff = forwarded + redir_uncounted
+        overload = max(0, rx - fwd_eff - dut_dropped - dut_tx) if dut_overload_loss is None else dut_overload_loss
+        if overload < 0:
+            raise ValueError("invalid overload loss or target counter")
+
     result = {
         "layer_comparable": bool(layer_comparable),
+        "forwarded_observable": forwarded is not None,
         "packets": counts,
         "dut_dropped_explicit": dut_dropped,
         "dut_overload_loss": overload,
         "dut_overload_loss_excl_l2": overload,
         "dut_tx": dut_tx,
         "target_rx": target_rx,
-        "post_dut_difference": fwd_eff - target_rx if target_rx is not None else None,
-        "pps": {key: value / seconds for key, value in counts.items()},
+        "post_dut_difference": (fwd_eff - target_rx) if (fwd_eff is not None and target_rx is not None) else None,
+        "pps": {key: (value / seconds if value is not None else None) for key, value in counts.items()},
         "nic_delta": nic_delta if layer_comparable else None,
-        "offered_residual": (offered - fwd_eff - dut_dropped - dut_tx - overload - nic_delta) if layer_comparable else None,
+        "offered_residual": (
+            (offered - fwd_eff - dut_dropped - dut_tx - overload - nic_delta)
+            if (layer_comparable and fwd_eff is not None and overload is not None) else None
+        ),
         "pre_dut_difference": (offered - rx) if layer_comparable else None,
-        "dut_difference": rx - fwd_eff - dut_dropped - dut_tx,
+        "dut_difference": (rx - fwd_eff - dut_dropped - dut_tx) if fwd_eff is not None else None,
     }
     if dut_redirect > 0:
         result["dut_redirect"] = dut_redirect
         result["dut_redirect_uncounted_sysfs"] = redir_uncounted
-    if l2_local_offered is not None:
-        if l2_local_offered < 0:
-            raise ValueError("l2_local_offered must be nonnegative")
-        if l2_dropped_explicit is not None:
-            if l2_dropped_explicit < 0 or l2_dropped_explicit > dut_dropped:
-                raise ValueError("l2_dropped_explicit must be in [0, dut_dropped]")
-            # Only L2 drops (e.g., XDP ARP drops) reduce locally-terminated L2 frames; L3/L4 drops (e.g., nftables inet) do not.
-            local = min(overload, max(0, l2_local_offered - l2_dropped_explicit))
-            result["l2_dropped_explicit"] = l2_dropped_explicit
-        else:
-            # Frames already dropped explicitly by the DUT are not "local"; capping prevents hiding benign loss.
-            local = min(overload, max(0, l2_local_offered - dut_dropped))
-        result["l2_local_terminated"] = local
-        result["dut_overload_loss_excl_l2"] = overload - local
+    if overload is not None:
+        remaining_overload = overload
+        if l2_local_offered is not None:
+            if l2_dropped_explicit is not None:
+                # Only L2 drops (e.g., XDP ARP drops) reduce locally-terminated L2 frames; L3/L4 drops (e.g., nftables inet) do not.
+                local = min(remaining_overload, max(0, l2_local_offered - l2_dropped_explicit))
+                result["l2_dropped_explicit"] = l2_dropped_explicit
+            else:
+                # Frames already dropped explicitly by the DUT are not "local"; capping prevents hiding benign loss.
+                local = min(remaining_overload, max(0, l2_local_offered - dut_dropped))
+            result["l2_local_terminated"] = local
+            remaining_overload -= local
+        if rfc_kernel_drops is not None:
+            rfc_attr = min(remaining_overload, int(rfc_kernel_drops))
+            result["rfc_kernel_drops"] = rfc_attr
+            remaining_overload -= rfc_attr
+        result["dut_overload_loss_excl_l2"] = remaining_overload
     if nic_drop_attributed is not None:
         result["nic_drop_attributed"] = nic_drop_attributed
         if layer_comparable:

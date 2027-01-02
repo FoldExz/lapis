@@ -7,6 +7,9 @@
 #define LAPIS_EGRESS_SLOTS 2U
 
 void egress_configure(struct bpf_object *obj, const char *lease, int force_clsact);
+void egress_set_adopted_prog_fd(int fd);
+int egress_has_adopted_prog(void);
+void egress_close_adopted_prog_fd(void);
 
 /* Multi-interface (slot 0 = outside_if, slot 1 = inside_if for TOPOLOGY_INLINE). */
 int egress_attach_slot(unsigned slot, unsigned ifindex);

@@ -14,17 +14,51 @@ struct tc_lease { unsigned long long netns; unsigned ifindex, prog_id; };
 
 struct egress_slot_state {
 	struct bpf_link *tcx_link;
+	int tcx_raw_fd;
 	int lease_lock;
 	int cleanup_pending;
 };
 
 static struct bpf_program *tcx_prog, *clsact_prog;
+static int adopted_tcx_prog_fd = -1;
 static const char *lease_base_path;
 static int prefer_clsact;
 static struct egress_slot_state slots[LAPIS_EGRESS_SLOTS] = {
-	{ .tcx_link = NULL, .lease_lock = -1 },
-	{ .tcx_link = NULL, .lease_lock = -1 },
+	{ .tcx_link = NULL, .tcx_raw_fd = -1, .lease_lock = -1 },
+	{ .tcx_link = NULL, .tcx_raw_fd = -1, .lease_lock = -1 },
 };
+
+static int tcx_prog_fd(void)
+{
+	if (adopted_tcx_prog_fd >= 0) return adopted_tcx_prog_fd;
+	return tcx_prog ? bpf_program__fd(tcx_prog) : -1;
+}
+
+static int slot_link_fd(unsigned slot)
+{
+	if (slot >= LAPIS_EGRESS_SLOTS) return -1;
+	if (slots[slot].tcx_link) return bpf_link__fd(slots[slot].tcx_link);
+	return slots[slot].tcx_raw_fd;
+}
+
+void egress_set_adopted_prog_fd(int fd)
+{
+	if (adopted_tcx_prog_fd >= 0) close(adopted_tcx_prog_fd);
+	adopted_tcx_prog_fd = fd;
+}
+
+int egress_has_adopted_prog(void)
+{
+	return adopted_tcx_prog_fd >= 0;
+}
+
+void egress_close_adopted_prog_fd(void)
+{
+	if (adopted_tcx_prog_fd >= 0) {
+		close(adopted_tcx_prog_fd);
+		adopted_tcx_prog_fd = -1;
+	}
+}
 
 static int slot_lease_path(unsigned slot, char *out, size_t out_sz)
 {
@@ -157,8 +191,8 @@ static int attach_clsact(const char *path, unsigned ifindex)
 
 int egress_attach_slot(unsigned slot, unsigned ifindex)
 {
-	if (slot >= LAPIS_EGRESS_SLOTS || !tcx_prog || !clsact_prog ||
-	    slots[slot].tcx_link || slots[slot].lease_lock >= 0)
+	if (slot >= LAPIS_EGRESS_SLOTS || (!tcx_prog && adopted_tcx_prog_fd < 0) || (!clsact_prog && adopted_tcx_prog_fd < 0) ||
+	    slot_link_fd(slot) >= 0 || slots[slot].lease_lock >= 0)
 		return -EINVAL;
 	char path[PATH_MAX];
 	int rc = slot_lease_path(slot, path, sizeof(path));
@@ -171,13 +205,27 @@ int egress_attach_slot(unsigned slot, unsigned ifindex)
 	}
 	rc = clean_locked(path);
 	if (rc) goto fail;
-	if (!prefer_clsact && bpf_program__fd(tcx_prog) >= 0) {
-		slots[slot].tcx_link = bpf_program__attach_tcx(tcx_prog, (int)ifindex, NULL);
-		rc = (int)libbpf_get_error(slots[slot].tcx_link);
-		if (!slots[slot].tcx_link && !rc) rc = -EIO;
-		if (!rc) return 0;
-		slots[slot].tcx_link = NULL;
-		if (rc != -EINVAL && rc != -EOPNOTSUPP && rc != -ENOSYS) goto fail;
+	if (!prefer_clsact && tcx_prog_fd() >= 0) {
+		if (adopted_tcx_prog_fd >= 0) {
+			int lfd = bpf_link_create(adopted_tcx_prog_fd, (int)ifindex, BPF_TCX_EGRESS, NULL);
+			if (lfd >= 0) {
+				slots[slot].tcx_raw_fd = lfd;
+				return 0;
+			}
+			rc = lfd;
+			if (rc != -EINVAL && rc != -EOPNOTSUPP && rc != -ENOSYS) goto fail;
+		} else {
+			slots[slot].tcx_link = bpf_program__attach_tcx(tcx_prog, (int)ifindex, NULL);
+			rc = (int)libbpf_get_error(slots[slot].tcx_link);
+			if (!slots[slot].tcx_link && !rc) rc = -EIO;
+			if (!rc) return 0;
+			slots[slot].tcx_link = NULL;
+			if (rc != -EINVAL && rc != -EOPNOTSUPP && rc != -ENOSYS) goto fail;
+		}
+	}
+	if (!clsact_prog || bpf_program__fd(clsact_prog) < 0) {
+		rc = -EOPNOTSUPP;
+		goto fail;
 	}
 	rc = attach_clsact(path, ifindex);
 	if (!rc) return 0;
@@ -188,10 +236,10 @@ fail:
 	return rc;
 }
 
-static int tcx_link_info(struct bpf_link *link, unsigned ifindex, struct bpf_link_info *info)
+static int tcx_link_info_fd(int link_fd, unsigned ifindex, struct bpf_link_info *info)
 {
 	__u32 size = sizeof(*info);
-	int rc = bpf_obj_get_info_by_fd(bpf_link__fd(link), info, &size);
+	int rc = bpf_obj_get_info_by_fd(link_fd, info, &size);
 	if (rc) return rc;
 	return info->type == BPF_LINK_TYPE_TCX && info->tcx.ifindex == ifindex &&
 	       info->tcx.attach_type == BPF_TCX_EGRESS && info->prog_id ? 0 : -ESTALE;
@@ -200,14 +248,16 @@ static int tcx_link_info(struct bpf_link *link, unsigned ifindex, struct bpf_lin
 int egress_check_slot(unsigned slot, unsigned ifindex)
 {
 	if (slot >= LAPIS_EGRESS_SLOTS) return -EINVAL;
-	if (slots[slot].tcx_link) {
-		if (!tcx_prog) return -EINVAL;
+	int lfd = slot_link_fd(slot);
+	if (lfd >= 0) {
+		int pfd = tcx_prog_fd();
+		if (pfd < 0) return -EINVAL;
 		struct bpf_link_info link = {};
-		int rc = tcx_link_info(slots[slot].tcx_link, ifindex, &link);
+		int rc = tcx_link_info_fd(lfd, ifindex, &link);
 		if (rc) return rc;
 		struct bpf_prog_info prog = {};
 		__u32 size = sizeof(prog);
-		rc = bpf_obj_get_info_by_fd(bpf_program__fd(tcx_prog), &prog, &size);
+		rc = bpf_obj_get_info_by_fd(pfd, &prog, &size);
 		if (rc) return rc;
 		return link.prog_id == prog.id ? 0 : -ESTALE;
 	}
@@ -223,22 +273,22 @@ int egress_check_slot(unsigned slot, unsigned ifindex)
 
 int egress_link_fd_slot(unsigned slot)
 {
-	if (slot >= LAPIS_EGRESS_SLOTS) return -1;
-	return slots[slot].tcx_link ? bpf_link__fd(slots[slot].tcx_link) : -1;
+	return slot_link_fd(slot);
 }
 
-static int update_tcx(struct bpf_link *link, int new_fd, int old_fd)
+static int update_tcx_fd(int link_fd, int new_fd, int old_fd)
 {
 	LIBBPF_OPTS(bpf_link_update_opts, update, .flags = BPF_F_REPLACE, .old_prog_fd = old_fd);
-	return bpf_link_update(bpf_link__fd(link), new_fd, &update);
+	return bpf_link_update(link_fd, new_fd, &update);
 }
 
 int egress_adopt_slot(unsigned slot, const char *path, unsigned ifindex, int *previous_prog_fd)
 {
 	if (!previous_prog_fd) return -EINVAL;
 	*previous_prog_fd = -1;
-	if (slot >= LAPIS_EGRESS_SLOTS || !tcx_prog || bpf_program__fd(tcx_prog) < 0 ||
-	    slots[slot].tcx_link || slots[slot].lease_lock >= 0 || prefer_clsact)
+	int cur_pfd = tcx_prog_fd();
+	if (slot >= LAPIS_EGRESS_SLOTS || cur_pfd < 0 ||
+	    slot_link_fd(slot) >= 0 || slots[slot].lease_lock >= 0 || prefer_clsact)
 		return -EBUSY;
 	char lpath[PATH_MAX];
 	int rc = slot_lease_path(slot, lpath, sizeof(lpath));
@@ -252,11 +302,22 @@ int egress_adopt_slot(unsigned slot, const char *path, unsigned ifindex, int *pr
 	if (!link && !rc) rc = -EIO;
 	if (rc) { close(fd); return rc; }
 	struct bpf_link_info info = {};
-	rc = tcx_link_info(link, ifindex, &info);
+	rc = tcx_link_info_fd(bpf_link__fd(link), ifindex, &info);
 	int previous = -1;
+	if (!rc && adopted_tcx_prog_fd >= 0) {
+		struct bpf_prog_info cur_info = {};
+		__u32 cur_len = sizeof(cur_info);
+		if (!bpf_obj_get_info_by_fd(cur_pfd, &cur_info, &cur_len) &&
+		    cur_info.id && cur_info.id == info.prog_id) {
+			/* Warm-adopted TCX link already points to the verified running egress program. */
+			slots[slot].tcx_link = link;
+			slots[slot].lease_lock = fd;
+			return 0;
+		}
+	}
 	if (!rc) {
 		previous = bpf_prog_get_fd_by_id(info.prog_id);
-		rc = previous < 0 ? previous : update_tcx(link, bpf_program__fd(tcx_prog), previous);
+		rc = previous < 0 ? previous : update_tcx_fd(bpf_link__fd(link), cur_pfd, previous);
 	}
 	if (rc) {
 		if (previous >= 0) close(previous);
@@ -272,10 +333,11 @@ int egress_adopt_slot(unsigned slot, const char *path, unsigned ifindex, int *pr
 
 int egress_restore_slot(unsigned slot, int previous_prog_fd)
 {
-	if (slot >= LAPIS_EGRESS_SLOTS || !slots[slot].tcx_link ||
-	    !tcx_prog || previous_prog_fd < 0 || bpf_program__fd(tcx_prog) < 0)
+	int lfd = slot_link_fd(slot);
+	int cur_pfd = tcx_prog_fd();
+	if (slot >= LAPIS_EGRESS_SLOTS || lfd < 0 || previous_prog_fd < 0 || cur_pfd < 0)
 		return -EINVAL;
-	return update_tcx(slots[slot].tcx_link, previous_prog_fd, bpf_program__fd(tcx_prog));
+	return update_tcx_fd(lfd, previous_prog_fd, cur_pfd);
 }
 
 int egress_adopt(const char *path, unsigned ifindex, int *previous_prog_fd)
@@ -295,6 +357,9 @@ int egress_detach_slot(unsigned slot)
 	if (slots[slot].tcx_link) {
 		rc = bpf_link__destroy(slots[slot].tcx_link);
 		slots[slot].tcx_link = NULL;
+	} else if (slots[slot].tcx_raw_fd >= 0) {
+		if (close(slots[slot].tcx_raw_fd)) rc = -errno;
+		slots[slot].tcx_raw_fd = -1;
 	}
 	char path[PATH_MAX];
 	if (slots[slot].lease_lock < 0) {

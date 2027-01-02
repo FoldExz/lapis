@@ -121,7 +121,7 @@ def render_nftables_tuned_ruleset(outside_if, inside_if=None, protected_ip=BENCH
     if vip6:
         families.append(("ip6", vip6))
 
-    sets, pre_defrag_rules, raw_rules, raw_output_rules, filter_rules = [], [], [], [], []
+    sets, pre_defrag_rules, helper_chains, raw_inside_rules, raw_ingress_rules, raw_output_rules, filter_ingress_rules = [], [], [], [], [], [], []
     for family, vip in families:
         suffix = "_v6" if family == "ip6" else ""
         addr_type = "ipv6_addr" if suffix else "ipv4_addr"
@@ -134,25 +134,31 @@ def render_nftables_tuned_ruleset(outside_if, inside_if=None, protected_ip=BENCH
             f"    set flood_{name}{suffix} {{ type {addr_type}; size 262144; flags dynamic,timeout; timeout 10s; }}"
             for name in ("frag", "rst", "tcp_fin", "udp", "icmp", "dns_amp", "dns_qry", "ntp_amp")
         ))
-        # Audit AUD-CONF-01: nf_defrag_ipv4/ipv6 hook at NF_IP_PRI_CONNTRACK_DEFRAG (-400) when ct state is used,
-        # consuming fragments before priority filter (0). Rate-limit fragments at priority -450 before defrag.
+        # Audit AUD-CONF-01 + P0-NFT-DEFRAG: nf_defrag_ipv4/ipv6 hooks at -400 when ct state is used.
+        # Rate-limit fragments at priority -450 before defrag and mark surviving fragments `notrack accept`
+        # (parity with untuned nftables.py) so S3.1/S3.2 fragments do not enter conntrack/ovl 1:1.
         frag_block = (
-            f'        iifname "{outside_if}" {family} daddr {vip} {fragment} add @flood_frag{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_frag{suffix}"\n'
-            f'        iifname "{outside_if}" {family} daddr {vip} {fragment} limit rate over 400/second burst 600 packets counter drop comment "drop_frag_agg{suffix}"\n'
+            f'        {family} daddr {vip} {fragment} add @flood_frag{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_frag{suffix}"\n'
+            f'        {family} daddr {vip} {fragment} limit rate over 400/second burst 600 packets counter drop comment "drop_frag_agg{suffix}"\n'
+            f'        {family} daddr {vip} {fragment} notrack accept\n'
         )
         if not enforce:
             frag_block = frag_block.replace("counter drop ", "counter ")
         pre_defrag_rules.append(frag_block)
+
+        raw_family_body = []
         if enforce:
-            # AUD-NFT-FAST: Early `notrack accept` on pure TCP SYN skips 30+ stateless UDP/ICMP
-            # rules in prerouting raw before SYNPROXY runs in forward hook.
-            raw_rules.append(
-                f'        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|syn|rst|ack) == syn notrack accept\n'
-                f'        iifname "{outside_if}" {family} daddr {vip} meta l4proto {{ udp, {icmp} }} notrack\n'
+            # P0-NFT-SYN-CAP + AUD-NFT-FAST: Cap SYNPROXY challenge TX at 10000/s (parity with LAPIS
+            # challenge rate cap) in prerouting raw before routing/conntrack, then early `notrack accept`
+            # on surviving pure TCP SYN skips 16+ stateless UDP/ICMP rules before SYNPROXY in filter.
+            raw_family_body.append(
+                f'        tcp flags & (fin|syn|rst|ack) == syn limit rate over 10000/second burst 10000 packets counter drop comment "drop_syn_cap{suffix}"\n'
+                f'        tcp flags & (fin|syn|rst|ack) == syn notrack accept\n'
+                f'        meta l4proto {{ udp, {icmp} }} notrack\n'
             )
             if hook == "forward" and inside_if:
-                raw_rules.append(
-                    f'        iifname "{inside_if}" {family} saddr {vip} meta l4proto {{ udp, {icmp} }} notrack\n'
+                raw_inside_rules.append(
+                    f'        iifname "{inside_if}" {family} saddr {vip} meta l4proto {{ udp, {icmp} }} notrack accept\n'
                 )
             elif hook == "input":
                 raw_output_rules.append(
@@ -164,45 +170,64 @@ def render_nftables_tuned_ruleset(outside_if, inside_if=None, protected_ip=BENCH
             # which otherwise stalls ~3.5% of zero-attack benign connections by ~1.45-1.69s.
             sp_mss = 1440 if family == "ip6" else 1460
             synproxy_block = (
-                f'        iifname "{outside_if}" {family} daddr {vip} meta l4proto tcp ct state established,related accept\n'
-                f'        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|syn|rst|ack) == syn ct state untracked counter synproxy mss {sp_mss} wscale 7 sack-perm comment "synproxy_challenge{suffix}"\n'
-                f'        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|syn|rst|ack) == ack ct state invalid counter synproxy mss {sp_mss} wscale 7 sack-perm comment "synproxy_ack{suffix}"\n'
-                f'        iifname "{outside_if}" {family} daddr {vip} meta l4proto tcp ct state invalid counter drop comment "drop_synproxy_invalid{suffix}"\n'
+                f'        meta l4proto tcp ct state established,related accept\n'
+                f'        tcp flags & (fin|syn|rst|ack) == syn ct state untracked counter synproxy mss {sp_mss} wscale 7 sack-perm comment "synproxy_challenge{suffix}"\n'
+                f'        tcp flags & (fin|syn|rst|ack) == ack ct state invalid counter synproxy mss {sp_mss} wscale 7 sack-perm comment "synproxy_ack{suffix}"\n'
+                f'        meta l4proto tcp ct state invalid counter drop comment "drop_synproxy_invalid{suffix}"\n'
             )
         else:
-            raw_rules.append(
-                f'        iifname "{outside_if}" {family} daddr {vip} notrack\n'
+            raw_family_body.append(
+                f'        notrack\n'
             )
             if hook == "forward" and inside_if:
-                raw_rules.append(f'        iifname "{inside_if}" {family} saddr {vip} notrack\n')
+                raw_inside_rules.append(f'        iifname "{inside_if}" {family} saddr {vip} notrack accept\n')
             elif hook == "input":
                 raw_output_rules.append(f'        oifname "{outside_if}" {family} saddr {vip} notrack\n')
             synproxy_block = ""
         # AUD-NFT-RAW: Drop stateless malformed TCP, RST/FIN, UDP/DNS/NTP, and ICMP floods in
         # prerouting priority raw (before routing & conntrack) so high-rate floods never saturate
         # forward/conntrack; keep only conntrack-dependent SYNPROXY rules in protect_tuned.
-        raw_stateless = f"""        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|syn|rst|psh|ack|urg) == 0 counter drop comment "drop_tcp_null{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|syn) == (fin|syn) counter drop comment "drop_tcp_synfin{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} tcp flags & (syn|rst) == (syn|rst) counter drop comment "drop_tcp_synrst{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|urg|psh) == (fin|urg|psh) counter drop comment "drop_tcp_xmas{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} tcp flags & rst == rst add @flood_rst{suffix} {{ {family} saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_rst{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} tcp flags & (fin|syn|rst|ack) == fin add @flood_tcp_fin{suffix} {{ {family} saddr limit rate over 200/second burst 400 packets }} counter drop comment "drop_tcp_fin{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} udp sport 53 add @flood_dns_amp{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_dns_amp{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} udp sport 53 limit rate over 200/second burst 300 packets counter drop comment "drop_dns_amp_agg{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} udp dport 53 add @flood_dns_qry{suffix} {{ {family} saddr limit rate over 60/second burst 100 packets }} counter drop comment "drop_dns_qry{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} udp sport 123 add @flood_ntp_amp{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_ntp_amp{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} udp sport 123 limit rate over 100/second burst 150 packets counter drop comment "drop_ntp_amp_agg{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} udp sport != {{ 53, 123 }} udp dport != {{ 53, 9000-9002 }} limit rate over 500/second burst 750 packets counter drop comment "drop_udp_agg{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} udp sport != {{ 53, 123 }} udp dport != 53 add @flood_udp{suffix} {{ {family} saddr limit rate over 100/second burst 200 packets }} counter drop comment "drop_udp{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} {icmp} type echo-request limit rate over 200/second burst 300 packets counter drop comment "drop_icmp_agg{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} {icmp} type echo-request add @flood_icmp{suffix} {{ {family} saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_icmp{suffix}"
-        iifname "{outside_if}" {family} daddr {vip} {icmp} type != {{ {icmp_types} }} counter drop comment "drop_icmp_other{suffix}"
+        raw_stateless = f"""        tcp flags & (fin|syn|rst|psh|ack|urg) == 0 counter drop comment "drop_tcp_null{suffix}"
+        tcp flags & (fin|syn) == (fin|syn) counter drop comment "drop_tcp_synfin{suffix}"
+        tcp flags & (syn|rst) == (syn|rst) counter drop comment "drop_tcp_synrst{suffix}"
+        tcp flags & (fin|urg|psh) == (fin|urg|psh) counter drop comment "drop_tcp_xmas{suffix}"
+        tcp flags & rst == rst add @flood_rst{suffix} {{ {family} saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_rst{suffix}"
+        tcp flags & (fin|syn|rst|ack) == fin add @flood_tcp_fin{suffix} {{ {family} saddr limit rate over 200/second burst 400 packets }} counter drop comment "drop_tcp_fin{suffix}"
+        udp sport 53 add @flood_dns_amp{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_dns_amp{suffix}"
+        udp sport 53 limit rate over 200/second burst 300 packets counter drop comment "drop_dns_amp_agg{suffix}"
+        udp dport 53 add @flood_dns_qry{suffix} {{ {family} saddr limit rate over 60/second burst 100 packets }} counter drop comment "drop_dns_qry{suffix}"
+        udp sport 123 add @flood_ntp_amp{suffix} {{ {family} saddr limit rate over 40/second burst 60 packets }} counter drop comment "drop_ntp_amp{suffix}"
+        udp sport 123 limit rate over 100/second burst 150 packets counter drop comment "drop_ntp_amp_agg{suffix}"
+        udp sport != {{ 53, 123 }} udp dport != {{ 53, 9000-9002 }} limit rate over 500/second burst 750 packets counter drop comment "drop_udp_agg{suffix}"
+        udp sport != {{ 53, 123 }} udp dport != 53 add @flood_udp{suffix} {{ {family} saddr limit rate over 100/second burst 200 packets }} counter drop comment "drop_udp{suffix}"
+        {icmp} type echo-request limit rate over 200/second burst 300 packets counter drop comment "drop_icmp_agg{suffix}"
+        {icmp} type echo-request add @flood_icmp{suffix} {{ {family} saddr limit rate over 20/second burst 40 packets }} counter drop comment "drop_icmp{suffix}"
+        {icmp} type != {{ {icmp_types} }} counter drop comment "drop_icmp_other{suffix}"
 """
         if not enforce:
             raw_stateless = raw_stateless.replace("counter drop ", "counter ")
-        raw_rules.append(raw_stateless)
-        if synproxy_block:
-            filter_rules.append(synproxy_block)
+        raw_family_body.append(raw_stateless)
+        raw_body = "".join(raw_family_body)
+        if vip6:
+            raw_chain = f"raw_{family}"
+            raw_ingress_rules.append(f"        {family} daddr {vip} jump {raw_chain}\n")
+            helper_chains.append(f"    chain {raw_chain} {{\n{raw_body}    }}\n")
+            if synproxy_block:
+                prot_chain = f"protect_{family}"
+                filter_ingress_rules.append(f"        {family} daddr {vip} jump {prot_chain}\n")
+                helper_chains.append(f"    chain {prot_chain} {{\n{synproxy_block}    }}\n")
+        else:
+            raw_ingress_rules.append(
+                f"        meta nfproto != ipv4 accept\n"
+                f"        {family} daddr != {vip} accept\n"
+                f"{raw_body}"
+            )
+            if synproxy_block:
+                filter_ingress_rules.append(
+                    f"        meta nfproto != ipv4 accept\n"
+                    f"        {family} daddr != {vip} accept\n"
+                    f"{synproxy_block}"
+                )
 
     raw_output_chain = (
         "    chain raw_output {\n"
@@ -212,21 +237,39 @@ def render_nftables_tuned_ruleset(outside_if, inside_if=None, protected_ip=BENCH
         if raw_output_rules
         else ""
     )
+    pre_defrag_fast_exit = (
+        f'        iifname != "{outside_if}" accept\n'
+        f'        ip frag-off & 0x3fff == 0 accept\n'
+    )
+    prerouting_body = (
+        "".join(raw_inside_rules)
+        + f'        iifname != "{outside_if}" accept\n'
+        + "".join(raw_ingress_rules)
+    )
+    protect_body = (
+        f'        iifname != "{outside_if}" accept\n'
+        + "".join(filter_ingress_rules)
+        if filter_ingress_rules
+        else ""
+    )
     return (
         "table inet lapis_bench {\n"
         + "\n".join(sets)
-        + "\n\n    chain pre_defrag {\n"
+        + "\n\n"
+        + "".join(helper_chains)
+        + "    chain pre_defrag {\n"
         "        type filter hook prerouting priority -450; policy accept;\n"
+        + pre_defrag_fast_exit
         + "".join(pre_defrag_rules)
         + "    }\n"
         "    chain prerouting {\n"
         "        type filter hook prerouting priority raw; policy accept;\n"
-        + "".join(raw_rules)
+        + prerouting_body
         + "    }\n"
         + raw_output_chain
         + f"    chain protect_tuned {{\n"
         f"        type filter hook {hook} priority filter; policy accept;\n"
-        + "".join(filter_rules)
+        + protect_body
         + "    }\n}\n"
     )
 

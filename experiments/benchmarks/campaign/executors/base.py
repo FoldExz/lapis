@@ -531,6 +531,7 @@ class ScenarioExecutor:
     l2_local_scenario: bool = False
     l2_local_arp_fraction: float | None = None
     l2_use_why_arp: bool = True
+    rfc_kernel_drop_fraction: float | None = None
     check_parasitic_arp: bool = False
     layer_comparable: bool = True
     segmentation_note: str | None = None

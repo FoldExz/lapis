@@ -271,7 +271,22 @@ def map_health(*, entries, max_entries, evictions, seconds, occupancy_samples=()
     return result
 
 
-def oob_latency(samples_ms, *, timeouts=0):
+def oob_latency(samples_ms, *, timeouts=0, probe_method=None,
+                lapisctl_samples_ms=None, lapisctl_timeouts=None):
     data = list(samples_ms)
-    return {"p95_ms": percentile(data, 95), "p99_ms": percentile(data, 99),
-            "timeout_pct": ratio(timeouts, len(data) + timeouts, 100)}
+    out = {
+        "p95_ms": percentile(data, 95),
+        "p99_ms": percentile(data, 99),
+        "timeout_pct": ratio(timeouts, len(data) + timeouts, 100),
+    }
+    if probe_method is not None:
+        out["probe_method"] = str(probe_method)
+    if lapisctl_samples_ms is not None or lapisctl_timeouts is not None:
+        ldata = list(lapisctl_samples_ms or ())
+        lto = int(lapisctl_timeouts or 0)
+        out["lapisctl"] = {
+            "p95_ms": percentile(ldata, 95),
+            "p99_ms": percentile(ldata, 99),
+            "timeout_pct": ratio(lto, len(ldata) + lto, 100),
+        }
+    return out
