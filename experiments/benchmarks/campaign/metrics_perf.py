@@ -62,11 +62,15 @@ def daemon_callbacks(lines):
     """Summarize telemetry `cb_ns` samples.
 
     Note: the BPF dataplane records `cb_max_ns` as a sticky cumulative session
-    high-water mark (HWM), not per-epoch callback latency. Expose explicit HWM
-    semantics (`cb_ns_semantics`, `hwm_final_cb_ns`, `hwm_jump_count`,
-    `mean_hwm_cb_ns`) alongside backward-compatible `mean_cb_ns`/`max_cb_ns`.
+    high-water mark (HWM) per timer start / daemon instance, not per-epoch
+    callback latency. When a restart or HWM drop occurs (different `instance_id`
+    or `cb_ns < prev_cb_ns`), segment samples per instance so cross-restart means
+    and jumps are never mixed.
     """
-    values = []
+    segments: list[list[float]] = []
+    values: list[float] = []
+    prev_val: float | None = None
+    prev_inst: str | None = None
     for line in lines:
         if line.strip():
             entry = json.loads(line)
@@ -76,16 +80,45 @@ def daemon_callbacks(lines):
                     math.isfinite(value) and value >= 0
                 ):
                     raise ValueError("cb_ns must be a finite nonnegative number")
+                raw_inst = entry.get("instance_id")
+                inst = str(raw_inst) if isinstance(raw_inst, str) and raw_inst else None
+                new_seg = (
+                    not segments
+                    or (inst is not None and prev_inst is not None and inst != prev_inst)
+                    or (prev_val is not None and value < prev_val)
+                )
+                if new_seg:
+                    segments.append([])
+                segments[-1].append(value)
                 values.append(value)
-    mean_hwm = fmean(values) if values else None
-    jumps = sum(1 for i in range(1, len(values)) if values[i] > values[i - 1])
+                prev_val = value
+                prev_inst = inst if inst is not None else prev_inst
+    reset_count = max(0, len(segments) - 1)
+    jumps = sum(
+        1 for seg in segments for i in range(1, len(seg)) if seg[i] > seg[i - 1]
+    )
+    if reset_count == 0:
+        mean_hwm = fmean(values) if values else None
+        return {
+            "cb_ns_semantics": "cumulative_session_hwm",
+            "mean_hwm_cb_ns": mean_hwm,
+            "hwm_final_cb_ns": values[-1] if values else None,
+            "hwm_jump_count": jumps,
+            "mean_cb_ns": mean_hwm,
+            "max_cb_ns": max(values, default=None),
+            "samples": len(values),
+        }
     return {
-        "cb_ns_semantics": "cumulative_session_hwm",
-        "mean_hwm_cb_ns": mean_hwm,
-        "hwm_final_cb_ns": values[-1] if values else None,
+        "cb_ns_semantics": "per_instance_hwm_segmented",
+        "hwm_reset_count": reset_count,
+        "hwm_segments_max_cb_ns": [max(seg) for seg in segments],
+        "hwm_segments_final_cb_ns": [seg[-1] for seg in segments],
+        "hwm_segments_counts": [len(seg) for seg in segments],
+        "mean_hwm_cb_ns": None,
+        "hwm_final_cb_ns": segments[-1][-1],
         "hwm_jump_count": jumps,
-        "mean_cb_ns": mean_hwm,
-        "max_cb_ns": max(values, default=None),
+        "mean_cb_ns": None,
+        "max_cb_ns": max(values),
         "samples": len(values),
     }
 

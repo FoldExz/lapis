@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+import json
 import shlex
 import time
 from contextlib import suppress
@@ -25,11 +27,71 @@ from ..runtime import (
     _hw_spec,
     _hw_tx_threads,
     _kill_lapis_process_hard,
-    parse_acl_policy_rule_count,
+    _read_jsonl_lines,
+    parse_acl_policy_snapshot,
     probe_oob_management,
     run_lapisctl,
     wait_for,
 )
+
+
+def _compute_post_adopt_window_timing(log_path, audit_path, runner) -> dict:
+    """Derive post-adopt telemetry liveness timings from daemon JSONL logs (same CLOCK_MONOTONIC)."""
+    adopt_start_t = None
+    pre_kill_discard_t = None
+    first_post_win_t = None
+    adopt_instance = None
+    for raw in _read_jsonl_lines(audit_path, runner=runner):
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or not isinstance(entry.get("t"), (int, float)):
+            continue
+        t_val = float(entry["t"])
+        if entry.get("action") == "start":
+            # Last accepted/observed start in S10 is the post-SIGKILL relaunch instance.
+            if entry.get("result") in (None, "accepted"):
+                adopt_start_t = t_val
+                adopt_instance = entry.get("instance_id")
+    if adopt_start_t is not None:
+        for raw in _read_jsonl_lines(audit_path, runner=runner):
+            try:
+                entry = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict) or not isinstance(entry.get("t"), (int, float)):
+                continue
+            t_val = float(entry["t"])
+            if entry.get("action") == "discard" and t_val < adopt_start_t:
+                if pre_kill_discard_t is None or t_val > pre_kill_discard_t:
+                    pre_kill_discard_t = t_val
+        for raw in _read_jsonl_lines(log_path, runner=runner):
+            try:
+                entry = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict) or entry.get("ev") != "window":
+                continue
+            if not isinstance(entry.get("t"), (int, float)):
+                continue
+            t_val = float(entry["t"])
+            inst_match = (adopt_instance is None or entry.get("instance_id") in (None, adopt_instance))
+            if t_val >= adopt_start_t and inst_match:
+                if first_post_win_t is None or t_val < first_post_win_t:
+                    first_post_win_t = t_val
+    return {
+        "first_post_adopt_window_s": (
+            round(first_post_win_t - adopt_start_t, 3)
+            if (first_post_win_t is not None and adopt_start_t is not None)
+            else None
+        ),
+        "discard_to_first_window_s": (
+            round(first_post_win_t - pre_kill_discard_t, 3)
+            if (first_post_win_t is not None and pre_kill_discard_t is not None)
+            else None
+        ),
+    }
 
 
 def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monotonic):
@@ -41,6 +103,7 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
     sustain_s = max(5, int(sched["sustain_s"]))
 
     # Stage an active 1-based ACL rule prior to injected crash to prove zero lost active rules
+    snap_before = {"rule_count": 0, "rules": [], "attaches": []}
     rules_before = 0
     if handle.is_lapis:
         run_lapisctl(runner, cfg, "tx", "discard", check=True)
@@ -51,7 +114,8 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
                      "stage=pre", "if=outside", "acls=1", check=True)
         _commit_and_confirm(runner, cfg, "s10-pre-chaos")
         pol_before = run_lapisctl(runner, cfg, "inspect", "acl", "policy", "running", check=True).stdout
-        rules_before = parse_acl_policy_rule_count(pol_before)
+        snap_before = parse_acl_policy_snapshot(pol_before)
+        rules_before = snap_before["rule_count"]
         if rules_before < 1:
             raise RuntimeError("S10 pre-chaos ACL rule failed to appear in running policy JSON")
 
@@ -97,6 +161,8 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
     probe = None
     recovery_s = 0.0
     lost_rules = 0
+    rules_after = 0
+    acl_exact_match = None
     t_kill_rel = pre_kill_s
     killed_pids: list[int] = []
     try:
@@ -139,8 +205,15 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
                     + (f": {err_tail}" if err_tail else "")
                 )
             pol_after = run_lapisctl(runner, cfg, "inspect", "acl", "policy", "running", check=True).stdout
-            rules_after = parse_acl_policy_rule_count(pol_after)
-            lost_rules = max(0, rules_before - rules_after)
+            snap_after = parse_acl_policy_snapshot(pol_after)
+            rules_after = snap_after["rule_count"]
+            missing_rules = sum((Counter(snap_before["rules"]) - Counter(snap_after["rules"])).values())
+            missing_attaches = sum((Counter(snap_before["attaches"]) - Counter(snap_after["attaches"])).values())
+            lost_rules = int(missing_rules + missing_attaches)
+            acl_exact_match = (
+                snap_before["rules"] == snap_after["rules"]
+                and snap_before["attaches"] == snap_after["attaches"]
+            )
             run_lapisctl(runner, cfg, "acl", "clear", check=True)
             _commit_and_confirm(runner, cfg, "s10-cleanup")
         runner.sleep(2.0)
@@ -176,17 +249,31 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
             atk_offered = _extract_tx_packets(atk_txt, "s10_burst")
     if not isinstance(runner, DryRunner) and atk_proc is not None and (atk_rc != 0 or atk_offered <= 0):
         raise RuntimeError(f"S10 burst_sender.py failed (rc={atk_rc}, tx={atk_offered})")
+    win_timing = {"first_post_adopt_window_s": None, "discard_to_first_window_s": None}
+    if handle.is_lapis and not isinstance(runner, DryRunner):
+        win_timing = _compute_post_adopt_window_timing(
+            handle.log_path, work_dir / "lapis_audit.jsonl", runner,
+        )
     return {
         "probe": probe,
         "observations": {
             "evaluation_load_pps": load_pps,
+            "eval_load_pps_nominal": int(spec["evaluation_load_pps"]),
             "link_adoption_recovery_s": recovery_s,
+            "control_ready_s": recovery_s,
+            "first_post_adopt_window_s": win_timing["first_post_adopt_window_s"],
+            "discard_to_first_window_s": win_timing["discard_to_first_window_s"],
             "lost_active_rules": lost_rules,
+            "acl_rules_before_count": rules_before,
+            "acl_rules_after_count": rules_after,
+            "acl_rules_and_attaches_exact_match": acl_exact_match,
             "benign_drop_spike": benign_drop_spike,
             "killed_pids": killed_pids,
+            "nominal_schedule": dict(sched),
             "executed_schedule": executed_schedule,
             "schedule_cap_s": cap_s,
             "schedule_cap_reason": "bounded_chaos_window_no_dilution",
+            "s10_scope": "deterministic_and_bpffs_adoption_only",
         },
         "executed_schedule": executed_schedule,
         "extra_measurements": {"oob": oob},

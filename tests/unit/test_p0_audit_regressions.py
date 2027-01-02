@@ -1054,6 +1054,90 @@ class TestP0AuditRegressions(unittest.TestCase):
             self.assertEqual(resumed["prng_seed"], 42)
             self.assertTrue(resumed["allow_supervised_engines"])
 
+    def test_prompt3c_segmented_hwm_acl_snapshot_and_ev_window_audit(self):
+        from experiments.benchmarks.campaign import metrics
+        from experiments.benchmarks.campaign.executors.runtime import (
+            _summarize_lapis_telemetry,
+            parse_acl_policy_snapshot,
+        )
+        from experiments.benchmarks.campaign.executors.s10.s10_chaos_recovery import (
+            _compute_post_adopt_window_timing,
+        )
+
+        # 1. Segmented HWM across restart (instance_id change even without drop, plus value drop)
+        cb_inst = metrics.daemon_callbacks([
+            '{"cb_ns": 80000, "instance_id": "inst-a"}',
+            '{"cb_ns": 99712, "instance_id": "inst-a"}',
+            '{"cb_ns": 62825, "instance_id": "inst-b"}',
+            '{"cb_ns": 97978, "instance_id": "inst-b"}',
+        ])
+        self.assertEqual(cb_inst["cb_ns_semantics"], "per_instance_hwm_segmented")
+        self.assertEqual(cb_inst["hwm_reset_count"], 1)
+        self.assertEqual(cb_inst["hwm_segments_max_cb_ns"], [99712, 97978])
+        self.assertEqual(cb_inst["hwm_segments_final_cb_ns"], [99712, 97978])
+        self.assertEqual(cb_inst["hwm_segments_counts"], [2, 2])
+        self.assertEqual(cb_inst["hwm_jump_count"], 2)
+        self.assertIsNone(cb_inst["mean_hwm_cb_ns"])
+        self.assertIsNone(cb_inst["mean_cb_ns"])
+        self.assertEqual(cb_inst["max_cb_ns"], 99712)
+        self.assertEqual(cb_inst["hwm_final_cb_ns"], 97978)
+
+        cb_inst_no_drop = metrics.daemon_callbacks([
+            '{"cb_ns": 50000, "instance_id": "inst-a"}',
+            '{"cb_ns": 50000, "instance_id": "inst-b"}',
+        ])
+        self.assertEqual(cb_inst_no_drop["cb_ns_semantics"], "per_instance_hwm_segmented")
+        self.assertEqual(cb_inst_no_drop["hwm_reset_count"], 1)
+
+        cb_drop_only = metrics.daemon_callbacks([
+            '{"cb_ns": 90000}',
+            '{"cb_ns": 60000}',
+            '{"cb_ns": 70000}',
+        ])
+        self.assertEqual(cb_drop_only["cb_ns_semantics"], "per_instance_hwm_segmented")
+        self.assertEqual(cb_drop_only["hwm_reset_count"], 1)
+        self.assertEqual(cb_drop_only["hwm_jump_count"], 1)
+
+        # 2. Canonical ACL policy snapshot uses "attaches", strips volatile fields, catches swaps
+        pol_a = 'OK {"version":1,"boot_id":"b1","saved_wall_ns":1,"acls":[{"acl_id":1,"def_act":"permit-inspect","frag_miss_act":"permit-inspect","rules":[{"seq":10,"action":"drop","src":"198.19.99.0/24","ttl_rem_ns":999}]}],"attaches":[{"dir":"ingress","acls":[1]}]}\n'
+        pol_b = 'OK {"version":1,"boot_id":"b2","saved_wall_ns":2,"acls":[{"acl_id":1,"def_act":"permit-inspect","frag_miss_act":"permit-inspect","rules":[{"seq":10,"action":"drop","src":"198.19.99.0/24","ttl_rem_ns":111}]}],"attaches":[{"dir":"ingress","acls":[1]}]}\n'
+        pol_swap = 'OK {"version":1,"acls":[{"acl_id":1,"def_act":"permit-inspect","rules":[{"seq":10,"action":"drop","src":"198.19.98.0/24"}]}],"attaches":[{"dir":"ingress","acls":[1]}]}\n'
+        sa = parse_acl_policy_snapshot(pol_a)
+        sb = parse_acl_policy_snapshot(pol_b)
+        ss = parse_acl_policy_snapshot(pol_swap)
+        self.assertEqual(sa, sb)
+        self.assertEqual(sa["rule_count"], 1)
+        self.assertEqual(len(sa["attaches"]), 1)
+        self.assertNotEqual(sa["rules"], ss["rules"])
+
+        # 3. _summarize_lapis_telemetry does not read absent EV_WINDOW pop_ready_obs
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = Path(tmp) / "lapis_telemetry.jsonl"
+            apath = Path(tmp) / "lapis_audit.jsonl"
+            tpath.write_text(
+                "\n".join([
+                    '{"ev":"window","t":10.5,"valid":1,"ml_ready":0,"override_triggered":1,"mode":2,"instance_id":"i1","pop_ready_obs":999}',
+                    '{"ev":"window","t":14.8,"valid":1,"ml_ready":0,"override_triggered":0,"mode":0,"instance_id":"i2"}',
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            apath.write_text(
+                "\n".join([
+                    '{"t":1.0,"action":"start","result":"accepted","instance_id":"i1"}',
+                    '{"t":11.5,"action":"discard","result":"accepted","instance_id":"i1"}',
+                    '{"t":12.9,"action":"start","result":"accepted","instance_id":"i2"}',
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            summ = _summarize_lapis_telemetry(tpath)
+            self.assertEqual(summ["max_pop_ready_obs"], 0)
+            self.assertEqual(summ["ml_audit_source"], "inspect_snapshot")
+            self.assertIn("pop_ready_obs", summ["ev_window_omits_fields"])
+
+            wt = _compute_post_adopt_window_timing(tpath, apath, None)
+            self.assertAlmostEqual(wt["first_post_adopt_window_s"], 1.9, places=3)
+            self.assertAlmostEqual(wt["discard_to_first_window_s"], 3.3, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()

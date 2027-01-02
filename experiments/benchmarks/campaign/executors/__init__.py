@@ -562,6 +562,14 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                                 sec_entry["sustain_benign"] = [sus_ok, sus_att]
                         sustain_dur = max(1.0, float(payload.get("attack_sustain_s") or (stop_s - onset_s)))
                         payload.setdefault("observations", {})["active_sustain_pps"] = round(atk_off / sustain_dur, 1)
+                        payload.setdefault("observations", {})["pps_basis"] = "full_boundary_snapshot_incl_probes"
+                        burst_reps = [
+                            gr for gr in (calibration.get("generator_reports") or [])
+                            if isinstance(gr, dict) and str(gr.get("script", "")).startswith("burst_sender.py")
+                            and isinstance(gr.get("achieved_pps"), (int, float))
+                        ]
+                        if len(burst_reps) == 1:
+                            payload.setdefault("observations", {})["burst_achieved_pps"] = float(burst_reps[0]["achieved_pps"])
                     measurements.setdefault("security", sec_entry)
                 if payload.get("needs_security_timing"):
                     sched = run["schedule"]
@@ -601,6 +609,7 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
             ]
             lapis_summary["max_pop_ready_obs"] = max(obs_pop_candidates)
             obs_out["lapis_telemetry_summary"] = lapis_summary
+            obs_out["micro_loda_ready_observed"] = bool(int(lapis_summary.get("ml_ready_windows", 0) or 0) > 0)
         if ml_warmup_info is not None:
             obs_out["ml_warmup"] = ml_warmup_info
             if not ml_warmup_info.get("ml_ready"):

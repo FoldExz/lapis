@@ -667,7 +667,7 @@ class _FakeProc:
                 (2.0, 0, 120, 0, 150, 104, 11000),
                 (35.0, 2, 50000, 49500, 900, 108, 12000),
                 (45.0, 2, 50000, 49800, 950, 110, 13000),
-                (95.0, 0, 100, 0, 120, 108, 10500),
+                (95.0, 0, 100, 0, 120, 108, 13000),
             ), start=1):
                 for cls_id in range(5):
                     rows.append(json.dumps({
@@ -949,8 +949,15 @@ class _MockLiveRunner(live_exec.Runner):
                     rows.append(f"rule={i} acl_id=1 seq={(i + 1) * 10} dir=ingress stage=pre if=2 "
                                 f"act={action} pkts={hits} bytes={hits * 128} rl_drops=0 last_ns=100")
             return self._ok(cmd, "\n".join(rows) + "\n")
+        if "tx" in cmd and "commit" in cmd:
+            self._committed_rules = self._active_rules
+            return self._ok(cmd, "OK\n")
+        if "tx" in cmd and "discard" in cmd:
+            self._active_rules = getattr(self, "_committed_rules", self._active_rules)
+            return self._ok(cmd, "OK\n")
         if "tx" in cmd and "rollback" in cmd and "s6-2-trial" in joined:
             self._active_rules -= 1
+            self._committed_rules = self._active_rules
             return self._ok(cmd, "OK\n")
         if "acl" in cmd and "rule" in cmd and "add" in cmd:
             if "acl=0" in cmd:

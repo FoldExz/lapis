@@ -1510,12 +1510,58 @@ def _parse_ok_json(text: str, label: str) -> dict:
     return parsed
 
 
-def parse_acl_policy_rule_count(text: str) -> int:
+def parse_acl_policy_snapshot(text: str) -> dict:
+    """Return canonicalized ACL rules and attaches from `inspect acl policy running` JSON.
+
+    Excludes volatile runtime fields (`boot_id`, `saved_wall_ns`, `ttl_rem_ns`) so
+    snapshots can be compared verbatim across SIGKILL + bpffs adoption.
+    """
     pol = _parse_ok_json(text, "inspect acl policy running")
     acls = pol.get("acls")
     if not isinstance(acls, list):
         raise ValueError("inspect acl policy JSON missing 'acls' list")
-    return sum(len(acl.get("rules") or []) for acl in acls if isinstance(acl, dict))
+
+    def _strip_volatile(obj):
+        if isinstance(obj, dict):
+            return {
+                k: _strip_volatile(v)
+                for k, v in sorted(obj.items())
+                if k not in {"boot_id", "saved_wall_ns", "ttl_rem_ns"}
+            }
+        if isinstance(obj, list):
+            return [_strip_volatile(v) for v in obj]
+        return obj
+
+    rules: list[str] = []
+    for acl in acls:
+        if not isinstance(acl, dict):
+            continue
+        acl_meta = {
+            "acl_id": acl.get("acl_id"),
+            "def_act": acl.get("def_act"),
+            "frag_miss_act": acl.get("frag_miss_act"),
+            "parse_err_act": acl.get("parse_err_act"),
+        }
+        for rule in (acl.get("rules") or []):
+            canon = {**acl_meta, "rule": _strip_volatile(rule)}
+            rules.append(json.dumps(canon, sort_keys=True, separators=(",", ":")))
+    rules.sort()
+
+    raw_attaches = pol.get("attaches")
+    attaches: list[str] = []
+    if isinstance(raw_attaches, list):
+        for att in raw_attaches:
+            attaches.append(json.dumps(_strip_volatile(att), sort_keys=True, separators=(",", ":")))
+        attaches.sort()
+    return {
+        "rule_count": len(rules),
+        "rules": rules,
+        "attaches": attaches,
+    }
+
+
+def parse_acl_policy_rule_count(text: str) -> int:
+    return parse_acl_policy_snapshot(text)["rule_count"]
 
 
 def parse_acl_stats(text: str) -> dict:
@@ -2122,9 +2168,6 @@ def _summarize_lapis_telemetry(path: Path | None, runner: Runner | None = None) 
             ml_ready_windows += 1
         if int(entry.get("override_triggered", 0)) == 1:
             override_windows += 1
-        pop_obs = entry.get("pop_ready_obs")
-        if isinstance(pop_obs, int) and pop_obs > max_pop_obs:
-            max_pop_obs = pop_obs
         mode_val = entry.get("mode")
         mode_name = _MODE_NUM_TO_STATE.get(mode_val) if isinstance(mode_val, int) else str(mode_val or "")
         if mode_name:
@@ -2136,6 +2179,8 @@ def _summarize_lapis_telemetry(path: Path | None, runner: Runner | None = None) 
         "override_triggered_windows": override_windows,
         "override_window_frac": round(override_windows / window_count, 4) if window_count > 0 else 0.0,
         "max_pop_ready_obs": max_pop_obs,
+        "ml_audit_source": "inspect_snapshot",
+        "ev_window_omits_fields": ["macro_a_score", "norm.ready_wins", "pop_ready_obs"],
         "max_event_drops": max_event_drops,
         "max_log_dropped_records": max_log_dropped,
         "verdict_read_errors": max_verdict_read_errors,
