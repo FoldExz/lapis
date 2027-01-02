@@ -1130,7 +1130,7 @@ class TestP0AuditRegressions(unittest.TestCase):
                 encoding="utf-8",
             )
             summ = _summarize_lapis_telemetry(tpath)
-            self.assertEqual(summ["max_pop_ready_obs"], 0)
+            self.assertIsNone(summ["max_pop_ready_obs"])
             self.assertEqual(summ["ml_audit_source"], "inspect_snapshot")
             self.assertIn("pop_ready_obs", summ["ev_window_omits_fields"])
 

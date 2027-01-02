@@ -67,6 +67,7 @@ __u64 g_map_full_errors;
 __u64 g_ops_blocks_high_watermark_alerts;
 __u64 g_counter_epoch = 1;
 __u64 g_counter_reset_mono_ns;
+int g_verdict_delta_reset_pending;
 int g_strict_offload_active;
 char ctl_socket_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
 char config_path[PATH_MAX], audit_path[PATH_MAX];

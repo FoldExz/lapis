@@ -615,13 +615,15 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
         if is_lapis and lapis_log_path is not None:
             lapis_summary = _summarize_lapis_telemetry(lapis_log_path, runner=runner)
             obs_pop_candidates = [
-                int(lapis_summary.get("max_pop_ready_obs", 0) or 0),
-                int(final_pop_ready_obs or 0),
-                int((ml_warmup_info or {}).get("pop_ready_obs", 0) or 0),
-                int(obs_out.get("population_observations", 0) or 0),
-                int(obs_out.get("warmup_population_observations", 0) or 0),
+                int(v) for v in (
+                    lapis_summary.get("max_pop_ready_obs"),
+                    final_pop_ready_obs,
+                    (ml_warmup_info or {}).get("pop_ready_obs"),
+                    obs_out.get("population_observations"),
+                    obs_out.get("warmup_population_observations"),
+                ) if isinstance(v, int) and not isinstance(v, bool)
             ]
-            lapis_summary["max_pop_ready_obs"] = max(obs_pop_candidates)
+            lapis_summary["max_pop_ready_obs"] = max(obs_pop_candidates) if obs_pop_candidates else None
             obs_out["lapis_telemetry_summary"] = lapis_summary
             obs_out["micro_loda_ready_observed"] = bool(int(lapis_summary.get("ml_ready_windows", 0) or 0) > 0)
         if ml_warmup_info is not None:

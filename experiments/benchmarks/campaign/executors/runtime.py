@@ -2141,7 +2141,7 @@ def _read_jsonl_lines(path: Path | None, runner: Runner | None = None) -> list[s
 def _summarize_lapis_telemetry(path: Path | None, runner: Runner | None = None) -> dict:
     """Zero-ABI summary of macro/micro state transitions, override masking, ringbuf integrity, and ML readiness."""
     window_count = valid_windows = ml_ready_windows = override_windows = 0
-    max_pop_obs = max_event_drops = max_log_dropped = max_verdict_read_errors = 0
+    max_event_drops = max_log_dropped = max_verdict_read_errors = 0
     modes_seen: dict[str, int] = {}
     for raw in _read_jsonl_lines(path, runner=runner):
         try:
@@ -2178,7 +2178,7 @@ def _summarize_lapis_telemetry(path: Path | None, runner: Runner | None = None) 
         "ml_ready_windows": ml_ready_windows,
         "override_triggered_windows": override_windows,
         "override_window_frac": round(override_windows / window_count, 4) if window_count > 0 else 0.0,
-        "max_pop_ready_obs": max_pop_obs,
+        "max_pop_ready_obs": None,
         "ml_audit_source": "inspect_snapshot",
         "ev_window_omits_fields": ["macro_a_score", "norm.ready_wins", "pop_ready_obs"],
         "max_event_drops": max_event_drops,

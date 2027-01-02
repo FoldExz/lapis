@@ -170,6 +170,8 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
     # Stage an active 1-based ACL rule prior to injected crash to prove zero lost active rules
     snap_before = {"rule_count": 0, "rules": [], "attaches": []}
     rules_before = 0
+    acl_hits_pre1 = 0
+    acl_hits_post0 = None
     acl_probe_tx = 0
     acl_probe_hits_pre = None
     acl_probe_hits_post = None
@@ -188,11 +190,13 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
         if rules_before < 1:
             raise RuntimeError("S10 pre-chaos ACL rule failed to appear in running policy JSON")
         stats_pre0 = run_lapisctl(runner, cfg, "inspect", "acl", "stats", check=True).stdout
+        _write_readable_artifact(work_dir / "s10_acl_stats_pre0.txt", stats_pre0)
         acl_probe_tx += _send_s10_acl_probe(runner, cfg, count=2)
         runner.sleep(0.05)
         stats_pre1 = run_lapisctl(runner, cfg, "inspect", "acl", "stats", check=True).stdout
         _write_readable_artifact(work_dir / "s10_acl_stats_before.txt", stats_pre1)
-        acl_probe_hits_pre = _acl_rule_hits(stats_pre1) - _acl_rule_hits(stats_pre0)
+        acl_hits_pre1 = _acl_rule_hits(stats_pre1)
+        acl_probe_hits_pre = acl_hits_pre1 - _acl_rule_hits(stats_pre0)
         if not isinstance(runner, DryRunner) and acl_probe_hits_pre < 1:
             raise RuntimeError(f"S10 pre-chaos ACL seq=10 probe had {acl_probe_hits_pre} dataplane hits")
 
@@ -293,11 +297,18 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
                 and snap_before["attaches"] == snap_after["attaches"]
             )
             stats_post0 = run_lapisctl(runner, cfg, "inspect", "acl", "stats", check=True).stdout
+            _write_readable_artifact(work_dir / "s10_acl_stats_post0.txt", stats_post0)
+            acl_hits_post0 = _acl_rule_hits(stats_post0)
+            if not isinstance(runner, DryRunner) and acl_hits_post0 < acl_hits_pre1:
+                raise RuntimeError(
+                    f"S10 ACL seq=10 counter reset across SIGKILL+adopt "
+                    f"(pre1={acl_hits_pre1} > post0={acl_hits_post0})"
+                )
             acl_probe_tx += _send_s10_acl_probe(runner, cfg, count=2)
             runner.sleep(0.05)
             stats_post1 = run_lapisctl(runner, cfg, "inspect", "acl", "stats", check=True).stdout
             _write_readable_artifact(work_dir / "s10_acl_stats_after.txt", stats_post1)
-            acl_probe_hits_post = _acl_rule_hits(stats_post1) - _acl_rule_hits(stats_post0)
+            acl_probe_hits_post = _acl_rule_hits(stats_post1) - acl_hits_post0
             if not isinstance(runner, DryRunner) and acl_probe_hits_post < 1:
                 raise RuntimeError(f"S10 post-adopt ACL seq=10 probe had {acl_probe_hits_post} dataplane hits")
             run_lapisctl(runner, cfg, "acl", "clear", check=True)
@@ -361,6 +372,8 @@ def _exec_s10(protocol, run, handle, cfg, runner, work_dir, monotonic=time.monot
             "acl_probe_pkts": acl_probe_tx,
             "acl_probe_hits_pre": acl_probe_hits_pre,
             "acl_probe_hits_post": acl_probe_hits_post,
+            "acl_hits_pre1": acl_hits_pre1 if handle.is_lapis else None,
+            "acl_hits_post0": acl_hits_post0,
             "benign_drop_spike": benign_drop_spike,
             "killed_pids": killed_pids,
             "nominal_schedule": dict(sched),

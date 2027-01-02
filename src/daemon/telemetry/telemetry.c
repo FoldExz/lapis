@@ -882,7 +882,7 @@ void emit_verdict(unsigned long long epoch)
 	if (!w) { telemetry_state.verdict_failed = 1; verdict_errors++; return; }
 	__u32 z = 0; __u64 ch_tx = 0, ch_ok = 0, dns_incomplete = 0, dns_budget = 0, mgmt_pass = 0, mgmt_drop = 0;
 	__u64 tcp_cps_reject = 0, ml_block_drop = 0, ml_probation_drop = 0;
-	__u64 blocklist = 0, rate_budget = 0, udp_guard = 0, strict_invalid = 0;
+	__u64 blocklist = 0, rate_budget = 0, udp_guard = 0, strict_invalid = 0, acl_drop = 0;
 	__u64 cls_tot[C_N] = {0};
 	telemetry_state.verdict_failed = !!bpf_map_lookup_elem(why_fd, &z, w);
 	if (telemetry_state.verdict_failed) verdict_errors++;
@@ -901,6 +901,7 @@ void emit_verdict(unsigned long long epoch)
 			const __u64 *why = &w[i].c[k * W_N];
 			ml_block_drop += why[W_DROP_ML_BLOCK];
 			ml_probation_drop += why[W_DROP_ML_PROBATION];
+			acl_drop += why[W_DROP_ACL];
 			blocklist += why[W_DROP_BLOCKED];
 			rate_budget += why[W_DROP_L1] + why[W_DROP_L2] + why[W_DROP_L3] + why[W_DROP_L4];
 			strict_invalid += why[W_DROP_MALFORMED] + why[W_DROP_SPOOF] + why[W_DROP_BOGON] +
@@ -937,13 +938,20 @@ void emit_verdict(unsigned long long epoch)
 		latency_passive_tick();
 	}
 	if (!begin_record(log_file, 8)) return;
+	int delta_reset = 0;
 	__u64 d_act[5];
-	for (int a = 0; a < 5; a++)
-		d_act[a] = cur[a] >= prev_act[a] ? (cur[a] - prev_act[a]) : 0ULL;
+	if (g_verdict_delta_reset_pending) {
+		delta_reset = 1;
+		g_verdict_delta_reset_pending = 0;
+		for (int a = 0; a < 5; a++) d_act[a] = 0ULL;
+	} else {
+		for (int a = 0; a < 5; a++)
+			d_act[a] = cur[a] >= prev_act[a] ? (cur[a] - prev_act[a]) : 0ULL;
+	}
 	fprintf(log_file, "{\"t\":%.3f,\"ev\":\"verdict\",\"epoch\":%llu,\"rx\":%llu,\"pass\":%llu,\"drop\":%llu,\"tx\":%llu,\"aborted\":%llu,\"redirect\":%llu,"
 	        "\"d_pass\":%llu,\"d_drop\":%llu,\"d_tx\":%llu,\"d_aborted\":%llu,\"d_redirect\":%llu,\"challenge_tx\":%llu,\"challenge_ok\":%llu,"
 	        "\"obs_dns_incomplete\":%llu,\"pass_dns_budget\":%llu,\"mgmt_pass\":%llu,\"mgmt_quota_reject\":%llu,\"tcp_cps_reject\":%llu,"
-	        "\"ml_block_drop\":%llu,\"ml_probation_drop\":%llu",
+	        "\"ml_block_drop\":%llu,\"ml_probation_drop\":%llu%s",
 	        mono(), epoch, (unsigned long long)(cur[0] + cur[1] + cur[2] + cur[3] + cur[4]),
 	        (unsigned long long)cur[2], (unsigned long long)cur[1], (unsigned long long)cur[3],
 	        (unsigned long long)cur[0], (unsigned long long)cur[4],
@@ -953,19 +961,20 @@ void emit_verdict(unsigned long long epoch)
 	        (unsigned long long)dns_incomplete, (unsigned long long)dns_budget,
 	        (unsigned long long)mgmt_pass, (unsigned long long)mgmt_drop,
 	        (unsigned long long)tcp_cps_reject, (unsigned long long)ml_block_drop,
-	        (unsigned long long)ml_probation_drop);
+	        (unsigned long long)ml_probation_drop,
+	        delta_reset ? ",\"delta_reset\":true" : "");
 	char directional[768];
 	if (!format_directional_verdicts(directional, sizeof(directional)))
 		fprintf(log_file, ",\"directions\":%s", directional);
 	log_frame_context(log_file);
 	if (!telemetry_state.verdict_failed)
 		fprintf(log_file, ",\"policy_matches\":{\"blocklist\":%llu,\"rate_budget\":%llu,\"udp_guard\":%llu,"
-		        "\"strict_invalid\":%llu,\"v5_block\":%llu,\"v5_probation\":%llu,\"syn_challenge\":%llu}",
+		        "\"strict_invalid\":%llu,\"v5_block\":%llu,\"v5_probation\":%llu,\"syn_challenge\":%llu,\"acl\":%llu}",
 		        (unsigned long long)blocklist,
 		        (unsigned long long)(rate_budget + tcp_cps_reject + mgmt_drop),
 		        (unsigned long long)udp_guard, (unsigned long long)strict_invalid,
 		        (unsigned long long)ml_block_drop, (unsigned long long)ml_probation_drop,
-		        (unsigned long long)ch_tx);
+		        (unsigned long long)ch_tx, (unsigned long long)acl_drop);
 	fputs("}\n", log_file);
 	for (int a = 0; a < 5; a++) prev_act[a] = cur[a];
 	telemetry_flush(log_file);

@@ -82,6 +82,7 @@ extern __u64 g_map_full_errors;
 extern __u64 g_ops_blocks_high_watermark_alerts;
 extern __u64 g_counter_epoch;
 extern __u64 g_counter_reset_mono_ns;
+extern int g_verdict_delta_reset_pending;
 extern int g_strict_offload_active;
 void sanitize_actor_name(const char *raw, char *out, size_t out_sz);
 extern char ctl_socket_path[sizeof(((struct sockaddr_un *)0)->sun_path)];

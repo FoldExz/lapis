@@ -226,12 +226,14 @@ void ctl_on_peer_disconnect(uint64_t session_id, uid_t uid, pid_t pid)
 
 static void audit_associated(const char *operation, const char *action, const char *result)
 {
-	if (!operation[0]) return;
 	char saved[33];
 	memcpy(saved, ctl_operation, sizeof(saved));
 	const int peer_valid = ctl_peer_valid;
 	ctl_peer_valid = 0;
-	memcpy(ctl_operation, operation, sizeof(ctl_operation));
+	if (operation && operation[0])
+		memcpy(ctl_operation, operation, sizeof(ctl_operation));
+	else
+		ctl_operation[0] = '\0';
 	audit(action, result);
 	memcpy(ctl_operation, saved, sizeof(ctl_operation));
 	ctl_peer_valid = peer_valid;

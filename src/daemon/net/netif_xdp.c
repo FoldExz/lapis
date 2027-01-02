@@ -496,7 +496,97 @@ static void unlink_attach_mono_ns(void)
 	int pin_fd = open_bpffs_dir(pin_dir);
 	if (pin_fd < 0) return;
 	(void)unlinkat(pin_fd, "attach_mono_ns", 0);
+	(void)unlinkat(pin_fd, "counter_meta", 0);
 	close(pin_fd);
+}
+
+struct lapis_pinned_counter_meta {
+	__u64 epoch;
+	__u64 reset_mono_ns;
+};
+
+static int pin_counter_meta(__u64 epoch, __u64 reset_ns)
+{
+	if (!pin_dir[0] || !epoch) return 0;
+	struct lapis_pinned_counter_meta meta = { .epoch = epoch, .reset_mono_ns = reset_ns };
+	int pin_fd = open_bpffs_dir(pin_dir);
+	if (pin_fd < 0) return -1;
+
+	if (g_allow_non_bpffs_for_test) {
+		(void)unlinkat(pin_fd, "counter_meta_staging", 0);
+		int fd = openat(pin_fd, "counter_meta_staging",
+		                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+		if (fd < 0) { close(pin_fd); return -1; }
+		ssize_t w = write(fd, &meta, sizeof(meta));
+		int crc = close(fd);
+		if (w != (ssize_t)sizeof(meta) || crc ||
+		    renameat(pin_fd, "counter_meta_staging", pin_fd, "counter_meta")) {
+			(void)unlinkat(pin_fd, "counter_meta_staging", 0);
+			close(pin_fd);
+			return -1;
+		}
+		close(pin_fd);
+		return 0;
+	}
+
+	char staging[PATH_MAX];
+	if (snprintf(staging, sizeof(staging), "%s/counter_meta_staging", pin_dir) >= (int)sizeof(staging)) {
+		close(pin_fd);
+		return -1;
+	}
+	(void)unlinkat(pin_fd, "counter_meta_staging", 0);
+	int mfd = bpf_map_create(BPF_MAP_TYPE_ARRAY, "counter_meta", sizeof(__u32), sizeof(meta), 1, NULL);
+	if (mfd < 0) { close(pin_fd); return -1; }
+	__u32 zero = 0;
+	int rc = bpf_map_update_elem(mfd, &zero, &meta, BPF_ANY);
+	if (!rc) (void)bpf_map_freeze(mfd);
+	if (!rc) rc = bpf_obj_pin(mfd, staging);
+	close(mfd);
+	if (!rc && renameat(pin_fd, "counter_meta_staging", pin_fd, "counter_meta"))
+		rc = -1;
+	if (rc) (void)unlinkat(pin_fd, "counter_meta_staging", 0);
+	close(pin_fd);
+	return rc ? -1 : 0;
+}
+
+static int read_pinned_counter_meta(__u64 *epoch_out, __u64 *reset_ns_out)
+{
+	if (!epoch_out || !reset_ns_out || !pin_dir[0]) return 0;
+	__u64 now_ns = mono_ns();
+	struct lapis_pinned_counter_meta meta = {};
+
+	if (g_allow_non_bpffs_for_test) {
+		int pin_fd = open_bpffs_dir(pin_dir);
+		if (pin_fd < 0) return 0;
+		int fd = openat(pin_fd, "counter_meta", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+		close(pin_fd);
+		if (fd < 0) return 0;
+		ssize_t r = read(fd, &meta, sizeof(meta));
+		close(fd);
+		if (r != (ssize_t)sizeof(meta) || !meta.epoch || !meta.reset_mono_ns || meta.reset_mono_ns > now_ns)
+			return 0;
+		*epoch_out = meta.epoch;
+		*reset_ns_out = meta.reset_mono_ns;
+		return 1;
+	}
+
+	char path[PATH_MAX];
+	if (snprintf(path, sizeof(path), "%s/counter_meta", pin_dir) >= (int)sizeof(path))
+		return 0;
+	int mfd = bpf_obj_get(path);
+	if (mfd < 0) return 0;
+	struct bpf_map_info info = {};
+	__u32 len = sizeof(info), zero = 0;
+	int ok = !bpf_obj_get_info_by_fd(mfd, &info, &len) &&
+	         info.type == BPF_MAP_TYPE_ARRAY && info.key_size == sizeof(__u32) &&
+	         info.value_size == sizeof(meta) && info.max_entries == 1 &&
+	         !bpf_map_lookup_elem(mfd, &zero, &meta) &&
+	         meta.epoch > 0 && meta.reset_mono_ns > 0 && meta.reset_mono_ns <= now_ns;
+	close(mfd);
+	if (!ok) return 0;
+	*epoch_out = meta.epoch;
+	*reset_ns_out = meta.reset_mono_ns;
+	return 1;
 }
 
 static int legacy_timer_lru(const struct bpf_map *map, const struct bpf_map_info *info)
@@ -1789,10 +1879,18 @@ int recover_startup_attachment(const char *outside, const char *inside, enum att
 	rc = host ? recover_host_links(names[0], ifs[0], mode) : recover_inline_links(names, ifs, mode);
 	if (rc > 0) {
 		g_strict_offload_active = 0;
-		__u64 now = mono_ns();
+		__u64 now = mono_ns(), pin_epoch = 0, pin_reset = 0;
 		__atomic_store_n(&g_last_switch_mono_ns, now, __ATOMIC_RELEASE);
-		g_counter_epoch++;
-		g_counter_reset_mono_ns = now;
+		g_verdict_delta_reset_pending = 1;
+		if (read_pinned_counter_meta(&pin_epoch, &pin_reset)) {
+			g_counter_epoch = pin_epoch;
+			g_counter_reset_mono_ns = pin_reset;
+		} else {
+			g_counter_epoch++;
+			g_counter_reset_mono_ns = now;
+			if (pin_counter_meta(g_counter_epoch, g_counter_reset_mono_ns))
+				fprintf(stderr, "warning: could not record pinned counter epoch metadata\n");
+		}
 	}
 	return rc;
 }
@@ -1804,6 +1902,8 @@ static void record_attachment_epoch(int strict_offload)
 	__atomic_store_n(&g_last_switch_mono_ns, now, __ATOMIC_RELEASE);
 	g_counter_epoch++;
 	g_counter_reset_mono_ns = now;
+	if (pin_counter_meta(g_counter_epoch, g_counter_reset_mono_ns))
+		fprintf(stderr, "warning: could not record pinned counter epoch metadata\n");
 }
 
 int attach_pair(const char *out_name, const char *in_name, enum attach_mode mode,
