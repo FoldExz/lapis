@@ -747,18 +747,18 @@ int read_verdict_totals(__u64 totals[5])
 	return 0;
 }
 
-/* Snapshot all directions for one verified attachment. A failure omits the
+/* Snapshot all directions for explicit attachment ifindexes. A failure omits the
  * complete set so callers never treat missing counters as a measured zero. */
-int format_directional_verdicts(char *buf, size_t size)
+static int format_directional_verdicts_for(char *buf, size_t size, unsigned if0, unsigned if1)
 {
-	if (verdict_fd < 0 || !g_xdp_attached || !g_ifs[0]) return -1;
+	if (verdict_fd < 0 || !if0) return -1;
 	static const char *const names[] = {"outside", "inside", "unknown"};
 	static const char *const actions[] = {"aborted", "drop", "pass", "tx", "redirect"};
 	size_t used = 0;
 	int truncated = 0;
 	(void)lapis_appendf(buf, size, &used, &truncated, "{");
 	for (unsigned side = 0; side < VERDICT_SIDE_COUNT; side++) {
-		unsigned ifindex = side == VERDICT_OUTSIDE ? g_ifs[0] : side == VERDICT_INSIDE ? g_ifs[1] : 0;
+		unsigned ifindex = side == VERDICT_OUTSIDE ? if0 : side == VERDICT_INSIDE ? if1 : 0;
 		(void)lapis_appendf(buf, size, &used, &truncated, "%s\"%s\":{\"ifindex\":%u",
 		                    side ? "," : "", names[side], ifindex);
 		for (unsigned action = XDP_ABORTED; action <= XDP_REDIRECT; action++) {
@@ -771,6 +771,12 @@ int format_directional_verdicts(char *buf, size_t size)
 	}
 	(void)lapis_appendf(buf, size, &used, &truncated, "}");
 	return truncated ? -1 : 0;
+}
+
+int format_directional_verdicts(char *buf, size_t size)
+{
+	if (!g_xdp_attached) return -1;
+	return format_directional_verdicts_for(buf, size, g_ifs[0], g_ifs[1]);
 }
 
 /* One record per window: the verdicts LAPIS actually returned (verdict_cnt, independent of every guard and window counter)
@@ -873,7 +879,7 @@ int traffic_hist_format(char *out, size_t out_sz)
 	return 0;
 }
 
-void emit_verdict(unsigned long long epoch)
+void emit_verdict_ex(unsigned long long epoch, unsigned if0, unsigned if1, double att_override)
 {
 	if (verdict_fd < 0 || why_fd < 0 || g_ncpu <= 0) return;
 	__u64 cur[5];
@@ -884,7 +890,8 @@ void emit_verdict(unsigned long long epoch)
 	 * can skew by multiple packets at >=10kpps; use post-drain boundary snapshots
 	 * for exact conservation. */
 	char directional[768];
-	int have_directional = !format_directional_verdicts(directional, sizeof(directional));
+	int have_directional = if0 ? !format_directional_verdicts_for(directional, sizeof(directional), if0, if1)
+	                           : !format_directional_verdicts(directional, sizeof(directional));
 	struct why_s *w = calloc((size_t)g_ncpu, sizeof(*w));
 	if (!w) { telemetry_state.verdict_failed = 1; verdict_errors++; return; }
 	__u32 z = 0; __u64 ch_tx = 0, ch_ok = 0, dns_incomplete = 0, dns_budget = 0, mgmt_pass = 0, mgmt_drop = 0;
@@ -977,7 +984,15 @@ void emit_verdict(unsigned long long epoch)
 	        delta_reset ? ",\"delta_reset\":true" : "");
 	if (have_directional)
 		fprintf(log_file, ",\"directions\":%s", directional);
-	log_frame_context(log_file);
+	if (att_override > 0.0) {
+		fprintf(log_file, ",\"wall_ms\":%llu,\"mono_ns\":\"%llu\",\"instance_id\":\"%s\","
+		        "\"boot_id\":\"%s\",\"attachment\":\"%.9f\",\"running_gen\":\"%llu\"",
+		        (unsigned long long)realtime_ms(), (unsigned long long)mono_ns(),
+		        daemon_instance, daemon_boot_id, att_override,
+		        (unsigned long long)bundle_gen);
+	} else {
+		log_frame_context(log_file);
+	}
 	if (!telemetry_state.verdict_failed)
 		fprintf(log_file, ",\"policy_matches\":{\"blocklist\":%llu,\"rate_budget\":%llu,\"udp_guard\":%llu,"
 		        "\"other_guard\":%llu,\"dns_unmatched\":%llu,"
@@ -994,6 +1009,11 @@ void emit_verdict(unsigned long long epoch)
 	telemetry_flush(log_file);
 	if (!telemetry_state.verdict_failed)
 		latency_passive_tick();
+}
+
+void emit_verdict(unsigned long long epoch)
+{
+	emit_verdict_ex(epoch, 0, 0, 0.0);
 }
 
 /* ---- In-memory 4096-entry EV_ACL_LOG ring buffer with monotonic cursor ---- */

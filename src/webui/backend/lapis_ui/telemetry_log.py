@@ -438,8 +438,9 @@ def _read_service_probe(probe_path: Path | None, *, follow_symlinks: bool = Fals
 
 
 _VERDICT_KEYS = ("pass", "drop", "tx", "redirect", "aborted")
-_POLICY_MATCH_KEYS = ("blocklist", "rate_budget", "udp_guard", "strict_invalid",
-                      "v5_block", "v5_probation", "syn_challenge")
+_POLICY_MATCH_KEYS = ("blocklist", "rate_budget", "udp_guard", "other_guard",
+                      "dns_unmatched", "strict_invalid", "v5_block", "v5_probation",
+                      "syn_challenge", "acl")
 
 
 def _event_counters(record, keys):

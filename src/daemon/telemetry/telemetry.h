@@ -22,6 +22,7 @@ void reset_telemetry_health(void);
 int format_directional_verdicts(char *buf, size_t size);
 const char *telemetry_problem(const struct tstate *ts);
 void emit_verdict(unsigned long long epoch);
+void emit_verdict_ex(unsigned long long epoch, unsigned if0, unsigned if1, double att_override);
 int on_event(void *ctx, void *data, size_t len);
 void acl_log_ring_reset(void);
 __u64 acl_log_ring_dropped(void);

@@ -869,6 +869,9 @@ int main(int argc, char **argv)
 	 * window remains explicitly excluded; it is not a complete training sample. */
 	confirm_probe_stop();
 	(void)ctl_sync_confirm_probe_guard();
+	unsigned pre_detach_if0 = g_xdp_attached ? g_ifs[0] : 0;
+	unsigned pre_detach_if1 = g_xdp_attached ? g_ifs[1] : 0;
+	double pre_detach_att = g_xdp_attached ? attached_at : 0.0;
 	if ((g_xdp_attached || egress_cleanup_pending()) && detach_pair()) {
 		runtime_error = 1;
 		if (g_xdp_attached) (void)run_admin(g_adm_prog, ADMIN_TIMER_STOP, NULL, 0);
@@ -887,7 +890,7 @@ int main(int argc, char **argv)
 		}
 	}
 	latency_probe_stop();
-	emit_verdict(0); /* final cumulative sample; epoch 0 means shutdown */
+	emit_verdict_ex(0, pre_detach_if0, pre_detach_if1, pre_detach_att); /* final cumulative sample; epoch 0 means shutdown */
 	health(m_ts, !!(running_cfg->flags & F_ENFORCE), 0, running_cfg->window_ns / 1e9);
 	ring_buffer__free(rb);
 	ctl_close_client();
