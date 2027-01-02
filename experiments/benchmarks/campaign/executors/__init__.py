@@ -563,6 +563,9 @@ def execute_live_run(protocol: dict, run: dict, *, work_dir: Path, cfg: dict,
                             ch_a = int(((n2_a["why"].get("tcp") or {}).get("W_CHALLENGE_TX", 0)) or 0)
                             sec_entry["challenged_tx"] = max(0, ch_a - ch_b)
                             payload.setdefault("observations", {})["challenged_tx_source"] = "why_cnt_W_CHALLENGE_TX_delta"
+                            payload.setdefault("observations", {})["challenged_tx_why_bounds"] = {
+                                "before": ch_b, "after": ch_a, "delta": max(0, ch_a - ch_b),
+                            }
                         else:
                             sec_entry["challenged_tx"] = int(pkt_args.get("dut_tx", 0) or 0)
                             payload.setdefault("observations", {})["challenged_tx_source"] = "dut_tx_all_xdp_tx"

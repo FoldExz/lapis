@@ -878,6 +878,11 @@ void emit_verdict(unsigned long long epoch)
 	if (verdict_fd < 0 || why_fd < 0 || g_ncpu <= 0) return;
 	__u64 cur[5];
 	if (read_verdict_totals(cur)) { telemetry_state.verdict_failed = 1; verdict_errors++; return; }
+	/* Snapshot directional verdict totals immediately adjacent to cur[] so live
+	 * sum(directions) tracks rx without latency_passive_tick() skew. why_cnt is
+	 * a separate per-CPU map read immediately after (possible +/-1 pkt skew mid-run). */
+	char directional[768];
+	int have_directional = !format_directional_verdicts(directional, sizeof(directional));
 	struct why_s *w = calloc((size_t)g_ncpu, sizeof(*w));
 	if (!w) { telemetry_state.verdict_failed = 1; verdict_errors++; return; }
 	__u32 z = 0; __u64 ch_tx = 0, ch_ok = 0, dns_incomplete = 0, dns_budget = 0, mgmt_pass = 0, mgmt_drop = 0;
@@ -935,9 +940,11 @@ void emit_verdict(unsigned long long epoch)
 			traffic_hist_record(cur, cls_tot, out_p + out_d, in_p + in_d);
 		else
 			verdict_errors++;
-		latency_passive_tick();
 	}
-	if (!begin_record(log_file, 8)) return;
+	if (!begin_record(log_file, 8)) {
+		if (!telemetry_state.verdict_failed) latency_passive_tick();
+		return;
+	}
 	int delta_reset = 0;
 	__u64 d_act[5];
 	if (g_verdict_delta_reset_pending) {
@@ -963,8 +970,7 @@ void emit_verdict(unsigned long long epoch)
 	        (unsigned long long)tcp_cps_reject, (unsigned long long)ml_block_drop,
 	        (unsigned long long)ml_probation_drop,
 	        delta_reset ? ",\"delta_reset\":true" : "");
-	char directional[768];
-	if (!format_directional_verdicts(directional, sizeof(directional)))
+	if (have_directional)
 		fprintf(log_file, ",\"directions\":%s", directional);
 	log_frame_context(log_file);
 	if (!telemetry_state.verdict_failed)
@@ -978,6 +984,8 @@ void emit_verdict(unsigned long long epoch)
 	fputs("}\n", log_file);
 	for (int a = 0; a < 5; a++) prev_act[a] = cur[a];
 	telemetry_flush(log_file);
+	if (!telemetry_state.verdict_failed)
+		latency_passive_tick();
 }
 
 /* ---- In-memory 4096-entry EV_ACL_LOG ring buffer with monotonic cursor ---- */
